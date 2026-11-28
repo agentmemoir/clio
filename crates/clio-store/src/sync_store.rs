@@ -297,6 +297,11 @@ pub trait SyncStore: Send + Sync {
     ) -> Result<TaskRecord, AmError>;
 
     /// Failure apply read: the stored failure at `(bank, task_id, attempt_n)`.
+    ///
+    /// # Errors
+    /// The Postgres body reports an `attempt_n` outside the range its INT4
+    /// column holds as `InvalidArgument`; the SQLite body answers not-found,
+    /// because its column holds the value. Storage failures otherwise.
     fn failure_by_attempt(
         &self,
         bank_id: &str,
