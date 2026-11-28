@@ -167,9 +167,8 @@ pub(crate) fn failure_by_attempt_pg(
 ) -> Result<Option<FailureRecord>, AmError> {
     // `attempt_n` is an INT4 column: bind the same width back or the driver
     // rejects the parameter (the SQLite body is untyped and needs no cast). An
-    // attempt the column cannot hold is reported as an out-of-range error, so
-    // `Ok(None)` from here means only that no row exists at a representable
-    // attempt.
+    // attempt outside the INT4 range is reported as an out-of-range error, so
+    // the `Ok(None)` that survives it is a genuine zero-row result.
     let attempt = crate::postgres_history_write::attempt_n_to_i32(attempt_n)?;
     store.with_client(|client| {
         let row = client

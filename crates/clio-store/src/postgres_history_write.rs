@@ -8,6 +8,8 @@
 //!
 //! ## Owns
 //! - `commit_task_upsert` / `commit_failure_record` Postgres transactions
+//! - The INT4 width conversions (`attempt_n_to_i32`, `lesson_tokens_to_i32`),
+//!   shared by the write path and the apply-read path
 //!
 //! ## Does not own
 //! - History reads (see `postgres_history_read`) or the `HistoryStore` contract
