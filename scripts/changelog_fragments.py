@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from changelog_manifest import is_version_bump, self_test as manifest_self_test
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -177,7 +178,8 @@ def check(base: str | None) -> tuple[list[str], int]:
     changes, error = diff_status(base)
     if error is not None:
         return [error], EXIT_UNREADABLE
-    missing, direct = requires_fragment(changes)
+    code = {path: status for path, status in changes.items() if not (path.startswith(CODE_PREFIXES) and is_version_bump(ROOT, path, base))}
+    missing, direct = requires_fragment(code)
     if missing:
         findings.append(f"product code changed with no fragment added under {FRAGMENT_PREFIX}; add one or the change ships undescribed")
     if direct:
@@ -365,6 +367,25 @@ def self_test() -> int:
         finally:
             globals()["ROOT"] = keep_root
 
+    with tempfile.TemporaryDirectory() as repo:
+        keep = (ROOT, FRAGMENT_DIR)
+        try:
+            globals()["ROOT"], globals()["FRAGMENT_DIR"] = Path(repo), Path(repo) / "changelog.d"
+            git = lambda *args: subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=repo, capture_output=True, check=True)
+            git("init", "-q")
+            manifest = Path(repo) / "crates" / "c" / "Cargo.toml"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text('[dependencies]\nserde = "1.0.1"\n')
+            git("add", "-A")
+            git("commit", "-q", "-m", "base")
+            manifest.write_text('[dependencies]\nserde = "1.0.2"\n')
+            expect("version bump needs no fragment", check("HEAD"), ([], EXIT_OK))
+            manifest.write_text('[dependencies]\nserde = "1.0.2"\nserde_json = "1.0"\n')
+            expect("new dependency needs a fragment", check("HEAD")[1], EXIT_FINDINGS)
+        finally:
+            globals()["ROOT"], globals()["FRAGMENT_DIR"] = keep
+
+    failed += manifest_self_test()
     print("changelog self-test: failed" if failed else "changelog self-test: all passed")
     return 1 if failed else 0
 
