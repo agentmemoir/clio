@@ -35,15 +35,15 @@ BIN_NAME="clio"
 # files arrived intact, not that the release job wrote them. The key is public
 # and ships here on purpose.
 CLIO_RELEASE_PUBKEY='-----BEGIN PUBLIC KEY-----
-MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA3sDFW6I7yzZD9akixmkB
-Iy45Jjx+uRujk/6pAW5yylZ1L5touxNl86OEOV0HGwzoVTQxgyC3LGuNmTl1+rVg
-XxxpDEBHt2QocL4tIFVEOcF2vHtr6voQQU/o1lPTx4C3FwM5Z+coQtvGPxNwjsM4
-BXPNbmM7CmHYIrwhDoJXlgnG4nFf+dy0cl9baYZ4yb/nce5SOpQotZY7vStYezm/
-5hSD7t/MS40YSLpRAnNQ2Msb8onOfuyu+NXDRVVCEN45zVJlJrGnyKt9lLfAWf+x
-JlredGKqkmQYd2Iu7EczBFl14MDYUVd7GpCdYWokAnNt8mrZfTJEkVjVv9HmH4fi
-wMKWhZW2o7rpO7XwASbnZgn/6VYzdDsa5Of9Xdg4LCQaRQb57st7cHV/KMO1HNhv
-ZMFbLPYEQPe2d5Q0oM2B4Tp35HNqB5aYvdpkor9RJ2Ety1Ix53vdxttn2HfhIlD3
-kLJC3lmz0AgQ+w+852Jav1RoFDAsTgLjLWfQABhTIpz7AgMBAAE=
+MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA1aYX03vBwQeepXtTzz88
+M45iren9L3UuAFkK9N4r1lGAtdEIxOiDhNqYWo3nA/+wMN/AR5NRb2dw+0wYKlVr
+8LEunZR9WaEKriZadrfgly1o60ER7UhhccXCUBQ2sVRiy50HfC4TyunxUovinuA4
+DijIEN+rRa9X3V/2L5AcgNbQeu/9rTd/0Fx5QMhWTNTMibss7wKjDgIF8tDgI9vh
+HdEvje8NdpwE9cWHzua7qXMK2FjoBDooTO+KpTqKY2bV7NfXPn0dWLM3YT7c0UD5
+ZILqmpmTDQzMD0QDUsXzmTPyFSboNrqfCJThcfUBCk4IrGpajtofu2Q0r7wxK+a/
+eU/mdfgstiIAH3XJysGcm/U6zhtQ062mTEYx9T1vPFh12JztncHXFF9qz0n1rJ6n
+HtT0L2R+Gpg4gVz7j4s/vKk/LOp1kpOyOHVqPqiv62MWPpDVVeuzX5pfKEruRhYw
+JE1zgqo+qV7KSl1W444JWV8Bf7+f4zy3WXk9NmhAXpCHAgMBAAE=
 -----END PUBLIC KEY-----'
 
 # Written to stderr, so a `curl` install piped into `sh` leaves nothing on stdout for a
