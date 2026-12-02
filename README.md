@@ -84,12 +84,12 @@ The first memory is a fact; the second is a belief the agent inferred, and it st
 flowchart TD
 agent["Your agent"] -->|"MCP: stdio or HTTP"| server["Clio MCP server"]
 server -->|"store"| admission["Admission<br/>category, score, duplicates"]
-admission -->|"admitted"| db[("SQLite or PostgreSQL<br/>facts and beliefs<br/>valid_from, valid_until")]
+admission -->|"admitted"| db[("SQLite or PostgreSQL<br/>fact or belief<br/>valid_from, valid_until")]
 admission -.->|"rejected, with a reason"| server
 server -->|"retrieve"| ranking["Hybrid ranking<br/>keyword, embedding, reranker"]
 server -->|"compose_context"| context["Context block<br/>within a token budget"]
-context --> ranking
 ranking --> db
+ranking -->|"best matches"| context
 ```
 
 1. Your agent calls Clio's MCP tools over stdio or Streamable HTTP.
