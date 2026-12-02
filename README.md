@@ -59,10 +59,14 @@ Ask your agent to list its MCP tools. `store`, `retrieve`, and `compose_context`
 The same operations are CLI commands: `clio remember` calls `store`, and `clio recall` calls `retrieve`. Every memory needs a category: `task_spec`, `schema`, `tool_config`, `output_constraint`, or `persona`. This run used a fresh SQLite database with no embedding model, so recall matched by keyword (output trimmed):
 
 ```console
-$ clio remember "Run the test suite with cargo nextest run, not cargo test." --category tool_config
+$ clio remember "Run the test suite with cargo nextest run, not cargo test." \
+    --category tool_config
 stored itm-cli-411599000-75803 (admission_score 0.7)
 
-$ clio remember "The user prefers release notes under 300 words." --category output_constraint --epistemic-kind belief --source-type agent_inferred
+$ clio remember "The user prefers release notes under 300 words." \
+    --category output_constraint \
+    --epistemic-kind belief \
+    --source-type agent_inferred
 stored itm-cli-538411000-75805 (admission_score 0.7958333333333334)
 
 $ clio recall "release notes"
@@ -77,16 +81,15 @@ The first memory is a fact; the second is a belief the agent inferred, and it st
 ## How It Works
 
 ```mermaid
-flowchart LR
+flowchart TD
 agent["Your agent"] -->|"MCP: stdio or HTTP"| server["Clio MCP server"]
-server -->|"store"| admission["Admission: category gate, four-factor score, duplicate check"]
-admission -->|"admitted"| db[("SQLite or PostgreSQL")]
-admission -.->|"rejected with a reason"| server
-db --- records["Items and triples: fact or belief, valid_from and valid_until"]
-server -->|"retrieve"| ranking["Hybrid ranking: keyword, embedding, reranker"]
-server -->|"compose_context"| context["Context block within a token budget"]
-ranking --> db
+server -->|"store"| admission["Admission<br/>category, score, duplicates"]
+admission -->|"admitted"| db[("SQLite or PostgreSQL<br/>facts and beliefs<br/>valid_from, valid_until")]
+admission -.->|"rejected, with a reason"| server
+server -->|"retrieve"| ranking["Hybrid ranking<br/>keyword, embedding, reranker"]
+server -->|"compose_context"| context["Context block<br/>within a token budget"]
 context --> ranking
+ranking --> db
 ```
 
 1. Your agent calls Clio's MCP tools over stdio or Streamable HTTP.
