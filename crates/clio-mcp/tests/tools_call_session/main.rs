@@ -30,8 +30,8 @@ use std::io::Cursor;
 const SESSION: &str = include_str!("../fixtures/tools_call_session.json");
 const SESSION_BEFORE: &str = include_str!("../fixtures/tools_call_session_before.json");
 
-const REGENERATE: &str = "regenerate with `cargo build -p clio --bin clio` and `python3 \
-benchmarks/mcp_token_budget/capture_transcript.py --binary target/debug/clio --out \
+const REGENERATE: &str = "regenerate with `cargo build --locked -p clio --bin clio` and `python3 -I \
+benchmarks/mcp_token_budget/capture_transcript.py --replay-session --binary target/debug/clio --out \
 crates/clio-mcp/tests/fixtures/tools_call_session.json`; write the legacy fixture by running \
 the same capture from a checkout of the parent commit to \
 `crates/clio-mcp/tests/fixtures/tools_call_session_before.json`";
@@ -45,8 +45,9 @@ refs/heads/provenance`, write that commit to `<scratch>/.git/refs/heads/provenan
 clio` from `<scratch>`, then `python3 benchmarks/mcp_token_budget/capture_transcript.py \
 --source-dir <scratch> --binary target/debug/clio --out \
 crates/clio-mcp/tests/fixtures/tools_call_session_before.json`; regenerate the current fixture \
-with `touch` on every `*.rs` under `crates/`, the same build from the working tree, and the same \
-capture without `--source-dir` to `crates/clio-mcp/tests/fixtures/tools_call_session.json`";
+with `touch` on every `*.rs` under `crates/`, `cargo build --locked -p clio --bin clio` in the \
+working tree, and the same capture with `--replay-session` and without `--source-dir` to \
+`crates/clio-mcp/tests/fixtures/tools_call_session.json`";
 
 /// The metadata block the served revision requires on every request.
 fn meta() -> Value {
@@ -159,6 +160,11 @@ fn recorded_session_replays_the_fixed_envelope() {
         frames.len(),
         "session produced {} response lines: {REGENERATE}",
         lines.len()
+    );
+    assert_eq!(
+        lines[0],
+        recorded(SESSION, 0, "response"),
+        "discovery response drifted from the recorded session: {REGENERATE}"
     );
     assert_eq!(
         lines[1],
