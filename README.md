@@ -1,8 +1,6 @@
-<!-- banner -->
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/clio-banner-dark.svg"><img alt="Clio: governed long-term memory for AI agents" src=".github/assets/clio-banner-light.svg" width="100%"></picture></p>
 
-<h1 align="center">Clio</h1>
-
-<p align="center">Long-term memory for AI agents. It runs on your machine and connects over MCP.</p>
+<p align="center">Runs on your machine. Connects to your agent over MCP.</p>
 
 <p align="center"><a href="https://github.com/agentmemoir/clio/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/agentmemoir/clio/actions/workflows/ci.yml/badge.svg"></a> <a href="https://github.com/agentmemoir/clio/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/agentmemoir/clio?include_prereleases&amp;sort=semver"></a> <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/agentmemoir/clio"></a></p>
 
