@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Capture a deterministic one-exchange ``tools/call`` session from a binary.
+"""Capture a deterministic ``clio mcp stdio`` session from a binary.
 
 The capture drives one real ``clio mcp stdio`` process, records the raw request
-line and the raw response line for the exchange, and writes them as strings so
+lines and the raw response lines for the session, and writes them as strings so
 a test can replay the exact bytes. Nothing is re-serialized: the recorded text
 is the text that crossed the pipe. There is no handshake to record: the
-stateless revision answers a request on its own, so the request line carries the
-protocol metadata the server requires.
+stateless revision answers a request on its own, so each request line carries
+the protocol metadata the server requires.
+
+By default the session is one ``tools/call``. ``--replay-session`` records the
+session the replay test serves: ``server/discover`` followed by the same call,
+under ``--tools all``.
 
 The run is all or nothing. A non-zero exit, any stderr output, or a response
-count other than one exits 2 with a message on stderr and writes no file, so a
-partial or logged session can never become a fixture.
+count other than the request count exits 2 with a message on stderr and writes
+no file, so a partial or logged session can never become a fixture.
 
 Each fixture also records a ``capture`` block: the source commit, the sha256 of
 the executable that ran, and the UTC capture time. A recorded session can then
@@ -31,10 +35,12 @@ CLIENT = "clio mcp stdio"
 PROTOCOL_VERSION = "2026-07-28"
 SERVER_ARGS = ["mcp", "stdio", "--db", "sqlite::memory:"]
 TIMEOUT_SECONDS = 120
-EXPECTED_EXCHANGES = 1
 
 #: Tools that read no store state, so the recorded payload is reproducible.
 TOOL_NAME = "ranking_env_get"
+
+#: The tool groups the replay session serves, as the replay test configures them.
+REPLAY_TOOLS = "all"
 
 
 class CaptureError(RuntimeError):
@@ -46,25 +52,31 @@ def compact(value) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def frames() -> list[str]:
+def meta() -> dict:
+    """Return the metadata block the stateless revision requires on a request."""
+    return {
+        "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+
+
+def frames(replay: bool) -> list[str]:
     """Return the request lines, in order, for one capture session."""
-    return [
-        compact(
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {
-                    "_meta": {
-                        "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
-                        "io.modelcontextprotocol/clientCapabilities": {},
-                    },
-                    "name": TOOL_NAME,
-                    "arguments": {},
-                },
-            }
-        ),
-    ]
+    call = {
+        "jsonrpc": "2.0",
+        "id": 2 if replay else 1,
+        "method": "tools/call",
+        "params": {"_meta": meta(), "name": TOOL_NAME, "arguments": {}},
+    }
+    if not replay:
+        return [compact(call)]
+    discover = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "server/discover",
+        "params": {"_meta": meta()},
+    }
+    return [compact(discover), compact(call)]
 
 
 def source_commit(source_dir: Path) -> str:
@@ -121,12 +133,18 @@ def client_version(binary: str) -> str:
     return first[0].strip()
 
 
-def run_session(binary: str, requests: list[str]) -> tuple[str, str]:
+def server_command(binary: str, replay: bool) -> list[str]:
+    """Return the argv that starts the server for one capture session."""
+    tools = ["--tools", REPLAY_TOOLS] if replay else []
+    return [binary, *SERVER_ARGS, *tools]
+
+
+def run_session(command: list[str], requests: list[str]) -> tuple[str, str]:
     """Run the session and return its stdout and stderr."""
     stdin_text = "\n".join(requests) + "\n"
     try:
         result = subprocess.run(
-            [binary, *SERVER_ARGS],
+            command,
             input=stdin_text,
             capture_output=True,
             text=True,
@@ -136,7 +154,7 @@ def run_session(binary: str, requests: list[str]) -> tuple[str, str]:
     except subprocess.TimeoutExpired:
         raise CaptureError(f"session did not finish within {TIMEOUT_SECONDS}s") from None
     except OSError as exc:
-        raise CaptureError(f"cannot run {binary}: {exc}") from None
+        raise CaptureError(f"cannot run {command[0]}: {exc}") from None
     if result.returncode != 0:
         raise CaptureError(f"session exited {result.returncode}")
     if result.stderr.strip():
@@ -144,13 +162,16 @@ def run_session(binary: str, requests: list[str]) -> tuple[str, str]:
     return result.stdout, result.stderr
 
 
-def build_fixture(binary: str, requests: list[str], source_dir: Path) -> dict:
+def build_fixture(
+    binary: str, requests: list[str], source_dir: Path, replay: bool
+) -> dict:
     """Return the fixture object for one captured session."""
-    stdout, _stderr = run_session(binary, requests)
+    command = server_command(binary, replay)
+    stdout, _stderr = run_session(command, requests)
     responses = [line for line in stdout.split("\n") if line.strip()]
-    if len(responses) != EXPECTED_EXCHANGES:
+    if len(responses) != len(requests):
         raise CaptureError(
-            f"expected {EXPECTED_EXCHANGES} response lines, got {len(responses)}"
+            f"expected {len(requests)} response lines, got {len(responses)}"
         )
     for request, response in zip(requests, responses):
         parsed = json.loads(response)
@@ -162,7 +183,7 @@ def build_fixture(binary: str, requests: list[str], source_dir: Path) -> dict:
         "client": CLIENT,
         "client_version": client_version(binary),
         "delivery": "stdio",
-        "command": [binary, *SERVER_ARGS],
+        "command": command,
         "capture": {
             "source_commit": source_commit(source_dir),
             "binary_sha256": binary_sha256(binary),
@@ -188,11 +209,20 @@ def main(argv=None) -> int:
         default=".",
         help="directory whose git HEAD names the captured source (default: .)",
     )
+    parser.add_argument(
+        "--replay-session",
+        action="store_true",
+        help="record the session the replay test serves: server/discover, then "
+        "tools/call, under --tools all",
+    )
     args = parser.parse_args(argv)
+    replay = args.replay_session
 
     out = Path(args.out)
     try:
-        fixture = build_fixture(args.binary, frames(), Path(args.source_dir))
+        fixture = build_fixture(
+            args.binary, frames(replay), Path(args.source_dir), replay
+        )
         text = json.dumps(fixture, ensure_ascii=False, indent=2) + "\n"
     except CaptureError as exc:
         sys.stderr.write(f"mcp-capture-transcript: {exc}\n")

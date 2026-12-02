@@ -9,17 +9,19 @@
     "mcp",
     "stdio",
     "--db",
-    "sqlite::memory:"
+    "sqlite::memory:",
+    "--tools",
+    "all"
   ],
   "capture": {
-    "source_commit": "b01c0b246135f1bcb9797cd0a20d9c79e0425af0",
-    "binary_sha256": "78a594fb7b5581754b8d875660708ae8fc46edd3857d0be7af113e3fe336558f",
-    "captured_at": "2026-11-09T00:00:00Z"
+    "source_commit": "43686005f2669d0796b119e908258fc2585e891c",
+    "binary_sha256": "5156af414042d760271f02caa7e23afa7087e722dea1eb36cf3b685fab0be470",
+    "captured_at": "2026-12-02T16:30:25Z"
   },
   "exchanges": [
     {
       "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}}}",
-      "response": "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"clio-mcp\",\"version\":\"0.2.0\"}},\"cacheScope\":\"private\",\"capabilities\":{\"tools\":{\"listChanged\":true}},\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],\"ttlMs\":300000}}"
+      "response": "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"clio-mcp\",\"version\":\"0.2.0\"}},\"cacheScope\":\"private\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],\"ttlMs\":300000}}"
     },
     {
       "request": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}},\"name\":\"ranking_env_get\",\"arguments\":{}}}",
