@@ -53,7 +53,9 @@ Run `clio setup`. It asks where Clio keeps its database.
 - **Clio manages PostgreSQL:** Clio starts a PostgreSQL database in Docker for you.
 - **An existing PostgreSQL:** Clio connects to a PostgreSQL server you already run.
 
-Docker is needed only for the managed PostgreSQL option and for local embedding or reranking models.
+Docker is needed only for the managed PostgreSQL option and for local models: embedding and reranking (the `local-retrieval` profile), and extraction (the `local-rft` profile).
+
+Instead of local models in Docker, you can use a hosted API for embedding and reranking with your own API key; with SQLite and extraction skipped (hosted extraction is not built yet), no Docker is needed at all.
 
 ## Connect Your Agent
 
@@ -63,7 +65,9 @@ Register Clio with a supported agent, then restart that agent:
 clio install --harness opencode
 ```
 
-Use a name from the list above. Run `clio uninstall --harness opencode` to remove Clio's entry again.
+Use a name from the list above. Both commands are safe to run twice, and each prints what it did, such as `installed` or `already installed`. Run `clio uninstall --harness opencode` to undo it. `uninstall` removes only Clio's entry.
+
+The registered server runs `clio mcp stdio`, so it uses the database from `clio setup`.
 
 For another MCP client, add a stdio server that runs `clio mcp stdio`:
 
