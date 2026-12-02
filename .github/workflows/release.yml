@@ -392,6 +392,20 @@ jobs:
             echo "curl -fsSL https://github.com/agentmemoir/clio/releases/latest/download/install.sh | sh"
             echo '```'
           } > release-notes.md
+          # GitHub rejects a release body over 125000 characters. A section too
+          # large for that limit is replaced by a summary: a link to the full
+          # section and one entry count per ### heading, so the release still
+          # publishes.
+          if [ "$(wc -c < release-notes.md)" -gt 100000 ]; then
+            {
+              echo "The full release notes for ${version} are in [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/v${version}/CHANGELOG.md)."
+              printf '%s\n' "$notes" | awk '
+                /^### / { if (h != "") printf "- %s: %d entries\n", h, n; h = substr($0, 5); n = 0; next }
+                /^- / { n++ }
+                END { if (h != "") printf "- %s: %d entries\n", h, n }
+              '
+            } > release-notes.md
+          fi
           cat release-notes.md
 
       - name: Create the release
