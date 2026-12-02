@@ -97,12 +97,44 @@ jobs:
           # The scan diffs the change against its base commit.
           fetch-depth: 0
           persist-credentials: false
-      # Third-party action. It needs no key and no network write.
-      # Inputs used: fail-on. See its action.yml for the values.
-      - name: Scan the change
-        uses: qazbnm456/diff-sentry@f405801c6e491733817be7cc17eaf6676549ad67 # v0.18.1
+      # The scan judges only the lines a change adds, through a zero-context diff.
+      # diff-sentry 0.18.1 has no added-lines option, and its action always passes
+      # context lines, so an unchanged line next to an edit failed unrelated changes.
+      # Known gap: a pattern split across an unchanged line and an added line is not seen.
+      # The install and the scan match the v0.18.1 action: the same setup-uv pin,
+      # diff-sentry==0.18.1 from PyPI, and --fail-on high.
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
-          fail-on: high
+          enable-cache: true
+      # Event data is read from `env:`, never interpolated into the script body.
+      - name: Scan the added lines
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "pull_request_target" ]; then
+            base="$PR_BASE_SHA"
+          else
+            base="${PUSH_BEFORE_SHA:-}"
+          fi
+          # A branch's first push reports an all-zero `before`; fall back to the parent commit.
+          case "$base" in
+            ''|0000000000000000000000000000000000000000) base="$(git rev-parse HEAD~1)" ;;
+          esac
+
+          if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "::error::base commit ${base} is not in this checkout. Use actions/checkout with fetch-depth: 0."
+            exit 1
+          fi
+          echo "diffing ${base}...$(git rev-parse HEAD)"
+
+          git diff --unified=0 "${base}...HEAD" > "$RUNNER_TEMP/added.diff"
+          echo "scanning $(wc -l < "$RUNNER_TEMP/added.diff") diff lines"
+          uvx "diff-sentry==0.18.1" scan "$RUNNER_TEMP/added.diff" --fail-on high
 
   url-check:
     name: New external URL check
