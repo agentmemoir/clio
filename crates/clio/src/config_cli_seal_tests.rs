@@ -56,45 +56,57 @@ fn envelope_at(dir: &ScratchDir, key: &str) -> String {
 fn config_set_scope_deployment_seals_a_url_with_userinfo_and_reports_it_masked() {
     let (mut rt, dir) = runtime_with_deployment_file();
 
-    let (code, out, err) = run(
+    let (code, out, _) = run(
         &["set", "extract.url", USERINFO_URL, "--scope", "deployment"],
         &mut rt,
         false,
     );
-    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
-    assert_eq!(json_of(&out)["value"], json!("[REDACTED]"), "{out}");
-    assert!(!out.contains("DUMMY_PASSWORD"), "{out}");
+    assert_eq!(code, ExitCode::SUCCESS, "the set command failed");
+    assert!(
+        json_of(&out)["value"] == json!("[REDACTED]"),
+        "the set output is not masked"
+    );
+    assert!(
+        !out.contains("DUMMY_PASSWORD"),
+        "the set output holds the password"
+    );
 
     let text =
         std::fs::read_to_string(dir.join("deployment.json")).expect("the set wrote the file");
     assert!(
         !text.contains("DUMMY_PASSWORD"),
-        "the password reached the file: {text}"
+        "the password reached the file"
     );
     assert!(
         clio_config::secret_seal::is_sealed(&envelope_at(&dir, "extract.url")),
-        "the stored value is an envelope: {text}"
+        "the stored value is not an envelope"
     );
 
-    let (_, applied, err) = run(
+    let (_, applied, _) = run(
         &["set", "extract.url", USERINFO_URL, "--scope", "deployment"],
         &mut rt,
         true,
     );
-    assert!(!applied.contains("DUMMY_PASSWORD"), "{applied}{err}");
+    assert!(
+        !applied.contains("DUMMY_PASSWORD"),
+        "the re-set output holds the password"
+    );
     assert!(
         applied.contains("config set extract.url (scope deployment) = [REDACTED]"),
-        "{applied}"
+        "the re-set output is not masked"
     );
 
     // A runtime booted from the file alone, so the read goes through the load
     // side: an in-memory overlay would hide a regression there.
     let mut later = reload(&dir);
-    let (_, read_back, err) = run(&["get", "extract.url"], &mut later, true);
-    assert!(!read_back.contains("DUMMY_PASSWORD"), "{read_back}{err}");
+    let (_, read_back, _) = run(&["get", "extract.url"], &mut later, true);
+    assert!(
+        !read_back.contains("DUMMY_PASSWORD"),
+        "the read output holds the password"
+    );
     assert!(
         read_back.contains("config extract.url = [REDACTED]"),
-        "{read_back}"
+        "the read output is not masked"
     );
 }
 
@@ -102,7 +114,7 @@ fn config_set_scope_deployment_seals_a_url_with_userinfo_and_reports_it_masked()
 fn config_set_seals_a_userinfo_password_that_contains_an_at_sign() {
     let (mut rt, dir) = runtime_with_deployment_file();
 
-    let (code, out, err) = run(
+    let (code, out, _) = run(
         &[
             "set",
             "extract.url",
@@ -113,27 +125,33 @@ fn config_set_seals_a_userinfo_password_that_contains_an_at_sign() {
         &mut rt,
         false,
     );
-    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
-    assert!(!out.contains("REALPASS"), "{out}");
-    assert_eq!(json_of(&out)["value"], json!("[REDACTED]"), "{out}");
+    assert_eq!(code, ExitCode::SUCCESS, "the set command failed");
+    assert!(
+        !out.contains("REALPASS"),
+        "the set output holds the password"
+    );
+    assert!(
+        json_of(&out)["value"] == json!("[REDACTED]"),
+        "the set output is not masked"
+    );
 
     let text =
         std::fs::read_to_string(dir.join("deployment.json")).expect("the set wrote the file");
-    assert!(
-        !text.contains("REALPASS"),
-        "the password reached the file: {text}"
-    );
+    assert!(!text.contains("REALPASS"), "the password reached the file");
     assert!(
         clio_config::secret_seal::is_sealed(&envelope_at(&dir, "extract.url")),
-        "the stored value is an envelope: {text}"
+        "the stored value is not an envelope"
     );
 
     let mut later = reload(&dir);
-    let (_, read_back, err) = run(&["get", "extract.url"], &mut later, true);
-    assert!(!read_back.contains("REALPASS"), "{read_back}{err}");
+    let (_, read_back, _) = run(&["get", "extract.url"], &mut later, true);
+    assert!(
+        !read_back.contains("REALPASS"),
+        "the read output holds the password"
+    );
     assert!(
         read_back.contains("config extract.url = [REDACTED]"),
-        "{read_back}"
+        "the read output is not masked"
     );
 }
 
@@ -148,19 +166,19 @@ fn config_set_writes_a_lookalike_value_plain_and_a_later_read_keeps_the_file() {
         ("store.database_url", "postgres://user:pw@host/db"),
         ("credentials.api_key", "sk-live-abcdef0123456789"),
     ] {
-        let (code, _, err) = run(
+        let (code, _, _) = run(
             &["set", path, value, "--scope", "deployment"],
             &mut rt,
             false,
         );
-        assert_eq!(code, ExitCode::SUCCESS, "{path}: {err}");
+        assert_eq!(code, ExitCode::SUCCESS, "the set of {path} failed");
     }
-    let (code, _, err) = run(
+    let (code, _, _) = run(
         &["set", "extract.model", LOOKALIKE, "--scope", "deployment"],
         &mut rt,
         false,
     );
-    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert_eq!(code, ExitCode::SUCCESS, "the lookalike set failed");
 
     assert_eq!(
         envelope_at(&dir, "extract.model"),
@@ -169,21 +187,28 @@ fn config_set_writes_a_lookalike_value_plain_and_a_later_read_keeps_the_file() {
     );
 
     let mut later = reload(&dir);
-    let (code, backend, err) = run(&["get", "backend"], &mut later, false);
-    assert_eq!(code, ExitCode::SUCCESS, "{err}");
-    assert_eq!(json_of(&backend)["value"], json!("postgres"), "{backend}");
+    let (code, backend, _) = run(&["get", "backend"], &mut later, false);
+    assert_eq!(code, ExitCode::SUCCESS, "the backend read failed");
+    assert_eq!(
+        json_of(&backend)["value"],
+        json!("postgres"),
+        "the backend read is not postgres"
+    );
 
-    let (code, api_key, err) = run(&["get", "credentials.api_key"], &mut later, false);
-    assert_eq!(code, ExitCode::SUCCESS, "{err}");
-    assert_eq!(json_of(&api_key)["value"], json!("[REDACTED]"), "{api_key}");
+    let (code, api_key, _) = run(&["get", "credentials.api_key"], &mut later, false);
+    assert_eq!(code, ExitCode::SUCCESS, "the api key read failed");
+    assert!(
+        json_of(&api_key)["value"] == json!("[REDACTED]"),
+        "the api key read is not masked"
+    );
 
     // The same runtime can still set a value, so the file is repairable.
-    let (code, _, err) = run(
+    let (code, _, _) = run(
         &["set", "extract.model", "gpt", "--scope", "deployment"],
         &mut later,
         false,
     );
-    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert_eq!(code, ExitCode::SUCCESS, "the repair set failed");
     assert_eq!(stored(&dir, "extract.model"), json!("gpt"));
 }
 
@@ -193,7 +218,7 @@ fn a_moved_envelope_reads_back_as_the_opaque_text() {
     // there, so the read hands back the sealed text rather than a secret the
     // display mask does not cover for that path.
     let (mut rt, dir) = runtime_with_deployment_file();
-    let (code, _, err) = run(
+    let (code, _, _) = run(
         &[
             "set",
             "credentials.api_key",
@@ -204,13 +229,13 @@ fn a_moved_envelope_reads_back_as_the_opaque_text() {
         &mut rt,
         false,
     );
-    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert_eq!(code, ExitCode::SUCCESS, "the api key set failed");
     let envelope = envelope_at(&dir, "credentials.api_key");
 
     let text = std::fs::read_to_string(dir.join("deployment.json")).expect("read the file");
     let mut moved: Value = serde_json::from_str(&text).expect("the file is a flat JSON object");
     let Some(object) = moved.as_object_mut() else {
-        panic!("the file is a JSON object: {text}");
+        panic!("the file is not a JSON object");
     };
     object.insert("extract.model".into(), json!(envelope));
     std::fs::write(
@@ -220,10 +245,16 @@ fn a_moved_envelope_reads_back_as_the_opaque_text() {
     .expect("write the moved envelope");
 
     let mut later = reload(&dir);
-    let (code, out, err) = run(&["get", "extract.model"], &mut later, false);
-    assert_eq!(code, ExitCode::SUCCESS, "{err}");
-    assert!(!out.contains("sk-live-abcdef0123456789"), "{out}");
-    assert_eq!(json_of(&out)["value"], json!(envelope), "{out}");
+    let (code, out, _) = run(&["get", "extract.model"], &mut later, false);
+    assert_eq!(code, ExitCode::SUCCESS, "the moved read failed");
+    assert!(
+        !out.contains("sk-live-abcdef0123456789"),
+        "the moved read holds the secret"
+    );
+    assert!(
+        json_of(&out)["value"] == json!(envelope),
+        "the moved read is not the opaque text"
+    );
 }
 
 /// A runtime booted from the deployment file `dir` holds, on the same thread
