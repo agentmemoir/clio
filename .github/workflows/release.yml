@@ -293,7 +293,7 @@ jobs:
           # The installer key this release must be signed with: the SHA-256 of
           # its DER SubjectPublicKeyInfo. A key change edits this line and
           # scripts/install.sh together.
-          EXPECTED_KEY_SHA256=d7ff9d436841ec7203e597d998f6e3425e2e959c831262c2d7b391ce11967a1c
+          EXPECTED_KEY_SHA256=53965554709bbc2b207954acfe9a8e4a8a30890b93a8d7e8c8b8d58e3c50f91e
           umask 077
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
