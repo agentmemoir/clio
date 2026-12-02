@@ -392,21 +392,28 @@ jobs:
             echo "curl -fsSL https://github.com/agentmemoir/clio/releases/latest/download/install.sh | sh"
             echo '```'
           } > release-notes.md
-          # GitHub rejects a release body over 125000 characters. A section too
-          # large for that limit is replaced by a summary: a link to the full
-          # section and one entry count per ### heading, so the release still
-          # publishes.
+          cat release-notes.md
+
+      # GitHub rejects a release body over 125000 characters. A notes file over
+      # 100000 bytes is replaced by a summary: a link to the full section and one
+      # entry count per ### heading. The notes step above is unchanged, and this
+      # step does nothing for a file at or under the threshold.
+      - name: keep the release notes under the GitHub size limit
+        run: |
+          version="${GITHUB_REF_NAME#v}"
           if [ "$(wc -c < release-notes.md)" -gt 100000 ]; then
             {
               echo "The full release notes for ${version} are in [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/v${version}/CHANGELOG.md)."
-              printf '%s\n' "$notes" | awk '
-                /^### / { if (h != "") printf "- %s: %d entries\n", h, n; h = substr($0, 5); n = 0; next }
+              awk '
+                function show(h, n) { printf "- %s: %d %s\n", h, n, (n == 1 ? "entry" : "entries") }
+                /^### / { if (h != "") show(h, n); h = substr($0, 5); n = 0; next }
                 /^- / { n++ }
-                END { if (h != "") printf "- %s: %d entries\n", h, n }
-              '
-            } > release-notes.md
+                END { if (h != "") show(h, n) }
+              ' release-notes.md
+            } > release-notes-summary.md
+            mv release-notes-summary.md release-notes.md
+            cat release-notes.md
           fi
-          cat release-notes.md
 
       - name: Create the release
         env:
