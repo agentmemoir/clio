@@ -160,7 +160,7 @@ If a hook is registered but cannot run, the run **fails** rather than passing. A
 4. Commit, open a pull request, and merge.
 5. Tag the merge commit `vX.Y.Z` and push the tag.
 
-The release workflow builds the four platform binaries and publishes the matching changelog section as the release notes. It refuses to publish when the tag disagrees with the version in `Cargo.toml`, when a build fails, when any of the four binaries is missing, or when the changelog has nothing under that version. A partial release, or one with no notes, is never published.
+The release workflow builds the three platform binaries, `clio-aarch64-apple-darwin`, `clio-x86_64-unknown-linux-musl`, and `clio-aarch64-unknown-linux-musl`, and publishes the matching changelog section as the release notes. It refuses to publish when the tag disagrees with the version in `Cargo.toml`, when a build fails, when any of the three archives is missing, or when the changelog has nothing under that version. A partial release, or one with no notes, is never published.
 
 Release notes are the hand-written section rather than a generated list of commit titles, for the reason that specification gives: a generated changelog is mostly noise, and a commit log is not a changelog.
 
