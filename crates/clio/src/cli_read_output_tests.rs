@@ -111,6 +111,7 @@ fn recall_tty_text_and_explicit_output_override() {
 #[test]
 fn recall_empty_prints_no_results() {
     let state = state_with_items();
+    state.drain_index().expect("drain");
     let (code, out, _) = run_state("recall", &["zzz-nothing", "--bank", "bank-a"], &state, true);
     assert_eq!(code, ExitCode::from(0));
     assert_eq!(out.trim(), "no results");

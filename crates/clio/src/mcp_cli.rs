@@ -247,7 +247,22 @@ pub(crate) fn mcp_stdio_serve<R: std::io::BufRead, W: std::io::Write>(
             // response path (post-write nudge + periodic sweep for retries).
             let _sweeper = state.spawn_index_sweeper();
             match clio_mcp::stdio::serve(&state, input, output) {
-                Ok(()) => ExitCode::SUCCESS,
+                Ok(()) => {
+                    // Input closed: drain what this session queued, for a bounded
+                    // time, so the next process finds the items it stored.
+                    match state.drain_at_exit() {
+                        Ok(0) => {}
+                        Ok(waiting) => {
+                            eprintln!(
+                                "index jobs unfinished at exit: {waiting}; retrieve reports them until they are indexed"
+                            );
+                        }
+                        Err(error) => {
+                            eprintln!("index queue could not be read at exit ({})", error.code);
+                        }
+                    }
+                    ExitCode::SUCCESS
+                }
                 Err(e) => {
                     eprintln!("mcp stdio error: {e}");
                     ExitCode::from(1)
@@ -413,3 +428,7 @@ mod insecure_tests;
 #[cfg(test)]
 #[path = "mcp_cli_tools_tests.rs"]
 mod tools_tests;
+
+#[cfg(test)]
+#[path = "mcp_cli_exit_drain_tests.rs"]
+mod exit_drain_tests;

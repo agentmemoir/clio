@@ -157,7 +157,9 @@ fn retrieve_at(state: &McpState, args: &Value, now: Option<String>) -> Result<Va
         include_exact: opt_bool(args, "include_exact", false)?,
         provenance_floor,
     };
-    let outcome = state.retriever.retrieve(&request)?;
+    let queued = crate::read_pending_warning::queue_warning(&request.bank, state.queued_jobs());
+    let mut outcome = state.retriever.retrieve(&request)?;
+    outcome.warnings.extend(queued);
     let mut value = serde_json::to_value(&outcome).expect("serialize retrieve outcome");
     if opt_bool(args, "explain", false)? {
         value["explanation"] = retrieve_explanation(&outcome, &request.domains);
