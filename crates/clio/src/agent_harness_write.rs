@@ -16,6 +16,8 @@
 //! - Parse-refusal: an unparseable file is left byte-identical, with a snippet
 //! - Removing one named server entry under every caller-supplied key prefix
 //!   that holds it
+//! - Setting one string key on that entry, and removing the entry, in a JSONC
+//!   config while keeping every comment
 //! - Resolving a symlinked target once, so the link itself survives the edit
 //!
 //! ## Does not own
@@ -33,6 +35,8 @@
 //!
 //! Keep this module focused on the safe JSON edit of a file Clio does not own.
 
+use jsonc_parser::ParseOptions;
+use jsonc_parser::cst::{CstInputValue, CstObject, CstRootNode};
 use serde_json::{Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -315,6 +319,128 @@ pub(crate) fn remove_server_from_file(
     })?;
     write_value(&target, &path, &value)?;
     Ok(RemoveOutcome::Removed { backup })
+}
+
+/// Remove Clio's entry from a JSONC config file, keeping every comment and every
+/// other byte outside the removed entry.
+///
+/// Same contract as [`remove_server_from_file`] for a missing file, an absent
+/// entry, a backup, and a refusal: the file is parsed with comments allowed, and
+/// an unparseable file is left byte-identical with the caller's snippet.
+///
+/// # Errors
+/// A read, backup, or write failure, or an unparseable file.
+pub(crate) fn remove_server_from_jsonc(
+    path: &Path,
+    key_prefixes: &[&[&str]],
+    server_name: &str,
+    snippet: &str,
+) -> Result<RemoveOutcome, WriteError> {
+    let path = effective_path(path)?;
+    let root = match parse_jsonc_file(&path) {
+        Ok(Some(root)) => root,
+        Ok(None) => return Ok(RemoveOutcome::Absent),
+        Err(WriteError::Unparseable {
+            path: err_path,
+            snippet: line_note,
+        }) => {
+            return Err(WriteError::Unparseable {
+                path: err_path,
+                snippet: format!("{snippet} {line_note}"),
+            });
+        }
+        Err(err) => return Err(err),
+    };
+    let Some(top) = root.object_value() else {
+        return Ok(RemoveOutcome::Absent);
+    };
+    let mut removed = false;
+    for prefix in key_prefixes {
+        if let Some(prop) =
+            jsonc_object_at(&top, prefix).and_then(|servers| servers.get(server_name))
+        {
+            prop.remove();
+            removed = true;
+        }
+    }
+    if !removed {
+        return Ok(RemoveOutcome::Absent);
+    }
+    let target = AnchoredTarget::open(&path)?;
+    let backup = backup_file(&path)?.ok_or_else(|| WriteError::Io {
+        detail: format!("{} vanished before it could be backed up", path.display()),
+    })?;
+    target.replace(root.to_string().as_bytes())?;
+    Ok(RemoveOutcome::Removed { backup })
+}
+
+/// Set the string `key` on Clio's server entry, under the first key prefix that
+/// holds the entry. Every comment and every other byte of the file is kept.
+///
+/// Does nothing when the file or the entry is absent, so the caller's read-back
+/// still decides the outcome.
+///
+/// # Errors
+/// A read or write failure, or an unparseable file.
+pub(crate) fn set_server_string(
+    path: &Path,
+    key_prefixes: &[&[&str]],
+    server_name: &str,
+    key: &str,
+    value: &str,
+) -> Result<(), WriteError> {
+    let path = effective_path(path)?;
+    let Some(root) = parse_jsonc_file(&path)? else {
+        return Ok(());
+    };
+    let Some(top) = root.object_value() else {
+        return Ok(());
+    };
+    let entry = key_prefixes.iter().find_map(|prefix| {
+        jsonc_object_at(&top, prefix)?
+            .get(server_name)?
+            .object_value()
+    });
+    let Some(entry) = entry else {
+        return Ok(());
+    };
+    let input = CstInputValue::String(value.to_owned());
+    match entry.get(key) {
+        Some(prop) => prop.set_value(input),
+        None => {
+            entry.append(key, input);
+        }
+    }
+    let target = AnchoredTarget::open(&path)?;
+    target.replace(root.to_string().as_bytes())
+}
+
+/// Parse `path` as JSONC, keeping its text in the tree so an edit can be written
+/// back with its comments. `Ok(None)` when the file does not exist.
+///
+/// # Errors
+/// `Unparseable` when the bytes are not valid JSONC, `Io` on a read failure.
+fn parse_jsonc_file(path: &Path) -> Result<Option<CstRootNode>, WriteError> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io_error("read", path, &e)),
+    };
+    CstRootNode::parse(&text, &ParseOptions::default())
+        .map(Some)
+        .map_err(|err| WriteError::Unparseable {
+            path: path.to_path_buf(),
+            snippet: offending_line_note(err.line_display()),
+        })
+}
+
+/// The object that `prefix` names under `top`, one key at a time, or `None`
+/// when any key on the way is missing or is not an object. An empty prefix is
+/// `top` itself.
+fn jsonc_object_at(top: &CstObject, prefix: &[&str]) -> Option<CstObject> {
+    prefix
+        .iter()
+        .try_fold(top.clone(), |object, key| object.get(key)?.object_value())
 }
 
 /// The target object under `prefix`, or `None` when the path is not all

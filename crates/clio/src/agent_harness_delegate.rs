@@ -212,6 +212,9 @@ fn run_and_verify(
         .then(|| add_confirmation(record))
         .flatten();
     let (code, output) = run_step(record, env, &argv, &snippet, stdin)?;
+    if want == Want::Present {
+        set_protocol(record, server_name, env)?;
+    }
     let entry = read_entry(record, &env.config_path(record), server_name, exe)
         .map_err(|detail| DelegateError::VerificationFailed { detail })?;
     let clean = exit_meaning(record, code) == ExitMeaning::Clean;
@@ -245,7 +248,44 @@ fn run_and_verify(
     }
 }
 
-/// Remove Clio's entry from a JSON config with the shared writer, used for a
+/// `OpenCode` needs `"protocol": "auto"` on Clio's entry, or it fails the MCP
+/// `initialize` handshake. The vendor add rewrites the entry, so the key is set
+/// again after every add. Other harnesses have no such key and nothing is written.
+fn set_protocol(
+    record: &HarnessRecord,
+    server_name: &str,
+    env: &DelegateEnv,
+) -> Result<(), DelegateError> {
+    if record.name != "opencode" {
+        return Ok(());
+    }
+    let ReadBack::Json { key_prefixes } = record.read_back else {
+        return Err(DelegateError::VerificationFailed {
+            detail: format!(
+                "{} has no JSON key path, so Clio cannot set its protocol",
+                record.name
+            ),
+        });
+    };
+    crate::agent_harness_write::set_server_string(
+        &env.config_path(record),
+        key_prefixes,
+        server_name,
+        "protocol",
+        "auto",
+    )
+    .map_err(|err| match err {
+        WriteError::Unparseable { path, snippet } => DelegateError::VerificationFailed {
+            detail: format!(
+                "{} is not valid JSON; set \"protocol\": \"auto\" by hand: {snippet}",
+                path.display()
+            ),
+        },
+        WriteError::Io { detail } => DelegateError::VerificationFailed { detail },
+    })
+}
+
+/// Remove Clio's entry from a JSONC config with comments kept, used for a
 /// harness with no vendor remove command, then confirm the entry is gone.
 fn remove_direct(
     record: &HarnessRecord,
@@ -261,7 +301,7 @@ fn remove_direct(
             ),
         });
     };
-    let outcome = crate::agent_harness_write::remove_server_from_file(
+    let outcome = crate::agent_harness_write::remove_server_from_jsonc(
         &env.config_path(record),
         key_prefixes,
         server_name,
@@ -355,6 +395,7 @@ fn repair_stale(
     let add_snippet = record.manual_snippet(server_name, exe);
     let confirm = add_confirmation(record);
     let (add_code, add_output) = run_step(record, env, &add_argv, &add_snippet, confirm)?;
+    set_protocol(record, server_name, env)?;
     match read(env)? {
         Some(value) if entry_points_at(&value, exe) => Ok("installed".to_owned()),
         Some(_) => Err(DelegateError::VerificationFailed {

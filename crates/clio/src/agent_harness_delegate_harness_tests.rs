@@ -27,8 +27,35 @@
 
 use super::test_support_tests::{Fixture, expected_args, record_named};
 use super::*;
-use crate::agent_harness::SERVER_NAME;
+use crate::agent_harness::{HarnessRecord, SERVER_NAME};
+use crate::agent_harness_delegate_read::{Entry, read_entry};
 use std::fs;
+
+/// The clio entry as the read-back judges it, so `protocol` is checked on the
+/// same value the delegate runner reads.
+fn read_clio_entry(record: &HarnessRecord, fixture: &Fixture) -> serde_json::Value {
+    match read_entry(
+        record,
+        &fixture.config_path(record),
+        SERVER_NAME,
+        Some(&fixture.exe()),
+    )
+    .expect("the config reads")
+    {
+        Some(Entry::Json(value)) => value,
+        other => panic!("expected a JSON entry, got {other:?}"),
+    }
+}
+
+/// An `OpenCode` config with a comment at each level and Clio registered under
+/// `mcp.servers`, so a rewrite that drops comments shows up.
+#[cfg(unix)]
+fn commented_opencode_config(exe: &std::path::Path) -> String {
+    let command = serde_json::to_string(&exe.to_string_lossy()).expect("a path serializes");
+    format!(
+        "// top comment\n{{\n  // mcp comment\n  \"mcp\": {{\n    \"servers\": {{\n      // clio comment\n      \"clio\": {{\n        \"type\": \"stdio\",\n        \"command\": {command},\n        \"args\": [\"mcp\", \"stdio\"]\n      }},\n      \"other\": {{ \"type\": \"stdio\", \"command\": \"other\", \"args\": [\"serve\"] }}\n    }}\n  }}\n}}\n"
+    )
+}
 
 #[test]
 fn codex_install_without_the_binary_refuses_with_the_snippet() {
@@ -160,6 +187,74 @@ fn opencode_install_writes_and_verifies_the_v2_entry() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn opencode_install_sets_protocol_auto_on_the_clio_entry() {
+    let opencode = record_named("opencode");
+    let mut fixture = Fixture::new("opencode-protocol");
+    let env = fixture
+        .stub_env_vendor_for(opencode, false)
+        .expect("the stub needs a directory that permits exec");
+    install(opencode, SERVER_NAME, &fixture.exe(), &env)
+        .expect("the stub wrote the entry and the protocol key is set");
+    let entry = read_clio_entry(opencode, &fixture);
+    assert_eq!(entry["protocol"], "auto", "{entry}");
+}
+
+#[cfg(unix)]
+#[test]
+fn opencode_reinstall_sets_protocol_auto_when_the_vendor_refuses_the_duplicate() {
+    let opencode = record_named("opencode");
+    let mut fixture = Fixture::new("opencode-reinstall");
+    let original = serde_json::json!({"mcp": {"servers": {"clio": {
+        "type": "stdio",
+        "command": fixture.exe().to_string_lossy(),
+        "args": ["mcp", "stdio"],
+    }}}});
+    fixture.write_raw(opencode, &original.to_string());
+    let env = fixture
+        .stub_env_for(opencode, 1)
+        .expect("the stub needs a directory that permits exec");
+    let message = install(opencode, SERVER_NAME, &fixture.exe(), &env)
+        .expect("the entry already points at this executable");
+    assert_eq!(message, "already installed");
+    let entry = read_clio_entry(opencode, &fixture);
+    assert_eq!(entry["protocol"], "auto", "{entry}");
+}
+
+#[cfg(unix)]
+#[test]
+fn opencode_install_keeps_every_comment_in_a_commented_config() {
+    let opencode = record_named("opencode");
+    let mut fixture = Fixture::new("opencode-comments");
+    let path = fixture.write_raw(opencode, &commented_opencode_config(&fixture.exe()));
+    let env = fixture
+        .stub_env_for(opencode, 1)
+        .expect("the stub needs a directory that permits exec");
+    install(opencode, SERVER_NAME, &fixture.exe(), &env)
+        .expect("the commented entry verifies after the protocol edit");
+    let text = fs::read_to_string(&path).expect("the config can be read");
+    for comment in ["// top comment", "// mcp comment", "// clio comment"] {
+        assert!(text.contains(comment), "{comment} must survive: {text}");
+    }
+    let entry = read_clio_entry(opencode, &fixture);
+    assert_eq!(entry["protocol"], "auto", "{entry}");
+}
+
+#[test]
+fn opencode_uninstall_keeps_comments_in_a_commented_config() {
+    let opencode = record_named("opencode");
+    let fixture = Fixture::new("opencode-uninstall-comments");
+    let path = fixture.write_raw(opencode, &commented_opencode_config(&fixture.exe()));
+    uninstall(opencode, SERVER_NAME, &fixture.empty_env())
+        .expect("the direct edit removes Clio's entry from a commented config");
+    let text = fs::read_to_string(&path).expect("the config can be read");
+    assert!(!text.contains("\"clio\""), "Clio's entry is gone: {text}");
+    for kept in ["// top comment", "// mcp comment", "\"other\""] {
+        assert!(text.contains(kept), "{kept} must survive: {text}");
+    }
+}
+
 #[test]
 fn opencode_uninstall_removes_only_clios_entry() {
     let opencode = record_named("opencode");
@@ -238,7 +333,7 @@ fn codex_install_ignores_an_exe_under_another_server() {
 fn opencode_uninstall_refuses_an_unparseable_config_byte_identical() {
     let opencode = record_named("opencode");
     let fixture = Fixture::new("opencode-unparseable");
-    let raw = "{ // comment\n\"mcp\": { \"servers\": {} }\n}\n";
+    let raw = "{ \"mcp\": { \"servers\": ";
     let path = fixture.write_raw(opencode, raw);
 
     let err = uninstall(opencode, SERVER_NAME, &fixture.empty_env())
