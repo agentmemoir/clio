@@ -1,0 +1,1 @@
+A process that stores an item over `clio mcp stdio` and then exits now leaves that item indexed for the next process, which can find it with `retrieve`. `retrieve` adds a warning while items of the queried bank are not indexed yet, and `clio recall` prints that warning on an empty page.

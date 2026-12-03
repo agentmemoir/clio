@@ -5,12 +5,13 @@
 //!
 //! This module tests the `recall` response contract the argument-error sweep
 //! named: the effective limit is echoed, an unknown bank is an error rather
-//! than an empty page, and a floor that empties the page names the flag the
-//! caller typed in both the JSON warnings and the text view.
+//! than an empty page, a floor that empties the page names the flag the caller
+//! typed in both the JSON warnings and the text view, and an empty text page
+//! names unfinished index jobs.
 //!
 //! ## Owns
 //! - Assertions over the `recall` payload and text for the limit, the unknown
-//!   bank, and the empty-page floor warning
+//!   bank, the empty-page floor warning, and the empty-page queue warning
 //!
 //! ## Does not own
 //! - The floor binding rule itself (`clio-retrieve` `floors` / `finalize`)
@@ -89,4 +90,23 @@ fn recall_empty_page_names_the_binding_floor_with_the_flag() {
     let (_, text, _) = run_state("recall", &args, &state, true);
     assert!(text.contains("no results"), "{text}");
     assert!(text.contains("--min-final"), "{text}");
+}
+
+/// An empty text page says that items are still waiting for indexing, so it
+/// never reads as proof that the bank holds no match.
+#[test]
+fn recall_empty_text_page_names_unfinished_index_jobs() {
+    let state = state_with_items();
+    let args = ["zzzunmatched", "--bank", "bank-a"];
+    state.drain_index().expect("drain");
+    let (_, text, _) = run_state("recall", &args, &state, true);
+    assert_eq!(text.trim(), "no results");
+
+    state
+        .index
+        .enqueue_index_job("bank-a", "itm-queued")
+        .expect("enqueue");
+    let (_, text, _) = run_state("recall", &args, &state, true);
+    assert!(text.contains("no results"), "{text}");
+    assert!(text.contains("results may omit"), "{text}");
 }

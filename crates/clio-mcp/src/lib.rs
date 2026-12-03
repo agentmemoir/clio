@@ -80,6 +80,8 @@ mod provider_credentials;
 mod provider_destination;
 pub mod read_explain;
 mod read_history;
+mod read_pending_warning;
+pub use read_pending_warning::QUEUE_WARNING_PREFIX;
 mod read_read_policy;
 mod read_retrieve;
 pub mod read_tools;
