@@ -9,7 +9,7 @@
 //! - `index_coverage_sqlite` (indexable / dense / lexical / queue counts)
 //!
 //! ## Does not own
-//! - Lexical docs and search SQL (`sqlite_index`), or queue SQL (`sqlite_index_queue`)
+//! - Lexical docs, search, or queue SQL (`sqlite_index`)
 //! - The backend-agnostic contract (`index_store`)
 //!
 //! ## Boundary

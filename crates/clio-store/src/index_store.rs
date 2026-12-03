@@ -139,11 +139,13 @@ pub trait IndexStore: Send + Sync {
     /// since `job` was read. A changed row waits for the next pass.
     ///
     /// Read `job` before the item's content, so an update between the two reads
-    /// costs one more pass and never a lost one.
+    /// costs one more pass and never a lost one. Returns `false` when the row is
+    /// newer or gone: another pass may then have indexed newer content first, so
+    /// the caller must check that what it wrote is still the item's content.
     ///
     /// # Errors
     /// Storage failures.
-    fn finish_index_job(&self, job: &IndexJob) -> Result<(), AmError>;
+    fn finish_index_job(&self, job: &IndexJob) -> Result<bool, AmError>;
 
     /// Record one failed attempt (increments `attempts`, stamps error + time).
     /// Returns `false` and records nothing when the row's version changed since
@@ -319,10 +321,6 @@ mod tests {
         assert_eq!(fts5_query("a* (b)"), "\"a*\" OR \"(b)\"");
     }
 }
-
-#[cfg(test)]
-#[path = "index_queue_tests.rs"]
-mod index_queue_tests;
 
 #[cfg(test)]
 #[path = "index_store_tests.rs"]

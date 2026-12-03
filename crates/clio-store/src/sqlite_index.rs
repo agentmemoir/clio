@@ -234,7 +234,7 @@ impl IndexStore for SqliteStore {
         })
     }
 
-    fn finish_index_job(&self, job: &IndexJob) -> Result<(), AmError> {
+    fn finish_index_job(&self, job: &IndexJob) -> Result<bool, AmError> {
         self.with_conn(|conn| sqlite_index_queue::finish(conn, job))
     }
 

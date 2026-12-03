@@ -319,6 +319,8 @@ pub use zeroize::Zeroizing;
 #[cfg(test)]
 mod erase_test_support;
 #[cfg(test)]
+mod index_queue_tests;
+#[cfg(test)]
 mod pg_fixtures;
 
 mod pg_advisory_keys;

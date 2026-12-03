@@ -101,14 +101,15 @@ pub(crate) fn pending_item(
 }
 
 /// Remove the row unless it changed since `job` was read.
-pub(crate) fn finish(conn: &Connection, job: &IndexJob) -> Result<(), AmError> {
-    conn.execute(
-        "DELETE FROM index_pending
-         WHERE bank_id = ?1 AND item_id = ?2 AND updated_at = ?3",
-        params![job.bank_id, job.item_id, job.version],
-    )
-    .am("index finish")?;
-    Ok(())
+pub(crate) fn finish(conn: &Connection, job: &IndexJob) -> Result<bool, AmError> {
+    let removed = conn
+        .execute(
+            "DELETE FROM index_pending
+             WHERE bank_id = ?1 AND item_id = ?2 AND updated_at = ?3",
+            params![job.bank_id, job.item_id, job.version],
+        )
+        .am("index finish")?;
+    Ok(removed > 0)
 }
 
 /// Record one failed attempt unless the row changed since `job` was read.
@@ -134,4 +135,23 @@ fn job(row: &Row<'_>) -> rusqlite::Result<IndexJob> {
         last_error: row.get(3)?,
         version: row.get(4)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::dek::LocalDevKms;
+    use crate::index_queue_tests::run_queue_version_suite;
+    use crate::migrate::IntoAmError;
+    use crate::sqlite::SqliteStore;
+    use std::sync::Arc;
+
+    #[test]
+    fn sqlite_queue_version_contract() {
+        let store = SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).unwrap();
+        run_queue_version_suite(&store, &|sql| {
+            store
+                .with_conn(|conn| conn.execute_batch(sql).am("set times"))
+                .unwrap();
+        });
+    }
 }

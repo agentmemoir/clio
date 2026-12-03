@@ -3,11 +3,11 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for the dual-backend contract tests for the
-//! version of an index queue row.
+//! This module is responsible for the contract suite for the version of an
+//! index queue row, which both backends run.
 //!
 //! ## Owns
-//! - Re-enqueue, stale finish and stale fail on SQLite and Postgres
+//! - Re-enqueue, stale finish and stale fail
 //!
 //! ## Does not own
 //! - The wider index contract suite (`index_store_tests`)
@@ -19,14 +19,9 @@
 //!
 //! Keep this module focused on queue row versions.
 
-use super::IndexStore;
-use crate::dek::LocalDevKms;
-use crate::migrate::IntoAmError;
+use crate::index_store::IndexStore;
 use crate::model::IndexJob;
-use crate::postgres::PostgresStore;
-use crate::sqlite::SqliteStore;
 use crate::test_unique::unique;
-use std::sync::Arc;
 
 fn job(store: &dyn IndexStore, bank: &str, id: &str) -> IndexJob {
     let job = store.pending_index_job(bank, id, None, u32::MAX).unwrap();
@@ -34,7 +29,7 @@ fn job(store: &dyn IndexStore, bank: &str, id: &str) -> IndexJob {
 }
 
 /// `sql` runs one statement on the store, to set a row's times.
-fn run_queue_version_suite(store: &dyn IndexStore, sql: &dyn Fn(&str)) {
+pub(crate) fn run_queue_version_suite(store: &dyn IndexStore, sql: &dyn Fn(&str)) {
     let bank = unique("queue-bank");
     let (first, second) = (unique("first"), unique("second"));
     assert!(store.enqueue_index_job(&bank, &first).unwrap());
@@ -67,38 +62,16 @@ fn run_queue_version_suite(store: &dyn IndexStore, sql: &dyn Fn(&str)) {
     assert_eq!(order, [first.clone(), second.clone()]);
 
     // A pass that read the old content changes nothing.
-    store.finish_index_job(&failed).unwrap();
+    assert!(!store.finish_index_job(&failed).unwrap());
     assert!(!store.fail_index_job(&failed, "provider down").unwrap());
     assert_eq!(job(store, &bank, &first), newer);
 
     // A pass that read the newer content empties the queue.
-    store.finish_index_job(&newer).unwrap();
+    assert!(store.finish_index_job(&newer).unwrap());
     store.finish_index_job(&job(store, &bank, &second)).unwrap();
     for id in [&first, &second] {
         let left = store.pending_index_job(&bank, id, None, u32::MAX).unwrap();
         assert_eq!(left, None);
     }
     assert!(!store.fail_index_job(&newer, "provider down").unwrap());
-}
-
-#[test]
-fn sqlite_queue_version_contract() {
-    let store = SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).unwrap();
-    run_queue_version_suite(&store, &|sql| {
-        store
-            .with_conn(|conn| conn.execute_batch(sql).am("set times"))
-            .unwrap();
-    });
-}
-
-#[test]
-fn postgres_queue_version_contract() {
-    let _guard = crate::lock_pg_test();
-    let url = crate::db_url::postgres_url_from_env();
-    let store = PostgresStore::open(url.as_str(), Arc::new(LocalDevKms::new())).unwrap();
-    run_queue_version_suite(&store, &|sql| {
-        store
-            .with_client(|client| client.batch_execute(sql).am("set times"))
-            .unwrap();
-    });
 }

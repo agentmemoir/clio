@@ -175,7 +175,7 @@ impl IndexStore for FakeIndex {
     ) -> Result<Option<clio_store::IndexJob>, AmError> {
         unimplemented!()
     }
-    fn finish_index_job(&self, _j: &clio_store::IndexJob) -> Result<(), AmError> {
+    fn finish_index_job(&self, _j: &clio_store::IndexJob) -> Result<bool, AmError> {
         unimplemented!()
     }
     fn fail_index_job(&self, _j: &clio_store::IndexJob, _e: &str) -> Result<bool, AmError> {
