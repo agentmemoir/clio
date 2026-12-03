@@ -4,6 +4,13 @@ All notable changes to Clio. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-03
+
+### Fixed
+
+- The clio remember command now prints the admission score in its text output, with two decimal places. [Issue #847](https://github.com/agentmemoir/clio/issues/847)
+- `clio install` for OpenCode now sets `"protocol": "auto"` on Clio's entry, which OpenCode needs to start the MCP server. Comments in your OpenCode config file are kept when Clio edits it. [Issue #848](https://github.com/agentmemoir/clio/issues/848)
+
 ## [0.2.0] - 2026-12-02
 
 ### Added
