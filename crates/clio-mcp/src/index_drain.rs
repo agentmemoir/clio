@@ -9,6 +9,7 @@
 //! ## Owns
 //! - `IndexDrain`: a bounded `drain` entry plus `status` over one store backend
 //! - `INDEX_MAX_BATCH` / `INDEX_SWEEP_INTERVAL` runtime cadence bounds
+//! - The exit drain: `IndexDrain::drain_until_idle` and `McpState::drain_at_exit`
 //!
 //! ## Does not own
 //! - Outbox processing semantics (`clio_index::IndexCoordinator`)
@@ -29,16 +30,20 @@
 //! coordinator is used when no embedder is configured, so a no-provider install
 //! still indexes lexically instead of leaving retrieval silently empty.
 
+use crate::runtime::McpState;
 use clio_index::{DEFAULT_MAX_ATTEMPTS, Embedder, IndexCoordinator, IndexStatus, ProcessReport};
 use clio_store::{IndexStore, Store};
 use clio_types::AmError;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 /// Max outbox jobs drained per tick (documented backpressure bound).
 pub const INDEX_MAX_BATCH: usize = clio_index::DEFAULT_JOB_BATCH;
 /// Periodic sweep cadence; a post-write nudge drains sooner than this.
 pub const INDEX_SWEEP_INTERVAL: Duration = Duration::from_millis(500);
+/// Longest the exit drain waits after stdin closes. The Python and TypeScript
+/// MCP SDKs wait 2.0 s before they terminate a stdio server, so this stays below it.
+const EXIT_DRAIN_LIMIT: Duration = Duration::from_millis(1500);
 
 /// Bounded, testable drain over the durable index outbox.
 pub struct IndexDrain {
@@ -106,11 +111,72 @@ impl IndexDrain {
     pub fn status(&self, bank: Option<&str>) -> Result<IndexStatus, AmError> {
         self.coordinator.index_status(bank)
     }
+
+    /// Drain batches until a pass completes no job, which also covers an empty
+    /// queue. A failed job stays queued with backoff and is not counted.
+    ///
+    /// # Errors
+    /// Queue read/write failures (per-job failures land on the job row).
+    pub fn drain_until_idle(&self) -> Result<(), AmError> {
+        while completed(&self.drain()?) > 0 {}
+        Ok(())
+    }
+
+    /// Number of index jobs still queued across every bank.
+    ///
+    /// # Errors
+    /// Coverage query failures.
+    pub fn pending_jobs(&self) -> Result<u64, AmError> {
+        Ok(self.status(None)?.coverage.pending_jobs)
+    }
+}
+
+/// Jobs one pass completed. Each leaves its queue row; a failed job keeps it.
+fn completed(report: &ProcessReport) -> u32 {
+    report.applied + report.lexical_only + report.skipped + report.unreadable + report.erased
+}
+
+/// Run `drain` on a worker thread and wait at most `limit` for it to return.
+/// Returns `true` when it returned in time. A drain still running keeps going
+/// on its own thread and is not joined.
+pub(crate) fn finish_within(limit: Duration, drain: impl FnOnce() + Send + 'static) -> bool {
+    let (done, returned) = mpsc::channel();
+    std::thread::spawn(move || {
+        drain();
+        let _ = done.send(());
+    });
+    returned.recv_timeout(limit).is_ok()
+}
+
+impl McpState {
+    /// Drain queued index jobs after stdin closes, for at most the exit limit.
+    ///
+    /// Returns the jobs still queued when the wait ends. A drain still running
+    /// at the limit keeps its rows, and the next `retrieve` reports them.
+    ///
+    /// # Errors
+    /// Coverage query failures for the returned count.
+    pub fn drain_at_exit(self: &Arc<Self>) -> Result<u64, AmError> {
+        let state = Arc::clone(self);
+        finish_within(EXIT_DRAIN_LIMIT, move || {
+            if let Err(error) = state.index_drain.drain_until_idle() {
+                clio_config::log::warn(
+                    "index_drain_failed",
+                    &[("error_code", error.code.as_str())],
+                );
+            }
+        });
+        self.index_drain.pending_jobs()
+    }
 }
 
 #[cfg(test)]
 #[path = "index_drain_tests.rs"]
 mod index_drain_tests;
+
+#[cfg(test)]
+#[path = "index_drain_exit_tests.rs"]
+mod index_drain_exit_tests;
 
 #[cfg(test)]
 #[path = "index_drain_hardening_tests.rs"]

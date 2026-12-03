@@ -80,6 +80,7 @@ mod provider_credentials;
 mod provider_destination;
 pub mod read_explain;
 mod read_history;
+mod read_pending_warning;
 mod read_read_policy;
 mod read_retrieve;
 pub mod read_tools;

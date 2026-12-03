@@ -366,6 +366,12 @@ fn strip_volatile(mut value: Value) -> Value {
 #[test]
 fn mcp_and_in_process_surfaces_agree_when_the_arm_runs() {
     let state = seeded_state();
+    // The MCP reply warns about queued index jobs; the in-process surface does not,
+    // so the seeded queue is drained first and both surfaces read a settled queue.
+    state
+        .index_drain
+        .drain_until_idle()
+        .expect("drain the seeded queue");
     let args = args(&json!({"query_anchor": ANCHOR}));
     let mcp = call(&state, "retrieve", args.clone());
     let in_process =

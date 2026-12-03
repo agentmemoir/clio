@@ -159,6 +159,7 @@ fn retrieve_at(state: &McpState, args: &Value, now: Option<String>) -> Result<Va
     };
     let outcome = state.retriever.retrieve(&request)?;
     let mut value = serde_json::to_value(&outcome).expect("serialize retrieve outcome");
+    crate::read_pending_warning::add_pending_warning(state, ctx.bank.as_str(), &mut value);
     if opt_bool(args, "explain", false)? {
         value["explanation"] = retrieve_explanation(&outcome, &request.domains);
     }
