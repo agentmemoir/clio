@@ -32,15 +32,16 @@
 
 use super::batch_tools_test_support_tests::{batch, count_bank, store_op};
 use crate::runtime::{McpOpenOptions, McpState};
-use clio_types::ToolGroup;
+use clio_types::{ToolGroup, ToolPreset};
 use serde_json::json;
 use std::sync::Arc;
 
-/// A state whose installed selection is `groups`, the seam a transport's
-/// `--tools` writes before it opens.
-fn state_selected(groups: Vec<ToolGroup>) -> Arc<McpState> {
+/// A state whose installed selection is `groups` and `names`, the seam a
+/// transport's `--tools` writes before it opens.
+fn state_selected(groups: Vec<ToolGroup>, names: &[&str]) -> Arc<McpState> {
     let mut runtime = clio_config::Runtime::with_env(&|_: &str| None);
     runtime.set_mcp_tool_groups(groups);
+    runtime.set_mcp_tool_names(names).expect("bound names");
     McpState::open_with_runtime(&McpOpenOptions::default(), runtime).expect("state")
 }
 
@@ -52,9 +53,12 @@ fn advertises(state: &McpState, name: &str) -> bool {
 }
 
 /// The `custom:item-write` selection: `batch` and `store` advertised, the
-/// persona, task, and triple op tools hidden.
+/// `persona_put_stable`, `failure_record`, and `graph_link` op tools hidden.
 fn item_write_state() -> Arc<McpState> {
-    state_selected(clio_types::custom(&["item-write"]).expect("a known group"))
+    state_selected(
+        clio_types::custom(&["item-write"]).expect("a known group"),
+        ToolPreset::Minimal.tool_names(),
+    )
 }
 
 #[test]
@@ -156,7 +160,10 @@ fn an_advertised_op_tool_still_commits_under_the_selection() {
 
 #[test]
 fn a_read_only_selection_refuses_an_item_write_op_tool() {
-    let state = state_selected(clio_types::custom(&["item-read"]).expect("a known group"));
+    let state = state_selected(
+        clio_types::custom(&["item-read"]).expect("a known group"),
+        &[],
+    );
     assert!(
         !advertises(&state, "store"),
         "premise: `item-read` closes no group that writes"
@@ -188,18 +195,21 @@ fn the_default_profile_refuses_an_op_tool_the_bound_scope_admits() {
     )
     .expect("state");
     assert!(
-        super::BATCH_TOOLS.contains(&"store"),
-        "premise: `store` is a batch op tool, so its refusal cannot come from the batch set"
+        super::BATCH_TOOLS.contains(&"canonical_put"),
+        "premise: `canonical_put` is a batch op tool, so its refusal cannot come from the batch set"
     );
     assert!(
-        !advertises(&s, "store"),
-        "premise: the default profile hides the `store` op tool"
+        !advertises(&s, "canonical_put"),
+        "premise: the default profile hides the `canonical_put` op tool"
     );
 
     // The same operation, the same state, two scopes. Only the scope differs,
     // so a scope that stops hiding a name, or stops serving the bound
     // catalogue, fails one half.
-    let operations = json!([store_op("itm-scope-1", "alpha")]);
+    let operations = json!([{"tool": "canonical_put", "params": {
+        "key": "primary_host", "value": "db-a", "category": "tool_config",
+        "epistemic_kind": "fact", "bank": "bank-a", "actor": "agent"
+    }}]);
     let refused = crate::batch_tools::batch_tool_in_scope(
         &s,
         &json!({"operations": operations}),
@@ -209,7 +219,7 @@ fn the_default_profile_refuses_an_op_tool_the_bound_scope_admits() {
     assert_eq!(refused["code"], json!("invalid_argument"), "{refused}");
     assert_eq!(
         refused["message"],
-        json!("operation 0: unrecognized batch op tool `store`"),
+        json!("operation 0: unrecognized batch op tool `canonical_put`"),
         "{refused}"
     );
     assert_eq!(count_bank(&s, "bank-a"), 0);

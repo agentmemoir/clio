@@ -4,7 +4,7 @@
 
 Read or change configuration.
 
-Only the `all` preset lists this group, so `tools/list` may not show it under another preset, and a tool a preset does not list stays callable by name.
+Only the `all` preset lists this group, so `tools/list` may not show it under another preset, and a call to one of its tools is refused as `unknown tool`.
 
 ## Tools
 

@@ -9,7 +9,9 @@
 //! ## Owns
 //! - The minimal preset's exact tool list, in catalog order
 //! - The `all` preset's exact tool list, every approved row, in catalog order
-//! - The graph tools' absence from the `coding` and `ops` presets
+//! - The graph tools' absence from the `minimal`, `coding`, and `ops` presets,
+//!   and their place beside the minimal names in a custom selection
+//! - The refusal of a name that no bound tool carries
 //!
 //! ## Does not own
 //! - Group closure, name parsing, or custom selection (`mcp_tool_groups_tests`)
@@ -22,16 +24,20 @@
 //!
 //! Keep this module focused on the preset-to-catalog pin.
 
-use super::{DEFAULT_PRESET, ToolPreset};
+use super::{DEFAULT_PRESET, ToolGroupError, ToolPreset, bound_names, custom, selection};
 
-/// The minimal preset: the retrieval and graph rows, in catalog order.
-const MINIMAL_TOOLS: [&str; 6] = [
-    "intent_gate",
+/// The minimal preset: its ten named tools, in catalog order.
+const MINIMAL_TOOLS: [&str; 10] = [
     "retrieve",
     "compose_context",
-    "associations",
-    "graph_link",
-    "graph_query",
+    "store",
+    "update",
+    "get",
+    "persona_get",
+    "task_upsert",
+    "task_get",
+    "triple_add",
+    "triple_query",
 ];
 
 /// The `all` preset: every approved row, in catalog order.
@@ -131,6 +137,28 @@ fn the_minimal_preset_names_exactly_its_approved_rows() {
 }
 
 #[test]
+fn custom_graph_lists_the_minimal_names_and_the_graph_tools() {
+    let groups = custom(&["graph"]).expect("graph is a group");
+    let tools = selection(&groups, ToolPreset::Minimal.tool_names());
+    let mut expected = MINIMAL_TOOLS.to_vec();
+    expected.extend(["graph_link", "graph_query"]);
+    assert_eq!(tools, expected);
+}
+
+#[test]
+fn a_name_that_no_bound_tool_carries_is_refused_as_unknown_tool() {
+    assert_eq!(bound_names(&MINIMAL_TOOLS), Ok(MINIMAL_TOOLS.to_vec()));
+    let error = bound_names(&["store", "no_such_tool"]).expect_err("an unbound name must fail");
+    assert_eq!(
+        error,
+        ToolGroupError::UnknownTool {
+            name: "no_such_tool".to_string()
+        }
+    );
+    assert_eq!(error.to_string(), "unknown tool `no_such_tool`");
+}
+
+#[test]
 fn the_all_preset_names_every_approved_row() {
     assert_eq!(ToolPreset::All.tools(), ALL_TOOLS.to_vec());
 }
@@ -144,19 +172,11 @@ fn a_wider_preset_is_a_superset_of_the_minimal_one() {
             "`all` dropped the minimal tool `{name}`"
         );
     }
-    assert!(!MINIMAL_TOOLS.contains(&"store"));
 }
 
 #[test]
-fn the_graph_tools_are_listed_only_by_presets_that_hold_their_group() {
-    let minimal = ToolPreset::Minimal.tools();
-    for name in ["graph_link", "graph_query"] {
-        assert!(
-            minimal.contains(&name),
-            "`minimal` is missing the graph tool `{name}`"
-        );
-    }
-    for preset in [ToolPreset::Coding, ToolPreset::Ops] {
+fn the_graph_tools_are_not_listed_by_the_minimal_coding_or_ops_presets() {
+    for preset in [ToolPreset::Minimal, ToolPreset::Coding, ToolPreset::Ops] {
         let tools = preset.tools();
         for name in ["graph_link", "graph_query"] {
             assert!(

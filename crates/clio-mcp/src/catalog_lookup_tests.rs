@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// A tool the minimal profile hides and this build still binds.
-const HIDDEN: &str = "store";
+const HIDDEN: &str = "admit_preview";
 
 /// A server state whose configuration layer is exactly `config`.
 ///
@@ -115,7 +115,7 @@ fn rpc_refusal_of(state: &Arc<McpState>, name: &str, args: &Value) -> (i64, Stri
     )
 }
 
-/// The arguments each case offers `store`: nothing declared, one declared
+/// The arguments each case offers the hidden tool: nothing declared, one declared
 /// property of the wrong type, and a name no schema declares. Each is refused
 /// before the tool body reads anything.
 fn refused_arguments() -> Vec<Value> {
@@ -131,7 +131,7 @@ fn an_exact_lookup_resolves_a_tool_the_profile_hides() {
     let state = state_with(r#"{"mcp": {"tool_profile": "minimal"}}"#);
     assert!(
         !listed(&state).contains(&HIDDEN.to_owned()),
-        "the minimal profile does not list a write tool"
+        "the minimal profile does not list the admission preview"
     );
     let hidden = catalog_def(HIDDEN).expect("the full catalog defines the hidden tool");
     let mut from_catalog: Vec<_> = catalog_defs()

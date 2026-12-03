@@ -62,8 +62,8 @@ pub use item::{
     SourceType, validate_context,
 };
 pub use mcp_tool_groups::{
-    DEFAULT_PRESET, GROUP_TABLE, GroupSpec, ToolGroup, ToolGroupError, ToolPreset, closure, custom,
-    group_of, tools_of,
+    DEFAULT_PRESET, GROUP_TABLE, GroupSpec, ToolGroup, ToolGroupError, ToolPreset, bound_names,
+    closure, custom, group_of, selection,
 };
 pub use mcp_tools::{BOUND_READ_TOOLS, BOUND_WRITE_TOOLS, bound_tools, is_bound};
 pub use net::{

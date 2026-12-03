@@ -33,7 +33,7 @@ use crate::error::{AmError, ErrorCode, ToolResult};
 use crate::log;
 use crate::profile::{Profile, builtin_profiles, coding_tool_inventory, lookup_profile};
 use crate::ranking::{RankingEnv, RankingEnvPatch, preview_patch};
-use clio_types::{DEFAULT_PRESET, ToolGroup, ToolPreset, closure};
+use clio_types::{DEFAULT_PRESET, ToolGroup, ToolPreset, bound_names, closure};
 use serde_json::{Value, json};
 
 impl Runtime {
@@ -204,6 +204,34 @@ impl Runtime {
     /// surfaces its own selection flag.
     pub fn set_mcp_tool_groups(&mut self, groups: Vec<ToolGroup>) {
         self.tool_groups = Some(groups);
+    }
+
+    /// The tools the effective selection lists by name beside its groups: the
+    /// names installed with a selection, else the names `mcp.tool_profile` lists.
+    ///
+    /// An installed selection answers alone, so a group list installed without
+    /// names lists none, whatever the document says.
+    ///
+    /// # Errors
+    /// `mcp.tool_profile` is not a string, or names no preset this build knows.
+    #[must_use = "an unknown profile is a configuration fault, not a list of names"]
+    pub fn mcp_tool_names(&self) -> Result<Vec<&'static str>, AmError> {
+        match &self.tool_groups {
+            Some(_) => Ok(self.tool_names.clone()),
+            None => Ok(self.mcp_tool_profile()?.tool_names().to_vec()),
+        }
+    }
+
+    /// Select tools by name ahead of `mcp.tool_profile`, beside the groups
+    /// [`Self::set_mcp_tool_groups`] installs, or alone when it installs none.
+    ///
+    /// # Errors
+    /// A name is not a bound tool. The selection in force is then unchanged.
+    pub fn set_mcp_tool_names(&mut self, names: &[&str]) -> Result<(), AmError> {
+        self.tool_names = bound_names(names)
+            .map_err(|error| AmError::new(ErrorCode::OutOfRange, error.to_string()))?;
+        self.tool_groups.get_or_insert_default();
+        Ok(())
     }
 
     pub fn ranking_env_set(

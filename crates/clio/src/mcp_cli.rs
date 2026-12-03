@@ -94,7 +94,7 @@ pub(crate) fn mcp_schema_export(args: impl IntoIterator<Item = String>) -> ExitC
         Err(error) => return crate::cli_top_level::report_surface_usage_error(&error, &collected),
     };
     let pack = match tools {
-        Some(groups) => clio_mcp::schema::schema_pack_for_groups(&groups),
+        Some((groups, names)) => clio_mcp::schema::schema_pack_for_selection(&groups, names),
         None => clio_mcp::schema::schema_pack(),
     };
     // `--path` is accepted as a documented alias for `--out`.
@@ -216,7 +216,7 @@ fn mcp_stdio(args: impl IntoIterator<Item = String>) -> ExitCode {
         &serving,
         &opts,
         clio_config::Runtime::new(),
-        tool_groups.as_deref(),
+        tool_groups.as_ref(),
         discovery,
         stdin.lock(),
         &mut stdout,
@@ -236,7 +236,7 @@ pub(crate) fn mcp_stdio_serve<R: std::io::BufRead, W: std::io::Write>(
     _serving: &crate::sigpipe::Serving,
     opts: &clio_mcp::runtime::McpOpenOptions,
     runtime: clio_config::Runtime,
-    tool_groups: Option<&[clio_types::ToolGroup]>,
+    tool_groups: Option<&crate::mcp_tools_flag::Selection>,
     discovery: Option<bool>,
     input: R,
     output: &mut W,
@@ -303,7 +303,7 @@ fn mcp_http(args: impl IntoIterator<Item = String>) -> ExitCode {
     cfg.credentials = credentials;
     // As for the stdio transport: the server must outlive one client going away.
     let serving = crate::sigpipe::begin_serving();
-    match crate::mcp_tools_flag::open_state(&opts, tool_groups.as_deref(), discovery) {
+    match crate::mcp_tools_flag::open_state(&opts, tool_groups.as_ref(), discovery) {
         Ok(state) => {
             // Same background index drain as the stdio transport.
             let _sweeper = state.spawn_index_sweeper();

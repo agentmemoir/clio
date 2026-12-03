@@ -146,7 +146,7 @@ fn published_names(pack: &Value) -> Vec<String> {
 #[test]
 fn a_group_selection_narrows_the_pack_to_its_presets_tools() {
     let preset = clio_types::ToolPreset::Minimal;
-    let narrowed = schema_pack_for_groups(&preset.resolve());
+    let narrowed = schema_pack_for_selection(&preset.resolve(), preset.tool_names());
     let mut expected: Vec<String> = preset
         .tools()
         .iter()
@@ -157,8 +157,8 @@ fn a_group_selection_narrows_the_pack_to_its_presets_tools() {
     assert_eq!(narrowed["format"], PACK_FORMAT);
     assert_eq!(narrowed["mcp_protocol_revision"], MCP_PROTOCOL_REVISION);
     assert!(
-        !published_names(&narrowed).contains(&"store".to_owned()),
-        "a tool outside the preset is published: {:?}",
+        published_names(&narrowed).contains(&"store".to_owned()),
+        "the minimal preset publishes store: {:?}",
         published_names(&narrowed)
     );
 }
@@ -167,7 +167,8 @@ fn a_group_selection_narrows_the_pack_to_its_presets_tools() {
 /// names as the full pack.
 #[test]
 fn the_all_preset_publishes_the_full_packs_tools() {
-    let narrowed = schema_pack_for_groups(&clio_types::ToolPreset::All.resolve());
+    let preset = clio_types::ToolPreset::All;
+    let narrowed = schema_pack_for_selection(&preset.resolve(), preset.tool_names());
     assert_eq!(published_names(&narrowed), published_names(&pack()));
 }
 
@@ -175,7 +176,8 @@ fn the_all_preset_publishes_the_full_packs_tools() {
 /// hash covers the tools it publishes rather than the whole catalog.
 #[test]
 fn a_narrowed_pack_keeps_the_pack_shape_and_hashes_only_its_tools() {
-    let narrowed = schema_pack_for_groups(&clio_types::ToolPreset::Minimal.resolve());
+    let preset = clio_types::ToolPreset::Minimal;
+    let narrowed = schema_pack_for_selection(&preset.resolve(), preset.tool_names());
     let full = pack();
     let keys = |value: &Value| {
         let mut keys: Vec<String> = value
