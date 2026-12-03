@@ -29,7 +29,7 @@ base64url(no padding) of [1, "<digest>", <page size>, <next offset>]
 The digest covers three inputs:
 
 1. the catalog hash of the visible definitions, in listing order;
-2. the preset that names the view, or a marker when an installed `--tools` selection governs it instead, and the effective groups the view resolves to;
+2. the preset that `mcp.tool_profile` names, and the effective groups the view resolves to. The preset stays an input while an installed `--tools` selection governs the view, and a marker replaces it only when the setting names no known preset;
 3. the configuration revision: the effective `mcp.revision`, or the pinned protocol revision when no revision is set.
 
 A client cannot ask for a different revision, and a protocol-version change does not alter the tools. The revision input can therefore only invalidate cursors issued before the revision changed; it never detects a changed view. The catalog hash and the group selection are what detect that.

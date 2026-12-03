@@ -31,8 +31,8 @@ use clio_types::ToolPreset;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// The digest word for a view an installed selection governs, so it cannot be
-/// read as one of the preset names.
+/// The digest word for a view whose document names no known preset, which only an
+/// installed selection can serve. It cannot be read as one of the preset names.
 const INSTALLED_SELECTION: &str = "installed";
 
 /// One immutable tool view, shared by every caller until it is replaced.
@@ -101,8 +101,8 @@ impl ToolSnapshot {
 
 /// The digest of the view a cursor belongs to.
 ///
-/// It covers the hash of the visible definitions, the preset name when one
-/// applies, the effective group selection, and the configuration revision, so a
+/// It covers the hash of the visible definitions, the document's preset name when
+/// it is a known one, the effective group selection, and the configuration revision, so a
 /// cursor stops working when any of them changes.
 fn digest_of(tools: &[Value], view: &ToolView) -> String {
     let mut canonical = String::new();
