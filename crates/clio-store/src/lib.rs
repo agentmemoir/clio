@@ -179,6 +179,7 @@ mod sqlite_history_triple;
 mod sqlite_history_write;
 mod sqlite_hygiene;
 mod sqlite_index;
+mod sqlite_index_queue;
 mod sqlite_inspect;
 mod sqlite_integrity;
 mod sqlite_knn;
@@ -317,6 +318,8 @@ pub use zeroize::Zeroizing;
 
 #[cfg(test)]
 mod erase_test_support;
+#[cfg(test)]
+mod index_queue_tests;
 #[cfg(test)]
 mod pg_fixtures;
 

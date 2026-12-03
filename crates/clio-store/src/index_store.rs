@@ -90,8 +90,11 @@ pub trait IndexStore: Send + Sync {
         limit: usize,
     ) -> Result<Vec<KnnHit>, AmError>;
 
-    /// Durable, idempotent enqueue of one index job (transactional outbox row).
-    /// Returns `true` when the row was newly queued.
+    /// Durable enqueue of one index job (transactional outbox row). Returns
+    /// `true` when the row was newly queued.
+    ///
+    /// An item that is already queued keeps its one row and its place. The row
+    /// gets a new version and no failed attempts, because its content is new.
     ///
     /// # Errors
     /// Empty bank/id or storage failures.
@@ -132,17 +135,25 @@ pub trait IndexStore: Send + Sync {
         max_attempts: u32,
     ) -> Result<Option<IndexJob>, AmError>;
 
-    /// Remove a completed (or skipped) queue row.
+    /// Remove a completed (or skipped) queue row, unless its version changed
+    /// since `job` was read. A changed row waits for the next pass.
+    ///
+    /// Read `job` before the item's content, so an update between the two reads
+    /// costs one more pass and never a lost one. Returns `false` when the row is
+    /// newer or gone: another pass may then have indexed newer content first, so
+    /// the caller must check that what it wrote is still the item's content.
     ///
     /// # Errors
     /// Storage failures.
-    fn finish_index_job(&self, bank_id: &str, item_id: &str) -> Result<(), AmError>;
+    fn finish_index_job(&self, job: &IndexJob) -> Result<bool, AmError>;
 
     /// Record one failed attempt (increments `attempts`, stamps error + time).
+    /// Returns `false` and records nothing when the row's version changed since
+    /// `job` was read, or when the row is gone.
     ///
     /// # Errors
     /// Storage failures.
-    fn fail_index_job(&self, bank_id: &str, item_id: &str, error: &str) -> Result<(), AmError>;
+    fn fail_index_job(&self, job: &IndexJob, error: &str) -> Result<bool, AmError>;
 
     /// Index pipeline coverage (counts only; PII-safe).
     ///

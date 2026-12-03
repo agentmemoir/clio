@@ -200,6 +200,10 @@ fn component_counts_match_a_hand_computed_fixture() {
         .expect("item");
     // Clear the index rows the five creates enqueued, then queue exactly
     // three jobs and move two of them into retry.
+    let queued = |id: &str| {
+        let job = s.index.pending_index_job(BANK, id, None, u32::MAX);
+        job.expect("read job").expect("queued job")
+    };
     for id in [
         "unit-current",
         "unit-stale",
@@ -207,7 +211,7 @@ fn component_counts_match_a_hand_computed_fixture() {
         "noise-archive",
         "noise-clean",
     ] {
-        s.index.finish_index_job(BANK, id).expect("finish job");
+        s.index.finish_index_job(&queued(id)).expect("finish job");
     }
     for id in ["job-1", "job-2", "job-3"] {
         s.store
@@ -218,10 +222,10 @@ fn component_counts_match_a_hand_computed_fixture() {
             .expect("item");
     }
     s.index
-        .fail_index_job(BANK, "job-1", "synthetic failure")
+        .fail_index_job(&queued("job-1"), "synthetic failure")
         .expect("retry");
     s.index
-        .fail_index_job(BANK, "job-2", "synthetic failure")
+        .fail_index_job(&queued("job-2"), "synthetic failure")
         .expect("retry");
 
     let drain = scoped.index_drain.status(Some(BANK));

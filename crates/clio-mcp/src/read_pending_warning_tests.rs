@@ -114,7 +114,11 @@ struct FinishingEmbedder {
 
 impl Embedder for FinishingEmbedder {
     fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, AmError> {
-        self.index.finish_index_job(BANK, "itm-pending-e")?;
+        let job = self
+            .index
+            .pending_index_job(BANK, "itm-pending-e", None, u32::MAX)?;
+        job.map(|job| self.index.finish_index_job(&job))
+            .transpose()?;
         Ok(vec![vec![1.0; self.dims]; texts.len()])
     }
 
@@ -154,9 +158,12 @@ fn a_job_out_of_attempts_is_still_reported() {
     let state = state();
     store(&state, BANK, "itm-pending-f");
     for _ in 0..DEFAULT_MAX_ATTEMPTS {
+        let job = state
+            .index
+            .pending_index_job(BANK, "itm-pending-f", None, u32::MAX);
         state
             .index
-            .fail_index_job(BANK, "itm-pending-f", "provider down")
+            .fail_index_job(&job.expect("read").expect("job"), "provider down")
             .expect("fail");
     }
     state.drain_index().expect("drain");

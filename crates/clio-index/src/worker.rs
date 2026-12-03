@@ -30,13 +30,13 @@
 //! (exact-KNN scale ceiling is accepted for this store generation).
 
 use crate::embed::Embedder;
-use crate::rebuild::{Fetched, fetch_indexable_item};
+use crate::rebuild::{Fetched, fetch_indexable_item, requeue_if_changed};
 use crate::report::{
     EmbedStatus, IndexStatus, ProcessReport, RebuildReport, RebuildTargets, RowLoss,
 };
 use crate::worker_observe::ObservingEmbedder;
 use clio_store::{IndexJob, IndexStore, Store, VectorSlot};
-use clio_types::{AmError, ErrorCode};
+use clio_types::{AmError, ErrorCode, MemoryItem};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -239,33 +239,31 @@ impl IndexCoordinator {
     fn process_jobs(&self, jobs: Vec<IndexJob>) -> Result<ProcessReport, AmError> {
         let mut report = ProcessReport::default();
         for job in jobs {
-            match self.process_one(&job) {
-                Ok(JobOutcome::Applied) => {
-                    self.index.finish_index_job(&job.bank_id, &job.item_id)?;
-                    report.applied += 1;
-                }
-                Ok(JobOutcome::LexicalOnly) => {
-                    self.index.finish_index_job(&job.bank_id, &job.item_id)?;
-                    report.lexical_only += 1;
-                }
-                Ok(JobOutcome::Skipped) => {
-                    self.index.finish_index_job(&job.bank_id, &job.item_id)?;
-                    report.skipped += 1;
-                }
-                Ok(JobOutcome::Unreadable) => {
-                    self.index.finish_index_job(&job.bank_id, &job.item_id)?;
-                    report.unreadable += 1;
-                }
-                Ok(JobOutcome::Erased) => {
-                    self.index.finish_index_job(&job.bank_id, &job.item_id)?;
-                    report.erased += 1;
+            let mut indexed = None;
+            let settled = match self.process_one(&job, &mut indexed) {
+                Ok(outcome) => {
+                    let count = match outcome {
+                        JobOutcome::Applied => &mut report.applied,
+                        JobOutcome::LexicalOnly => &mut report.lexical_only,
+                        JobOutcome::Skipped => &mut report.skipped,
+                        JobOutcome::Unreadable => &mut report.unreadable,
+                        JobOutcome::Erased => &mut report.erased,
+                    };
+                    *count += 1;
+                    self.index.finish_index_job(&job)?
                 }
                 Err(err) => {
-                    self.index
-                        .fail_index_job(&job.bank_id, &job.item_id, &err.to_string())?;
-                    self.record_error(&err);
-                    report.failed += 1;
+                    // No charge when newer content replaced the text that failed.
+                    let charged = self.index.fail_index_job(&job, &err.to_string())?;
+                    if charged {
+                        self.record_error(&err);
+                        report.failed += 1;
+                    }
+                    charged
                 }
+            };
+            if !settled && let Some(item) = &indexed {
+                requeue_if_changed(&*self.store, &*self.index, item)?;
             }
         }
         Ok(report)
@@ -340,7 +338,14 @@ impl IndexCoordinator {
     /// a readable row with no indexable text. A row whose content cannot be
     /// opened is now reported as unreadable (or erased) instead of skipped, and
     /// it is finished the same way, never retried.
-    fn process_one(&self, job: &IndexJob) -> Result<JobOutcome, AmError> {
+    ///
+    /// `indexed` is set to the item that was read once its text goes to the
+    /// index, so the caller has it after a failure too.
+    fn process_one(
+        &self,
+        job: &IndexJob,
+        indexed: &mut Option<Box<MemoryItem>>,
+    ) -> Result<JobOutcome, AmError> {
         let item = match fetch_indexable_item(&*self.store, &job.bank_id, &job.item_id)? {
             Fetched::Item(item) => item,
             Fetched::Gone => return Ok(JobOutcome::Skipped),
@@ -351,6 +356,7 @@ impl IndexCoordinator {
             return Ok(JobOutcome::Skipped);
         };
         let lexical = crate::embed::lexical_text(&item).unwrap_or_else(|| text.clone());
+        *indexed = Some(item);
         // The store keys the assembled text into per-term digests; no readable
         // word reaches the stored column.
         self.index
@@ -431,3 +437,7 @@ fn epoch_millis() -> u64 {
 #[cfg(test)]
 #[path = "worker_tests.rs"]
 mod worker_tests;
+
+#[cfg(test)]
+#[path = "worker_update_race_tests.rs"]
+mod worker_update_race_tests;

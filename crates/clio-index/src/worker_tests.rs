@@ -411,8 +411,9 @@ fn exhausted_jobs_do_not_starve_newer_work() {
             .create_memory_item(&leaf(&id, bank, "sidecar outage"), "actor")
             .unwrap();
         for _ in 0..DEFAULT_MAX_ATTEMPTS {
+            let job = store.pending_index_job(bank, &id, None, u32::MAX).unwrap();
             store
-                .fail_index_job(bank, &id, "embed sidecar down")
+                .fail_index_job(&job.unwrap(), "embed sidecar down")
                 .unwrap();
         }
     }

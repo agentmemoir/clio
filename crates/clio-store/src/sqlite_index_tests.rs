@@ -94,21 +94,20 @@ fn the_outbox_lifecycle_enqueues_once_and_finishes_clean() {
         .create_memory_item(&item(&id, &bank, ItemKind::Semantic, "leaf"), "agent")
         .expect("create");
 
+    let queued = || store.pending_index_job(&bank, &id, None, u32::MAX);
     assert!(
-        store
-            .pending_index_job(&bank, &id, None, u32::MAX)
-            .expect("one pending job")
-            .is_some(),
+        queued().expect("one pending job").is_some(),
         "create must enqueue the index job"
     );
     assert!(
         !store
             .enqueue_index_job(&bank, &id)
             .expect("duplicate enqueue"),
-        "a duplicate enqueue before finish must be a no-op"
+        "a duplicate enqueue before finish must not add a row"
     );
 
-    store.finish_index_job(&bank, &id).expect("finish");
+    let job = queued().expect("job").expect("still queued");
+    store.finish_index_job(&job).expect("finish");
     assert!(
         store
             .pending_index_job(&bank, &id, None, u32::MAX)
@@ -135,8 +134,12 @@ fn a_failed_job_records_attempts_and_respects_the_max_attempts_cap() {
     let id = unique("item");
     store.enqueue_index_job(&bank, &id).expect("enqueue");
 
+    let job = store
+        .pending_index_job(&bank, &id, None, u32::MAX)
+        .expect("read job")
+        .expect("queued job");
     store
-        .fail_index_job(&bank, &id, "embedder offline")
+        .fail_index_job(&job, "embedder offline")
         .expect("fail");
     let job = store
         .pending_index_job(&bank, &id, None, 2)

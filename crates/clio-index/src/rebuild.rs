@@ -27,8 +27,8 @@
 
 use crate::embed::{Embedder, embed_text, lexical_text};
 use crate::report::{RebuildReport, RebuildTargets, RowLoss, classify_row_loss};
-use clio_store::{IndexStore, Store, VectorSlot};
-use clio_types::{AmError, ErrorCode};
+use clio_store::{IndexJob, IndexStore, Store, VectorSlot};
+use clio_types::{AmError, ErrorCode, MemoryItem};
 
 /// Embed batch size used by rebuild sweeps.
 pub const REBUILD_EMBED_BATCH: usize = 16;
@@ -39,7 +39,7 @@ pub const REBUILD_PAGE: usize = 200;
 #[derive(Debug)]
 pub(crate) enum Fetched {
     /// The item opened; derive from it.
-    Item(Box<clio_types::MemoryItem>),
+    Item(Box<MemoryItem>),
     /// No row: gone or invalidated while the sweep ran.
     Gone,
     /// The row exists but its content cannot be opened.
@@ -127,7 +127,7 @@ pub fn rebuild(
             counts = Some(swept);
         }
         if matches!(targets, RebuildTargets::Lexical | RebuildTargets::All) {
-            let (applied, swept) = sweep_lexical(store, index, scope)?;
+            let (applied, swept) = sweep_lexical(store, index, scope, embedder.is_none())?;
             report.lexical_applied += applied;
             // Both sweeps visit the same rows, so a loss is counted once.
             counts = Some(swept);
@@ -156,12 +156,13 @@ fn sweep_dense(
     let mut applied = 0_u64;
     let mut counts = RowCounts::default();
     for_each_visible_page(index, bank, |ids| {
-        let mut pairs: Vec<(String, String)> = Vec::with_capacity(ids.len());
+        let mut pairs = Vec::with_capacity(ids.len());
         for id in ids {
+            let job = queued_job(index, bank, id)?;
             match fetch_indexable_item(store, bank, id)? {
                 Fetched::Item(item) => {
                     if let Some(text) = embed_text(&item) {
-                        pairs.push((id.clone(), text));
+                        pairs.push((item, text, job));
                     }
                 }
                 Fetched::Gone => {}
@@ -169,16 +170,16 @@ fn sweep_dense(
             }
         }
         for chunk in pairs.chunks(REBUILD_EMBED_BATCH) {
-            let texts: Vec<String> = chunk.iter().map(|(_, t)| t.clone()).collect();
+            let texts: Vec<String> = chunk.iter().map(|(_, t, _)| t.clone()).collect();
             let vectors = embed_and_validate(embedder, &texts)?;
-            for ((id, _), vector) in chunk.iter().zip(vectors) {
+            for ((item, _, job), vector) in chunk.iter().zip(vectors) {
                 store.upsert_vector(&VectorSlot {
-                    item_id: id.clone(),
+                    item_id: item.id.clone(),
                     bank_id: bank.to_owned(),
                     model_id: embedder.model_id(),
                     embedding: vector,
                 })?;
-                index.finish_index_job(bank, id)?;
+                finish_swept(store, index, job.as_ref(), item)?;
                 applied += 1;
             }
         }
@@ -188,20 +189,30 @@ fn sweep_dense(
 }
 
 /// Re-derive lexical docs for every visible indexable item.
+///
+/// `whole_job` says that the lexical doc is all a queued job needs. With an
+/// embedder it is not, so the row stays: it may be the only record that the
+/// item still needs a vector.
 fn sweep_lexical(
     store: &dyn Store,
     index: &dyn IndexStore,
     bank: &str,
+    whole_job: bool,
 ) -> Result<(u64, RowCounts), AmError> {
     let mut applied = 0_u64;
     let mut counts = RowCounts::default();
     for_each_visible_page(index, bank, |ids| {
         for id in ids {
+            let job = if whole_job {
+                queued_job(index, bank, id)?
+            } else {
+                None
+            };
             match fetch_indexable_item(store, bank, id)? {
                 Fetched::Item(item) => {
                     if let Some(text) = lexical_text(&item) {
                         index.put_lexical_doc(bank, id, &text)?;
-                        index.finish_index_job(bank, id)?;
+                        finish_swept(store, index, job.as_ref(), &item)?;
                         applied += 1;
                     }
                 }
@@ -212,6 +223,48 @@ fn sweep_lexical(
         Ok(())
     })?;
     Ok((applied, counts))
+}
+
+/// The item's queued job, whatever its attempts. Read it before the item, so an
+/// update that lands during the sweep keeps its row.
+fn queued_job(index: &dyn IndexStore, bank: &str, id: &str) -> Result<Option<IndexJob>, AmError> {
+    index.pending_index_job(bank, id, None, u32::MAX)
+}
+
+/// Finish one swept item. Without a job there is no version to check, so the
+/// item's content is checked instead.
+fn finish_swept(
+    store: &dyn Store,
+    index: &dyn IndexStore,
+    job: Option<&IndexJob>,
+    swept: &MemoryItem,
+) -> Result<(), AmError> {
+    if let Some(job) = job
+        && index.finish_index_job(job)?
+    {
+        return Ok(());
+    }
+    requeue_if_changed(store, index, swept)
+}
+
+/// Queue the item again if `indexed` no longer has its current text.
+///
+/// Call this after the index write, when no queue row matched. Another pass may
+/// have indexed an update and removed the row while this pass held older text,
+/// and then this pass wrote last. That update was committed before this read.
+/// Equal text queues nothing, so two passes cannot queue work for each other.
+pub(crate) fn requeue_if_changed(
+    store: &dyn Store,
+    index: &dyn IndexStore,
+    indexed: &MemoryItem,
+) -> Result<(), AmError> {
+    let texts = |item: &MemoryItem| (embed_text(item), lexical_text(item));
+    if let Fetched::Item(now) = fetch_indexable_item(store, &indexed.bank_id, &indexed.id)?
+        && texts(&now) != texts(indexed)
+    {
+        index.enqueue_index_job(&indexed.bank_id, &indexed.id)?;
+    }
+    Ok(())
 }
 
 /// Fetch one item for indexing: `Gone` when it vanished, `Lost` when its

@@ -183,7 +183,7 @@ pub(crate) fn commit_task_upsert_tx(
         ],
     )
     .am("task audit insert")?;
-    crate::sqlite_index::enqueue_index_pending_tx(tx, &item.bank_id, &item.id)?;
+    crate::sqlite_index_queue::enqueue(tx, &item.bank_id, &item.id)?;
     Ok(version)
 }
 
@@ -251,7 +251,7 @@ pub(crate) fn commit_failure_record_tx(
         ],
     )
     .am("failure audit insert")?;
-    crate::sqlite_index::enqueue_index_pending_tx(tx, &item.bank_id, &item.id)?;
+    crate::sqlite_index_queue::enqueue(tx, &item.bank_id, &item.id)?;
     Ok(())
 }
 

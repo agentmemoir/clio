@@ -50,37 +50,34 @@ impl PostgresStore {
                 "bank_id and item_id are required to enqueue an index job",
             ));
         }
-        let ts = now_iso();
-        self.with_client(|client| {
-            let n = client
-                .execute(
-                    "INSERT INTO index_pending (bank_id, item_id, queued_at, updated_at)
-                     VALUES ($1, $2, $3, $3)
-                     ON CONFLICT (bank_id, item_id) DO NOTHING",
-                    &[&bank_id, &item_id, &ts],
-                )
-                .am("index enqueue")?;
-            Ok(n > 0)
-        })
+        self.with_client(|client| enqueue_index_pending_tx(client, bank_id, item_id))
     }
 }
 
-/// In-transaction enqueue for the item create/update/triple paths: the job row
-/// commits atomically with the leaf, so index work can never be silently lost.
+/// Queue one item, or mark its queued row as holding newer content.
+///
+/// Write paths call this inside the item's transaction, so the job row commits
+/// atomically with the leaf and index work can never be silently lost. Returns
+/// `true` when the row is new.
 pub(crate) fn enqueue_index_pending_tx(
-    tx: &mut postgres::Transaction<'_>,
+    client: &mut impl postgres::GenericClient,
     bank_id: &str,
     item_id: &str,
-) -> Result<(), AmError> {
-    let ts = now_iso();
-    tx.execute(
-        "INSERT INTO index_pending (bank_id, item_id, queued_at, updated_at)
-         VALUES ($1, $2, $3, $3)
-         ON CONFLICT (bank_id, item_id) DO NOTHING",
-        &[&bank_id, &item_id, &ts],
-    )
-    .am("index enqueue")?;
-    Ok(())
+) -> Result<bool, AmError> {
+    // A new row has equal times, and the update below always makes them differ.
+    let row = client
+        .query_one(
+            "INSERT INTO index_pending (bank_id, item_id, queued_at, updated_at)
+             VALUES ($1, $2, $3, $3)
+             ON CONFLICT (bank_id, item_id) DO UPDATE
+             SET updated_at = GREATEST(excluded.updated_at::bigint,
+                                       index_pending.updated_at::bigint + 1)::text,
+                 attempts = 0, last_error = NULL, last_attempt_at = NULL
+             RETURNING queued_at = updated_at",
+            &[&bank_id, &item_id, &now_iso()],
+        )
+        .am("index enqueue")?;
+    Ok(row.get(0))
 }
 
 /// Current-belief visibility shared by both search legs and the raw KNN:
@@ -88,6 +85,16 @@ pub(crate) fn enqueue_index_pending_tx(
 /// archived.
 pub(crate) const VISIBLE: &str =
     "items.discarded_at IS NULL AND items.tx_until IS NULL AND items.archived_at IS NULL";
+
+fn index_job(row: &postgres::Row) -> IndexJob {
+    IndexJob {
+        bank_id: row.get(0),
+        item_id: row.get(1),
+        attempts: u32::try_from(row.get::<_, i32>(2).max(0)).unwrap_or(0),
+        last_error: row.get(3),
+        version: row.get(4),
+    }
+}
 
 impl IndexStore for PostgresStore {
     fn put_lexical_doc(&self, bank_id: &str, item_id: &str, text: &str) -> Result<(), AmError> {
@@ -275,7 +282,7 @@ impl IndexStore for PostgresStore {
         self.with_client(|client| {
             let rows = client
                 .query(
-                    "SELECT bank_id, item_id, attempts, last_error
+                    "SELECT bank_id, item_id, attempts, last_error, updated_at
                      FROM index_pending
                      WHERE ($1::text IS NULL OR last_attempt_at IS NULL OR last_attempt_at < $1)
                        AND attempts < $2
@@ -288,15 +295,7 @@ impl IndexStore for PostgresStore {
                     ],
                 )
                 .am("pending rows")?;
-            Ok(rows
-                .iter()
-                .map(|r| IndexJob {
-                    bank_id: r.get(0),
-                    item_id: r.get(1),
-                    attempts: u32::try_from(r.get::<_, i32>(2).max(0)).unwrap_or(0),
-                    last_error: r.get(3),
-                })
-                .collect())
+            Ok(rows.iter().map(index_job).collect())
         })
     }
 
@@ -310,7 +309,7 @@ impl IndexStore for PostgresStore {
         self.with_client(|client| {
             let row = client
                 .query_opt(
-                    "SELECT bank_id, item_id, attempts, last_error
+                    "SELECT bank_id, item_id, attempts, last_error, updated_at
                      FROM index_pending
                      WHERE bank_id = $1 AND item_id = $2
                        AND ($3::text IS NULL OR last_attempt_at IS NULL OR last_attempt_at < $3)
@@ -323,40 +322,36 @@ impl IndexStore for PostgresStore {
                     ],
                 )
                 .am("pending job row")?;
-            Ok(row.map(|r| IndexJob {
-                bank_id: r.get(0),
-                item_id: r.get(1),
-                attempts: u32::try_from(r.get::<_, i32>(2).max(0)).unwrap_or(0),
-                last_error: r.get(3),
-            }))
+            Ok(row.as_ref().map(index_job))
         })
     }
 
-    fn finish_index_job(&self, bank_id: &str, item_id: &str) -> Result<(), AmError> {
+    fn finish_index_job(&self, job: &IndexJob) -> Result<bool, AmError> {
         self.with_client(|client| {
-            client
+            let removed = client
                 .execute(
-                    "DELETE FROM index_pending WHERE bank_id = $1 AND item_id = $2",
-                    &[&bank_id, &item_id],
+                    "DELETE FROM index_pending
+                     WHERE bank_id = $1 AND item_id = $2 AND updated_at = $3",
+                    &[&job.bank_id, &job.item_id, &job.version],
                 )
                 .am("index finish")?;
-            Ok(())
+            Ok(removed > 0)
         })
     }
 
-    fn fail_index_job(&self, bank_id: &str, item_id: &str, error: &str) -> Result<(), AmError> {
+    fn fail_index_job(&self, job: &IndexJob, error: &str) -> Result<bool, AmError> {
         let ts = now_iso();
         self.with_client(|client| {
-            client
+            let charged = client
                 .execute(
                     "UPDATE index_pending
-                     SET attempts = attempts + 1, last_error = $3,
-                         last_attempt_at = $4, updated_at = $4
-                     WHERE bank_id = $1 AND item_id = $2",
-                    &[&bank_id, &item_id, &error, &ts],
+                     SET attempts = attempts + 1, last_error = $4, last_attempt_at = $5,
+                         updated_at = GREATEST($5::text::bigint, updated_at::bigint + 1)::text
+                     WHERE bank_id = $1 AND item_id = $2 AND updated_at = $3",
+                    &[&job.bank_id, &job.item_id, &job.version, &error, &ts],
                 )
                 .am("index fail")?;
-            Ok(())
+            Ok(charged > 0)
         })
     }
 
@@ -430,5 +425,26 @@ impl IndexStore for PostgresStore {
             };
             Ok(n)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::dek::LocalDevKms;
+    use crate::index_queue_tests::run_queue_version_suite;
+    use crate::migrate::IntoAmError;
+    use crate::postgres::PostgresStore;
+    use std::sync::Arc;
+
+    #[test]
+    fn postgres_queue_version_contract() {
+        let _guard = crate::lock_pg_test();
+        let url = crate::db_url::postgres_url_from_env();
+        let store = PostgresStore::open(url.as_str(), Arc::new(LocalDevKms::new())).unwrap();
+        run_queue_version_suite(&store, &|sql| {
+            store
+                .with_client(|client| client.batch_execute(sql).am("set times"))
+                .unwrap();
+        });
     }
 }

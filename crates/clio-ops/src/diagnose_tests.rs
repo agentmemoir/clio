@@ -175,10 +175,10 @@ impl IndexStore for FakeIndex {
     ) -> Result<Option<clio_store::IndexJob>, AmError> {
         unimplemented!()
     }
-    fn finish_index_job(&self, _b: &str, _i: &str) -> Result<(), AmError> {
+    fn finish_index_job(&self, _j: &clio_store::IndexJob) -> Result<bool, AmError> {
         unimplemented!()
     }
-    fn fail_index_job(&self, _b: &str, _i: &str, _e: &str) -> Result<(), AmError> {
+    fn fail_index_job(&self, _j: &clio_store::IndexJob, _e: &str) -> Result<bool, AmError> {
         unimplemented!()
     }
     fn indexable_items(&self, _b: &str, _l: usize, _o: usize) -> Result<Vec<String>, AmError> {

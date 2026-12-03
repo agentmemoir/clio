@@ -248,7 +248,7 @@ pub(crate) fn create_memory_item_tx(
         ],
     )
     .am("audit insert")?;
-    crate::sqlite_index::enqueue_index_pending_tx(tx, &item.bank_id, &item.id)?;
+    crate::sqlite_index_queue::enqueue(tx, &item.bank_id, &item.id)?;
     Ok(())
 }
 
