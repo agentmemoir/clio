@@ -57,6 +57,27 @@ fn a_non_string_tool_profile_is_a_configuration_fault() {
     );
 }
 
+#[test]
+fn the_read_only_tool_profile_is_accepted_and_an_unknown_one_names_every_preset() {
+    let mut rt = Runtime::with_env(&|_| None);
+    rt.load_file_json(r#"{"mcp": {"tool_profile": "read-only"}}"#)
+        .expect("a valid config layer");
+    assert_eq!(rt.mcp_tool_profile(), Ok(ToolPreset::ReadOnly));
+    assert_eq!(rt.mcp_tool_groups(), Ok(Vec::new()));
+    assert_eq!(
+        rt.mcp_tool_names().expect("a known preset"),
+        ToolPreset::ReadOnly.tool_names()
+    );
+
+    rt.load_file_json(r#"{"mcp": {"tool_profile": "readonly"}}"#)
+        .expect("a valid config layer");
+    let error = rt.mcp_tool_profile().expect_err("an unknown preset");
+    assert_eq!(error.code, ErrorCode::OutOfRange);
+    for name in ["readonly", "minimal", "read-only", "coding", "ops", "all"] {
+        assert!(error.message.contains(name), "{}", error.message);
+    }
+}
+
 /// The installed branch answers with its dependency closure applied, so a
 /// caller that installs a raw group reads back the groups that group requires
 /// rather than the raw selection alone.

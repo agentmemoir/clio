@@ -76,7 +76,7 @@ fn a_bad_tools_value_is_refused_naming_it_and_yields_no_groups() {
 fn both_transport_help_screens_state_the_tools_default() {
     for help in [mcp_stdio_help(), mcp_http_help()] {
         assert!(help.contains("--tools PRESET"), "{help}");
-        for preset in ["`minimal`", "`coding`", "`ops`", "`all`"] {
+        for preset in ["`minimal`", "`read-only`", "`coding`", "`ops`", "`all`"] {
             assert!(help.contains(preset), "`{preset}` is not offered: {help}");
         }
         assert!(help.contains("custom:GROUP[,GROUP]"), "{help}");

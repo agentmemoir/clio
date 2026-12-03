@@ -46,6 +46,16 @@ const MINIMAL: &[&str] = &[
     "triple_query",
 ];
 
+/// The tools the read-only preset names, in catalog order.
+const READ_ONLY: &[&str] = &[
+    "retrieve",
+    "compose_context",
+    "get",
+    "persona_get",
+    "task_get",
+    "triple_query",
+];
+
 /// A usage refusal: exit 2, never an open failure.
 fn refused(value: &str) -> crate::cli_error::CliError {
     groups(value).expect_err("the value names no set this build can build")
@@ -67,6 +77,7 @@ fn refusal_text(value: &str) -> String {
 fn each_preset_value_yields_that_presets_groups_and_names() {
     let none: &[&str] = &[];
     assert_eq!(groups("minimal").expect("a preset"), (vec![], MINIMAL));
+    assert_eq!(groups("read-only").expect("a preset"), (vec![], READ_ONLY));
     assert_eq!(
         groups("coding").expect("a preset"),
         (vec![Retrieval, ItemRead, Persona], none)
@@ -185,7 +196,15 @@ fn no_flag_leaves_the_configured_setting_to_decide() {
 
 #[test]
 fn the_help_block_states_the_accepted_values_and_the_default() {
-    for value in ["--tools", "minimal", "coding", "ops", "all", "custom:"] {
+    for value in [
+        "--tools",
+        "minimal",
+        "read-only",
+        "coding",
+        "ops",
+        "all",
+        "custom:",
+    ] {
         assert!(HELP_BLOCK.contains(value), "`{value}` is missing");
     }
     assert!(HELP_BLOCK.contains("mcp.tool_profile"), "{}", HELP_BLOCK);

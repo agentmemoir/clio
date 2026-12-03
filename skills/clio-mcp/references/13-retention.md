@@ -4,7 +4,7 @@
 
 Read or set retention policy.
 
-The `ops` and `all` presets list this group, while the `minimal` and `coding` presets do not; a call to one of its tools under those presets is refused as `unknown tool`.
+The `ops` and `all` presets list this group, while the `minimal`, `read-only`, and `coding` presets do not; a call to one of its tools under those presets is refused as `unknown tool`.
 
 ## Tools
 

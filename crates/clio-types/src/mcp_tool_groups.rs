@@ -174,6 +174,18 @@ const MINIMAL_TOOLS: [&str; 10] = [
     "triple_query",
 ];
 
+/// The tools the `read-only` preset lists by name, in catalog order: the reading
+/// half of `MINIMAL_TOOLS`. None of them adds, changes or removes a memory, task,
+/// preference or triple. It holds no group.
+const READ_ONLY_TOOLS: [&str; 6] = [
+    "retrieve",
+    "compose_context",
+    "get",
+    "persona_get",
+    "task_get",
+    "triple_query",
+];
+
 const CODING_GROUPS: [ToolGroup; 3] = [
     ToolGroup::Retrieval,
     ToolGroup::ItemRead,
@@ -191,6 +203,8 @@ const OPS_GROUPS: [ToolGroup; 4] = [
 pub enum ToolPreset {
     /// The default minimal starting set.
     Minimal,
+    /// The reading half of the minimal set.
+    ReadOnly,
     /// A coding-focused set.
     Coding,
     /// An operations-focused set.
@@ -204,13 +218,20 @@ pub const DEFAULT_PRESET: ToolPreset = ToolPreset::Minimal;
 
 impl ToolPreset {
     /// Every preset, in declaration order.
-    pub const ALL: [Self; 4] = [Self::Minimal, Self::Coding, Self::Ops, Self::All];
+    pub const ALL: [Self; 5] = [
+        Self::Minimal,
+        Self::ReadOnly,
+        Self::Coding,
+        Self::Ops,
+        Self::All,
+    ];
 
-    /// The stable `snake_case` name of the preset.
+    /// The stable wire name of the preset.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Minimal => "minimal",
+            Self::ReadOnly => "read-only",
             Self::Coding => "coding",
             Self::Ops => "ops",
             Self::All => "all",
@@ -231,7 +252,7 @@ impl ToolPreset {
     #[must_use]
     pub fn groups(self) -> &'static [ToolGroup] {
         match self {
-            Self::Minimal => &[],
+            Self::Minimal | Self::ReadOnly => &[],
             Self::Coding => &CODING_GROUPS,
             Self::Ops => &OPS_GROUPS,
             Self::All => &ToolGroup::ALL,
@@ -243,6 +264,7 @@ impl ToolPreset {
     pub fn tool_names(self) -> &'static [&'static str] {
         match self {
             Self::Minimal => &MINIMAL_TOOLS,
+            Self::ReadOnly => &READ_ONLY_TOOLS,
             Self::Coding | Self::Ops | Self::All => &[],
         }
     }

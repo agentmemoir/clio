@@ -296,6 +296,17 @@ fn each_preset_selected_by_the_override_advertises_that_presets_tool_set() {
     for (preset, written_out) in [
         (ToolPreset::Minimal, expected_minimal()),
         (
+            ToolPreset::ReadOnly,
+            expected_of(&[&[
+                "compose_context",
+                "get",
+                "persona_get",
+                "retrieve",
+                "task_get",
+                "triple_query",
+            ]]),
+        ),
+        (
             ToolPreset::Coding,
             expected_of(&[&RETRIEVAL_TOOLS, &ITEM_READ_TOOLS, &PERSONA_TOOLS]),
         ),
@@ -377,6 +388,11 @@ fn discovery_adds_exactly_three_to_every_preset() {
     let minimal = ToolPreset::Minimal.tool_names();
     for (name, groups, names) in [
         ("minimal", ToolPreset::Minimal.resolve(), minimal),
+        (
+            "read-only",
+            ToolPreset::ReadOnly.resolve(),
+            ToolPreset::ReadOnly.tool_names(),
+        ),
         ("coding", ToolPreset::Coding.resolve(), &[]),
         ("ops", ToolPreset::Ops.resolve(), &[]),
         ("all", ToolPreset::All.resolve(), &[]),
