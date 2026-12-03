@@ -21,7 +21,7 @@
 //!   `read_retrieve`)
 //! - The frozen `RetrieveHit` / `ScoredHit` contracts (`clio-types`,
 //!   `clio-retrieve`)
-//! - The compose trace (`read_retrieve::compose_explanation`)
+//! - The compose trace (`read_compose::compose_explanation`)
 //!
 //! ## Boundary
 //!

@@ -20,6 +20,7 @@ use super::{WorkspaceGroup, render_audit, render_compose, render_gate};
 use crate::cli_args::ParsedArgs;
 use crate::cli_read_group::ReadGroup;
 use crate::cli_read_test_support::{TS, call, json_of, run_state, seed_item, state};
+use clio_mcp::QUEUE_WARNING_PREFIX;
 use clio_mcp::runtime::McpState;
 use serde_json::json;
 use std::process::ExitCode;
@@ -146,6 +147,27 @@ fn compose_context_requires_budget_and_renders() {
     assert_eq!(
         render_compose(&json!({})),
         "sections: 0\ntotal_tokens: 0\nbudget_tokens: 0\ntruncated_ids: 0"
+    );
+}
+
+#[test]
+fn compose_context_text_shows_the_queue_warning() {
+    let s = workspace_state();
+    let (code, out, _) = run_state(
+        "compose-context",
+        &["terse", "--budget-tokens", "2000", "--bank", "bank-a"],
+        &s,
+        true,
+    );
+    assert_eq!(code, ExitCode::from(0));
+    assert!(out.contains(QUEUE_WARNING_PREFIX), "{out}");
+}
+
+#[test]
+fn compose_text_keeps_every_pack_warning() {
+    assert_eq!(
+        render_compose(&json!({"warnings": ["first warning", "second warning"]})),
+        "sections: 0\ntotal_tokens: 0\nbudget_tokens: 0\ntruncated_ids: 0\nfirst warning\nsecond warning"
     );
 }
 

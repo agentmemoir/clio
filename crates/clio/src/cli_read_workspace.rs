@@ -185,11 +185,17 @@ fn render_compose(payload: &Value) -> String {
         .get("truncated_ids")
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
-    format!(
+    let mut lines = vec![format!(
         "sections: {sections}\ntotal_tokens: {}\nbudget_tokens: {}\ntruncated_ids: {truncated}",
         number("total_tokens"),
         number("budget_tokens")
-    )
+    )];
+    // Every pack warning stays on the page: a view that hid one would show an
+    // unfinished index as an empty memory section.
+    if let Some(warnings) = payload.get("warnings").and_then(Value::as_array) {
+        lines.extend(warnings.iter().filter_map(Value::as_str).map(str::to_owned));
+    }
+    lines.join("\n")
 }
 
 fn render_audit(payload: &Value) -> String {
