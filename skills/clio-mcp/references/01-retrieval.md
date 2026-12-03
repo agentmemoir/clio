@@ -4,7 +4,9 @@
 
 Find memory or build grounded context.
 
-`retrieve` and `compose_context` are listed by the default `minimal` preset. `intent_gate` and `associations` are listed by `coding`, `all`, and `custom:retrieval`, but not by `minimal`, which refuses them as `unknown tool`. Call `retrieve` directly in place of `intent_gate`, because `retrieve` runs without a gate decision. Call `retrieve` with `expand_graph: true` in place of `associations`, so items linked to the matches are found too.
+`retrieve` and `compose_context` are listed by the default `minimal` preset and by `read-only`. `intent_gate` and `associations` are listed by `coding`, `all`, and `custom:retrieval`, but not by `minimal` or `read-only`, which refuse them as `unknown tool`. Call `retrieve` directly in place of `intent_gate`, because `retrieve` runs without a gate decision. Call `retrieve` with `expand_graph: true` in place of `associations`, so items linked to the matches are found too.
+
+The `read-only` preset lists `retrieve`, `compose_context`, `get`, `persona_get`, `task_get`, and `triple_query`. These tools cannot add, change or remove a memory, task, preference or triple. `retrieve` and `compose_context` still update the links between items, and the server's background indexing and maintenance still run.
 
 ## Tools
 

@@ -64,7 +64,7 @@ fn schema_export_carries_its_help_prose_and_matches_its_flag_table() {
         spec.notes,
         [
             "--out FILE writes the pack to a file; --path is an accepted alias. With neither flag the pack is written to stdout.",
-            "--tools narrows the pack to a tool-group selection: minimal, coding, ops, all, or custom:GROUP[,GROUP] for the minimal set plus the listed groups and what they require. With no --tools the pack holds every tool in the catalog."
+            "--tools narrows the pack to a tool-group selection: minimal, read-only, coding, ops, all, or custom:GROUP[,GROUP] for the minimal set plus the listed groups and what they require. The tools of `read-only` cannot add, change or remove a memory, task, preference or triple; `retrieve` and `compose_context` still update the links between items, and the server's background indexing and maintenance still run. With no --tools the pack holds every tool in the catalog."
         ]
     );
     let names = crate::cli_command_registry_surface::parse_flag_names("mcp schema-export");

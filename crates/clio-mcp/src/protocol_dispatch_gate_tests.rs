@@ -12,6 +12,8 @@
 //! - A read-only selection refusing a write tool by name
 //! - The `minimal` preset refusing a removal tool while the read and write tools
 //!   it names still dispatch on the same state
+//! - The `read-only` preset refusing the writers `minimal` names while `get`
+//!   still answers a stored item
 //! - An installed custom selection (what `--tools` writes) refusing a tool
 //!   outside it
 //!
@@ -149,6 +151,46 @@ fn the_minimal_profile_refuses_a_removal_tool_and_dispatches_the_tools_it_names(
         }),
     );
     assert_dispatched(&state, "retrieve", &json!({"query": "preferred editor"}));
+}
+
+#[test]
+fn the_read_only_profile_refuses_every_minimal_writer_and_still_reads() {
+    let state = state_with(r#"{"mcp": {"tool_profile": "minimal"}}"#);
+    let item = json!({
+        "item": {"id": "itm-read-only-1", "gist": "alpha prefers terse answers"},
+        "category": "schema",
+        "epistemic_kind": "fact"
+    });
+    let stored = call(&state, "store", &item);
+    assert!(stored.get("error").is_none(), "{stored}");
+
+    state
+        .config
+        .lock()
+        .expect("config runtime mutex poisoned")
+        .load_file_json(r#"{"mcp": {"tool_profile": "read-only"}}"#)
+        .expect("a valid config layer");
+    let _ = state.replace_tool_view();
+    for name in ["store", "update", "task_upsert", "triple_add"] {
+        let refused = call(&state, name, &item);
+        assert_eq!(
+            refused["error"]["message"],
+            json!(format!("unknown tool `{name}`")),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        state.calls.snapshot().get("store"),
+        Some(&1),
+        "only the store under `minimal` reached a tool body"
+    );
+
+    let response = call(&state, "get", &json!({"item_id": "itm-read-only-1"}));
+    assert_eq!(
+        response["result"]["structuredContent"]["gist"],
+        json!("alpha prefers terse answers"),
+        "{response}"
+    );
 }
 
 #[test]

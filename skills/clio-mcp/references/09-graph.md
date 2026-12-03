@@ -4,9 +4,9 @@
 
 Read or add memory relationships.
 
-`graph_link` and `graph_query` are listed by `custom:graph` and `all` only. Under `minimal`, call `retrieve` with `expand_graph: true` in place of `graph_query`. `graph_link` has no replacement under `minimal`; use `custom:graph` or `all`.
+`graph_link` and `graph_query` are listed by `custom:graph` and `all` only. Under `minimal` or `read-only`, call `retrieve` with `expand_graph: true` in place of `graph_query`. `graph_link` has no replacement under either; use `custom:graph` or `all`.
 
-The `all` preset lists this group, and so does `--tools custom:graph`. The `minimal`, `coding`, and `ops` presets do not, so a call to a tool of this group under them is refused as `unknown tool`. `tool_describe` and `tool_invoke` exist only when discovery is enabled (`--discovery on` or `mcp.discovery: true`), and discovery is off by default.
+The `all` preset lists this group, and so does `--tools custom:graph`. The `minimal`, `read-only`, `coding`, and `ops` presets do not, so a call to a tool of this group under them is refused as `unknown tool`. `tool_describe` and `tool_invoke` exist only when discovery is enabled (`--discovery on` or `mcp.discovery: true`), and discovery is off by default.
 
 ## Tools
 

@@ -41,11 +41,14 @@ const CUSTOM_PREFIX: &str = "custom:";
 /// The `--tools` block both transport help screens print.
 pub(crate) const HELP_BLOCK: &str = "\
 --tools PRESET
-             Tool groups the server advertises: `minimal`, `coding`, `ops`,
-             `all`, or custom:GROUP[,GROUP] for the minimal set plus the listed
-             groups and what they require. With no --tools the config setting
-             `mcp.tool_profile` applies; when it is unset the `minimal` preset
-             applies.";
+             Tool groups the server advertises: `minimal`, `read-only`,
+             `coding`, `ops`, `all`, or custom:GROUP[,GROUP] for the minimal set
+             plus the listed groups and what they require. The tools of
+             `read-only` cannot add, change or remove a memory, task, preference
+             or triple; `retrieve` and `compose_context` still update the links
+             between items, and the server's background indexing and maintenance
+             still run. With no --tools the config setting `mcp.tool_profile`
+             applies; when it is unset the `minimal` preset applies.";
 
 /// The groups and the tool names one selection holds.
 pub(crate) type Selection = (Vec<ToolGroup>, &'static [&'static str]);

@@ -57,8 +57,8 @@ const CURSOR_VERSION: u64 = 1;
 /// reads cannot bind a cursor to a state that never existed.
 #[derive(Debug, Clone)]
 pub(crate) struct ToolView {
-    /// The preset that names the view, or `None` when an installed selection
-    /// governs it and no document preset applies.
+    /// The preset `mcp.tool_profile` names, also while an installed selection
+    /// governs the view, or `None` when it names no preset this build knows.
     pub(crate) preset: Option<ToolPreset>,
     /// The effective group selection, with its dependency closure applied.
     pub(crate) groups: Vec<ToolGroup>,
@@ -110,8 +110,9 @@ pub(crate) fn visible_view(state: &McpState) -> Result<Arc<ToolSnapshot>, RpcErr
 ///
 /// The groups and the names come from the effective selection, so an installed
 /// `--tools` selection wins over `mcp.tool_profile`. When a selection governs the
-/// view, both answer without the document, so a missing or unknown document
-/// preset cannot fail the request; the profile is then absent from the snapshot.
+/// view, both answer without the document, so an unknown document preset cannot
+/// fail the request. The snapshot keeps the document's preset either way, and
+/// holds none only when the document names no preset this build knows.
 fn live_snapshot(state: &McpState) -> Result<ToolSnapshot, RpcError> {
     let rt: std::sync::MutexGuard<'_, clio_config::Runtime> =
         state.config.lock().expect("config runtime mutex poisoned");

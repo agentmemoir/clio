@@ -165,7 +165,7 @@ fn names_round_trip_and_default_is_minimal() {
         assert_eq!(ToolGroup::from_str(group.as_str()), Some(group));
     }
     assert_eq!(ToolGroup::from_str("nope"), None);
-    assert_eq!(ToolPreset::ALL.len(), 4);
+    assert_eq!(ToolPreset::ALL.len(), 5);
     for preset in ToolPreset::ALL {
         assert_ne!(preset.as_str(), "");
         assert_eq!(ToolPreset::from_str(preset.as_str()), Some(preset));

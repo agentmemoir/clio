@@ -49,7 +49,7 @@ const BIND: Flag = Flag {
 const TOOLS: Flag = Flag::text(
     "tools",
     "PRESET",
-    "Tool groups the server advertises: `minimal`, `coding`, `ops`, `all`, or custom:GROUP[,GROUP] for the minimal set plus the listed groups and what they require. With no --tools the config setting mcp.tool_profile applies; when that is unset the minimal preset is selected.",
+    "Tool groups the server advertises: `minimal`, `read-only`, `coding`, `ops`, `all`, or custom:GROUP[,GROUP] for the minimal set plus the listed groups and what they require. The tools of `read-only` cannot add, change or remove a memory, task, preference or triple; `retrieve` and `compose_context` still update the links between items, and the server's background indexing and maintenance still run. With no --tools the config setting mcp.tool_profile applies; when that is unset the minimal preset is selected.",
 );
 
 /// The discovery switch both transports document: whether the three discovery
@@ -85,7 +85,7 @@ const SCHEMA_EXPORT_PATH: Flag = Flag::text("path", "FILE", "Alias of `--out` fo
 const SCHEMA_EXPORT_TOOLS: Flag = Flag::text(
     "tools",
     "PRESET",
-    "Tool groups the pack holds: `minimal`, `coding`, `ops`, `all`, or custom:GROUP[,GROUP] for the minimal set plus the listed groups and what they require. With no --tools the pack holds the whole catalog.",
+    "Tool groups the pack holds: `minimal`, `read-only`, `coding`, `ops`, `all`, or custom:GROUP[,GROUP] for the minimal set plus the listed groups and what they require. With no --tools the pack holds the whole catalog.",
 );
 const SCHEMA_EXPORT_FLAGS: &[Flag] = &[SCHEMA_EXPORT_OUT, SCHEMA_EXPORT_PATH, SCHEMA_EXPORT_TOOLS];
 
@@ -96,7 +96,7 @@ pub(crate) const MCP_SCHEMA_EXPORT: CommandSpec = CommandSpec {
     summary: "Print/write the tool_schema pack (alias: --path)",
     notes: &[
         "--out FILE writes the pack to a file; --path is an accepted alias. With neither flag the pack is written to stdout.",
-        "--tools narrows the pack to a tool-group selection: minimal, coding, ops, all, or custom:GROUP[,GROUP] for the minimal set plus the listed groups and what they require. With no --tools the pack holds every tool in the catalog.",
+        "--tools narrows the pack to a tool-group selection: minimal, read-only, coding, ops, all, or custom:GROUP[,GROUP] for the minimal set plus the listed groups and what they require. The tools of `read-only` cannot add, change or remove a memory, task, preference or triple; `retrieve` and `compose_context` still update the links between items, and the server's background indexing and maintenance still run. With no --tools the pack holds every tool in the catalog.",
     ],
     positionals: &[],
     documented: SCHEMA_EXPORT_FLAGS,
