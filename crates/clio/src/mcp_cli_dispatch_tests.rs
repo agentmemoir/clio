@@ -54,8 +54,8 @@ fn schema_export_narrows_the_pack_to_the_tools_flag() {
     expected.sort_unstable();
     assert_eq!(published, expected);
     assert!(
-        !published.contains(&"store"),
-        "a tool outside the minimal preset shipped in the pack: {published:?}"
+        published.contains(&"store") && !published.contains(&"discard"),
+        "a tool outside the minimal preset shipped in the pack, or `store` did not: {published:?}"
     );
     assert!(
         published.len()

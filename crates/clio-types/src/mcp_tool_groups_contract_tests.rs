@@ -134,10 +134,7 @@ const APPROVED_GROUP_COUNTS: [(ToolGroup, usize); 17] = [
 ];
 
 const APPROVED_PRESETS: [(ToolPreset, &[ToolGroup]); 4] = [
-    (
-        ToolPreset::Minimal,
-        &[ToolGroup::Retrieval, ToolGroup::Graph],
-    ),
+    (ToolPreset::Minimal, &[]),
     (
         ToolPreset::Coding,
         &[
@@ -264,6 +261,28 @@ fn check_table(rows: &[(ToolGroup, &'static [&'static str])]) -> Result<(), Stri
     Ok(())
 }
 
+/// The tool names each preset lists outside its groups, as approved.
+const APPROVED_PRESET_NAMES: [(ToolPreset, &[&str]); 4] = [
+    (
+        ToolPreset::Minimal,
+        &[
+            "retrieve",
+            "compose_context",
+            "store",
+            "update",
+            "get",
+            "persona_get",
+            "task_upsert",
+            "task_get",
+            "triple_add",
+            "triple_query",
+        ],
+    ),
+    (ToolPreset::Coding, &[]),
+    (ToolPreset::Ops, &[]),
+    (ToolPreset::All, &[]),
+];
+
 fn check_preset(
     preset: ToolPreset,
     declared: &[ToolGroup],
@@ -317,6 +336,17 @@ fn check_preset(
         return Err(format!(
             "preset `{}` resolves tools missing {missing:?} extra {extra:?}",
             preset.as_str()
+        ));
+    }
+    let (_, approved_names) = APPROVED_PRESET_NAMES
+        .iter()
+        .find(|(name, _)| *name == preset)
+        .ok_or_else(|| format!("preset `{}` has no approved names", preset.as_str()))?;
+    if preset.tool_names() != *approved_names {
+        return Err(format!(
+            "preset `{}` names {:?}, expected {approved_names:?}",
+            preset.as_str(),
+            preset.tool_names()
         ));
     }
     Ok(())

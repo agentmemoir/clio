@@ -93,6 +93,52 @@ fn the_installed_and_configured_branches_resolve_the_same_shape() {
     );
 }
 
+/// The names follow the axis that governs the selection: the document's preset
+/// while nothing is installed, and the installed selection alone afterwards.
+#[test]
+fn the_tool_names_follow_the_installed_selection_then_the_document() {
+    let mut rt = Runtime::with_env(&|_| None);
+    assert_eq!(
+        rt.mcp_tool_names().expect("the default preset"),
+        DEFAULT_PRESET.tool_names()
+    );
+    rt.load_file_json(r#"{"mcp": {"tool_profile": "mnimal"}}"#)
+        .expect("a valid config layer");
+    let error = rt.mcp_tool_names().expect_err("an unknown preset");
+    assert_eq!(error.code, ErrorCode::OutOfRange);
+
+    rt.set_mcp_tool_groups(vec![ToolGroup::Ops]);
+    assert_eq!(
+        rt.mcp_tool_names().expect("installed groups"),
+        Vec::<&str>::new()
+    );
+    rt.set_mcp_tool_names(&["store"]).expect("a bound name");
+    assert_eq!(rt.mcp_tool_names().expect("installed names"), ["store"]);
+    assert_eq!(
+        rt.mcp_tool_groups().expect("installed groups"),
+        closure(&[ToolGroup::Ops])
+    );
+}
+
+/// A name that no bound tool carries is refused, and the refusal installs
+/// nothing: the document keeps governing both axes.
+#[test]
+fn an_unbound_tool_name_is_refused_and_installs_nothing() {
+    let mut rt = Runtime::with_env(&|_| None);
+    let error = rt
+        .set_mcp_tool_names(&["store", "not_a_tool"])
+        .expect_err("an unbound name");
+    assert_eq!(error.code, ErrorCode::OutOfRange);
+    assert_eq!(error.message, "unknown tool `not_a_tool`");
+    assert_eq!(
+        rt.mcp_tool_names().expect("the default preset"),
+        DEFAULT_PRESET.tool_names()
+    );
+
+    rt.set_mcp_tool_names(&["store"]).expect("a bound name");
+    assert_eq!(rt.mcp_tool_groups().expect("names alone"), Vec::new());
+}
+
 #[test]
 fn profile_apply_sets_per_repo_bank_policy() {
     let mut rt = Runtime::with_env(&|_| None);

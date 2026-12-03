@@ -8,14 +8,16 @@
 //! and every value the flag refuses.
 //!
 //! ## Owns
-//! - The group set each accepted preset and `custom:` value yields, written out
+//! - The groups and names each accepted preset and `custom:` value yields,
+//!   written out
 //! - The usage refusal for an unknown preset, an unknown group, `all` inside
 //!   `custom:`, an empty value, and a bare `custom:`
 //! - The absent flag leaving the configured setting to decide
+//! - A selected name that no bound tool carries stopping the open
 //!
 //! ## Does not own
 //! - Group membership and the presets themselves (see the `clio-types` tests)
-//! - Rendering the refusal, or opening a store (`mcp_cli_tests`)
+//! - Rendering the refusal, or serving a store (`mcp_cli_tests`)
 //!
 //! ## Boundary
 //!
@@ -23,12 +25,26 @@
 //!
 //! Keep this module focused on the flag's values.
 
-use super::{HELP_BLOCK, groups, selection};
+use super::{HELP_BLOCK, Selection, groups, open_state_with_runtime, selection};
 use clio_types::ToolGroup::{
     self, Graph, Hygiene, ItemRead, ItemWrite, Ops, Persona, Retention, Retrieval, Sync,
 };
 use clio_types::{ToolGroup as Group, ToolPreset};
 use std::process::ExitCode;
+
+/// The tools the minimal preset names, in catalog order.
+const MINIMAL: &[&str] = &[
+    "retrieve",
+    "compose_context",
+    "store",
+    "update",
+    "get",
+    "persona_get",
+    "task_upsert",
+    "task_get",
+    "triple_add",
+    "triple_query",
+];
 
 /// A usage refusal: exit 2, never an open failure.
 fn refused(value: &str) -> crate::cli_error::CliError {
@@ -48,17 +64,21 @@ fn refusal_text(value: &str) -> String {
 }
 
 #[test]
-fn each_preset_value_yields_that_presets_group_set() {
-    assert_eq!(groups("minimal").expect("a preset"), [Retrieval, Graph]);
+fn each_preset_value_yields_that_presets_groups_and_names() {
+    let none: &[&str] = &[];
+    assert_eq!(groups("minimal").expect("a preset"), (vec![], MINIMAL));
     assert_eq!(
         groups("coding").expect("a preset"),
-        [Retrieval, ItemRead, Persona]
+        (vec![Retrieval, ItemRead, Persona], none)
     );
     assert_eq!(
         groups("ops").expect("a preset"),
-        [ItemRead, Hygiene, Ops, Retention]
+        (vec![ItemRead, Hygiene, Ops, Retention], none)
     );
-    assert_eq!(groups("all").expect("a preset"), ToolGroup::ALL);
+    assert_eq!(
+        groups("all").expect("a preset"),
+        (ToolGroup::ALL.to_vec(), none)
+    );
 }
 
 #[test]
@@ -66,7 +86,7 @@ fn a_preset_value_matches_its_own_resolution() {
     for preset in ToolPreset::ALL {
         assert_eq!(
             groups(preset.as_str()).expect("a preset name"),
-            preset.resolve(),
+            (preset.resolve(), preset.tool_names()),
             "`{}` resolves through the shared preset derivation",
             preset.as_str()
         );
@@ -74,11 +94,15 @@ fn a_preset_value_matches_its_own_resolution() {
 }
 
 #[test]
-fn a_custom_value_yields_the_minimal_set_plus_the_listed_groups() {
+fn a_custom_value_yields_the_minimal_names_plus_the_listed_groups() {
     assert_eq!(
         groups("custom:ops").expect("a group list"),
-        [Retrieval, ItemRead, Graph, Ops],
-        "the minimal set stays, and `ops` brings the read group it requires"
+        (vec![ItemRead, Ops], MINIMAL),
+        "the minimal names stay, and `ops` brings the read group it requires"
+    );
+    assert_eq!(
+        groups("custom:graph").expect("a group list"),
+        (vec![Graph], MINIMAL)
     );
 }
 
@@ -88,7 +112,7 @@ fn a_custom_value_adds_what_the_listed_groups_require() {
     // item-read again: the closure carries both.
     assert_eq!(
         groups("custom:sync").expect("a group list"),
-        [Retrieval, ItemWrite, ItemRead, Graph, Sync]
+        (vec![ItemWrite, ItemRead, Sync], MINIMAL)
     );
 }
 
@@ -155,7 +179,7 @@ fn no_flag_leaves_the_configured_setting_to_decide() {
             "--tools", "coding"
         ]))
         .expect("a preset"),
-        Some(vec![Retrieval, ItemRead, Persona])
+        Some((vec![Retrieval, ItemRead, Persona], &[][..]))
     );
 }
 
@@ -166,4 +190,15 @@ fn the_help_block_states_the_accepted_values_and_the_default() {
     }
     assert!(HELP_BLOCK.contains("mcp.tool_profile"), "{}", HELP_BLOCK);
     assert!(HELP_BLOCK.contains("`minimal` preset"), "{}", HELP_BLOCK);
+}
+
+#[test]
+fn a_selected_name_no_tool_carries_stops_the_open() {
+    let opts = clio_mcp::runtime::McpOpenOptions::default();
+    let runtime = clio_config::Runtime::with_env(&|_: &str| None);
+    let unbound: Selection = (Vec::new(), &["not_a_tool"]);
+    let Err(error) = open_state_with_runtime(&opts, runtime, Some(&unbound), None) else {
+        panic!("an unbound name opens no state");
+    };
+    assert_eq!(error.message, "unknown tool `not_a_tool`");
 }

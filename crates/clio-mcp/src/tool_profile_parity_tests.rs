@@ -8,7 +8,7 @@
 //! refused at the `tools/call` gate, in the same `-32602` shape an unknown
 //! name gets, before its argument contract or its body is reached.
 //!
-//! Every catalog tool is called through `tools/call` while the selected preset
+//! Every catalog tool is called through `tools/call` while the selection in force
 //! omits it, and the answer has to be that gate refusal. The same call while
 //! listed reaches the tool, so a listed tool keeps behaving exactly as it did
 //! before the gate started reading the view.
@@ -140,22 +140,22 @@ fn listed(state: &Arc<McpState>) -> Vec<String> {
     names
 }
 
-/// The minimal preset's tool names, so a membership change fails these tests.
-const MINIMAL_TOOLS: [&str; 6] = [
-    "associations",
-    "compose_context",
-    "graph_link",
-    "graph_query",
-    "intent_gate",
-    "retrieve",
-];
-
-/// The minimal preset's expected listing, sorted.
+/// The minimal preset's listing, sorted and written out, so a membership change fails here.
 fn expected_minimal() -> Vec<String> {
-    MINIMAL_TOOLS
-        .iter()
-        .map(|name| (*name).to_owned())
-        .collect()
+    [
+        "compose_context",
+        "get",
+        "persona_get",
+        "retrieve",
+        "store",
+        "task_get",
+        "task_upsert",
+        "triple_add",
+        "triple_query",
+        "update",
+    ]
+    .map(str::to_owned)
+    .to_vec()
 }
 
 /// The full bound set the argument contract reads, which `all` advertises sorted.
@@ -344,10 +344,10 @@ fn replacing_the_server_config_changes_the_next_listing() {
 
     let before = listed(&state);
     assert_eq!(before, expected_minimal());
-    assert!(!before.contains(&"store".to_owned()));
+    assert!(!before.contains(&"discard".to_owned()));
     assert_eq!(
-        gate_refusal(&state, "store", &json!({})).1,
-        "unknown tool `store`"
+        gate_refusal(&state, "discard", &json!({})).1,
+        "unknown tool `discard`"
     );
 
     // The runtime behind `state.config` is server-owned: the host replaces the
@@ -363,10 +363,10 @@ fn replacing_the_server_config_changes_the_next_listing() {
 
     let after = listed(&state);
     assert_eq!(after, full_catalog());
-    assert!(after.contains(&"store".to_owned()), "{after:?}");
+    assert!(after.contains(&"discard".to_owned()), "{after:?}");
     // The gate followed the same view: the name it refused now dispatches.
     assert!(
-        call(&state, "store", &json!({})).get("error").is_none(),
+        call(&state, "discard", &json!({})).get("error").is_none(),
         "the widened profile dispatches the name it now lists"
     );
 
@@ -393,12 +393,13 @@ fn replacing_the_server_config_changes_the_next_listing() {
 fn every_catalog_tool_is_refused_at_the_gate_when_hidden() {
     let hidden_state = state_with("{}");
     let visible_state = state_with(r#"{"mcp": {"tool_profile": "all"}}"#);
-    let set_profile = |state: &Arc<McpState>, preset: &str| {
+    // A selection that lists every bound tool except `hidden`, so no tool escapes
+    // the loop because every preset happens to list it.
+    let list_all_but = |state: &Arc<McpState>, hidden: &str| {
+        let mut others = bound_tools();
+        others.retain(|name| *name != hidden);
         let mut runtime = state.config.lock().expect("config runtime mutex poisoned");
-        let layer = format!(r#"{{"mcp": {{"tool_profile": "{preset}"}}}}"#);
-        runtime
-            .load_file_json(&layer)
-            .expect("a valid config layer");
+        runtime.set_mcp_tool_names(&others).expect("bound names");
         // The seam reads the same runtime, so the guard is gone by now.
         drop(runtime);
         let _ = state.replace_tool_view();
@@ -414,13 +415,10 @@ fn every_catalog_tool_is_refused_at_the_gate_when_hidden() {
     catalog.sort_unstable();
     assert_eq!(names, catalog, "the loop must call every catalog tool");
     for name in names {
-        let hidden_by = ["minimal", "coding", "ops"]
-            .into_iter()
-            .find(|preset| {
-                set_profile(&hidden_state, preset);
-                !listed(&hidden_state).contains(&name.to_owned())
-            })
-            .unwrap_or_else(|| panic!("no preset hides the bound tool `{name}`"));
+        list_all_but(&hidden_state, name);
+        let mut advertised = catalog.clone();
+        advertised.retain(|other| *other != name);
+        assert_eq!(listed(&hidden_state), advertised, "only `{name}` is hidden");
         // The arguments come from the tool's own published schema and are the
         // same on both sides, so the profile is the only difference.
         let args = minimal_args(
@@ -429,7 +427,7 @@ fn every_catalog_tool_is_refused_at_the_gate_when_hidden() {
                 .to_tool(),
         );
         let (code, message) = gate_refusal(&hidden_state, name, &args);
-        assert_eq!(code, -32602, "`{name}` hidden by {hidden_by}: {message}");
+        assert_eq!(code, -32602, "`{name}`: {message}");
         assert_eq!(message, format!("unknown tool `{name}`"));
         assert!(
             listed(&visible_state).contains(&name.to_owned()),

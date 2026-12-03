@@ -82,6 +82,7 @@ pub struct Runtime {
     retention: RetentionStore,
     retention_path: Option<PathBuf>,
     tool_groups: Option<Vec<ToolGroup>>,
+    tool_names: Vec<&'static str>,
     discovery: Option<bool>,
 }
 
@@ -170,6 +171,7 @@ impl Runtime {
             retention: RetentionStore::default(),
             retention_path,
             tool_groups: None,
+            tool_names: Vec::new(),
             discovery: None,
         };
         rt.finish_boot(get);

@@ -77,19 +77,19 @@ pub fn schema_pack() -> Value {
     pack_document(&catalog_defs(), SHIPPED_PACK_SHAPE)
 }
 
-/// Build the `tool_schema` pack holding only the tools `groups` select, in the
-/// shape this build ships.
+/// Build the `tool_schema` pack holding only the tools the selection holds, in
+/// the shape this build ships.
 ///
-/// The selection resolves through [`clio_types::tools_of`], the same derivation
-/// a preset resolves through, so a narrowed pack and a listing made under that
-/// selection hold the same tools. The hash covers the tools the pack publishes,
-/// exactly as it does for the full pack.
+/// The selection resolves through [`clio_types::selection`], the same derivation
+/// a listing made under that selection resolves through, so a narrowed pack and
+/// that listing hold the same tools. The hash covers the tools the pack
+/// publishes, exactly as it does for the full pack.
 #[must_use]
-pub fn schema_pack_for_groups(groups: &[clio_types::ToolGroup]) -> Value {
-    let names = clio_types::tools_of(groups);
+pub fn schema_pack_for_selection(groups: &[clio_types::ToolGroup], names: &[&str]) -> Value {
+    let visible = clio_types::selection(groups, names);
     let tools: Vec<ToolDef> = catalog_defs()
         .into_iter()
-        .filter(|def| names.contains(&def.name))
+        .filter(|def| visible.contains(&def.name))
         .collect();
     pack_document(&tools, SHIPPED_PACK_SHAPE)
 }
@@ -103,7 +103,7 @@ pub fn schema_pack_for_groups(groups: &[clio_types::ToolGroup]) -> Value {
 ///
 /// The shape parameter is not part of the crate's public surface: the only
 /// shape an outside caller can reach is the one [`schema_pack`] and
-/// [`schema_pack_for_groups`] ship.
+/// [`schema_pack_for_selection`] ship.
 #[must_use]
 pub(crate) fn pack_document(tools: &[ToolDef], shape: PackShape) -> Value {
     let tools: Vec<Value> = tools

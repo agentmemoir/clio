@@ -134,8 +134,8 @@ fn the_description_is_the_catalog_definition() {
 fn a_tool_the_profile_hides_is_absent_from_search_and_refused_like_an_unknown_name() {
     let hidden = state_with(r#"{"mcp": {"tool_profile": "minimal", "discovery": true}}"#);
     assert!(
-        !listed(&hidden).contains(&"store".to_owned()),
-        "the minimal profile hides store"
+        !listed(&hidden).contains(&"discard".to_owned()),
+        "the minimal profile hides discard"
     );
 
     // The search page drops the hidden tool rather than marking it, while the
@@ -143,13 +143,13 @@ fn a_tool_the_profile_hides_is_absent_from_search_and_refused_like_an_unknown_na
     let page = call(
         &hidden,
         "tool_search",
-        &json!({ "query": "store retrieve" }),
+        &json!({ "query": "discard retrieve" }),
     );
     let tools = page["result"]["structuredContent"]["tools"]
         .as_array()
         .expect("a search page");
     assert!(
-        !tools.iter().any(|tool| tool["name"] == json!("store")),
+        !tools.iter().any(|tool| tool["name"] == json!("discard")),
         "a hidden tool never appears in a page: {page}"
     );
     assert!(
@@ -157,7 +157,7 @@ fn a_tool_the_profile_hides_is_absent_from_search_and_refused_like_an_unknown_na
         "an advertised tool still matches: {page}"
     );
 
-    let described_hidden = call(&hidden, TOOL_DESCRIBE, &json!({ "name": "store" }));
+    let described_hidden = call(&hidden, TOOL_DESCRIBE, &json!({ "name": "discard" }));
     let described_absent = call(&hidden, TOOL_DESCRIBE, &json!({ "name": "no_such_tool" }));
     // One code, one envelope, no `data`: apart from the name the caller
     // supplied, a hidden tool is refused the way an undefined name is.
@@ -180,13 +180,13 @@ fn a_tool_the_profile_hides_is_absent_from_search_and_refused_like_an_unknown_na
     }
     assert_eq!(
         described_hidden["error"]["message"],
-        json!("unknown tool `store`")
+        json!("unknown tool `discard`")
     );
     assert_eq!(
         described_hidden["error"]["message"]
             .as_str()
             .unwrap_or_default()
-            .replace("store", "<name>"),
+            .replace("discard", "<name>"),
         described_absent["error"]["message"]
             .as_str()
             .unwrap_or_default()
