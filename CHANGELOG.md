@@ -4,6 +4,23 @@ All notable changes to Clio. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-03
+
+### Added
+
+- MCP servers have a new `read-only` tool profile, selected with `--tools read-only` or the `mcp.tool_profile` setting: it lists `retrieve`, `compose_context`, `get`, `persona_get`, `task_get`, and `triple_query`, and a call to any other tool is refused as an unknown tool. These tools cannot add, change or remove a memory, task, preference or triple; `retrieve` and `compose_context` still update the links between items, and the server's background indexing and maintenance still run. The default profile stays `minimal`. [Issue #853](https://github.com/agentmemoir/clio/issues/853)
+
+### Changed
+
+- The default `minimal` MCP tool profile can now save memory as well as read it: it lists `store`, `update`, `task_upsert`, `triple_add`, `get`, `retrieve`, `compose_context`, `persona_get`, `task_get`, and `triple_query`, so a server registered by `clio install` accepts writes without a `--tools` flag, and `custom:GROUP[,GROUP]` adds its groups to these ten tools. The profile no longer lists `intent_gate` (call `retrieve` directly), `associations` and `graph_query` (call `retrieve` with `expand_graph: true`), or `graph_link` (start the server with `--tools custom:graph` or `--tools all`); a call to a tool the profile does not list is refused as an unknown tool. [Issue #853](https://github.com/agentmemoir/clio/issues/853)
+
+### Fixed
+
+- A process that stores an item over `clio mcp stdio` and then exits now leaves that item indexed for the next process, which can find it with `retrieve`. `retrieve` adds a warning while items of the queried bank are not indexed yet, and `clio recall` prints that warning on an empty page. [Issue #857](https://github.com/agentmemoir/clio/issues/857)
+- An item that changes while its index job runs is now indexed again, so search finds its new text. Before, the finished job also removed the request to index the change, and the index kept the old text with no warning. A failed attempt on the old text no longer counts against the new text. When two processes index one item at the same time and the slower one writes old text last, the item is queued again and corrected. This applies to SQLite and Postgres, and to `reindex`. [Issue #862](https://github.com/agentmemoir/clio/issues/862)
+- Fixed the golden CLI help fixture so the version banner reads 0.2.1 again, because the 0.2.1 release bump left the fixture showing 0.1.0 and the golden repeatability tests failed. The fixture is regenerated through the documented capture path. [Issue #852](https://github.com/agentmemoir/clio/issues/852)
+- `compose_context` and `clio compose-context` now add a warning while items of the queried bank are still waiting to be indexed, as `retrieve` already does, so an empty memory section no longer looks the same as an empty bank. [Issue #861](https://github.com/agentmemoir/clio/issues/861)
+
 ## [0.2.1] - 2026-12-03
 
 ### Fixed
