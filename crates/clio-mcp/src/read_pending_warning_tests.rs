@@ -7,8 +7,9 @@
 //! index jobs still queued for the queried bank.
 //!
 //! ## Owns
-//! - The scenario tests for the queue warning: present while queued, gone after
-//!   a drain, and absent for another bank's queue
+//! - The scenario tests for the queue warning: present while queued, during a
+//!   drain and for a job out of attempts, gone after a drain, absent for
+//!   another bank's queue, and present when the queue cannot be read
 //!
 //! ## Does not own
 //! - The warning itself (`read_pending_warning`)
@@ -20,8 +21,12 @@
 //!
 //! Keep this module focused on the pending-index warning.
 
+use super::{QUEUE_WARNING_PREFIX, queue_warning};
 use crate::runtime::{McpOpenOptions, McpState};
 use crate::write_tools::dispatch;
+use clio_index::{DEFAULT_MAX_ATTEMPTS, Embedder};
+use clio_store::IndexStore;
+use clio_types::{AmError, ErrorCode};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -54,20 +59,22 @@ fn store(state: &McpState, bank: &str, id: &str) {
     assert_eq!(out["ok"], json!(true), "{out}");
 }
 
-/// The queue warnings in a `retrieve` reply on `bank`.
+/// The queue warnings in a `retrieve` reply on `bank`. The explanation trace
+/// must carry the same list as the reply.
 fn queue_warnings(state: &McpState, bank: &str) -> Vec<String> {
     let out: Value = dispatch(
         state,
         "retrieve",
-        &json!({"query": "exit drain gist", "bank": bank}),
+        &json!({"query": "pending gist", "bank": bank, "explain": true}),
     );
     assert_eq!(out["ok"], json!(true), "{out}");
+    assert_eq!(out["warnings"], out["explanation"]["warnings"], "{out}");
     out["warnings"]
         .as_array()
         .expect("warnings list")
         .iter()
         .filter_map(Value::as_str)
-        .filter(|text| text.contains("still queued"))
+        .filter(|text| text.starts_with(QUEUE_WARNING_PREFIX))
         .map(str::to_owned)
         .collect()
 }
@@ -79,7 +86,7 @@ fn queued_jobs_for_the_bank_add_one_warning_that_names_the_count() {
     store(&state, BANK, "itm-pending-b");
     let warnings = queue_warnings(&state, BANK);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(warnings[0].starts_with("2 index jobs"), "{warnings:?}");
+    assert!(warnings[0].contains("this bank: 2;"), "{warnings:?}");
 }
 
 #[test]
@@ -95,4 +102,71 @@ fn another_banks_queue_adds_no_warning() {
     let state = state();
     store(&state, "pending-other", "itm-pending-d");
     assert_eq!(queue_warnings(&state, BANK), Vec::<String>::new());
+}
+
+/// A query embedder that finishes one queued job while the search runs, as the
+/// sweeper can.
+struct FinishingEmbedder {
+    index: Arc<dyn IndexStore>,
+    dims: usize,
+    model_id: String,
+}
+
+impl Embedder for FinishingEmbedder {
+    fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, AmError> {
+        self.index.finish_index_job(BANK, "itm-pending-e")?;
+        Ok(vec![vec![1.0; self.dims]; texts.len()])
+    }
+
+    fn health(&self) -> Result<(), AmError> {
+        Ok(())
+    }
+
+    fn model_id(&self) -> String {
+        self.model_id.clone()
+    }
+
+    fn dims(&self) -> usize {
+        self.dims
+    }
+}
+
+#[test]
+fn a_job_that_finishes_during_the_search_is_still_reported() {
+    let mut state = state();
+    store(&state, BANK, "itm-pending-e");
+    let space = state.store.embedding_space().expect("space");
+    let embedder = FinishingEmbedder {
+        index: Arc::clone(&state.index),
+        dims: space.dims,
+        model_id: space.model_id,
+    };
+    let runtime = Arc::get_mut(&mut state).expect("unique state");
+    Arc::get_mut(&mut runtime.retriever)
+        .expect("unique retriever")
+        .set_embedder(Arc::new(embedder));
+    assert_eq!(queue_warnings(&state, BANK).len(), 1);
+    assert_eq!(queue_warnings(&state, BANK), Vec::<String>::new());
+}
+
+#[test]
+fn a_job_out_of_attempts_is_still_reported() {
+    let state = state();
+    store(&state, BANK, "itm-pending-f");
+    for _ in 0..DEFAULT_MAX_ATTEMPTS {
+        state
+            .index
+            .fail_index_job(BANK, "itm-pending-f", "provider down")
+            .expect("fail");
+    }
+    state.drain_index().expect("drain");
+    assert_eq!(queue_warnings(&state, BANK).len(), 1);
+}
+
+#[test]
+fn a_queue_that_cannot_be_read_is_a_warning() {
+    let error = AmError::new(ErrorCode::StorageBusy, "locked");
+    let warning = queue_warning(BANK, Err(error)).expect("a warning");
+    assert!(warning.starts_with(QUEUE_WARNING_PREFIX), "{warning}");
+    assert!(warning.contains("storage_busy"), "{warning}");
 }

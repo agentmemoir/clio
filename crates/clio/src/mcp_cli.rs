@@ -254,11 +254,11 @@ pub(crate) fn mcp_stdio_serve<R: std::io::BufRead, W: std::io::Write>(
                         Ok(0) => {}
                         Ok(waiting) => {
                             eprintln!(
-                                "{waiting} index jobs still queued at exit; retrieve reports them until indexed"
+                                "index jobs unfinished at exit: {waiting}; retrieve reports them until they are indexed"
                             );
                         }
                         Err(error) => {
-                            eprintln!("index queue count failed at exit ({})", error.code);
+                            eprintln!("index queue could not be read at exit ({})", error.code);
                         }
                     }
                     ExitCode::SUCCESS

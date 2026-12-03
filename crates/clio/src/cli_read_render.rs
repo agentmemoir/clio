@@ -153,7 +153,8 @@ fn render_recall(payload: &Value, palette: Palette) -> String {
 }
 
 /// The text for a recall that matched nothing: `no results`, plus each floor
-/// warning that names the floor that emptied the page.
+/// warning that names the floor that emptied the page, and the warning that the
+/// index queue may hold the missing item.
 ///
 /// The floor warnings are identified by the suffix their owner,
 /// `clio_retrieve::floors`, builds them with, so the two crates share one
@@ -173,7 +174,10 @@ fn empty_recall_text(payload: &Value) -> String {
             warnings
                 .iter()
                 .filter_map(Value::as_str)
-                .filter(|warning| warning.contains(clio_retrieve::FLOOR_BINDING_WARNING_SUFFIX))
+                .filter(|warning| {
+                    warning.contains(clio_retrieve::FLOOR_BINDING_WARNING_SUFFIX)
+                        || warning.starts_with(clio_mcp::QUEUE_WARNING_PREFIX)
+                })
                 .map(str::to_owned),
         );
     }

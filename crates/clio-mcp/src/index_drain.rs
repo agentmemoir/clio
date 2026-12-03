@@ -10,6 +10,7 @@
 //! - `IndexDrain`: a bounded `drain` entry plus `status` over one store backend
 //! - `INDEX_MAX_BATCH` / `INDEX_SWEEP_INTERVAL` runtime cadence bounds
 //! - The exit drain: `IndexDrain::drain_until_idle` and `McpState::drain_at_exit`
+//! - `McpState::queued_jobs`: every unfinished outbox row, for reporting
 //!
 //! ## Does not own
 //! - Outbox processing semantics (`clio_index::IndexCoordinator`)
@@ -32,9 +33,9 @@
 
 use crate::runtime::McpState;
 use clio_index::{DEFAULT_MAX_ATTEMPTS, Embedder, IndexCoordinator, IndexStatus, ProcessReport};
-use clio_store::{IndexStore, Store};
+use clio_store::{IndexJob, IndexStore, Store};
 use clio_types::AmError;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
 /// Max outbox jobs drained per tick (documented backpressure bound).
@@ -49,6 +50,7 @@ const EXIT_DRAIN_LIMIT: Duration = Duration::from_millis(1500);
 pub struct IndexDrain {
     coordinator: IndexCoordinator,
     batch: usize,
+    pass: Mutex<()>,
 }
 
 impl IndexDrain {
@@ -70,6 +72,7 @@ impl IndexDrain {
         Ok(Self {
             coordinator,
             batch: batch.max(1),
+            pass: Mutex::new(()),
         })
     }
 
@@ -87,9 +90,13 @@ impl IndexDrain {
 
     /// Process one bounded batch of due jobs without blocking any response.
     ///
+    /// One pass runs at a time. The sweeper and the exit drain would otherwise
+    /// pick the same rows, embed them twice and charge one outage as two attempts.
+    ///
     /// # Errors
     /// Queue read/write failures (per-job failures land on the job row).
     pub fn drain(&self) -> Result<ProcessReport, AmError> {
+        let _pass = self.pass.lock().unwrap_or_else(PoisonError::into_inner);
         self.coordinator.process_pending(self.batch)
     }
 
@@ -121,14 +128,6 @@ impl IndexDrain {
         while completed(&self.drain()?) > 0 {}
         Ok(())
     }
-
-    /// Number of index jobs still queued across every bank.
-    ///
-    /// # Errors
-    /// Coverage query failures.
-    pub fn pending_jobs(&self) -> Result<u64, AmError> {
-        Ok(self.status(None)?.coverage.pending_jobs)
-    }
 }
 
 /// Jobs one pass completed. Each leaves its queue row; a failed job keeps it.
@@ -149,14 +148,27 @@ pub(crate) fn finish_within(limit: Duration, drain: impl FnOnce() + Send + 'stat
 }
 
 impl McpState {
-    /// Drain queued index jobs after stdin closes, for at most the exit limit.
+    /// Every unfinished index job: waiting, in retry backoff, or out of attempts.
     ///
-    /// Returns the jobs still queued when the wait ends. A drain still running
-    /// at the limit keeps its rows, and the next `retrieve` reports them.
+    /// Reads the queue alone, because the coverage counts also scan the items
+    /// and both indexes.
     ///
     /// # Errors
-    /// Coverage query failures for the returned count.
-    pub fn drain_at_exit(self: &Arc<Self>) -> Result<u64, AmError> {
+    /// Queue read failures.
+    pub(crate) fn queued_jobs(&self) -> Result<Vec<IndexJob>, AmError> {
+        // Half of `usize::MAX` is the largest limit both SQL backends accept.
+        self.index
+            .pending_index_jobs(usize::MAX / 2, None, u32::MAX)
+    }
+
+    /// Drain queued index jobs after stdin closes, for at most the exit limit.
+    ///
+    /// Returns the number of unfinished jobs when the wait ends. A drain still
+    /// running at the limit keeps its rows, and the next `retrieve` reports them.
+    ///
+    /// # Errors
+    /// Queue read failures for the returned count.
+    pub fn drain_at_exit(self: &Arc<Self>) -> Result<usize, AmError> {
         let state = Arc::clone(self);
         finish_within(EXIT_DRAIN_LIMIT, move || {
             if let Err(error) = state.index_drain.drain_until_idle() {
@@ -166,7 +178,7 @@ impl McpState {
                 );
             }
         });
-        self.index_drain.pending_jobs()
+        Ok(self.queued_jobs()?.len())
     }
 }
 

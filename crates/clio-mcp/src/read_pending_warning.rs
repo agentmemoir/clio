@@ -7,40 +7,47 @@
 //! when the queried bank still has index jobs waiting.
 //!
 //! ## Owns
-//! - `add_pending_warning`: one entry in the reply's top-level `warnings`
+//! - `queue_warning`: the text of one entry in the reply's `warnings`
+//! - `QUEUE_WARNING_PREFIX`: how a caller recognises that entry
 //!
 //! ## Does not own
 //! - The retrieve binding (`read_retrieve`)
-//! - The index queue and its count (`index_drain` / `runtime_index`)
+//! - The index queue and the read of its rows (`index_drain`)
 //!
 //! ## Boundary
 //!
 //! Changes to how `retrieve` reports a waiting queue should normally require
-//! changes here. Changes to the drain or to its counts should not.
+//! changes here. Changes to the drain should not.
 //!
 //! Keep this module focused on the pending-index warning.
 
-use crate::runtime::McpState;
-use serde_json::Value;
+use clio_store::IndexJob;
+use clio_types::AmError;
 
-/// Add a warning to `reply` when `bank` still has index jobs queued. A count
-/// that cannot be read is a warning too, so the read itself never fails here.
-pub(crate) fn add_pending_warning(state: &McpState, bank: &str, reply: &mut Value) {
-    let warning = match state.index_status_json(bank) {
-        Ok(status) => match status["pending_jobs"].as_u64() {
-            Some(0) => return,
-            Some(pending) => {
-                format!("{pending} index jobs still queued for this bank; results may omit them")
-            }
-            None => "index queue count unavailable; results may omit queued items".to_owned(),
-        },
-        Err(error) => format!(
-            "index queue count failed ({}); results may omit queued items",
+/// How every queue warning starts. The text view of the command line keeps the
+/// warnings that start with it on an empty page.
+pub const QUEUE_WARNING_PREFIX: &str = "index queue";
+
+/// The warning for `bank`, or `None` when none of `queued` belongs to it. A
+/// queue that cannot be read is a warning too, so the read itself never fails here.
+///
+/// Read `queued` before the search: a job that finishes while the search runs may
+/// still be missing from its hits.
+pub(crate) fn queue_warning(bank: &str, queued: Result<Vec<IndexJob>, AmError>) -> Option<String> {
+    match queued {
+        Ok(jobs) => {
+            let unfinished = jobs.iter().filter(|job| job.bank_id == bank).count();
+            (unfinished > 0).then(|| {
+                format!(
+                    "{QUEUE_WARNING_PREFIX} holds unfinished jobs for this bank: {unfinished}; \
+                     results may omit their items"
+                )
+            })
+        }
+        Err(error) => Some(format!(
+            "{QUEUE_WARNING_PREFIX} could not be read ({}); results may omit queued items",
             error.code
-        ),
-    };
-    if let Some(warnings) = reply["warnings"].as_array_mut() {
-        warnings.push(Value::String(warning));
+        )),
     }
 }
 
