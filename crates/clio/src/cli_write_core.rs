@@ -301,7 +301,7 @@ pub(crate) fn caller_item_id() -> String {
 fn render_stored(payload: &Value) -> String {
     let id = payload.get("id").and_then(Value::as_str).unwrap_or("?");
     match payload.get("admission_score").and_then(Value::as_f64) {
-        Some(score) => format!("stored {id} (admission_score {score})"),
+        Some(score) => format!("stored {id} (admission_score {score:.2})"),
         None => format!("stored {id}"),
     }
 }

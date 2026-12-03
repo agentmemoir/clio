@@ -73,6 +73,15 @@ fn text_mode_remember_dry_run_renders_the_preview_not_a_write() {
 }
 
 #[test]
+fn text_mode_remember_rounds_admission_score_to_two_decimals() {
+    // The text line shows two decimals; the JSON payload keeps full precision.
+    assert_eq!(
+        super::render_stored(&json!({"id": "itm-1", "admission_score": 0.7958})),
+        "stored itm-1 (admission_score 0.80)"
+    );
+}
+
+#[test]
 fn render_views_fall_back_deterministically() {
     // The fallback arms keep text output stable when an optional field is
     // absent from a tool payload.
