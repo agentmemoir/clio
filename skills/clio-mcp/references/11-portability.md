@@ -4,7 +4,7 @@
 
 Move or review memory exports and imports.
 
-The default `minimal` preset does not list this group, so `tools/list` may not show it, and a tool a preset does not list stays callable by name.
+The default `minimal` preset does not list this group, so `tools/list` may not show it, and a call to one of its tools is refused as `unknown tool`.
 
 ## Tools
 
