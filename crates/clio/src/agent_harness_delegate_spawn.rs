@@ -89,3 +89,7 @@ pub(super) fn run_vendor(
     }
     unreachable!("the loop returns or errors on its last attempt");
 }
+
+#[cfg(test)]
+#[path = "agent_harness_delegate_spawn_tests.rs"]
+mod tests;

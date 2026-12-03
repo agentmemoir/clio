@@ -155,3 +155,7 @@ pub(super) fn create_backup(
         .open(target)
         .map_err(|e| io_error("back up", target, &e))
 }
+
+#[cfg(test)]
+#[path = "agent_harness_write_backup_unit_tests.rs"]
+mod tests;
