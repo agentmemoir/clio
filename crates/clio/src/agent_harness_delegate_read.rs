@@ -75,8 +75,8 @@ fn read_json_entry(
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(format!("{} could not be read: {err}", config.display())),
     };
-    let value: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|err| format!("{} is not valid JSON: {err}", config.display()))?;
+    let value = parse_jsonc(&text)
+        .map_err(|detail| format!("{} is not valid JSON: {detail}", config.display()))?;
     for prefix in key_prefixes {
         let mut node = &value;
         let mut found = true;
@@ -93,6 +93,40 @@ fn read_json_entry(
         }
     }
     Ok(None)
+}
+
+/// Parse a JSON or JSONC config into a `serde_json` value. Comments are allowed,
+/// as `OpenCode` allows them. An empty file has no value and is an error, as it
+/// was before comments were allowed.
+fn parse_jsonc(text: &str) -> Result<serde_json::Value, String> {
+    let parsed = jsonc_parser::parse_to_value(text, &jsonc_parser::ParseOptions::default())
+        .map_err(|err| err.to_string())?;
+    parsed
+        .map(to_serde)
+        .ok_or_else(|| "the file holds no value".to_owned())
+}
+
+/// Convert a parsed JSONC value into a `serde_json` value. A number that
+/// `serde_json` cannot hold becomes `null`; the entry judgment never reads one.
+fn to_serde(value: jsonc_parser::JsonValue<'_>) -> serde_json::Value {
+    use jsonc_parser::JsonValue;
+    match value {
+        JsonValue::String(text) => serde_json::Value::String(text.into_owned()),
+        JsonValue::Number(text) => text
+            .parse::<serde_json::Number>()
+            .map_or(serde_json::Value::Null, serde_json::Value::Number),
+        JsonValue::Boolean(flag) => serde_json::Value::Bool(flag),
+        JsonValue::Null => serde_json::Value::Null,
+        JsonValue::Array(items) => {
+            serde_json::Value::Array(items.into_iter().map(to_serde).collect())
+        }
+        JsonValue::Object(props) => serde_json::Value::Object(
+            props
+                .into_iter()
+                .map(|(key, value)| (key.into_owned(), to_serde(value)))
+                .collect(),
+        ),
+    }
 }
 
 /// Read a text config and ask the shape predicate for the server's own block.

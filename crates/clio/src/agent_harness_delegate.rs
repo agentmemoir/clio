@@ -27,6 +27,8 @@
 //!   and command builders (see `agent_harness`)
 //! - How a config file is parsed, judged, or byte-edited (see
 //!   `agent_harness_delegate_read` and `agent_harness_write`)
+//! - Starting the vendor process and collecting its output; see
+//!   `agent_harness_delegate_spawn`
 //! - Printing results or choosing process exit codes; callers do that
 //!
 //! ## Boundary
@@ -39,12 +41,15 @@
 //! Keep this module focused on the delegate run and its outcome.
 
 use crate::agent_harness::{HarnessRecord, ReadBack, snippet_from_argv};
-use crate::agent_harness_delegate_path::{Held, path_candidates};
+use crate::agent_harness_delegate_path::path_candidates;
 use crate::agent_harness_delegate_read::{entry_points_at, read_entry};
 use crate::agent_harness_write::{RemoveOutcome, WriteError};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+
+#[path = "agent_harness_delegate_spawn.rs"]
+mod spawn;
+use spawn::run_vendor;
 
 /// How a harness binary is found: a binary name, and its `PATH` candidates in
 /// search order.
@@ -212,6 +217,9 @@ fn run_and_verify(
         .then(|| add_confirmation(record))
         .flatten();
     let (code, output) = run_step(record, env, &argv, &snippet, stdin)?;
+    if want == Want::Present {
+        set_protocol(record, server_name, env)?;
+    }
     let entry = read_entry(record, &env.config_path(record), server_name, exe)
         .map_err(|detail| DelegateError::VerificationFailed { detail })?;
     let clean = exit_meaning(record, code) == ExitMeaning::Clean;
@@ -245,7 +253,44 @@ fn run_and_verify(
     }
 }
 
-/// Remove Clio's entry from a JSON config with the shared writer, used for a
+/// `OpenCode` needs `"protocol": "auto"` on Clio's entry, or it fails the MCP
+/// `initialize` handshake. The vendor add rewrites the entry, so the key is set
+/// again after every add. Other harnesses have no such key and nothing is written.
+fn set_protocol(
+    record: &HarnessRecord,
+    server_name: &str,
+    env: &DelegateEnv,
+) -> Result<(), DelegateError> {
+    if record.name != "opencode" {
+        return Ok(());
+    }
+    let ReadBack::Json { key_prefixes } = record.read_back else {
+        return Err(DelegateError::VerificationFailed {
+            detail: format!(
+                "{} has no JSON key path, so Clio cannot set its protocol",
+                record.name
+            ),
+        });
+    };
+    crate::agent_harness_write::set_server_string(
+        &env.config_path(record),
+        key_prefixes,
+        server_name,
+        "protocol",
+        "auto",
+    )
+    .map_err(|err| match err {
+        WriteError::Unparseable { path, snippet } => DelegateError::VerificationFailed {
+            detail: format!(
+                "{} is not valid JSON; set \"protocol\": \"auto\" by hand: {snippet}",
+                path.display()
+            ),
+        },
+        WriteError::Io { detail } => DelegateError::VerificationFailed { detail },
+    })
+}
+
+/// Remove Clio's entry from a JSONC config with comments kept, used for a
 /// harness with no vendor remove command, then confirm the entry is gone.
 fn remove_direct(
     record: &HarnessRecord,
@@ -261,7 +306,7 @@ fn remove_direct(
             ),
         });
     };
-    let outcome = crate::agent_harness_write::remove_server_from_file(
+    let outcome = crate::agent_harness_write::remove_server_from_jsonc(
         &env.config_path(record),
         key_prefixes,
         server_name,
@@ -355,6 +400,7 @@ fn repair_stale(
     let add_snippet = record.manual_snippet(server_name, exe);
     let confirm = add_confirmation(record);
     let (add_code, add_output) = run_step(record, env, &add_argv, &add_snippet, confirm)?;
+    set_protocol(record, server_name, env)?;
     match read(env)? {
         Some(value) if entry_points_at(&value, exe) => Ok("installed".to_owned()),
         Some(_) => Err(DelegateError::VerificationFailed {
@@ -373,70 +419,6 @@ fn repair_stale(
     }
 }
 
-/// Run the vendor command with its registry arguments and collect its output.
-/// The first `PATH` candidate that opens is held once before the first attempt,
-/// and every attempt starts that held file, so the exec targets the file whose
-/// type and exec bit were checked. A non-executable earlier candidate falls
-/// through to a later one. `PATH` order still trusts a writable directory, and
-/// only the opened object is guaranteed to be the object started. A `stdin`
-/// confirmation, when present, is written and its handle dropped so the vendor
-/// sees end of input; writing is best effort and the read-back still decides.
-/// Both output streams are drained while it runs, so a chatty vendor cannot
-/// block on a full pipe. On overlay filesystems, such as inside containers, a
-/// harness binary installed moments ago can briefly report "text file busy", so
-/// that one refusal is retried: up to ten spawn attempts with a short sleep
-/// between attempts, adding at most 180 ms in the busy case and nothing in the
-/// normal case.
-fn run_vendor(
-    candidates: &[PathBuf],
-    args: &[OsString],
-    stdin: Option<&[u8]>,
-) -> std::io::Result<(i32, String)> {
-    const BUSY_SPAWN_ATTEMPTS: u32 = 10;
-    const BUSY_RETRY_BACKOFF: Duration = Duration::from_millis(20);
-    let held = candidates
-        .iter()
-        .find_map(|candidate| Held::open(candidate).ok())
-        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
-    for attempt in 1..=BUSY_SPAWN_ATTEMPTS {
-        let spawned = match stdin {
-            None => held.command().args(args).output(),
-            Some(bytes) => held
-                .command()
-                .args(args)
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .and_then(|mut child| {
-                    use std::io::Write;
-                    if let Some(mut handle) = child.stdin.take() {
-                        let _ = handle.write_all(bytes);
-                    }
-                    child.wait_with_output()
-                }),
-        };
-        match spawned {
-            Ok(out) => {
-                let text = format!(
-                    "{}{}",
-                    String::from_utf8_lossy(&out.stdout),
-                    String::from_utf8_lossy(&out.stderr)
-                );
-                return Ok((out.status.code().unwrap_or(1), text));
-            }
-            Err(err)
-                if err.kind() == std::io::ErrorKind::ExecutableFileBusy
-                    && attempt < BUSY_SPAWN_ATTEMPTS =>
-            {
-                std::thread::sleep(BUSY_RETRY_BACKOFF);
-            }
-            Err(err) => return Err(err),
-        }
-    }
-    unreachable!("the loop returns or errors on its last attempt");
-}
-
 #[cfg(test)]
 #[path = "agent_harness_delegate_test_support_tests.rs"]
 pub(crate) mod test_support_tests;
@@ -448,3 +430,7 @@ mod tests;
 #[cfg(test)]
 #[path = "agent_harness_delegate_harness_tests.rs"]
 mod harness_tests;
+
+#[cfg(test)]
+#[path = "agent_harness_delegate_opencode_tests.rs"]
+mod opencode_tests;

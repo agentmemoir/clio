@@ -30,6 +30,9 @@ publish = false
 [workspace.dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+# Comment-preserving edits of a harness's JSONC config, read with the same
+# parser OpenCode uses. `cst` only: no default or optional extra crates.
+jsonc-parser = { version = "0.34.0", default-features = false, features = ["cst"] }
 clio-types = { path = "crates/clio-types" }
 clio-config = { path = "crates/clio-config" }
 clio-store = { path = "crates/clio-store" }

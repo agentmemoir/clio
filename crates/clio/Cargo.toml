@@ -34,6 +34,7 @@ clio-sync = { workspace = true }
 jiff = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+jsonc-parser = { workspace = true }
 anstyle = { workspace = true }
 cliclack = { workspace = true }
 # The one random source in the workspace, already used by the encryption-key

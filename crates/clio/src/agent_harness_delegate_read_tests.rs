@@ -86,6 +86,40 @@ fn opencode_v2_entry_is_found_under_mcp_servers() {
 }
 
 #[test]
+fn opencode_entry_with_the_protocol_key_points_at_the_exe() {
+    let opencode = record_named("opencode");
+    let fixture = Fixture::new("read-opencode-protocol");
+    let value = serde_json::json!({ "mcp": { "servers": { "clio": {
+        "type": "local",
+        "command": [fixture.exe().to_string_lossy(), "mcp", "stdio"],
+        "protocol": "auto",
+    }}}});
+    let path = fixture.write_raw(opencode, &value.to_string());
+
+    let entry = read_entry(opencode, &path, SERVER_NAME, Some(&fixture.exe()))
+        .expect("good JSON reads")
+        .expect("the entry is present");
+    assert!(entry_points_at(&entry, &fixture.exe()), "{entry:?}");
+}
+
+#[test]
+fn opencode_commented_config_is_read_back_without_error() {
+    let opencode = record_named("opencode");
+    let fixture = Fixture::new("read-opencode-commented");
+    let command =
+        serde_json::to_string(&fixture.exe().to_string_lossy()).expect("a path serializes");
+    let text = format!(
+        "// clio config\n{{\n  // servers\n  \"mcp\": {{\n    \"servers\": {{\n      \"clio\": {{ \"type\": \"stdio\", \"command\": {command}, \"args\": [\"mcp\", \"stdio\"] }}\n    }}\n  }}\n}}\n"
+    );
+    let path = fixture.write_raw(opencode, &text);
+
+    let entry = read_entry(opencode, &path, SERVER_NAME, Some(&fixture.exe()))
+        .expect("a commented JSONC config reads")
+        .expect("the v2 entry is present");
+    assert!(entry_points_at(&entry, &fixture.exe()), "{entry:?}");
+}
+
+#[test]
 fn opencode_v1_entry_is_found_under_the_fallback_key() {
     let opencode = record_named("opencode");
     let fixture = Fixture::new("read-opencode-v1");
