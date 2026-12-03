@@ -393,10 +393,9 @@ mod tests {
             error.message()
         );
         let written = writer.join().expect("the writer ends when the fifo closes");
-        assert!(
-            written > MAX_INPUT_BYTES as u64,
-            "the writer must have supplied the bytes the cap consumed: {written}"
-        );
+        // No lower bound: a write that the closing reader cuts short can return
+        // an error with no count, so the writer's total may sit at or below the
+        // cap. The upper bound below is the evidence that the read stopped there.
         assert!(
             written < MAX_INPUT_BYTES as u64 + PIPE_SLACK,
             "the read stopped at the cap, so only buffered bytes sit unread: {written}"
