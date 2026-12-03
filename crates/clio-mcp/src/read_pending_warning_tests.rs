@@ -87,12 +87,12 @@ fn the_warning_is_gone_once_the_queue_drains() {
     let state = state();
     store(&state, BANK, "itm-pending-c");
     state.drain_index().expect("drain");
-    assert!(queue_warnings(&state, BANK).is_empty());
+    assert_eq!(queue_warnings(&state, BANK), Vec::<String>::new());
 }
 
 #[test]
 fn another_banks_queue_adds_no_warning() {
     let state = state();
     store(&state, "pending-other", "itm-pending-d");
-    assert!(queue_warnings(&state, BANK).is_empty());
+    assert_eq!(queue_warnings(&state, BANK), Vec::<String>::new());
 }

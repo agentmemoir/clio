@@ -28,6 +28,7 @@ const BANK: &str = "exit-drain-bank";
 const ITEM: &str = "itm-exit-drain";
 
 /// One `tools/call` request, answered on its own because this revision has no handshake.
+#[allow(clippy::needless_pass_by_value)]
 fn call(id: u32, name: &str, arguments: Value) -> String {
     json!({
         "jsonrpc": "2.0",

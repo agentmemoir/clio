@@ -252,11 +252,13 @@ pub(crate) fn mcp_stdio_serve<R: std::io::BufRead, W: std::io::Write>(
                     // time, so the next process finds the items it stored.
                     match state.drain_at_exit() {
                         Ok(0) => {}
-                        Ok(waiting) => eprintln!(
-                            "{waiting} index jobs still queued at exit; retrieve reports them until indexed"
-                        ),
+                        Ok(waiting) => {
+                            eprintln!(
+                                "{waiting} index jobs still queued at exit; retrieve reports them until indexed"
+                            );
+                        }
                         Err(error) => {
-                            eprintln!("index queue count failed at exit ({})", error.code)
+                            eprintln!("index queue count failed at exit ({})", error.code);
                         }
                     }
                     ExitCode::SUCCESS

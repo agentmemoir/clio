@@ -361,17 +361,11 @@ fn strip_volatile(mut value: Value) -> Value {
     value
 }
 
-/// The MCP payload and the in-process surface produce the same full response
-/// for the same store and the same anchored arguments, apart from the wall-clock fields.
+/// Both surfaces agree on a drained queue (only the MCP reply warns) apart from clock numbers.
 #[test]
 fn mcp_and_in_process_surfaces_agree_when_the_arm_runs() {
     let state = seeded_state();
-    // The MCP reply warns about queued index jobs; the in-process surface does not,
-    // so the seeded queue is drained first and both surfaces read a settled queue.
-    state
-        .index_drain
-        .drain_until_idle()
-        .expect("drain the seeded queue");
+    state.index_drain.drain_until_idle().expect("drain");
     let args = args(&json!({"query_anchor": ANCHOR}));
     let mcp = call(&state, "retrieve", args.clone());
     let in_process =
