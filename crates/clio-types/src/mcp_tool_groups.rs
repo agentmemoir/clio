@@ -7,8 +7,8 @@
 //!
 //! ## Owns
 //! - `ToolGroup`, `ToolPreset`, and `DEFAULT_PRESET`
-//! - `closure`, `custom`, and `tools_of`, which turn a selection into groups
-//!   and tools
+//! - `closure`, `custom`, `bound_names`, and `selection`, which turn a choice of
+//!   groups and tool names into tools
 //! - The public re-export of `GroupSpec` and `GROUP_TABLE`
 //!
 //! ## Does not own
@@ -160,7 +160,32 @@ pub fn group_of(tool: &str) -> Option<ToolGroup> {
         .map(|row| row.group)
 }
 
-const MINIMAL_GROUPS: [ToolGroup; 2] = [ToolGroup::Retrieval, ToolGroup::Graph];
+/// The tools the `minimal` preset lists by name, in catalog order. It holds no group.
+const MINIMAL_TOOLS: [&str; 10] = [
+    "retrieve",
+    "compose_context",
+    "store",
+    "update",
+    "get",
+    "persona_get",
+    "task_upsert",
+    "task_get",
+    "triple_add",
+    "triple_query",
+];
+
+/// The tools the `read-only` preset lists by name, in catalog order: the reading
+/// half of `MINIMAL_TOOLS`. None of them adds, changes or removes a memory, task,
+/// preference or triple. It holds no group.
+const READ_ONLY_TOOLS: [&str; 6] = [
+    "retrieve",
+    "compose_context",
+    "get",
+    "persona_get",
+    "task_get",
+    "triple_query",
+];
+
 const CODING_GROUPS: [ToolGroup; 3] = [
     ToolGroup::Retrieval,
     ToolGroup::ItemRead,
@@ -178,6 +203,8 @@ const OPS_GROUPS: [ToolGroup; 4] = [
 pub enum ToolPreset {
     /// The default minimal starting set.
     Minimal,
+    /// The reading half of the minimal set.
+    ReadOnly,
     /// A coding-focused set.
     Coding,
     /// An operations-focused set.
@@ -191,13 +218,20 @@ pub const DEFAULT_PRESET: ToolPreset = ToolPreset::Minimal;
 
 impl ToolPreset {
     /// Every preset, in declaration order.
-    pub const ALL: [Self; 4] = [Self::Minimal, Self::Coding, Self::Ops, Self::All];
+    pub const ALL: [Self; 5] = [
+        Self::Minimal,
+        Self::ReadOnly,
+        Self::Coding,
+        Self::Ops,
+        Self::All,
+    ];
 
-    /// The stable `snake_case` name of the preset.
+    /// The stable wire name of the preset.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Minimal => "minimal",
+            Self::ReadOnly => "read-only",
             Self::Coding => "coding",
             Self::Ops => "ops",
             Self::All => "all",
@@ -218,10 +252,20 @@ impl ToolPreset {
     #[must_use]
     pub fn groups(self) -> &'static [ToolGroup] {
         match self {
-            Self::Minimal => &MINIMAL_GROUPS,
+            Self::Minimal | Self::ReadOnly => &[],
             Self::Coding => &CODING_GROUPS,
             Self::Ops => &OPS_GROUPS,
             Self::All => &ToolGroup::ALL,
+        }
+    }
+
+    /// The tools a preset lists by name, outside its groups.
+    #[must_use]
+    pub fn tool_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Minimal => &MINIMAL_TOOLS,
+            Self::ReadOnly => &READ_ONLY_TOOLS,
+            Self::Coding | Self::Ops | Self::All => &[],
         }
     }
 
@@ -231,23 +275,53 @@ impl ToolPreset {
         closure(self.groups())
     }
 
-    /// Every tool the preset's resolved groups hold, in catalog order.
+    /// Every tool the preset lists, through its groups and its names, in catalog order.
     #[must_use]
     pub fn tools(self) -> Vec<&'static str> {
-        tools_of(self.groups())
+        selection(self.groups(), self.tool_names())
     }
 }
 
-/// Every tool a selection of `groups` holds, in catalog order.
+/// Every tool the closure of `groups` holds or `names` lists, in catalog order
+/// and without duplicates.
 ///
-/// This is the one groups-to-tools derivation: a preset and a caller-supplied
-/// selection both resolve through [`closure`] here, so the two can never
-/// advertise different tools for the same groups.
+/// This is the one derivation from a choice to tools: a preset, a transport's
+/// flag, a listing, and a schema pack all resolve here, so no two of them can
+/// hold different tools for the same choice.
 #[must_use]
-pub fn tools_of(groups: &[ToolGroup]) -> Vec<&'static str> {
-    closure(groups)
-        .into_iter()
-        .flat_map(|group| group.spec().tools.iter().copied())
+pub fn selection(groups: &[ToolGroup], names: &[&str]) -> Vec<&'static str> {
+    let groups = closure(groups);
+    GROUP_TABLE
+        .iter()
+        .flat_map(|row| {
+            let whole = groups.contains(&row.group);
+            row.tools
+                .iter()
+                .copied()
+                .filter(move |tool| whole || names.contains(tool))
+        })
+        .collect()
+}
+
+/// The bound tool each name spells, in the order given.
+///
+/// # Errors
+///
+/// Returns `ToolGroupError::UnknownTool` naming the first name that no bound tool
+/// carries, before any partial result is built.
+pub fn bound_names(names: &[&str]) -> Result<Vec<&'static str>, ToolGroupError> {
+    let bound = crate::mcp_tools::bound_tools();
+    names
+        .iter()
+        .map(|name| {
+            bound
+                .iter()
+                .copied()
+                .find(|tool| tool == name)
+                .ok_or_else(|| ToolGroupError::UnknownTool {
+                    name: (*name).to_string(),
+                })
+        })
         .collect()
 }
 
@@ -284,7 +358,10 @@ pub fn closure(groups: &[ToolGroup]) -> Vec<ToolGroup> {
         .collect()
 }
 
-/// Resolve a custom selection against the minimal preset.
+/// Resolve the groups a custom selection names, with their closure.
+///
+/// A custom selection also lists the names of `ToolPreset::Minimal`; the caller
+/// adds those names beside the groups returned here.
 ///
 /// # Errors
 ///
@@ -298,16 +375,19 @@ pub fn custom(selected: &[&str]) -> Result<Vec<ToolGroup>, ToolGroupError> {
         })?;
         resolved.push(group);
     }
-    let mut union = ToolPreset::Minimal.groups().to_vec();
-    union.extend(resolved);
-    Ok(closure(&union))
+    Ok(closure(&resolved))
 }
 
-/// A failure while resolving a custom group selection.
+/// A failure while resolving a tool group or tool name selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolGroupError {
     /// The selection named something that is not a tool group.
     UnknownGroup {
+        /// The name that was given.
+        name: String,
+    },
+    /// The selection named a tool that no bound tool carries.
+    UnknownTool {
         /// The name that was given.
         name: String,
     },
@@ -317,6 +397,7 @@ impl std::fmt::Display for ToolGroupError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnknownGroup { name } => write!(formatter, "unknown tool group `{name}`"),
+            Self::UnknownTool { name } => write!(formatter, "unknown tool `{name}`"),
         }
     }
 }

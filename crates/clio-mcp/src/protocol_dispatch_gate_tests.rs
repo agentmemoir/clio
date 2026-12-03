@@ -10,9 +10,11 @@
 //!
 //! ## Owns
 //! - A read-only selection refusing a write tool by name
-//! - The `minimal` preset refusing a mutating tool while an advertised read
-//!   tool still succeeds on the same state
-//! - An installed group selection (what `--tools` writes) refusing a tool
+//! - The `minimal` preset refusing a removal tool while the read and write tools
+//!   it names still dispatch on the same state
+//! - The `read-only` preset refusing the writers `minimal` names while `get`
+//!   still answers a stored item
+//! - An installed custom selection (what `--tools` writes) refusing a tool
 //!   outside it
 //!
 //! ## Does not own
@@ -31,18 +33,19 @@
 
 use crate::protocol::{ERR_INVALID_PARAMS, McpHandler};
 use crate::runtime::{McpOpenOptions, McpState};
-use clio_types::ToolGroup;
+use clio_types::{ToolGroup, ToolPreset};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-/// A state whose installed selection is `groups`, the seam a transport's
-/// `--tools` writes before it opens, over the document `config`.
-fn state_selected(config: &str, groups: Vec<ToolGroup>) -> Arc<McpState> {
+/// A state whose installed selection is `groups` and `names`, the seam a
+/// transport's `--tools` writes before it opens, over the document `config`.
+fn state_selected(config: &str, groups: Vec<ToolGroup>, names: &[&str]) -> Arc<McpState> {
     let mut runtime = clio_config::Runtime::with_env(&|_: &str| None);
     runtime
         .load_file_json(config)
         .expect("a valid config layer");
     runtime.set_mcp_tool_groups(groups);
+    runtime.set_mcp_tool_names(names).expect("bound names");
     McpState::open_with_runtime(&McpOpenOptions::default(), runtime).expect("state")
 }
 
@@ -108,11 +111,12 @@ fn assert_dispatched(state: &Arc<McpState>, name: &str, args: &Value) {
 
 #[test]
 fn a_read_only_selection_refuses_a_write_tool_by_name() {
-    // The read-only selection: the minimal set plus `item-read`, which reaches
-    // no group that writes. `store` belongs to `item-write`.
+    // The read-only selection: `item-read` alone, which reaches no group that
+    // writes, and no tool by name. `store` belongs to `item-write`.
     let state = state_selected(
         "{}",
         clio_types::custom(&["item-read"]).expect("a known group"),
+        &[],
     );
     assert!(
         crate::bound_tools().contains(&"store"),
@@ -126,24 +130,84 @@ fn a_read_only_selection_refuses_a_write_tool_by_name() {
 }
 
 #[test]
-fn the_minimal_profile_refuses_a_mutating_tool_and_keeps_its_read_tools() {
+fn the_minimal_profile_refuses_a_removal_tool_and_dispatches_the_tools_it_names() {
     let state = state_with(r#"{"mcp": {"tool_profile": "minimal"}}"#);
 
-    assert_refused_by_name(&state, "store", &json!({}));
-    assert_refused_by_name(&state, "update", &json!({}));
+    assert_refused_by_name(&state, "discard", &json!({}));
+    assert_refused_by_name(&state, "graph_link", &json!({}));
+    assert_dispatched(
+        &state,
+        "store",
+        &json!({
+            "item": {
+                "id": "itm-gate-1",
+                "subject_id": "subj-gate-1",
+                "gist": "alpha prefers terse answers",
+                "snapshot": {"entity": "terse answers", "amount": 1, "date": "2024-01-01"}
+            },
+            "category": "persona",
+            "epistemic_kind": "fact",
+            "source_text": "The user prefers terse answers (alpha, 1 note since 2024-01-01)."
+        }),
+    );
     assert_dispatched(&state, "retrieve", &json!({"query": "preferred editor"}));
 }
 
 #[test]
+fn the_read_only_profile_refuses_every_minimal_writer_and_still_reads() {
+    let state = state_with(r#"{"mcp": {"tool_profile": "minimal"}}"#);
+    let item = json!({
+        "item": {"id": "itm-read-only-1", "gist": "alpha prefers terse answers"},
+        "category": "schema",
+        "epistemic_kind": "fact"
+    });
+    let stored = call(&state, "store", &item);
+    assert!(stored.get("error").is_none(), "{stored}");
+
+    state
+        .config
+        .lock()
+        .expect("config runtime mutex poisoned")
+        .load_file_json(r#"{"mcp": {"tool_profile": "read-only"}}"#)
+        .expect("a valid config layer");
+    let _ = state.replace_tool_view();
+    for name in ["store", "update", "task_upsert", "triple_add"] {
+        let refused = call(&state, name, &item);
+        assert_eq!(
+            refused["error"]["message"],
+            json!(format!("unknown tool `{name}`")),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        state.calls.snapshot().get("store"),
+        Some(&1),
+        "only the store under `minimal` reached a tool body"
+    );
+
+    let response = call(&state, "get", &json!({"item_id": "itm-read-only-1"}));
+    assert_eq!(
+        response["result"]["structuredContent"]["gist"],
+        json!("alpha prefers terse answers"),
+        "{response}"
+    );
+}
+
+#[test]
 fn a_group_selection_refuses_a_tool_outside_it() {
-    // `--tools custom:ops` is the selection a transport installs; `store`
-    // belongs to `item-write`, which `ops` and its closure never reach.
-    let state = state_selected("{}", clio_types::custom(&["ops"]).expect("a known group"));
+    // `--tools custom:ops` is the selection a transport installs; `discard`
+    // belongs to `item-write`, which `ops` and its closure never reach, and the
+    // minimal names do not carry it.
+    let state = state_selected(
+        "{}",
+        clio_types::custom(&["ops"]).expect("a known group"),
+        ToolPreset::Minimal.tool_names(),
+    );
     assert!(
         !ToolGroup::Ops.requires().contains(&ToolGroup::ItemWrite),
         "premise: `ops` does not require the write group"
     );
 
-    assert_refused_by_name(&state, "store", &json!({}));
+    assert_refused_by_name(&state, "discard", &json!({}));
     assert_dispatched(&state, "stats", &json!({}));
 }

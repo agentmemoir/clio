@@ -426,6 +426,9 @@ fn an_installed_selection_serves_a_listing_over_an_unknown_document_preset() {
         .load_file_json(r#"{"mcp": {"tool_profile": "mnimal"}}"#)
         .expect("a valid config layer");
     runtime.set_mcp_tool_groups(clio_types::custom(&["ops"]).expect("a known group"));
+    runtime
+        .set_mcp_tool_names(ToolPreset::Minimal.tool_names())
+        .expect("bound names");
     let state = McpState::open_with_runtime(&McpOpenOptions::default(), runtime).expect("state");
 
     let response = request(&state, &json!({ "_meta": { PAGE_SIZE_KEY: 100 } }));
@@ -433,7 +436,7 @@ fn an_installed_selection_serves_a_listing_over_an_unknown_document_preset() {
     let names = names(&response);
     assert!(!names.is_empty(), "the installed selection lists tools");
     assert!(
-        !names.contains(&"store".to_owned()),
-        "a write tool outside the selection is advertised: {names:?}"
+        !names.contains(&"discard".to_owned()),
+        "a removal tool outside the selection is advertised: {names:?}"
     );
 }

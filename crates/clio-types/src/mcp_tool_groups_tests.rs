@@ -111,20 +111,14 @@ fn closure_adds_requirements_in_canonical_order() {
 }
 
 #[test]
-fn custom_starts_from_minimal_and_adds_closure() {
+fn custom_adds_only_the_closure_of_its_groups() {
     assert_eq!(
         custom(&[]).expect("the empty selection is valid"),
-        ToolPreset::Minimal.resolve()
+        Vec::new()
     );
     assert_eq!(
         custom(&["sync"]).expect("sync is a group"),
-        vec![
-            ToolGroup::Retrieval,
-            ToolGroup::ItemWrite,
-            ToolGroup::ItemRead,
-            ToolGroup::Graph,
-            ToolGroup::Sync
-        ]
+        vec![ToolGroup::ItemWrite, ToolGroup::ItemRead, ToolGroup::Sync]
     );
     let single = custom(&["sync"]).expect("sync is a group");
     let repeated = custom(&["sync", "sync"]).expect("a repeated group is valid");
@@ -171,7 +165,7 @@ fn names_round_trip_and_default_is_minimal() {
         assert_eq!(ToolGroup::from_str(group.as_str()), Some(group));
     }
     assert_eq!(ToolGroup::from_str("nope"), None);
-    assert_eq!(ToolPreset::ALL.len(), 4);
+    assert_eq!(ToolPreset::ALL.len(), 5);
     for preset in ToolPreset::ALL {
         assert_ne!(preset.as_str(), "");
         assert_eq!(ToolPreset::from_str(preset.as_str()), Some(preset));

@@ -4,10 +4,11 @@
 //! # Responsibility
 //!
 //! This module is responsible for testing the exit drain of the stdio session:
-//! an item stored before input closes is found by the next session.
+//! an item still queued when input closes is found by the next session.
 //!
 //! ## Owns
-//! - The end-of-input scenario: a store session, then a retrieve session
+//! - The end-of-input scenario: a session that ends with an item queued, then a
+//!   retrieve session
 //!
 //! ## Does not own
 //! - The drain itself (`clio_mcp::index_drain`)
@@ -21,30 +22,10 @@
 
 use super::tests::{Scratch, args_of, opts_with};
 use super::*;
-use clio_types::ToolGroup;
-use serde_json::{Value, json};
+use serde_json::json;
 
 const BANK: &str = "exit-drain-bank";
 const ITEM: &str = "itm-exit-drain";
-
-/// One `tools/call` request, answered on its own because this revision has no handshake.
-#[allow(clippy::needless_pass_by_value)]
-fn call(id: u32, name: &str, arguments: Value) -> String {
-    json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "method": "tools/call",
-        "params": {
-            "name": name,
-            "arguments": arguments,
-            "_meta": {
-                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}
-            }
-        }
-    })
-    .to_string()
-}
 
 /// Serve one whole session over `input` and return what it wrote.
 fn serve(db_url: &str, input: &str) -> String {
@@ -55,7 +36,7 @@ fn serve(db_url: &str, input: &str) -> String {
             &crate::sigpipe::Serving::for_test(),
             &opts,
             clio_config::Runtime::new(),
-            Some(&ToolGroup::ALL[..]),
+            None,
             None,
             std::io::Cursor::new(input.as_bytes().to_vec()),
             &mut out,
@@ -65,14 +46,23 @@ fn serve(db_url: &str, input: &str) -> String {
     String::from_utf8(out).expect("utf-8 output")
 }
 
+/// The first session ends before the sweeper's first tick, so only the drain at
+/// end of input can index the item.
 #[test]
-fn an_item_stored_before_input_closes_is_found_by_the_next_session() {
+fn an_item_queued_when_input_closes_is_found_by_the_next_session() {
     let db = Scratch::new("exit-drain");
     let db_url = format!("sqlite:{}", db.display());
-    let store = call(
-        1,
+    let state = crate::mcp_tools_flag::open_state_with_runtime(
+        &opts_with(args_of(&["--db", &db_url]), &[]),
+        clio_config::Runtime::new(),
+        None,
+        None,
+    )
+    .expect("state");
+    let stored = clio_mcp::write_tools::dispatch_in_scope(
+        &state,
         "store",
-        json!({
+        &json!({
             "item": {
                 "id": ITEM,
                 "subject_id": ITEM,
@@ -85,20 +75,30 @@ fn an_item_stored_before_input_closes_is_found_by_the_next_session() {
             "bank": BANK,
             "actor": "agent"
         }),
+        clio_mcp::ToolScope::Bound,
     );
-    let stored = serve(&db_url, &format!("{store}\n"));
-    assert!(
-        stored.contains(ITEM),
-        "the store session did not write the item: {stored}"
-    );
-    let find = call(
-        2,
-        "retrieve",
-        json!({"query": "exit drain gist", "bank": BANK}),
-    );
+    assert_eq!(stored["ok"], json!(true), "{stored}");
+    drop(state);
+
+    assert_eq!(serve(&db_url, ""), "");
+
+    // A request answered on its own, because this revision has no handshake.
+    let find = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "retrieve",
+            "arguments": {"query": "exit drain gist", "bank": BANK},
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {}
+            }
+        }
+    });
     let found = serve(&db_url, &format!("{find}\n"));
     assert!(
         found.contains(ITEM),
-        "the next session missed the stored item: {found}"
+        "the next session must find it: {found}"
     );
 }

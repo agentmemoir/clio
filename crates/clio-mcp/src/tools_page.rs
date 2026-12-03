@@ -11,7 +11,7 @@
 //! - The default page size, the maximum page size, and the request key that
 //!   selects a page size
 //! - Building the advertised view from the live configuration on first use:
-//!   the bound catalog narrowed to the effective group selection, plus the
+//!   the bound catalog narrowed to the effective groups and tool names, plus the
 //!   discovery entries the gate turns on
 //! - Cursor encoding and decoding, including its format version
 //! - The page slice and its optional `nextCursor`
@@ -34,7 +34,7 @@ use crate::protocol::{ERR_INTERNAL, RpcError, invalid_params};
 use crate::runtime::McpState;
 use crate::tool_snapshot::ToolSnapshot;
 use base64::Engine;
-use clio_types::{ToolGroup, ToolPreset, tools_of};
+use clio_types::{ToolGroup, ToolPreset, selection};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -57,8 +57,8 @@ const CURSOR_VERSION: u64 = 1;
 /// reads cannot bind a cursor to a state that never existed.
 #[derive(Debug, Clone)]
 pub(crate) struct ToolView {
-    /// The preset that names the view, or `None` when an installed selection
-    /// governs it and no document preset applies.
+    /// The preset `mcp.tool_profile` names, also while an installed selection
+    /// governs the view, or `None` when it names no preset this build knows.
     pub(crate) preset: Option<ToolPreset>,
     /// The effective group selection, with its dependency closure applied.
     pub(crate) groups: Vec<ToolGroup>,
@@ -108,15 +108,16 @@ pub(crate) fn visible_view(state: &McpState) -> Result<Arc<ToolSnapshot>, RpcErr
 /// The discovery entries sit first, so a default first page carries all three
 /// whatever preset governs the view; the catalog follows them in catalog order.
 ///
-/// The groups come from the effective selection, so an installed `--tools`
-/// selection wins over `mcp.tool_profile`. When a selection governs the view,
-/// `mcp_tool_groups` answers without the document, so a missing or unknown
-/// document preset cannot fail the request; the profile is then absent from the
-/// snapshot.
+/// The groups and the names come from the effective selection, so an installed
+/// `--tools` selection wins over `mcp.tool_profile`. When a selection governs the
+/// view, both answer without the document, so an unknown document preset cannot
+/// fail the request. The snapshot keeps the document's preset either way, and
+/// holds none only when the document names no preset this build knows.
 fn live_snapshot(state: &McpState) -> Result<ToolSnapshot, RpcError> {
     let rt: std::sync::MutexGuard<'_, clio_config::Runtime> =
         state.config.lock().expect("config runtime mutex poisoned");
     let groups = rt.mcp_tool_groups();
+    let names = rt.mcp_tool_names();
     let preset = rt.mcp_tool_profile();
     let discovery = rt.mcp_discovery();
     let revision = rt
@@ -126,7 +127,8 @@ fn live_snapshot(state: &McpState) -> Result<ToolSnapshot, RpcError> {
         .map(str::to_owned);
     drop(rt);
     let groups = groups.map_err(|err| RpcError::new(ERR_INTERNAL, err.message))?;
-    let visible = tools_of(&groups);
+    let names = names.map_err(|err| RpcError::new(ERR_INTERNAL, err.message))?;
+    let visible = selection(&groups, &names);
     let bound = crate::bound_tools();
     let mut tools: Vec<Value> = if discovery {
         crate::discovery_tool_defs::entries()

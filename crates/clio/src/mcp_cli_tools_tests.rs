@@ -35,6 +35,7 @@
 
 use super::tests::args_of;
 use super::*;
+use crate::mcp_tools_flag::Selection;
 
 /// A `--tools` value no preset and no group list can honour is refused before
 /// any transport opens a store, so no server starts on a value it cannot serve
@@ -75,7 +76,7 @@ fn a_bad_tools_value_is_refused_naming_it_and_yields_no_groups() {
 fn both_transport_help_screens_state_the_tools_default() {
     for help in [mcp_stdio_help(), mcp_http_help()] {
         assert!(help.contains("--tools PRESET"), "{help}");
-        for preset in ["`minimal`", "`coding`", "`ops`", "`all`"] {
+        for preset in ["`minimal`", "`read-only`", "`coding`", "`ops`", "`all`"] {
             assert!(help.contains(preset), "`{preset}` is not offered: {help}");
         }
         assert!(help.contains("custom:GROUP[,GROUP]"), "{help}");
@@ -86,8 +87,22 @@ fn both_transport_help_screens_state_the_tools_default() {
 
 // ------------------------------------------------------------ served listing
 
-/// The retrieval group's tools, written out so a membership change fails this
-/// module instead of moving the expectation with the code.
+/// The tools the minimal preset names, written out so a membership change fails
+/// this module instead of moving the expectation with the code.
+const MINIMAL_TOOLS: [&str; 10] = [
+    "compose_context",
+    "get",
+    "persona_get",
+    "retrieve",
+    "store",
+    "task_get",
+    "task_upsert",
+    "triple_add",
+    "triple_query",
+    "update",
+];
+
+/// The retrieval group's tools.
 const RETRIEVAL_TOOLS: [&str; 4] = ["associations", "compose_context", "intent_gate", "retrieve"];
 
 /// The graph group's tools.
@@ -132,9 +147,9 @@ fn expected_of(groups: &[&[&str]]) -> Vec<String> {
     names
 }
 
-/// The groups one `--tools` value names, decoded by the same reader the
+/// The selection one `--tools` value names, decoded by the same reader the
 /// transports use.
-fn selection_of(value: &str) -> Vec<clio_types::ToolGroup> {
+fn selection_of(value: &str) -> Selection {
     crate::mcp_tools_flag::selection(&crate::cli_flags_test_support::flags_of(&[
         "--tools", value,
     ]))
@@ -149,14 +164,14 @@ const DISCOVERY_TOOLS: [&str; 3] = ["tool_describe", "tool_invoke", "tool_search
 const TOOLS_LIST: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}"#;
 
 /// The raw response bytes one `tools/list` request gets over the stdio serve
-/// path, with `config` as the whole configuration layer and `groups` and
+/// path, with `config` as the whole configuration layer and `selection` and
 /// `discovery` as the transport's selections.
 ///
 /// The runtime reads no process environment, so the answer cannot depend on the
 /// host's deployment config or on any other host setting.
 fn served_bytes_under(
     config: &str,
-    groups: Option<&[clio_types::ToolGroup]>,
+    selection: Option<&Selection>,
     discovery: Option<bool>,
     request: &str,
 ) -> Vec<u8> {
@@ -170,7 +185,7 @@ fn served_bytes_under(
             &crate::sigpipe::Serving::for_test(),
             &clio_mcp::runtime::McpOpenOptions::default(),
             runtime,
-            groups,
+            selection,
             discovery,
             std::io::Cursor::new(format!("{request}\n").into_bytes()),
             &mut out,
@@ -183,12 +198,8 @@ fn served_bytes_under(
 
 /// The raw response bytes one `tools/list` request gets over the stdio serve
 /// path under an empty configuration layer.
-fn served_bytes(
-    groups: Option<&[clio_types::ToolGroup]>,
-    discovery: Option<bool>,
-    request: &str,
-) -> Vec<u8> {
-    served_bytes_under("{}", groups, discovery, request)
+fn served_bytes(selection: Option<&Selection>, discovery: Option<bool>, request: &str) -> Vec<u8> {
+    served_bytes_under("{}", selection, discovery, request)
 }
 
 /// The advertised tool names in one served response, in the order served.
@@ -211,7 +222,7 @@ fn names_in(bytes: &[u8]) -> Vec<String> {
 }
 
 /// The tool names one `tools/list` answered over the stdio serve path with
-/// `groups` as the transport's selection, sorted.
+/// `selection` as the transport's selection, sorted.
 ///
 /// This is the whole flag-to-listing chain in one call: the value is decoded by
 /// the transport's reader, served by [`mcp_stdio_serve`], installed on the
@@ -219,8 +230,14 @@ fn names_in(bytes: &[u8]) -> Vec<String> {
 /// in-memory and the selection outranks the configured document, so the answer
 /// depends on the flag alone — not on the host's configuration, ports, or
 /// database.
-fn served_listing(groups: &[clio_types::ToolGroup]) -> Vec<String> {
-    names_in(&served_bytes(Some(groups), None, TOOLS_LIST))
+fn served_listing(selection: &Selection) -> Vec<String> {
+    // One page that holds the whole view: a custom selection can list more tools
+    // than a default page carries.
+    let whole_view = TOOLS_LIST.replace(
+        r#""_meta":{"#,
+        r#""_meta":{"com.agentmemoir/pageSize":100,"#,
+    );
+    names_in(&served_bytes(Some(selection), None, &whole_view))
 }
 
 /// The advertised tool names of a state opened over `config` with `discovery`
@@ -260,12 +277,12 @@ fn the_smallest_preset_flag_reaches_the_served_listing() {
     let advertised = served_listing(&selection_of("minimal"));
     assert_eq!(
         advertised,
-        expected_of(&[&RETRIEVAL_TOOLS, &GRAPH_TOOLS]),
+        expected_of(&[&MINIMAL_TOOLS]),
         "`--tools minimal` advertised {advertised:?}"
     );
     assert!(
-        !advertised.contains(&"store".to_owned()),
-        "a write tool outside the smallest preset is advertised: {advertised:?}"
+        !advertised.contains(&"discard".to_owned()),
+        "a removal tool outside the smallest preset is advertised: {advertised:?}"
     );
 }
 
@@ -282,7 +299,7 @@ fn a_wider_preset_flag_reaches_the_served_listing() {
     );
     assert_ne!(
         advertised,
-        expected_of(&[&RETRIEVAL_TOOLS, &GRAPH_TOOLS]),
+        expected_of(&[&MINIMAL_TOOLS]),
         "the default preset answered instead of the flag"
     );
 }
@@ -294,7 +311,7 @@ fn a_custom_flag_reaches_the_served_listing_through_its_closure() {
     let advertised = served_listing(&selection_of("custom:ops"));
     assert_eq!(
         advertised,
-        expected_of(&[&RETRIEVAL_TOOLS, &GRAPH_TOOLS, &ITEM_READ_TOOLS, &OPS_TOOLS]),
+        expected_of(&[&MINIMAL_TOOLS, &ITEM_READ_TOOLS, &OPS_TOOLS]),
         "`--tools custom:ops` advertised {advertised:?}"
     );
     for tool in ["canonical_get", "inspect", "summarize"] {
@@ -303,6 +320,16 @@ fn a_custom_flag_reaches_the_served_listing_through_its_closure() {
             "`{tool}` arrives with the `item-read` group `ops` requires: {advertised:?}"
         );
     }
+}
+
+/// `custom:graph` is the route that keeps the graph tools beside the minimal
+/// names, which do not carry them.
+#[test]
+fn a_custom_graph_flag_adds_the_graph_tools_to_the_minimal_names() {
+    assert_eq!(
+        served_listing(&selection_of("custom:graph")),
+        expected_of(&[&MINIMAL_TOOLS, &GRAPH_TOOLS])
+    );
 }
 
 // -------------------------------------------------------- discovery switch

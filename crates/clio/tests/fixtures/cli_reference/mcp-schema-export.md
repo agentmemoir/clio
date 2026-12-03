@@ -13,7 +13,7 @@ clio mcp schema-export [--out FILE] [--path FILE] [--tools PRESET]
 
 --out FILE writes the pack to a file; --path is an accepted alias. With neither flag the pack is written to stdout.
 
---tools narrows the pack to a tool-group selection: minimal, coding, ops, all, or custom:GROUP[,GROUP] for the minimal set plus the listed groups and what they require. With no --tools the pack holds every tool in the catalog.
+--tools narrows the pack to a tool-group selection: minimal, read-only, coding, ops, all, or custom:GROUP[,GROUP] for the minimal set plus the listed groups and what they require. The tools of `read-only` cannot add, change or remove a memory, task, preference or triple; `retrieve` and `compose_context` still update the links between items, and the server's background indexing and maintenance still run. With no --tools the pack holds every tool in the catalog.
 
 ## Options
 
@@ -21,7 +21,7 @@ clio mcp schema-export [--out FILE] [--path FILE] [--tools PRESET]
 | --- | --- | --- | --- |
 | `--out FILE` | text |  | Pack file `mcp_cli` writes. |
 | `--path FILE` | text |  | Alias of `--out` for the pack. |
-| `--tools PRESET` | text |  | Tool groups the pack holds: `minimal`, `coding`, `ops`, `all`, or custom:GROUP[,GROUP] for the minimal set plus the listed groups and what they require. With no --tools the pack holds the whole catalog. |
+| `--tools PRESET` | text |  | Tool groups the pack holds: `minimal`, `read-only`, `coding`, `ops`, `all`, or custom:GROUP[,GROUP] for the minimal set plus the listed groups and what they require. With no --tools the pack holds the whole catalog. |
 
 ## Global options
 

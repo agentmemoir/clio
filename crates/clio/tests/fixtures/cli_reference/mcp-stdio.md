@@ -16,7 +16,7 @@ clio mcp stdio [--db PATH] [--backend sqlite|postgres] [--bank BANK] [--tools PR
 | `--db PATH` | text |  | Overrides the store address that `db_target::resolve_target` opens; config and environment decide it when absent. |
 | `--backend sqlite\|postgres` | enum: sqlite, postgres |  | Selects the store backend that `db_target::resolve_target` hands to the resolver; config or the address decides it when absent. |
 | `--bank BANK` | text |  | Scopes the command to one bank; `cli_read_args::base_args` passes it to the tool and the write scope defaults to `default`. |
-| `--tools PRESET` | text |  | Tool groups the server advertises: `minimal`, `coding`, `ops`, `all`, or custom:GROUP[,GROUP] for the minimal set plus the listed groups and what they require. With no --tools the config setting mcp.tool_profile applies; when that is unset the minimal preset is selected. |
+| `--tools PRESET` | text |  | Tool groups the server advertises: `minimal`, `read-only`, `coding`, `ops`, `all`, or custom:GROUP[,GROUP] for the minimal set plus the listed groups and what they require. The tools of `read-only` cannot add, change or remove a memory, task, preference or triple; `retrieve` and `compose_context` still update the links between items, and the server's background indexing and maintenance still run. With no --tools the config setting mcp.tool_profile applies; when that is unset the minimal preset is selected. |
 | `--discovery on\|off` | enum: on, off |  | Discovery tools `mcp_cli` advertises; with no flag the config setting mcp.discovery applies. |
 
 ## Global options

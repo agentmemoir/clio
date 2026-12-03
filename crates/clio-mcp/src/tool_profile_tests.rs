@@ -71,36 +71,42 @@ fn call(state: &Arc<McpState>, name: &str) -> Value {
         .expect("a request with an id has a response")
 }
 
-/// The advertised tool names of a state carrying `groups` as the installed
-/// selection — the seam a transport's `--tools` writes before it opens — over
-/// the configuration document `config`.
-fn listed_under(config: &str, groups: &[ToolGroup]) -> Vec<String> {
+/// The advertised tool names of a state carrying `groups` and `names` as the
+/// installed selection, and `discovery` as the installed switch, over the
+/// document `config` — the seam a transport writes before it opens.
+fn listed_with(
+    config: &str,
+    groups: &[ToolGroup],
+    names: &[&str],
+    discovery: Option<bool>,
+) -> Vec<String> {
     let mut runtime = clio_config::Runtime::with_env(&|_: &str| None);
     runtime
         .load_file_json(config)
         .expect("a valid config layer");
     runtime.set_mcp_tool_groups(groups.to_vec());
-    listed(&McpState::open_with_runtime(&McpOpenOptions::default(), runtime).expect("state"))
-}
-
-/// The advertised tool names of a state carrying `groups` and `discovery` as
-/// the installed selections — the seam a transport writes before it opens.
-fn listed_with(config: &str, groups: &[ToolGroup], discovery: Option<bool>) -> Vec<String> {
-    let mut runtime = clio_config::Runtime::with_env(&|_: &str| None);
-    runtime
-        .load_file_json(config)
-        .expect("a valid config layer");
-    runtime.set_mcp_tool_groups(groups.to_vec());
+    runtime.set_mcp_tool_names(names).expect("bound names");
     runtime.set_mcp_discovery(discovery);
     listed(&McpState::open_with_runtime(&McpOpenOptions::default(), runtime).expect("state"))
 }
 
-/// The retrieval group's tools, written out so a membership change fails these
-/// tests instead of moving the expectation with the code.
-const RETRIEVAL_TOOLS: [&str; 4] = ["associations", "compose_context", "intent_gate", "retrieve"];
+/// The tools the minimal preset names, written out so a membership change fails
+/// these tests instead of moving the expectation with the code.
+const MINIMAL_TOOLS: [&str; 10] = [
+    "compose_context",
+    "get",
+    "persona_get",
+    "retrieve",
+    "store",
+    "task_get",
+    "task_upsert",
+    "triple_add",
+    "triple_query",
+    "update",
+];
 
-/// The graph group's tools.
-const GRAPH_TOOLS: [&str; 2] = ["graph_link", "graph_query"];
+/// The retrieval group's tools.
+const RETRIEVAL_TOOLS: [&str; 4] = ["associations", "compose_context", "intent_gate", "retrieve"];
 
 /// The item-read group's tools: the group a custom selection reaches through
 /// the dependency closure rather than by naming it.
@@ -157,7 +163,7 @@ fn expected_of(groups: &[&[&str]]) -> Vec<String> {
 
 /// The minimal preset's expected listing, sorted.
 fn expected_minimal() -> Vec<String> {
-    expected_of(&[&RETRIEVAL_TOOLS, &GRAPH_TOOLS])
+    expected_of(&[&MINIMAL_TOOLS])
 }
 
 /// The full bound catalogue the argument contract reads, sorted.
@@ -185,19 +191,19 @@ fn the_minimal_listing_is_exactly_its_written_out_tool_set() {
 fn a_tool_outside_the_minimal_profile_is_not_advertised_but_stays_bound() {
     let state = state_with(r#"{"mcp": {"tool_profile": "minimal"}}"#);
     assert!(
-        !listed(&state).contains(&"store".to_owned()),
-        "a write tool is outside the minimal profile"
+        !listed(&state).contains(&"discard".to_owned()),
+        "a removal tool is outside the minimal profile"
     );
     assert!(
-        bound_tools().contains(&"store"),
+        bound_tools().contains(&"discard"),
         "this build still binds the tool the profile hides"
     );
     assert!(
-        full_catalog().contains(&"store".to_owned()),
+        full_catalog().contains(&"discard".to_owned()),
         "the full catalogue still carries the tool's definition and contract"
     );
     // Bound is not dispatched: the gate answers the name the listing omits.
-    let refused = call(&state, "store");
+    let refused = call(&state, "discard");
     assert_eq!(
         refused["error"]["code"],
         json!(ERR_INVALID_PARAMS),
@@ -205,7 +211,7 @@ fn a_tool_outside_the_minimal_profile_is_not_advertised_but_stays_bound() {
     );
     assert_eq!(
         refused["error"]["message"],
-        json!("unknown tool `store`"),
+        json!("unknown tool `discard`"),
         "{refused}"
     );
 }
@@ -228,7 +234,7 @@ fn a_state_opened_with_an_effective_document_reads_its_profile() {
     .expect("state");
     let all_names = listed(&all);
     assert_eq!(all_names, full_catalog());
-    assert!(all_names.contains(&"store".to_owned()), "{all_names:?}");
+    assert!(all_names.contains(&"discard".to_owned()), "{all_names:?}");
 
     let absent =
         McpState::open_with_effective(&McpOpenOptions::default(), &json!({})).expect("state");
@@ -248,7 +254,7 @@ fn two_states_in_one_process_list_their_own_profiles() {
         all_names.len() > minimal_names.len(),
         "the wider profile lists more tools"
     );
-    assert!(all_names.contains(&"store".to_owned()));
+    assert!(all_names.contains(&"discard".to_owned()));
 }
 
 #[test]
@@ -266,23 +272,17 @@ fn an_unknown_profile_fails_closed() {
 /// the listing is the selection's own tool set.
 #[test]
 fn an_installed_tool_selection_beats_the_configured_profile() {
-    let mut runtime = clio_config::Runtime::with_env(&|_: &str| None);
-    runtime
-        .load_file_json(r#"{"mcp": {"tool_profile": "all"}}"#)
-        .expect("a valid config layer");
     let groups = clio_types::custom(&["ops"]).expect("a known group");
-    runtime.set_mcp_tool_groups(groups);
-    let state = McpState::open_with_runtime(&McpOpenOptions::default(), runtime).expect("state");
-
-    let names = listed(&state);
+    let config = r#"{"mcp": {"tool_profile": "all"}}"#;
+    let names = listed_with(config, &groups, &MINIMAL_TOOLS, None);
     assert_eq!(
         names,
-        expected_of(&[&RETRIEVAL_TOOLS, &GRAPH_TOOLS, &ITEM_READ_TOOLS, &OPS_TOOLS]),
-        "the listing is the written-out set for `ops` and what it requires"
+        expected_of(&[&MINIMAL_TOOLS, &ITEM_READ_TOOLS, &OPS_TOOLS]),
+        "the listing is the installed names, `ops`, and what `ops` requires"
     );
     assert_ne!(names, full_catalog(), "the configured `all` profile won");
     assert!(
-        !names.contains(&"store".to_owned()),
+        !names.contains(&"discard".to_owned()),
         "a write tool outside the selection is advertised: {names:?}"
     );
 }
@@ -294,9 +294,17 @@ fn an_installed_tool_selection_beats_the_configured_profile() {
 #[test]
 fn each_preset_selected_by_the_override_advertises_that_presets_tool_set() {
     for (preset, written_out) in [
+        (ToolPreset::Minimal, expected_minimal()),
         (
-            ToolPreset::Minimal,
-            expected_of(&[&RETRIEVAL_TOOLS, &GRAPH_TOOLS]),
+            ToolPreset::ReadOnly,
+            expected_of(&[&[
+                "compose_context",
+                "get",
+                "persona_get",
+                "retrieve",
+                "task_get",
+                "triple_query",
+            ]]),
         ),
         (
             ToolPreset::Coding,
@@ -314,7 +322,8 @@ fn each_preset_selected_by_the_override_advertises_that_presets_tool_set() {
         (ToolPreset::All, full_catalog()),
     ] {
         let name = preset.as_str();
-        let advertised = listed_under(r#"{"mcp": {"tool_profile": "minimal"}}"#, &preset.resolve());
+        let config = r#"{"mcp": {"tool_profile": "minimal"}}"#;
+        let advertised = listed_with(config, &preset.resolve(), preset.tool_names(), None);
         assert_eq!(
             advertised, written_out,
             "`--tools {name}` advertised {advertised:?}"
@@ -336,10 +345,10 @@ fn a_custom_selection_advertises_the_groups_its_closure_adds() {
         groups.contains(&ToolGroup::ItemRead),
         "the closure resolves `item-read` from `ops` alone"
     );
-    let advertised = listed_under("{}", &groups);
+    let advertised = listed_with("{}", &groups, ToolPreset::Minimal.tool_names(), None);
     assert_eq!(
         advertised,
-        expected_of(&[&RETRIEVAL_TOOLS, &ITEM_READ_TOOLS, &GRAPH_TOOLS, &OPS_TOOLS]),
+        expected_of(&[&MINIMAL_TOOLS, &ITEM_READ_TOOLS, &OPS_TOOLS]),
         "the listing is the minimal set plus `ops` and everything `ops` requires"
     );
     for tool in ["canonical_get", "inspect", "shared_retrieve"] {
@@ -349,7 +358,7 @@ fn a_custom_selection_advertises_the_groups_its_closure_adds() {
         );
     }
     assert!(
-        !advertised.contains(&"store".to_owned()),
+        !advertised.contains(&"discard".to_owned()),
         "the closure did not reach `item-write`: {advertised:?}"
     );
 }
@@ -362,8 +371,8 @@ fn no_selection_and_no_profile_setting_lists_the_default_preset_set() {
     assert_eq!(advertised, expected_minimal());
     assert_eq!(advertised, sorted(DEFAULT_PRESET.tools()));
     assert!(
-        !advertised.contains(&"get".to_owned()),
-        "the default preset does not reach `item-read`: {advertised:?}"
+        !advertised.contains(&"inspect".to_owned()),
+        "the default preset does not list the whole `item-read` group: {advertised:?}"
     );
 }
 
@@ -376,15 +385,21 @@ const DISCOVERY_TOOLS: [&str; 3] = ["tool_describe", "tool_invoke", "tool_search
 #[test]
 fn discovery_adds_exactly_three_to_every_preset() {
     let custom = clio_types::custom(&["ops"]).expect("a known group");
-    for (name, groups) in [
-        ("minimal", ToolPreset::Minimal.resolve()),
-        ("coding", ToolPreset::Coding.resolve()),
-        ("ops", ToolPreset::Ops.resolve()),
-        ("all", ToolPreset::All.resolve()),
-        ("custom:ops", custom),
+    let minimal = ToolPreset::Minimal.tool_names();
+    for (name, groups, names) in [
+        ("minimal", ToolPreset::Minimal.resolve(), minimal),
+        (
+            "read-only",
+            ToolPreset::ReadOnly.resolve(),
+            ToolPreset::ReadOnly.tool_names(),
+        ),
+        ("coding", ToolPreset::Coding.resolve(), &[]),
+        ("ops", ToolPreset::Ops.resolve(), &[]),
+        ("all", ToolPreset::All.resolve(), &[]),
+        ("custom:ops", custom, minimal),
     ] {
-        let off = listed_with("{}", &groups, Some(false));
-        let on = listed_with("{}", &groups, Some(true));
+        let off = listed_with("{}", &groups, names, Some(false));
+        let on = listed_with("{}", &groups, names, Some(true));
         assert_eq!(
             on.len(),
             off.len() + 3,

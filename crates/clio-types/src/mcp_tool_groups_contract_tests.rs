@@ -3,19 +3,20 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for contract tests that pin the approved tool-group data and preset sets to an independent fixture.
+//! This module is responsible for contract tests that pin the approved tool-group data to an independent fixture.
 //!
 //! ## Owns
 //! - The 86-tool name-to-group fixture, written independently of catalog order
-//! - Exact table, row-order, per-group count, and preset checks
+//! - Exact table, row-order, and per-group count checks
 //! - Mutation proofs that each contract check rejects a broken catalog
 //!
 //! ## Does not own
 //! - Closure, custom selection, or name parsing behaviour (`mcp_tool_groups_tests`)
+//! - The approved preset sets (`mcp_tool_groups_preset_tests`)
 //!
 //! ## Boundary
 //!
-//! Changes to approved membership or preset sets must update the fixture here.
+//! Changes to approved group membership must update the fixture here.
 //! Changes to query behaviour should not require changes here.
 //!
 //! Keep this module focused on the approved contract.
@@ -133,52 +134,6 @@ const APPROVED_GROUP_COUNTS: [(ToolGroup, usize); 17] = [
     (ToolGroup::Compliance, 12),
 ];
 
-const APPROVED_PRESETS: [(ToolPreset, &[ToolGroup]); 4] = [
-    (
-        ToolPreset::Minimal,
-        &[ToolGroup::Retrieval, ToolGroup::Graph],
-    ),
-    (
-        ToolPreset::Coding,
-        &[
-            ToolGroup::Retrieval,
-            ToolGroup::ItemRead,
-            ToolGroup::Persona,
-        ],
-    ),
-    (
-        ToolPreset::Ops,
-        &[
-            ToolGroup::ItemRead,
-            ToolGroup::Ops,
-            ToolGroup::Hygiene,
-            ToolGroup::Retention,
-        ],
-    ),
-    (
-        ToolPreset::All,
-        &[
-            ToolGroup::Retrieval,
-            ToolGroup::ItemWrite,
-            ToolGroup::ItemRead,
-            ToolGroup::Persona,
-            ToolGroup::Task,
-            ToolGroup::Memtree,
-            ToolGroup::Triple,
-            ToolGroup::Belief,
-            ToolGroup::Graph,
-            ToolGroup::Hygiene,
-            ToolGroup::Portability,
-            ToolGroup::Ops,
-            ToolGroup::Retention,
-            ToolGroup::Config,
-            ToolGroup::Ranking,
-            ToolGroup::Sync,
-            ToolGroup::Compliance,
-        ],
-    ),
-];
-
 fn table_rows() -> Vec<(ToolGroup, &'static [&'static str])> {
     GROUP_TABLE
         .iter()
@@ -200,7 +155,7 @@ fn rows_with(
     rows
 }
 
-fn approved_tools() -> BTreeMap<&'static str, ToolGroup> {
+pub(super) fn approved_tools() -> BTreeMap<&'static str, ToolGroup> {
     APPROVED_TOOL_GROUPS.into_iter().collect()
 }
 
@@ -260,64 +215,6 @@ fn check_table(rows: &[(ToolGroup, &'static [&'static str])]) -> Result<(), Stri
                 group.as_str()
             ));
         }
-    }
-    Ok(())
-}
-
-fn check_preset(
-    preset: ToolPreset,
-    declared: &[ToolGroup],
-    resolved: &[ToolGroup],
-) -> Result<(), String> {
-    let (_, approved) = APPROVED_PRESETS
-        .iter()
-        .find(|(name, _)| *name == preset)
-        .ok_or_else(|| format!("preset `{}` has no approved set", preset.as_str()))?;
-    let observed: BTreeSet<ToolGroup> = declared.iter().copied().collect();
-    if observed.len() != declared.len() {
-        return Err(format!(
-            "preset `{}` declares a duplicate group",
-            preset.as_str()
-        ));
-    }
-    let expected: BTreeSet<ToolGroup> = approved.iter().copied().collect();
-    if observed != expected {
-        return Err(format!(
-            "preset `{}` declares {declared:?}, expected {approved:?}",
-            preset.as_str()
-        ));
-    }
-    let resolved_groups: BTreeSet<ToolGroup> = resolved.iter().copied().collect();
-    if resolved_groups.len() != resolved.len() {
-        return Err(format!(
-            "preset `{}` resolves a duplicate group",
-            preset.as_str()
-        ));
-    }
-    let tools = approved_tools();
-    let expected_tools: BTreeSet<&str> = tools
-        .iter()
-        .filter(|(_, group)| expected.contains(group))
-        .map(|(name, _)| *name)
-        .collect();
-    let resolved_tools: BTreeSet<&str> = tools
-        .iter()
-        .filter(|(_, group)| resolved_groups.contains(group))
-        .map(|(name, _)| *name)
-        .collect();
-    if resolved_tools != expected_tools {
-        let missing: Vec<&str> = expected_tools
-            .difference(&resolved_tools)
-            .copied()
-            .collect();
-        let extra: Vec<&str> = resolved_tools
-            .difference(&expected_tools)
-            .copied()
-            .collect();
-        return Err(format!(
-            "preset `{}` resolves tools missing {missing:?} extra {extra:?}",
-            preset.as_str()
-        ));
     }
     Ok(())
 }
@@ -396,21 +293,4 @@ fn checker_detects_a_moved_tool() {
     ]);
     let error = check_table(&rows).expect_err("a moved tool must fail");
     assert!(error.contains("store"), "message was: {error}");
-}
-
-#[test]
-fn presets_match_the_approved_fixture() {
-    for (preset, _) in APPROVED_PRESETS {
-        check_preset(preset, preset.groups(), &preset.resolve())
-            .expect("the approved preset must pass");
-    }
-}
-
-#[test]
-fn preset_checker_rejects_an_extra_group() {
-    let mut declared = ToolPreset::Coding.groups().to_vec();
-    declared.push(ToolGroup::ItemWrite);
-    let error = check_preset(ToolPreset::Coding, &declared, &ToolPreset::Coding.resolve())
-        .expect_err("an extra preset group must fail");
-    assert!(error.contains("coding"), "message was: {error}");
 }

@@ -8,7 +8,7 @@
 //! block, and the server state the resolved selection opens.
 //!
 //! ## Owns
-//! - Decoding `--tools` into the tool groups the transports expose
+//! - Decoding `--tools` into the tool groups and names the transports expose
 //! - The usage refusal (exit 2) for an unknown preset, a malformed value, or an
 //!   unknown group inside `custom:`
 //! - The `--tools` help block both transport help screens print
@@ -41,30 +41,34 @@ const CUSTOM_PREFIX: &str = "custom:";
 /// The `--tools` block both transport help screens print.
 pub(crate) const HELP_BLOCK: &str = "\
 --tools PRESET
-             Tool groups the server advertises: `minimal`, `coding`, `ops`,
-             `all`, or custom:GROUP[,GROUP] for the minimal set plus the listed
-             groups and what they require. With no --tools the config setting
-             `mcp.tool_profile` applies; when it is unset the `minimal` preset
-             applies.";
+             Tool groups the server advertises: `minimal`, `read-only`,
+             `coding`, `ops`, `all`, or custom:GROUP[,GROUP] for the minimal set
+             plus the listed groups and what they require. The tools of
+             `read-only` cannot add, change or remove a memory, task, preference
+             or triple; `retrieve` and `compose_context` still update the links
+             between items, and the server's background indexing and maintenance
+             still run. With no --tools the config setting `mcp.tool_profile`
+             applies; when it is unset the `minimal` preset applies.";
 
-/// The groups `flags` selects, or `None` when the transport was given no
+/// The groups and the tool names one selection holds.
+pub(crate) type Selection = (Vec<ToolGroup>, &'static [&'static str]);
+
+/// The selection `flags` names, or `None` when the transport was given no
 /// `--tools` and the configured setting decides.
 ///
 /// # Errors
 /// The value names no preset this build knows, is not formed, or names no tool
 /// group inside `custom:`.
-pub(crate) fn selection(
-    flags: &HashMap<String, String>,
-) -> Result<Option<Vec<ToolGroup>>, CliError> {
+pub(crate) fn selection(flags: &HashMap<String, String>) -> Result<Option<Selection>, CliError> {
     flags.get("tools").map(|value| groups(value)).transpose()
 }
 
-/// The groups one `--tools` value names: a preset's resolved set, or `custom:`
-/// and a comma-separated group list resolved from the minimal set.
-fn groups(value: &str) -> Result<Vec<ToolGroup>, CliError> {
+/// The selection one `--tools` value names: a preset's own groups and names, or
+/// `custom:` with the minimal names beside the groups a comma-separated list names.
+fn groups(value: &str) -> Result<Selection, CliError> {
     let Some(selected) = value.strip_prefix(CUSTOM_PREFIX) else {
         return ToolPreset::from_str(value)
-            .map(ToolPreset::resolve)
+            .map(|preset| (preset.resolve(), preset.tool_names()))
             .ok_or_else(|| {
                 CliError::usage_hint(
                     format!("--tools `{value}` is not a preset this build knows"),
@@ -82,8 +86,10 @@ fn groups(value: &str) -> Result<Vec<ToolGroup>, CliError> {
             groups_hint(),
         ));
     }
-    custom(&names)
-        .map_err(|error| CliError::usage_hint(format!("--tools `{value}`: {error}"), groups_hint()))
+    let groups = custom(&names).map_err(|error| {
+        CliError::usage_hint(format!("--tools `{value}`: {error}"), groups_hint())
+    })?;
+    Ok((groups, ToolPreset::Minimal.tool_names()))
 }
 
 /// The hint a malformed or unknown group selection carries.
@@ -94,7 +100,7 @@ fn groups_hint() -> String {
     )
 }
 
-/// Open the server state under `groups` and `discovery`, when the transport
+/// Open the server state under `selection` and `discovery`, when the transport
 /// selected either.
 ///
 /// Without a selection this is [`McpState::open`] with the same env-aware
@@ -103,28 +109,29 @@ fn groups_hint() -> String {
 /// when it turns the configured setting off.
 ///
 /// # Errors
-/// As [`McpState::open`].
+/// As [`McpState::open`], and for a selected name that is not a bound tool.
 pub(crate) fn open_state(
     opts: &McpOpenOptions,
-    groups: Option<&[ToolGroup]>,
+    selection: Option<&Selection>,
     discovery: Option<bool>,
 ) -> Result<Arc<McpState>, clio_types::AmError> {
-    open_state_with_runtime(opts, clio_config::Runtime::new(), groups, discovery)
+    open_state_with_runtime(opts, clio_config::Runtime::new(), selection, discovery)
 }
 
 /// [`open_state`] over a caller-supplied runtime, so a test can name the whole
 /// configuration layer instead of inheriting the host's environment.
 ///
 /// # Errors
-/// As [`McpState::open`].
+/// As [`McpState::open`], and for a selected name that is not a bound tool.
 pub(crate) fn open_state_with_runtime(
     opts: &McpOpenOptions,
     mut runtime: clio_config::Runtime,
-    groups: Option<&[ToolGroup]>,
+    selection: Option<&Selection>,
     discovery: Option<bool>,
 ) -> Result<Arc<McpState>, clio_types::AmError> {
-    if let Some(groups) = groups {
-        runtime.set_mcp_tool_groups(groups.to_vec());
+    if let Some((groups, names)) = selection {
+        runtime.set_mcp_tool_groups(groups.clone());
+        runtime.set_mcp_tool_names(names)?;
     }
     if let Some(discovery) = discovery {
         runtime.set_mcp_discovery(Some(discovery));

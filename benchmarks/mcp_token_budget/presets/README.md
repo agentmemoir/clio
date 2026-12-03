@@ -11,6 +11,14 @@ The token counts come from the repo-pinned offline tokenizer (`tiktoken==0.14.0`
 | `ops` | 22 | 33466 | 7181 | `fnv1a64:8e0c2ec55c64f36d` | `client/synthetic-eager-client/turn/1` |
 | `all` | 86 | 148729 | 31691 | `fnv1a64:2b74f4ad094e2424` | `client/synthetic-eager-client/turn/1` |
 
+Note, 2026-12-04: the frozen rows above and the decision `mcp-minimal-preset-size-2026-11-09` describe the earlier six-tool `minimal` preset, measured on 2026-11-09. They stay as history.
+
+`minimal` now lists ten tools, because none of the earlier six could store a memory item, so a default install could not save memory.
+
+The live measurement of the ten-tool `minimal` preset is 21792 bytes and 4657 tokens. The exact command is `CLIO_BIN=<clio binary> PYTHON=<python with tiktoken 0.14.0> scripts/mcp_budget_check.sh`, run from the repository root with a clio binary built from this change. The check passes against the `minimal` ceilings of 84505 bytes and 15183 tokens in `targets/frozen-v1.json`.
+
+The `read-only` preset has no row here: its six tools are a strict subset of the `minimal` ones, so it cannot exceed the `minimal` ceilings.
+
 The frozen baseline record `benchmarks/mcp_token_budget/baseline/frozen-v1.json` whose client is `synthetic-eager-client` measures eager client mode, which delivers every tool definition with its input schema at turn 1, so these rows are eager-client rows.
 
 The same baseline record's `synthetic-on-demand-client` measures on-demand client mode, and no row here uses it, so no row may be quoted as an on-demand-client row.

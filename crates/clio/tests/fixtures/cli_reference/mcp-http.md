@@ -20,7 +20,7 @@ clio mcp http [--bind [ADDR]] [--db PATH] [--backend sqlite|postgres] [--bank BA
 | `--token-file PATH` | text |  | Credential store `mcp_cli` loads. |
 | `--insecure-no-auth` |  |  | Serves `mcp_cli` http without a credential. |
 | `--insecure-bind-any` |  |  | Lets `--insecure-no-auth` bind a non-loopback address. |
-| `--tools PRESET` | text |  | Tool groups the server advertises: `minimal`, `coding`, `ops`, `all`, or custom:GROUP[,GROUP] for the minimal set plus the listed groups and what they require. With no --tools the config setting mcp.tool_profile applies; when that is unset the minimal preset is selected. |
+| `--tools PRESET` | text |  | Tool groups the server advertises: `minimal`, `read-only`, `coding`, `ops`, `all`, or custom:GROUP[,GROUP] for the minimal set plus the listed groups and what they require. The tools of `read-only` cannot add, change or remove a memory, task, preference or triple; `retrieve` and `compose_context` still update the links between items, and the server's background indexing and maintenance still run. With no --tools the config setting mcp.tool_profile applies; when that is unset the minimal preset is selected. |
 | `--discovery on\|off` | enum: on, off |  | Discovery tools `mcp_cli` advertises; with no flag the config setting mcp.discovery applies. |
 
 ## Global options
