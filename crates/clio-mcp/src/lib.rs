@@ -78,6 +78,7 @@ pub mod protocol;
 pub mod provider_adapter;
 mod provider_credentials;
 mod provider_destination;
+mod read_compose;
 pub mod read_explain;
 mod read_history;
 mod read_pending_warning;

@@ -1,0 +1,1 @@
+`compose_context` and `clio compose-context` now add a warning while items of the queried bank are still waiting to be indexed, as `retrieve` already does, so an empty memory section no longer looks the same as an empty bank.
