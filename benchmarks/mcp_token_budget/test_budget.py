@@ -320,8 +320,10 @@ class DocumentedCommandTests(unittest.TestCase):
         the measurement, so this path never needs tiktoken: the export fails first.
         """
         self.assertTrue(SCRIPT.is_file(), f"missing wrapper script: {SCRIPT}")
+        false_bin = shutil.which("false")
+        self.assertIsNotNone(false_bin, "no `false` program on PATH to stand in for clio")
         child_env = dict(os.environ)
-        child_env["CLIO_BIN"] = "/bin/false"
+        child_env["CLIO_BIN"] = false_bin
         child_env["PYTHON"] = sys.executable
         completed = subprocess.run(
             [str(SCRIPT)],
