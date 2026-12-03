@@ -1,0 +1,41 @@
+name: Golden version
+
+# A version bump in `Cargo.toml` selects no Rust test, so a stale banner in the
+# golden help fixture is found only by the twice-daily whole-workspace run
+# (issue 852). This job reads the manifest and the fixture and runs no build.
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - Cargo.toml
+      - crates/clio/tests/fixtures/golden_cli_help.json
+      - scripts/golden_version_check.py
+      - .github/workflows/golden-version.yml
+  pull_request:
+    branches: [master, main]
+    paths:
+      - Cargo.toml
+      - crates/clio/tests/fixtures/golden_cli_help.json
+      - scripts/golden_version_check.py
+      - .github/workflows/golden-version.yml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Golden help version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # `scripts-check-ci-parity` ties every `make scripts-check-*` suite to a
+      # step in `ci.yml`, so this check has no make target of its own; its
+      # self-test runs here instead.
+      - name: Self-test the check
+        run: python3 scripts/golden_version_check.py --self-test
+      - name: Compare the fixture banner with Cargo.toml
+        run: python3 scripts/golden_version_check.py

@@ -1,0 +1,1 @@
+Fixed the golden CLI help fixture so the version banner reads 0.2.1 again, because the 0.2.1 release bump left the fixture showing 0.1.0 and the golden repeatability tests failed. The fixture is regenerated through the documented capture path.
