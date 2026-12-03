@@ -98,8 +98,13 @@ pub fn build(base: &McpState) -> Fixture {
     }
     attach_forest(base);
     for id in RETRY_ITEMS {
+        let job = base
+            .index
+            .pending_index_job(MAIN_BANK, id, None, u32::MAX)
+            .expect("read fixture index job")
+            .expect("queued fixture index job");
         base.index
-            .fail_index_job(MAIN_BANK, id, "fixture synthetic failure")
+            .fail_index_job(&job, "fixture synthetic failure")
             .expect("fail fixture index job");
     }
     let counted = base.ops_store.counts().expect("fixture item counts");

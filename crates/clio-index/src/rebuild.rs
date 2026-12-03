@@ -27,7 +27,7 @@
 
 use crate::embed::{Embedder, embed_text, lexical_text};
 use crate::report::{RebuildReport, RebuildTargets, RowLoss, classify_row_loss};
-use clio_store::{IndexStore, Store, VectorSlot};
+use clio_store::{IndexJob, IndexStore, Store, VectorSlot};
 use clio_types::{AmError, ErrorCode};
 
 /// Embed batch size used by rebuild sweeps.
@@ -156,12 +156,13 @@ fn sweep_dense(
     let mut applied = 0_u64;
     let mut counts = RowCounts::default();
     for_each_visible_page(index, bank, |ids| {
-        let mut pairs: Vec<(String, String)> = Vec::with_capacity(ids.len());
+        let mut pairs = Vec::with_capacity(ids.len());
         for id in ids {
+            let job = queued_job(index, bank, id)?;
             match fetch_indexable_item(store, bank, id)? {
                 Fetched::Item(item) => {
                     if let Some(text) = embed_text(&item) {
-                        pairs.push((id.clone(), text));
+                        pairs.push((id.clone(), text, job));
                     }
                 }
                 Fetched::Gone => {}
@@ -169,16 +170,18 @@ fn sweep_dense(
             }
         }
         for chunk in pairs.chunks(REBUILD_EMBED_BATCH) {
-            let texts: Vec<String> = chunk.iter().map(|(_, t)| t.clone()).collect();
+            let texts: Vec<String> = chunk.iter().map(|(_, t, _)| t.clone()).collect();
             let vectors = embed_and_validate(embedder, &texts)?;
-            for ((id, _), vector) in chunk.iter().zip(vectors) {
+            for ((id, _, job), vector) in chunk.iter().zip(vectors) {
                 store.upsert_vector(&VectorSlot {
                     item_id: id.clone(),
                     bank_id: bank.to_owned(),
                     model_id: embedder.model_id(),
                     embedding: vector,
                 })?;
-                index.finish_index_job(bank, id)?;
+                if let Some(job) = job {
+                    index.finish_index_job(job)?;
+                }
                 applied += 1;
             }
         }
@@ -197,11 +200,14 @@ fn sweep_lexical(
     let mut counts = RowCounts::default();
     for_each_visible_page(index, bank, |ids| {
         for id in ids {
+            let job = queued_job(index, bank, id)?;
             match fetch_indexable_item(store, bank, id)? {
                 Fetched::Item(item) => {
                     if let Some(text) = lexical_text(&item) {
                         index.put_lexical_doc(bank, id, &text)?;
-                        index.finish_index_job(bank, id)?;
+                        if let Some(job) = &job {
+                            index.finish_index_job(job)?;
+                        }
                         applied += 1;
                     }
                 }
@@ -212,6 +218,12 @@ fn sweep_lexical(
         Ok(())
     })?;
     Ok((applied, counts))
+}
+
+/// The item's queued job, whatever its attempts. Read it before the item, so an
+/// update that lands during the sweep keeps its row.
+fn queued_job(index: &dyn IndexStore, bank: &str, id: &str) -> Result<Option<IndexJob>, AmError> {
+    index.pending_index_job(bank, id, None, u32::MAX)
 }
 
 /// Fetch one item for indexing: `Gone` when it vanished, `Lost` when its

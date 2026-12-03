@@ -241,30 +241,31 @@ impl IndexCoordinator {
         for job in jobs {
             match self.process_one(&job) {
                 Ok(JobOutcome::Applied) => {
-                    self.index.finish_index_job(&job.bank_id, &job.item_id)?;
+                    self.index.finish_index_job(&job)?;
                     report.applied += 1;
                 }
                 Ok(JobOutcome::LexicalOnly) => {
-                    self.index.finish_index_job(&job.bank_id, &job.item_id)?;
+                    self.index.finish_index_job(&job)?;
                     report.lexical_only += 1;
                 }
                 Ok(JobOutcome::Skipped) => {
-                    self.index.finish_index_job(&job.bank_id, &job.item_id)?;
+                    self.index.finish_index_job(&job)?;
                     report.skipped += 1;
                 }
                 Ok(JobOutcome::Unreadable) => {
-                    self.index.finish_index_job(&job.bank_id, &job.item_id)?;
+                    self.index.finish_index_job(&job)?;
                     report.unreadable += 1;
                 }
                 Ok(JobOutcome::Erased) => {
-                    self.index.finish_index_job(&job.bank_id, &job.item_id)?;
+                    self.index.finish_index_job(&job)?;
                     report.erased += 1;
                 }
                 Err(err) => {
-                    self.index
-                        .fail_index_job(&job.bank_id, &job.item_id, &err.to_string())?;
-                    self.record_error(&err);
-                    report.failed += 1;
+                    // No charge when newer content replaced the text that failed.
+                    if self.index.fail_index_job(&job, &err.to_string())? {
+                        self.record_error(&err);
+                        report.failed += 1;
+                    }
                 }
             }
         }
@@ -431,3 +432,7 @@ fn epoch_millis() -> u64 {
 #[cfg(test)]
 #[path = "worker_tests.rs"]
 mod worker_tests;
+
+#[cfg(test)]
+#[path = "worker_update_race_tests.rs"]
+mod worker_update_race_tests;

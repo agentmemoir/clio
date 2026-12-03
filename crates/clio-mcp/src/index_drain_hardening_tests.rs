@@ -292,10 +292,10 @@ fn maintenance_status_keeps_failed_backlog_visible_after_wait() {
     );
 
     let error = "synthetic backlog embed failure";
-    for id in &ids {
+    for job in queued.iter().filter(|job| job.bank_id == bank) {
         state
             .index
-            .fail_index_job(&bank, id, error)
+            .fail_index_job(job, error)
             .expect("record retry state");
     }
     let sweeper = state.spawn_index_sweeper_with(Duration::from_millis(10));

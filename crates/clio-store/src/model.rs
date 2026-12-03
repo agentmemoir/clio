@@ -336,6 +336,9 @@ pub struct IndexJob {
     pub attempts: u32,
     /// Last worker error, when any.
     pub last_error: Option<String>,
+    /// The row's `updated_at`. Every write to the row raises it, so a different
+    /// value means the job changed after this read.
+    pub version: String,
 }
 
 /// Index pipeline coverage for one bank or the whole store.

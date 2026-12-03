@@ -3,14 +3,15 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for the SQLite FTS5/queue side of `IndexStore`.
+//! This module is responsible for the SQLite FTS5 side of `IndexStore`.
 //!
 //! ## Owns
-//! - SQLite `items_fts` (FTS5) and `index_pending` SQL
+//! - SQLite `items_fts` (FTS5) SQL
 //! - SQLite lexical search and domain-filtered dense search with widening fetch
 //!
 //! ## Does not own
 //! - The index contract definition (`index_store`)
+//! - The `index_pending` queue SQL (`sqlite_index_queue`)
 //! - Embedding generation or worker scheduling (see the `clio-index` crate)
 //! - The vector-table orphan sweep (`vector_backend`)
 //!
@@ -25,9 +26,10 @@ use crate::index_store::{
     IndexStore, domain_predicate, encode_lexical_document, encode_lexical_query, fts5_query,
     require_bank,
 };
-use crate::migrate::{IntoAmError, now_iso};
+use crate::migrate::IntoAmError;
 use crate::model::{IndexCoverage, IndexJob, KnnHit, SearchHit};
 use crate::sqlite::SqliteStore;
+use crate::sqlite_index_queue;
 use crate::sqlite_knn::knn_in_bank;
 use crate::vector_backend;
 use clio_types::{AmError, ErrorCode, SearchDomain};
@@ -46,34 +48,8 @@ impl SqliteStore {
                 "bank_id and item_id are required to enqueue an index job",
             ));
         }
-        let ts = now_iso();
-        self.with_conn(|conn| {
-            conn.execute(
-                "INSERT OR IGNORE INTO index_pending (bank_id, item_id, queued_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?3)",
-                params![bank_id, item_id, ts],
-            )
-            .am("index enqueue")?;
-            Ok(conn.changes() > 0)
-        })
+        self.with_conn(|conn| sqlite_index_queue::enqueue(conn, bank_id, item_id))
     }
-}
-
-/// In-transaction enqueue for the item create/update/triple paths: the job row
-/// commits atomically with the leaf, so index work can never be silently lost.
-pub(crate) fn enqueue_index_pending_tx(
-    tx: &rusqlite::Transaction<'_>,
-    bank_id: &str,
-    item_id: &str,
-) -> Result<(), AmError> {
-    let ts = now_iso();
-    tx.execute(
-        "INSERT OR IGNORE INTO index_pending (bank_id, item_id, queued_at, updated_at)
-         VALUES (?1, ?2, ?3, ?3)",
-        params![bank_id, item_id, ts],
-    )
-    .am("index enqueue")?;
-    Ok(())
 }
 
 impl IndexStore for SqliteStore {
@@ -236,34 +212,7 @@ impl IndexStore for SqliteStore {
         max_attempts: u32,
     ) -> Result<Vec<IndexJob>, AmError> {
         self.with_conn(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT bank_id, item_id, attempts, last_error
-                     FROM index_pending
-                     WHERE (?1 IS NULL OR last_attempt_at IS NULL OR last_attempt_at < ?1)
-                       AND attempts < ?2
-                     ORDER BY queued_at
-                     LIMIT ?3",
-                )
-                .am("pending prepare")?;
-            let rows = stmt
-                .query_map(
-                    params![backoff_cutoff_ms, i64::from(max_attempts), limit as i64],
-                    |r| {
-                        Ok(IndexJob {
-                            bank_id: r.get(0)?,
-                            item_id: r.get(1)?,
-                            attempts: u32::try_from(r.get::<_, i64>(2)?.max(0)).unwrap_or(0),
-                            last_error: r.get(3)?,
-                        })
-                    },
-                )
-                .am("pending rows")?;
-            let mut out = Vec::new();
-            for row in rows {
-                out.push(row.am("pending row")?);
-            }
-            Ok(out)
+            sqlite_index_queue::pending(conn, limit, backoff_cutoff_ms, max_attempts)
         })
     }
 
@@ -275,59 +224,22 @@ impl IndexStore for SqliteStore {
         max_attempts: u32,
     ) -> Result<Option<IndexJob>, AmError> {
         self.with_conn(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT bank_id, item_id, attempts, last_error
-                     FROM index_pending
-                     WHERE bank_id = ?1 AND item_id = ?2
-                       AND (?3 IS NULL OR last_attempt_at IS NULL OR last_attempt_at < ?3)
-                       AND attempts < ?4",
-                )
-                .am("pending job prepare")?;
-            let mut rows = stmt
-                .query_map(
-                    params![bank_id, item_id, backoff_cutoff_ms, i64::from(max_attempts)],
-                    |r| {
-                        Ok(IndexJob {
-                            bank_id: r.get(0)?,
-                            item_id: r.get(1)?,
-                            attempts: u32::try_from(r.get::<_, i64>(2)?.max(0)).unwrap_or(0),
-                            last_error: r.get(3)?,
-                        })
-                    },
-                )
-                .am("pending job rows")?;
-            match rows.next() {
-                Some(row) => Ok(Some(row.am("pending job row")?)),
-                None => Ok(None),
-            }
+            sqlite_index_queue::pending_item(
+                conn,
+                bank_id,
+                item_id,
+                backoff_cutoff_ms,
+                max_attempts,
+            )
         })
     }
 
-    fn finish_index_job(&self, bank_id: &str, item_id: &str) -> Result<(), AmError> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "DELETE FROM index_pending WHERE bank_id = ?1 AND item_id = ?2",
-                params![bank_id, item_id],
-            )
-            .am("index finish")?;
-            Ok(())
-        })
+    fn finish_index_job(&self, job: &IndexJob) -> Result<(), AmError> {
+        self.with_conn(|conn| sqlite_index_queue::finish(conn, job))
     }
 
-    fn fail_index_job(&self, bank_id: &str, item_id: &str, error: &str) -> Result<(), AmError> {
-        let ts = now_iso();
-        self.with_conn(|conn| {
-            conn.execute(
-                "UPDATE index_pending
-                 SET attempts = attempts + 1, last_error = ?3,
-                     last_attempt_at = ?4, updated_at = ?4
-                 WHERE bank_id = ?1 AND item_id = ?2",
-                params![bank_id, item_id, error, ts],
-            )
-            .am("index fail")?;
-            Ok(())
-        })
+    fn fail_index_job(&self, job: &IndexJob, error: &str) -> Result<bool, AmError> {
+        self.with_conn(|conn| sqlite_index_queue::fail(conn, job, error))
     }
 
     fn index_coverage(&self, bank_id: Option<&str>) -> Result<IndexCoverage, AmError> {

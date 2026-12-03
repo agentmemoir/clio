@@ -1,0 +1,1 @@
+An item that changes while its index job runs is now indexed again, so search finds its new text. Before, the finished job also removed the request to index the change, and the index kept the old text with no warning. A failed attempt on the old text no longer counts against the new text. This applies to SQLite and Postgres, and to `reindex`.

@@ -138,7 +138,7 @@ pub(crate) fn update_memory_item_sqlite_tx(
         ],
     )
     .am("audit update")?;
-    crate::sqlite_index::enqueue_index_pending_tx(tx, &item.bank_id, &item.id)?;
+    crate::sqlite_index_queue::enqueue(tx, &item.bank_id, &item.id)?;
     Ok(())
 }
 

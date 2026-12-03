@@ -113,7 +113,7 @@ pub fn run_index_suite(store: &dyn IndexBackend) {
     );
     assert!(
         !store.enqueue_index_job(&bank_a, &id_1).unwrap(),
-        "duplicate enqueue before finish must be a no-op"
+        "duplicate enqueue before finish must not add a row"
     );
 
     // Lexical exact token + bank isolation + domain filters.
@@ -219,8 +219,12 @@ pub fn run_index_suite(store: &dyn IndexBackend) {
     );
 
     // Queue lifecycle: failure bookkeeping + backoff cutoff + finish.
+    let queued = |id: &str| {
+        let job = store.pending_index_job(&bank_a, id, None, u32::MAX);
+        job.unwrap().expect("queued job")
+    };
     store
-        .fail_index_job(&bank_a, &id_1, "embed sidecar down")
+        .fail_index_job(&queued(&id_1), "embed sidecar down")
         .unwrap();
     let cov2 = store.index_coverage(Some(&bank_a)).unwrap();
     assert_eq!(cov2.retry_jobs, 1);
@@ -244,7 +248,7 @@ pub fn run_index_suite(store: &dyn IndexBackend) {
     // id_1 already carries one failed attempt from the backoff checks above.
     let cap = 2_u32;
     store
-        .fail_index_job(&bank_a, &id_1, "embed sidecar down")
+        .fail_index_job(&queued(&id_1), "embed sidecar down")
         .unwrap();
     assert!(
         store
@@ -270,8 +274,8 @@ pub fn run_index_suite(store: &dyn IndexBackend) {
             .any(|j| j.bank_id == bank_a && j.item_id == id_1),
         "backoff is lifted when the cutoff is None"
     );
-    store.finish_index_job(&bank_a, &id_1).unwrap();
-    store.finish_index_job(&bank_a, &id_2).unwrap();
+    store.finish_index_job(&queued(&id_1)).unwrap();
+    store.finish_index_job(&queued(&id_2)).unwrap();
     assert!(
         store
             .pending_index_jobs(ALL_PENDING, None, u32::MAX)
