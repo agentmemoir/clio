@@ -67,8 +67,8 @@ pub(crate) fn install(env: &DirectWriteEnv) -> Result<(), String> {
     write_bytes_atomic(&pointer, paragraph(&skills).as_bytes()).map_err(failure)
 }
 
-/// The paragraph the hook prints. It names the three skill files by the absolute path of the Claude skill folder, so it reads the same from any working directory.
-fn paragraph(skills: &Path) -> String {
+/// The paragraph the hook prints, and the one `OpenCode` loads. It names the three skill files by the absolute path of the skill folder it is given, so it reads the same from any working directory.
+pub(crate) fn paragraph(skills: &Path) -> String {
     format!(
         "Clio is the memory provider. To recall, call retrieve when an answer may depend on preferences or earlier work. To save a lasting preference, fact or decision, call store; do not store passing remarks. persona_get and triple_query do not cover items stored as memories. Skills: {skills}/clio-recall/SKILL.md; {skills}/clio-remember/SKILL.md; {skills}/clio-mcp/SKILL.md\n",
         skills = skills.display()

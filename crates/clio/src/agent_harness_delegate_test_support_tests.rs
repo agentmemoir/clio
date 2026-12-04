@@ -222,6 +222,7 @@ impl Fixture {
         Ok(DelegateEnv::with(
             move |name: &str| vec![exec.join(name)],
             self.home(),
+            self.root.join("clio-config"),
         ))
     }
 
@@ -308,7 +309,7 @@ impl Fixture {
 
     /// An environment where the harness binary is nowhere to be found.
     pub(crate) fn empty_env(&self) -> DelegateEnv {
-        DelegateEnv::with(|_| Vec::new(), self.home())
+        DelegateEnv::with(|_| Vec::new(), self.home(), self.root.join("clio-config"))
     }
 
     /// An environment with a custom lookup and this fixture's home.
@@ -316,7 +317,7 @@ impl Fixture {
         &self,
         lookup: impl Fn(&str) -> Vec<PathBuf> + 'static,
     ) -> DelegateEnv {
-        DelegateEnv::with(lookup, self.home())
+        DelegateEnv::with(lookup, self.home(), self.root.join("clio-config"))
     }
 
     /// Write `contents` verbatim as `record`'s config file, creating parents.
