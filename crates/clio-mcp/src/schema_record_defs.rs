@@ -126,7 +126,13 @@ pub(crate) fn record_defs() -> Vec<ToolDef> {
                 ("predicate", s("SPO predicate.")),
                 ("object", s("SPO object payload.")),
                 ("epistemic_kind", en("Fact or belief.", &EPISTEMIC_KINDS)),
-                ("source_type", en("Required iff belief.", &SOURCE_TYPES)),
+                (
+                    "source_type",
+                    en(
+                        "Required iff belief; omit it for fact items.",
+                        &SOURCE_TYPES,
+                    ),
+                ),
                 (
                     "valid_from",
                     s("Optional valid-time start (defaults to now)."),
