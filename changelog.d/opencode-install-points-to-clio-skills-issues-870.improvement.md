@@ -1,1 +1,0 @@
-`clio install --harness opencode` now writes a Clio paragraph file under the Clio config directory and adds its absolute path to the `instructions` list of the global OpenCode config, so OpenCode in any folder knows that Clio is its memory provider and where its three skills are; `clio uninstall --harness opencode` removes both.

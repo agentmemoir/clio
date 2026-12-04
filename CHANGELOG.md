@@ -4,6 +4,23 @@ All notable changes to Clio. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-04
+
+### Added
+
+- `clio install` now also writes the clio-recall and clio-remember skills; `clio install --harness claude` adds a Claude Code session-start hook that points to the Clio skills, and `clio uninstall --harness claude` removes the skills and the hook. [Issue #870](https://github.com/agentmemoir/clio/issues/870)
+
+### Changed
+
+- Installing for Codex now connects Codex to Clio and points every new session at the Clio skills, and uninstalling removes both. [Issue #873](https://github.com/agentmemoir/clio/issues/873)
+- `clio install --harness opencode` now writes a Clio paragraph file under the Clio config directory and adds its absolute path to the `instructions` list of the global OpenCode config, so OpenCode in any folder knows that Clio is its memory provider and where its three skills are; `clio uninstall --harness opencode` removes both. [Issue #870](https://github.com/agentmemoir/clio/issues/870)
+
+### Fixed
+
+- The MCP `store` schema now says `source_type` is for belief items only, and its rejection message for fact items names the fix. The clio-mcp skill now says the discovery tools exist only when discovery is on. [Issue #874](https://github.com/agentmemoir/clio/issues/874) [Issue #875](https://github.com/agentmemoir/clio/issues/875)
+- The MCP `triple_add` and `canonical_put` schemas now say that `source_type` is required for belief items and must be omitted for fact items, so agents can see the rule before a write is refused. [Issue #877](https://github.com/agentmemoir/clio/issues/877)
+- With `CLAUDE_CONFIG_DIR` set, `clio install` and `clio uninstall` now read and write Claude Code's settings, MCP entry and skills in that directory instead of the home folder, so install no longer reports a false failure there; the OpenCode config now follows `XDG_CONFIG_HOME` when it is set. [Issue #871](https://github.com/agentmemoir/clio/issues/871) [Issue #872](https://github.com/agentmemoir/clio/issues/872)
+
 ## [0.2.2] - 2026-12-03
 
 ### Added
