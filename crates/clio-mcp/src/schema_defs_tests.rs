@@ -6,11 +6,13 @@
 //! This module is responsible for tests covering the Core tool schema text that
 //! `schema_defs` publishes: the `consolidate` description's automatic
 //! maintenance path, its deterministic caller-invoked distinction, its
-//! non-blocking leaf-write clause, and the `store` `source_type` rule.
+//! non-blocking leaf-write clause, and the `source_type` rule on `store`,
+//! `triple_add` and `canonical_put`.
 //!
 //! ## Owns
 //! - The published `consolidate` description assertions
-//! - The published `store` `source_type` description assertion
+//! - The published `source_type` description assertions for `store`,
+//!   `triple_add` and `canonical_put`
 //!
 //! ## Does not own
 //! - Schema assembly or pack validation (see `schema`)
@@ -78,13 +80,17 @@ fn consolidate_description_keeps_the_leaf_write_non_blocking_clause() {
     );
 }
 
-/// The published `store` `source_type` property description. The schema cannot
-/// express the belief-only rule as a conditional, so this text must state it.
-fn store_source_type_description() -> String {
-    tool_def("store")["inputSchema"]["properties"]["source_type"]["description"]
+/// The published `source_type` property description of one tool. The schema
+/// cannot express the belief-only rule as a conditional, so this text must state it.
+fn source_type_description(name: &str) -> String {
+    tool_def(name)["inputSchema"]["properties"]["source_type"]["description"]
         .as_str()
-        .expect("store source_type description")
+        .unwrap_or_else(|| panic!("{name} source_type description"))
         .to_owned()
+}
+
+fn store_source_type_description() -> String {
+    source_type_description("store")
 }
 
 #[test]
@@ -92,6 +98,32 @@ fn store_source_type_description_limits_it_to_belief_items() {
     let description = store_source_type_description();
     assert!(
         description.contains("for belief items only"),
+        "{description}"
+    );
+    assert!(
+        description.contains("omit it for fact items"),
+        "{description}"
+    );
+}
+
+#[test]
+fn triple_add_source_type_description_names_the_belief_rule() {
+    let description = source_type_description("triple_add");
+    assert!(
+        description.contains("Required iff belief"),
+        "{description}"
+    );
+    assert!(
+        description.contains("omit it for fact items"),
+        "{description}"
+    );
+}
+
+#[test]
+fn canonical_put_source_type_description_names_the_belief_rule() {
+    let description = source_type_description("canonical_put");
+    assert!(
+        description.contains("Required iff belief"),
         "{description}"
     );
     assert!(

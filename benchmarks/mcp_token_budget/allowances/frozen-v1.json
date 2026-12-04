@@ -113,6 +113,15 @@
       "candidate_sha256": "850454327485d6ce392ba180b73412eddde1a1f9e77ccfdc072f4ddee7c8067c",
       "max_bytes": 139376,
       "max_tokens": 29801
+    },
+    {
+      "decision_id": "mcp-triple-canonical-source-type-belief-only-2026-12-04",
+      "date": "2026-12-04",
+      "reason": "The triple_add and canonical_put source_type descriptions now state that source_type is required for belief items and omitted for fact items, the same rule the store description states. The canonical tools array now measures 139421 bytes and 29811 cl100k_base tokens. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "08bac5c782d3c98e8052dccf90a28540093f5712",
+      "candidate_sha256": "61a403a862ba38362940d62cfbcf89976052f52a7de43f78d42ffe12e84ba852",
+      "max_bytes": 139421,
+      "max_tokens": 29811
     }
   ]
 }

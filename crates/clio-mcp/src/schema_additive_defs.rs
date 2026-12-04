@@ -126,7 +126,13 @@ pub fn additive_defs() -> Vec<ToolDef> {
                 ("evidence_ref", s("Optional evidence reference.")),
                 ("category", en("Semantic category of the slot value.", SEMANTIC_CATEGORIES)),
                 ("epistemic_kind", en("Fact or belief.", &EPISTEMIC_KINDS)),
-                ("source_type", en("Provenance source type.", &SOURCE_TYPES)),
+                (
+                    "source_type",
+                    en(
+                        "Required iff belief; omit it for fact items.",
+                        &SOURCE_TYPES,
+                    ),
+                ),
                 ("confidence", num("Optional confidence in 0.0..=1.0.")),
                 context_prop(),
                 ("dry_run", b("Score and validate without writing.")),
