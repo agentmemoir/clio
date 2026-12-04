@@ -31,18 +31,18 @@ use std::path::{Path, PathBuf};
 /// The file the hook prints. It sits beside the Claude skill folders.
 const POINTER_FILE: &str = "clio-session-start.txt";
 
-/// The Claude skill folder under the home directory. The pointer file sits inside it.
-const SKILLS_DIR: &str = ".claude/skills";
+/// The Claude skill folder under the Claude config directory. The pointer file sits inside it.
+const SKILLS_DIR: &str = "skills";
 
-/// The Claude settings file under the home directory.
-const SETTINGS_FILE: &str = ".claude/settings.json";
+/// The Claude settings file under the Claude config directory.
+const SETTINGS_FILE: &str = "settings.json";
 
 /// Refuse a settings file that cannot be merged, before any file is written. An absent file is fine, because install creates it.
 ///
 /// # Errors
 /// The settings file is not valid JSON, is not a JSON object, or cannot be read, or the home directory is unknown.
 pub(crate) fn check(env: &DirectWriteEnv) -> Result<(), String> {
-    read_settings(&under_home(env, SETTINGS_FILE)?).map(|_| ())
+    read_settings(&claude_path(env, SETTINGS_FILE)?).map(|_| ())
 }
 
 /// Write the pointer file, then merge Clio's `SessionStart` entry into the settings file. Installing twice leaves one entry, and the settings file is backed up and rewritten only when its content changes.
@@ -50,8 +50,8 @@ pub(crate) fn check(env: &DirectWriteEnv) -> Result<(), String> {
 /// # Errors
 /// The settings file cannot be read, merged, backed up, or written, or the pointer file cannot be written.
 pub(crate) fn install(env: &DirectWriteEnv) -> Result<(), String> {
-    let settings = under_home(env, SETTINGS_FILE)?;
-    let skills = under_home(env, SKILLS_DIR)?;
+    let settings = claude_path(env, SETTINGS_FILE)?;
+    let skills = claude_path(env, SKILLS_DIR)?;
     let pointer = skills.join(POINTER_FILE);
     let command = format!(
         "cat '{}'",
@@ -80,8 +80,8 @@ pub(crate) fn paragraph(skills: &Path) -> String {
 /// # Errors
 /// The settings file cannot be read, backed up, or written, or the pointer file cannot be removed.
 pub(crate) fn uninstall(env: &DirectWriteEnv) -> Result<(), String> {
-    let settings = under_home(env, SETTINGS_FILE)?;
-    let pointer = under_home(env, SKILLS_DIR)?.join(POINTER_FILE);
+    let settings = claude_path(env, SETTINGS_FILE)?;
+    let pointer = claude_path(env, SKILLS_DIR)?.join(POINTER_FILE);
     if let Some(mut root) = read_settings(&settings)?
         && remove(&mut root)
     {
@@ -94,11 +94,13 @@ pub(crate) fn uninstall(env: &DirectWriteEnv) -> Result<(), String> {
     }
 }
 
-/// A path under the home directory, or the reason it cannot be named.
-fn under_home(env: &DirectWriteEnv, relative: &str) -> Result<PathBuf, String> {
-    env.home().map(|home| home.join(relative)).ok_or_else(|| {
-        String::from("cannot resolve the Claude settings because the home directory is unknown")
-    })
+/// A path under the Claude config directory, or the reason it cannot be named.
+fn claude_path(env: &DirectWriteEnv, relative: &str) -> Result<PathBuf, String> {
+    env.claude_root()
+        .map(|root| root.join(relative))
+        .ok_or_else(|| {
+            String::from("cannot resolve the Claude settings because the home directory is unknown")
+        })
 }
 
 /// The settings object at `path`, or `None` when the file does not exist. A file that is not a JSON object is refused, and the message says the file was not changed.

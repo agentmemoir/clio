@@ -25,8 +25,8 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use crate::agent_harness::resolve;
-use crate::agent_harness_targets::{DirectWriteEnv, OsLayout};
+use crate::agent_harness::{SkillRoot, resolve};
+use crate::agent_harness_targets::{DirectWriteEnv, OsLayout, resolve_skill_root};
 use std::path::PathBuf;
 
 const FAKE_HOME: &str = "/home/fake";
@@ -208,4 +208,29 @@ fn production_resolves_cursor_relative_to_the_process_home() {
             "no home directory resolves no cursor config file"
         ),
     }
+}
+
+#[test]
+fn claude_skills_root_is_the_skills_folder_of_the_claude_config_dir_when_set() {
+    let env = DirectWriteEnv::with(OsLayout::Linux, PathBuf::from(FAKE_HOME), None, None, None)
+        .with_claude_config_dir(PathBuf::from("/cfg/claude"));
+    assert_eq!(
+        resolve_skill_root(SkillRoot::ClaudeSkills, &env),
+        Some(PathBuf::from("/cfg/claude/skills"))
+    );
+}
+
+#[test]
+fn claude_skills_root_is_under_the_home_when_the_config_dir_is_unset() {
+    let env = DirectWriteEnv::with(OsLayout::Linux, PathBuf::from(FAKE_HOME), None, None, None);
+    assert_eq!(
+        resolve_skill_root(SkillRoot::ClaudeSkills, &env),
+        Some(PathBuf::from("/home/fake/.claude/skills"))
+    );
+}
+
+#[test]
+fn claude_skills_root_is_unknown_without_a_home_or_a_config_dir() {
+    let env = DirectWriteEnv::with(OsLayout::Linux, PathBuf::new(), None, None, None);
+    assert_eq!(resolve_skill_root(SkillRoot::ClaudeSkills, &env), None);
 }

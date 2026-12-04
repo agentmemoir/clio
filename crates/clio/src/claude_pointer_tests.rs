@@ -197,3 +197,29 @@ fn the_hook_command_prints_the_paragraph_even_when_the_home_has_a_quote() {
         paragraph(&quoted_home.join(".claude/skills"))
     );
 }
+
+#[test]
+fn install_and_uninstall_use_the_claude_config_dir_and_leave_the_home_alone() {
+    let home = Scratch::new("claude-pointer");
+    let config = home.root.as_path().join("cfg");
+    let env = env(home.root.as_path()).with_claude_config_dir(config.clone());
+    install(&env).expect("install into the Claude config dir");
+    let pointer = config.join("skills/clio-session-start.txt");
+    let text =
+        std::fs::read_to_string(config.join("settings.json")).expect("settings in the config dir");
+    assert!(
+        text.contains(&pointer.display().to_string()),
+        "the hook names the pointer in the config dir: {text}"
+    );
+    assert!(pointer.is_file(), "the pointer file is in the config dir");
+    assert!(
+        !settings_path(home.root.as_path()).exists(),
+        "no home settings file is created"
+    );
+    assert!(
+        !pointer_path(home.root.as_path()).exists(),
+        "no home pointer file is created"
+    );
+    uninstall(&env).expect("uninstall from the Claude config dir");
+    assert!(!pointer.exists(), "the pointer file is removed");
+}
