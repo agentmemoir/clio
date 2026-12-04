@@ -65,10 +65,10 @@ const CHECK_BODY: &str = "At session end, run `clio version --check` once. Repea
 /// Every call rule the router states, each exactly once.
 const CALL_RULES: [&str; 6] = [
     "Read only the group reference file you need.",
-    "Call `tool_describe(name)` for exact arguments.",
-    "If the reference and `tool_describe` disagree, trust `tool_describe`.",
-    "Call a listed tool directly; call a hidden tool with `tool_invoke`.",
-    "If you cannot find the tool, call `tool_search`.",
+    "With discovery on (`--discovery on` or `mcp.discovery` true), call `tool_describe(name)` for exact arguments. With default settings, read the tool's schema in `tools/list`.",
+    "If the reference and the tool's schema disagree, trust the tool's schema.",
+    "Call a listed tool directly. With discovery on, call a hidden tool with `tool_invoke`.",
+    "With discovery on, if you cannot find the tool, call `tool_search`.",
     "Do not read every reference file as a discovery step.",
 ];
 

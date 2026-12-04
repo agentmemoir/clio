@@ -1,0 +1,1 @@
+The MCP `store` schema now says `source_type` is for belief items only, and its rejection message for fact items names the fix. The clio-mcp skill now says the discovery tools exist only when discovery is on.
