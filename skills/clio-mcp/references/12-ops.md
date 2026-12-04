@@ -21,4 +21,4 @@ verify({})
 
 ## Exact arguments
 
-Call `tool_describe` with a tool name from the list above for the exact arguments. For example: `tool_describe("diagnose")`. `tool_describe` exists only when discovery is enabled (`--discovery on` or `mcp.discovery: true`).
+With discovery on, call `tool_describe` with a tool name from the list above for the exact arguments; otherwise use the tool schema in `tools/list`. For example: `tool_describe("diagnose")`. `tool_describe` exists only when discovery is enabled (`--discovery on` or `mcp.discovery: true`).

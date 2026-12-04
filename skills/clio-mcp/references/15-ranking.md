@@ -21,4 +21,4 @@ ranking_env_set({"patch": {"retention": {"half_life_days": 45}}, "dry_run": true
 
 ## Exact arguments
 
-Call `tool_describe` with a tool name from the list above for the exact arguments. For example: `tool_describe("ranking_env_get")`. `tool_describe` exists only when discovery is enabled (`--discovery on` or `mcp.discovery: true`).
+With discovery on, call `tool_describe` with a tool name from the list above for the exact arguments; otherwise use the tool schema in `tools/list`. For example: `tool_describe("ranking_env_get")`. `tool_describe` exists only when discovery is enabled (`--discovery on` or `mcp.discovery: true`).

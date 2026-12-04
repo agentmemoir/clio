@@ -26,7 +26,7 @@ ROW_ID = "activated_skill_body/tokens"
 UNIT = "tokens"
 LABEL = "Measured"
 TOKENIZER_REF = "pinned"
-CONTENT_SHA256 = "09b61130277acd22823f2ad5d3fd3c5f329df1e34f69bf5c07084b9b0a407866"
+CONTENT_SHA256 = "9e3bd31048f2af95630eff9327e7c2d7bd4300a73453d3109869c80878607c1a"
 #: Digest of the raw bytes the token count was taken from: the same file, so the
 #: same bytes, recorded separately under the name recomputability reads it by.
 INPUT_SHA256 = CONTENT_SHA256

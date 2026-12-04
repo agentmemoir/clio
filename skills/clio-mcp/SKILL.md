@@ -30,10 +30,9 @@ Read the one row below that matches the task. Then open only that reference file
 ## Call rules
 
 - Read only the group reference file you need.
-- Call `tool_describe(name)` for exact arguments.
-- If the reference and `tool_describe` disagree, trust `tool_describe`.
-- Call a listed tool directly; call a hidden tool with `tool_invoke`.
-- If you cannot find the tool, call `tool_search`.
+- With discovery on, call `tool_describe` for exact arguments; otherwise use `tools/list`.
+- If the reference and schema differ, trust the schema.
+- Call listed tools directly; with discovery on, call hidden ones with `tool_invoke`, or search with `tool_search`.
 - Do not read every reference file as a discovery step.
 
 ## Turn budget

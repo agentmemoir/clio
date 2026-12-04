@@ -17,4 +17,4 @@ temporal_history({"target": "preference:brevity_affinity"})
 
 ## Exact arguments
 
-Call `tool_describe` with a tool name from the list above for the exact arguments. For example: `tool_describe("memtree_query")`.
+With discovery on, call `tool_describe` with a tool name from the list above for the exact arguments; otherwise use the tool schema in `tools/list`. For example: `tool_describe("memtree_query")`.

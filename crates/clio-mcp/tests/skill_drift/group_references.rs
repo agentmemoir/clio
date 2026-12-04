@@ -391,3 +391,23 @@ fn embedded_assets_match_the_packaged_files() {
         );
     }
 }
+
+/// Each discovery tool is served only when discovery is on, so a reference line
+/// that tells the reader to call one must state that condition on the same line.
+#[test]
+fn discovery_tool_calls_in_references_state_the_condition() {
+    const DISCOVERY_TOOLS: [&str; 3] = ["tool_describe", "tool_search", "tool_invoke"];
+    for (name, text) in references() {
+        for (index, line) in text.lines().enumerate() {
+            let number = index + 1;
+            let lowered = line.to_lowercase();
+            for tool in DISCOVERY_TOOLS {
+                let call = format!("call `{tool}`");
+                assert!(
+                    !lowered.contains(call.as_str()) || lowered.contains("with discovery on,"),
+                    "the reference `{name}` line {number} tells the reader to {call} with no condition: say `with discovery on,` before the call on that line and name the other case, because the discovery tools are served only when discovery is on"
+                );
+            }
+        }
+    }
+}

@@ -236,3 +236,12 @@ fn context_field_round_trips_and_old_json_stays_readable() {
     let out = serde_json::to_value(&parsed).expect("serialize");
     assert!(out.get("context").is_none());
 }
+
+#[test]
+fn fact_with_source_type_error_names_the_fix() {
+    let mut item = base_semantic();
+    item.source_type = Some(SourceType::AgentInferred);
+    let error = item.validate().unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidArgument);
+    assert!(error.message.contains("omit it"), "{}", error.message);
+}
