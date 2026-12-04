@@ -40,9 +40,9 @@
     {
       "shape": "reference",
       "path": "crates/clio-mcp/tests/fixtures/schema_pack_reference.json",
-      "sha256": "aedf0cc6ece0356ab0f53acbddc5593297f6151139763bba6052250fd255dc19",
-      "bytes": 138462,
-      "tokens": 29635
+      "sha256": "5371c82d7f430342f1b991450f594696b8cbfe9c5b0d7b3fabf63e30d8bc1e98",
+      "bytes": 138603,
+      "tokens": 29668
     },
     {
       "shape": "flattened",
