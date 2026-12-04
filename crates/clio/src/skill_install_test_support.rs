@@ -24,6 +24,7 @@ use super::*;
 use crate::agent_harness::{self, HarnessRecord};
 use crate::agent_harness_targets::{DirectWriteEnv, OsLayout};
 use crate::skill_marker::SkillMarker;
+use clio_mcp::skill_assets::{SKILL_ASSETS, references};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};

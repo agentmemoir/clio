@@ -26,11 +26,13 @@ use crate::agent_harness_targets::DirectWriteEnv;
 use crate::skill_install::install;
 use crate::skill_install_plan::ConflictReason;
 use crate::skill_marker::SKILL_MARKER_FILE;
+use crate::skill_packages::PACKAGES;
 use crate::skill_uninstall_test_support::{
     Scratch, env, native_package, portable_package, read_marker, refused, write_marker,
 };
 use crate::skill_uninstall_text::{failure_message, outcome_text};
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn claude() -> &'static HarnessRecord {
@@ -43,6 +45,18 @@ fn codex() -> &'static HarnessRecord {
 
 fn args(list: &[&str]) -> Vec<String> {
     list.iter().map(|item| (*item).to_owned()).collect()
+}
+
+/// Every package directory of Claude's two skill roots, native first, in write order.
+fn claude_package_dirs(home: &Path) -> Vec<PathBuf> {
+    [".claude/skills", ".agents/skills"]
+        .into_iter()
+        .flat_map(|root| {
+            PACKAGES
+                .iter()
+                .map(move |(name, _)| home.join(root).join(name))
+        })
+        .collect()
 }
 
 /// Install the real package for `record` into the scratch home.
@@ -60,7 +74,11 @@ fn removes_a_package_directory_this_installation_created() {
 
     let outcomes = uninstall_skill_only(Some(claude()), &env).expect("the package is removed");
 
-    assert_eq!(outcomes.len(), 2, "claude reads two roots");
+    assert_eq!(
+        outcomes.len(),
+        2 * PACKAGES.len(),
+        "claude reads two roots, each with every package"
+    );
     assert!(matches!(
         &outcomes[0],
         RemovalOutcome::Removed {
@@ -90,10 +108,7 @@ fn leaves_the_package_directory_when_the_installation_did_not_create_it() {
     let scratch = Scratch::new("not-created");
     let env = env(&scratch.root);
     write_package(claude(), &env);
-    for dir in [
-        native_package(&scratch.root),
-        portable_package(&scratch.root),
-    ] {
+    for dir in claude_package_dirs(&scratch.root) {
         let mut marker = read_marker(&dir);
         marker.created_package_dir = false;
         write_marker(&dir, &marker);
@@ -113,10 +128,7 @@ fn leaves_the_package_directory_when_the_installation_did_not_create_it() {
             "{outcome:?}"
         );
     }
-    for dir in [
-        native_package(&scratch.root),
-        portable_package(&scratch.root),
-    ] {
+    for dir in claude_package_dirs(&scratch.root) {
         assert!(dir.is_dir(), "the directory stays: {}", dir.display());
         assert!(
             fs::read_dir(&dir)
@@ -141,7 +153,7 @@ fn retains_the_shared_copy_while_another_harness_names_it() {
         uninstall_skill_only(Some(claude()), &env).expect("claude's own copy is removed");
 
     assert!(matches!(&outcomes[0], RemovalOutcome::Removed { .. }));
-    match &outcomes[1] {
+    match &outcomes[PACKAGES.len()] {
         RemovalOutcome::Retained { dir, remaining } => {
             assert_eq!(dir, &portable);
             assert_eq!(remaining.iter().cloned().collect::<Vec<_>>(), ["codex"]);
@@ -177,8 +189,8 @@ fn retains_a_non_empty_set_when_no_harness_is_named() {
 
     assert_eq!(
         outcomes.len(),
-        1,
-        "no harness reads the portable root alone"
+        PACKAGES.len(),
+        "the portable root holds every package"
     );
     match &outcomes[0] {
         RemovalOutcome::Retained { dir, remaining } => {
@@ -203,9 +215,12 @@ fn a_second_run_reports_a_no_op() {
 
     let outcomes = uninstall_skill_only(Some(claude()), &env).expect("the second run is a no-op");
 
-    assert_eq!(outcomes.len(), 2);
-    assert!(matches!(&outcomes[0], RemovalOutcome::NoOp { .. }));
-    assert!(matches!(&outcomes[1], RemovalOutcome::NoOp { .. }));
+    assert_eq!(outcomes.len(), 2 * PACKAGES.len());
+    assert!(
+        outcomes
+            .iter()
+            .all(|outcome| matches!(outcome, RemovalOutcome::NoOp { .. }))
+    );
     let text = outcome_text(&outcomes);
     assert!(text.contains("nothing to remove"), "{text}");
 }
@@ -264,7 +279,7 @@ fn an_empty_package_directory_is_a_no_op() {
     let outcomes =
         uninstall_skill_only(Some(claude()), &env).expect("empty directories are a no-op");
 
-    assert_eq!(outcomes.len(), 2);
+    assert_eq!(outcomes.len(), 2 * PACKAGES.len());
     assert!(
         outcomes
             .iter()
@@ -343,7 +358,7 @@ fn skill_only_never_calls_a_registration_step() {
         &|| env(&home),
         &|_, _| panic!("skill-only must not register"),
         &|_| panic!("skill-only must not unregister"),
-        &|_, _, _| panic!("skill-only must not write assets"),
+        &|_, _, _, _| panic!("skill-only must not write assets"),
     );
 
     assert_eq!(code, ExitCode::SUCCESS, "skill-only removal succeeds");
@@ -362,7 +377,7 @@ fn a_plain_uninstall_still_needs_a_harness() {
         &|| panic!("a usage error stops before the filesystem"),
         &|_, _| panic!("a usage error stops before registration"),
         &|_| panic!("a usage error stops before unregistration"),
-        &|_, _, _| panic!("a usage error stops before the skill step"),
+        &|_, _, _, _| panic!("a usage error stops before the skill step"),
     );
 
     assert_eq!(

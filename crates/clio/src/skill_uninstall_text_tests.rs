@@ -212,6 +212,6 @@ fn an_io_failure_names_the_clio_mcp_package_and_the_detail() {
     };
     assert_eq!(
         failure_message(&error),
-        "could not remove the clio-mcp skill package: failed to remove /home/me/.claude/skills/clio-mcp: denied"
+        "could not remove a clio skill package: failed to remove /home/me/.claude/skills/clio-mcp: denied"
     );
 }

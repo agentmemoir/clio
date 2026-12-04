@@ -238,7 +238,7 @@ fn uninstall_succeeds_without_touching_the_executable_lookup() {
         Verb::Uninstall,
         &args(&["--harness", "claude"]),
         &|| panic!("uninstall must not resolve the executable"),
-        &never_direct_write_env,
+        &unused_env,
         &never_install,
         &uninstall,
     );

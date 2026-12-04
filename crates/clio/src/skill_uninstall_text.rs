@@ -42,7 +42,7 @@ pub(crate) fn failure_message(error: &UninstallError) -> String {
     match error {
         UninstallError::Refused { dir, reasons } => refusal_text(dir, reasons),
         UninstallError::Io { detail } => {
-            format!("could not remove the clio-mcp skill package: {detail}")
+            format!("could not remove a clio skill package: {detail}")
         }
     }
 }
@@ -58,7 +58,8 @@ fn outcome_line(outcome: &RemovalOutcome) -> String {
             let count = files.len();
             let noun = if count == 1 { "file" } else { "files" };
             let mut line = format!(
-                "removed the clio-mcp skill package from {}; removed {count} {noun} and the marker",
+                "removed the {} skill package from {}; removed {count} {noun} and the marker",
+                package_name(dir),
                 dir.display()
             );
             if *removed_dir {
@@ -67,17 +68,24 @@ fn outcome_line(outcome: &RemovalOutcome) -> String {
             line
         }
         RemovalOutcome::Retained { dir, remaining } => format!(
-            "retained the clio-mcp skill package in {}; still referenced by: {}",
+            "retained the {} skill package in {}; still referenced by: {}",
+            package_name(dir),
             dir.display(),
             remaining.iter().cloned().collect::<Vec<_>>().join(", ")
         ),
-        RemovalOutcome::NoOp { dir } => {
-            format!(
-                "no clio-mcp skill package in {}; nothing to remove",
-                dir.display()
-            )
-        }
+        RemovalOutcome::NoOp { dir } => format!(
+            "no {} skill package in {}; nothing to remove",
+            package_name(dir),
+            dir.display()
+        ),
     }
+}
+
+/// The package's name, which is its directory name: `clio-mcp`, `clio-recall`, or `clio-remember`.
+fn package_name(dir: &Path) -> &str {
+    dir.file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
 }
 
 /// The refusal text: a foreign installer names itself, and every other refusal lists each path, each reason, and the closing rule.
@@ -92,7 +100,8 @@ fn refusal_text(dir: &Path, reasons: &[RefusalReason]) -> String {
         );
     }
     let mut lines = vec![format!(
-        "refused to remove the clio-mcp skill package because {} recorded facts do not match:",
+        "refused to remove the {} skill package because {} recorded facts do not match:",
+        package_name(dir),
         reasons.len()
     )];
     for reason in reasons {

@@ -31,6 +31,7 @@ use crate::install_cli::run_with_skills;
 use crate::install_cli_decide::Verb;
 use crate::skill_install_plan::{ConflictReason, temp_sibling_name};
 use crate::skill_marker::owned_files;
+use clio_mcp::skill_assets::SKILL_ASSETS;
 use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -140,7 +141,7 @@ fn a_markerless_package_identical_to_the_payload_lets_registration_run() {
             Ok("registered".to_owned())
         },
         &|_: &HarnessRecord| panic!("uninstall must not run"),
-        &|record: Option<&HarnessRecord>, env: &DirectWriteEnv, force: bool| {
+        &|_: Verb, record: Option<&HarnessRecord>, env: &DirectWriteEnv, force: bool| {
             crate::skill_install::install_and_report(record.expect("a harness"), env, force)
         },
     );

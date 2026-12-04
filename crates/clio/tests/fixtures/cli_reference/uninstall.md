@@ -14,7 +14,7 @@ clio uninstall [--harness <name>] [--skill-only]
 | Option | Kind | Default | Description |
 | --- | --- | --- | --- |
 | `--harness <name>` | text |  | Harness `install_cli` resolves. |
-| `--skill-only` |  |  | Removes only the installed clio-mcp skill package; keeps the harness registration. |
+| `--skill-only` |  |  | Removes only the installed clio skill packages; keeps the harness registration. |
 
 ## Global options
 

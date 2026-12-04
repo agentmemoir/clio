@@ -11,10 +11,12 @@
 //! - The `clio install|uninstall` entry points and the flow after parsing: the
 //!   skill step, the executable lookup, the delegate or direct-write call, and
 //!   the exit code
-//! - The install flow's order: write the embedded skill assets, then register;
-//!   with no `--harness`, write the portable package only and skip registration
-//! - The skill-only uninstall flow: remove the recorded skill package and never
-//!   touch the harness registration
+//! - The install flow's order: write the embedded skill packages, then register;
+//!   with no `--harness`, write the portable packages only and skip registration
+//! - Claude's session-start pointer: written after its skill packages and
+//!   removed with them on uninstall (see `claude_pointer`)
+//! - The skill-only uninstall flow: remove the recorded skill packages, and for
+//!   Claude the pointer, and never touch the harness registration
 //! - Threading `--force` from the parsed decision into the skill step, so a
 //!   conflicting skill package is replaced instead of refused
 //! - The `clio` executable lookup, with an injected seam for tests
@@ -62,6 +64,7 @@ use crate::agent_harness_write::{RemoveOutcome, WriteError};
 use crate::agent_harness_write_install::{
     InstallOutcome, install_server_from_file, remove_server_from_direct_write,
 };
+use crate::claude_pointer;
 use crate::cli_top_level::report_surface_usage_error;
 use crate::install_cli_decide::{Decision, Verb, decide};
 use crate::install_cli_help::{print_help, success_text, supported_hint};
@@ -96,19 +99,26 @@ fn run(verb: Verb, args: &[String]) -> ExitCode {
         &|| DirectWriteEnv::production(),
         &install,
         &uninstall,
-        &|record, skill_env, force| match record {
-            Some(record) => crate::skill_install::install_and_report(record, skill_env, force),
-            None => crate::skill_install::install_portable_and_report(skill_env, force),
+        &|verb, record, skill_env, force| match (verb, record) {
+            (Verb::Install, Some(record)) => install_skill_step(record, skill_env, force),
+            (Verb::Install, None) => {
+                crate::skill_install::install_portable_and_report(skill_env, force)
+            }
+            (Verb::Uninstall, Some(record)) if is_claude(record) => {
+                remove_skill_only(Some(record), skill_env)
+            }
+            (Verb::Uninstall, _) => Ok(()),
         },
     )
 }
 
-/// The skill step: write the embedded skill assets before registration. `None`
-/// means `clio install` named no harness and only the portable package is
-/// written; `force` replaces the assets clio recorded instead of refusing a
-/// conflict.
+/// The skill step, given the verb. On install it writes the skill packages
+/// before registration; `None` means `clio install` named no harness, so only
+/// the portable packages are written. On uninstall it removes the packages that
+/// Claude's uninstall owns. `force` replaces the assets clio recorded instead of
+/// refusing a conflict.
 pub(crate) type SkillStep<'a> =
-    &'a dyn Fn(Option<&HarnessRecord>, &DirectWriteEnv, bool) -> Result<(), String>;
+    &'a dyn Fn(Verb, Option<&HarnessRecord>, &DirectWriteEnv, bool) -> Result<(), String>;
 
 /// [`run_with_skills`] with the skill step left out. Test-only: a test that injects the executable lookup and both delegate calls must never write into a real home directory.
 #[cfg(test)]
@@ -120,7 +130,7 @@ fn run_with(
     install_call: &dyn Fn(&HarnessRecord, &Path) -> Result<String, DelegateError>,
     uninstall_call: &dyn Fn(&HarnessRecord) -> Result<String, DelegateError>,
 ) -> ExitCode {
-    let skill_step = |_: Option<&HarnessRecord>, _: &DirectWriteEnv, _: bool| Ok(());
+    let skill_step = |_: Verb, _: Option<&HarnessRecord>, _: &DirectWriteEnv, _: bool| Ok(());
     run_with_skills(
         verb,
         args,
@@ -152,24 +162,19 @@ pub(crate) fn run_with_skills(
             ExitCode::SUCCESS
         }
         Decision::Portable { force } => {
-            if let Err(message) = skill_step(None, &direct_write_env(), force) {
+            if let Err(message) = skill_step(Verb::Install, None, &direct_write_env(), force) {
                 return fail(verb, &message);
             }
             println!("{}", supported_hint());
             ExitCode::SUCCESS
         }
-        Decision::SkillOnly { record } => {
-            match crate::skill_uninstall::uninstall_skill_only_and_report(
-                record,
-                &direct_write_env(),
-            ) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(message) => fail(verb, &message),
-            }
-        }
+        Decision::SkillOnly { record } => match remove_skill_only(record, &direct_write_env()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => fail(verb, &message),
+        },
         Decision::Run { record, force } => {
-            if verb == Verb::Install
-                && let Err(message) = skill_step(Some(record), &direct_write_env(), force)
+            if skill_step_applies(verb, record)
+                && let Err(message) = skill_step(verb, Some(record), &direct_write_env(), force)
             {
                 return fail(verb, &message);
             }
@@ -188,6 +193,45 @@ pub(crate) fn run_with_skills(
             }
         }
     }
+}
+
+/// Whether `record` is Claude Code, the one harness that also gets the session-start pointer.
+fn is_claude(record: &HarnessRecord) -> bool {
+    record.name == "claude"
+}
+
+/// Whether the skill step does any work for `record` under `verb`. Install always
+/// writes skill packages; uninstall touches only Claude's session-start pointer,
+/// so every other uninstall never consults the direct-write environment.
+fn skill_step_applies(verb: Verb, record: &HarnessRecord) -> bool {
+    verb == Verb::Install || is_claude(record)
+}
+
+/// The install skill step: the skill packages first, then Claude's session-start pointer. Claude's settings file is checked before any package is written, so a settings file that cannot be merged changes nothing.
+fn install_skill_step(
+    record: &HarnessRecord,
+    env: &DirectWriteEnv,
+    force: bool,
+) -> Result<(), String> {
+    if !is_claude(record) {
+        return crate::skill_install::install_and_report(record, env, force);
+    }
+    claude_pointer::check(env)?;
+    crate::skill_install::install_and_report(record, env, force)?;
+    claude_pointer::install(env)
+}
+
+/// The skill-only removal: the skill packages the record names, and for Claude the session-start pointer after them. Claude's settings file is checked first, so a settings file that cannot be merged removes nothing.
+fn remove_skill_only(record: Option<&HarnessRecord>, env: &DirectWriteEnv) -> Result<(), String> {
+    let claude = record.is_some_and(is_claude);
+    if claude {
+        claude_pointer::check(env)?;
+    }
+    crate::skill_uninstall::uninstall_skill_only_and_report(record, env)?;
+    if claude {
+        claude_pointer::uninstall(env)?;
+    }
+    Ok(())
 }
 
 /// The direct-write path: resolve the harness's config file for this machine, build the server argv from the resolved executable, and map the write outcome to a message and exit code. Install needs the executable, because the written entry and the refusal snippet name it. Uninstall removes by name, so a failed executable lookup is not fatal: the lookup only feeds the refusal snippet, and uninstall proceeds without it rather than failing an otherwise valid removal.

@@ -64,6 +64,7 @@ pub(crate) mod backup_cli_fixtures;
 #[cfg(test)]
 #[path = "backup_cli_fixtures_handmade_tests.rs"]
 pub(crate) mod backup_cli_fixtures_handmade;
+mod claude_pointer;
 mod cli_arg_token;
 mod cli_args;
 mod cli_args_delimiter;
@@ -228,6 +229,7 @@ mod skill_install;
 mod skill_install_plan;
 mod skill_install_text;
 mod skill_marker;
+mod skill_packages;
 mod skill_uninstall;
 mod skill_uninstall_guard;
 mod skill_uninstall_text;
