@@ -31,6 +31,8 @@
 //!   `agent_harness_delegate_spawn`
 //! - The `OpenCode` protocol key and its instructions pointer; see
 //!   `agent_harness_delegate_opencode`
+//! - The `Codex` config settings and its instructions paragraph; see
+//!   `agent_harness_delegate_codex`
 //! - Printing results or choosing process exit codes; callers do that
 //!
 //! ## Boundary
@@ -56,6 +58,9 @@ use spawn::run_vendor;
 #[path = "agent_harness_delegate_opencode.rs"]
 mod opencode;
 
+#[path = "agent_harness_delegate_codex.rs"]
+mod codex;
+
 /// How a harness binary is found: a binary name, and its `PATH` candidates in
 /// search order.
 type BinaryLookup = Box<dyn Fn(&str) -> Vec<PathBuf>>;
@@ -64,6 +69,8 @@ type BinaryLookup = Box<dyn Fn(&str) -> Vec<PathBuf>>;
 pub(crate) struct DelegateEnv {
     lookup: BinaryLookup,
     home: PathBuf,
+    /// The Codex home: `CODEX_HOME` when set, else `.codex` under the home.
+    codex_home: PathBuf,
     clio_config_dir: PathBuf,
 }
 
@@ -71,11 +78,16 @@ impl DelegateEnv {
     /// The real machine: the binary comes from `PATH`, the config file from
     /// the user's home directory.
     pub(crate) fn production() -> DelegateEnv {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        let codex_home = std::env::var_os("CODEX_HOME")
+            .filter(|value| !value.is_empty())
+            .map_or_else(|| home.join(".codex"), PathBuf::from);
         DelegateEnv {
             lookup: Box::new(path_candidates),
-            home: std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default(),
+            home,
+            codex_home,
             clio_config_dir: clio_config::config::default_config_dir(&|key| {
                 std::env::var(key).ok()
             })
@@ -93,6 +105,7 @@ impl DelegateEnv {
     ) -> DelegateEnv {
         DelegateEnv {
             lookup: Box::new(lookup),
+            codex_home: home.join(".codex"),
             home,
             clio_config_dir,
         }
@@ -100,8 +113,11 @@ impl DelegateEnv {
 
     /// The harness's user-scope config file under this home directory. The
     /// file name comes from the registry record, so each harness names its
-    /// own file.
+    /// own file. `Codex` reads its file from its home, which `CODEX_HOME` moves.
     fn config_path(&self, record: &HarnessRecord) -> PathBuf {
+        if record.name == "codex" {
+            return self.codex_home.join("config.toml");
+        }
         self.home.join(record.config_file)
     }
 }
@@ -187,6 +203,7 @@ pub(crate) fn install(
     env: &DelegateEnv,
 ) -> Result<String, DelegateError> {
     opencode::check_pointer(record, env)?;
+    codex::check(record, server_name, env)?;
     let message = run_and_verify(record, server_name, Some(exe), env, Want::Present)?;
     opencode::install_pointer(record, env)?;
     Ok(message)
@@ -200,8 +217,10 @@ pub(crate) fn uninstall(
     server_name: &str,
     env: &DelegateEnv,
 ) -> Result<String, DelegateError> {
+    codex::check(record, server_name, env)?;
     let message = run_and_verify(record, server_name, None, env, Want::Absent)?;
     opencode::uninstall_pointer(record, env)?;
+    codex::uninstall_settings(record, env)?;
     Ok(message)
 }
 
@@ -236,6 +255,7 @@ fn run_and_verify(
     let (code, output) = run_step(record, env, &argv, &snippet, stdin)?;
     if want == Want::Present {
         opencode::set_protocol(record, server_name, env)?;
+        codex::set_settings(record, server_name, env)?;
     }
     let entry = read_entry(record, &env.config_path(record), server_name, exe)
         .map_err(|detail| DelegateError::VerificationFailed { detail })?;
@@ -381,6 +401,7 @@ fn repair_stale(
     let confirm = add_confirmation(record);
     let (add_code, add_output) = run_step(record, env, &add_argv, &add_snippet, confirm)?;
     opencode::set_protocol(record, server_name, env)?;
+    codex::set_settings(record, server_name, env)?;
     match read(env)? {
         Some(value) if entry_points_at(&value, exe) => Ok("installed".to_owned()),
         Some(_) => Err(DelegateError::VerificationFailed {
