@@ -80,13 +80,19 @@ fn antigravity_record_names_the_cli_global_config_file() {
 }
 
 #[test]
-fn claude_and_antigravity_read_a_native_root_and_the_portable_root() {
-    for name in ["claude", "antigravity"] {
-        let roots = skill_roots(name);
-        assert_eq!(roots.len(), 2, "resolving {name}");
-        assert!(matches!(roots[0], SkillRoot::Native(_)), "{name}");
-        assert_eq!(roots[1], SkillRoot::Portable, "{name}");
-    }
+fn antigravity_reads_a_native_root_and_the_portable_root() {
+    let roots = skill_roots("antigravity");
+    assert_eq!(roots.len(), 2);
+    assert!(matches!(roots[0], SkillRoot::Native(_)));
+    assert_eq!(roots[1], SkillRoot::Portable);
+}
+
+#[test]
+fn claude_reads_the_claude_config_skills_and_the_portable_root() {
+    assert_eq!(
+        skill_roots("claude"),
+        &[SkillRoot::ClaudeSkills, SkillRoot::Portable]
+    );
 }
 
 #[test]

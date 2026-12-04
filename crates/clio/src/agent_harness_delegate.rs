@@ -45,11 +45,14 @@
 //! Keep this module focused on the delegate run and its outcome.
 
 use crate::agent_harness::{HarnessRecord, ReadBack, snippet_from_argv};
-use crate::agent_harness_delegate_path::path_candidates;
 use crate::agent_harness_delegate_read::{entry_points_at, read_entry};
 use crate::agent_harness_write::{RemoveOutcome, WriteError};
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+#[path = "agent_harness_delegate_env.rs"]
+mod delegate_env;
+pub(crate) use delegate_env::DelegateEnv;
 
 #[path = "agent_harness_delegate_spawn.rs"]
 mod spawn;
@@ -60,67 +63,6 @@ mod opencode;
 
 #[path = "agent_harness_delegate_codex.rs"]
 mod codex;
-
-/// How a harness binary is found: a binary name, and its `PATH` candidates in
-/// search order.
-type BinaryLookup = Box<dyn Fn(&str) -> Vec<PathBuf>>;
-
-/// Where a harness binary is found and where its config file lives.
-pub(crate) struct DelegateEnv {
-    lookup: BinaryLookup,
-    home: PathBuf,
-    /// The Codex home: `CODEX_HOME` when set, else `.codex` under the home.
-    codex_home: PathBuf,
-    clio_config_dir: PathBuf,
-}
-
-impl DelegateEnv {
-    /// The real machine: the binary comes from `PATH`, the config file from
-    /// the user's home directory.
-    pub(crate) fn production() -> DelegateEnv {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default();
-        let codex_home = std::env::var_os("CODEX_HOME")
-            .filter(|value| !value.is_empty())
-            .map_or_else(|| home.join(".codex"), PathBuf::from);
-        DelegateEnv {
-            lookup: Box::new(path_candidates),
-            home,
-            codex_home,
-            clio_config_dir: clio_config::config::default_config_dir(&|key| {
-                std::env::var(key).ok()
-            })
-            .unwrap_or_default(),
-        }
-    }
-
-    /// An injected environment, so tests never touch the real `PATH` or the
-    /// real home directory. Test-only: production always uses [`production`].
-    #[cfg(test)]
-    pub(crate) fn with(
-        lookup: impl Fn(&str) -> Vec<PathBuf> + 'static,
-        home: PathBuf,
-        clio_config_dir: PathBuf,
-    ) -> DelegateEnv {
-        DelegateEnv {
-            lookup: Box::new(lookup),
-            codex_home: home.join(".codex"),
-            home,
-            clio_config_dir,
-        }
-    }
-
-    /// The harness's user-scope config file under this home directory. The
-    /// file name comes from the registry record, so each harness names its
-    /// own file. `Codex` reads its file from its home, which `CODEX_HOME` moves.
-    fn config_path(&self, record: &HarnessRecord) -> PathBuf {
-        if record.name == "codex" {
-            return self.codex_home.join("config.toml");
-        }
-        self.home.join(record.config_file)
-    }
-}
 
 /// Why a delegate run refused or failed.
 #[derive(Debug, Clone, PartialEq, Eq)]

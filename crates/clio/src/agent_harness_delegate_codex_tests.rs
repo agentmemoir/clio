@@ -280,12 +280,12 @@ fn the_codex_home_directory_is_the_config_that_is_edited() {
     let custom = fixture.root.join("custom-codex");
     fs::create_dir_all(&custom).expect("the directory can be created");
     fs::write(custom.join("config.toml"), CLIO_ENTRY).expect("the config can be written");
-    let env = DelegateEnv {
-        lookup: Box::new(|_: &str| Vec::new()),
-        home: fixture.root.join("home"),
-        codex_home: custom.clone(),
-        clio_config_dir: fixture.root.join("clio-config"),
-    };
+    let env = DelegateEnv::with(
+        |_: &str| Vec::new(),
+        fixture.root.join("home"),
+        fixture.root.join("clio-config"),
+    )
+    .with_codex_home(custom.clone());
     assert_eq!(env.config_path(codex()), custom.join("config.toml"));
     set_settings(codex(), SERVER_NAME, &env).expect("the install edits the Codex home");
     assert!(read(&custom.join("config.toml")).contains("mcp_2026_07_28"));
@@ -297,12 +297,7 @@ fn the_codex_home_directory_is_the_config_that_is_edited() {
 
 #[test]
 fn a_relative_home_is_refused_before_any_write() {
-    let env = DelegateEnv {
-        lookup: Box::new(|_: &str| Vec::new()),
-        home: PathBuf::new(),
-        codex_home: PathBuf::from(".codex"),
-        clio_config_dir: PathBuf::new(),
-    };
+    let env = DelegateEnv::with(|_: &str| Vec::new(), PathBuf::new(), PathBuf::new());
     assert!(refusal(check(codex(), SERVER_NAME, &env)).contains("absolute path"));
 }
 

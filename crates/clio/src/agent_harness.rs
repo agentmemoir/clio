@@ -72,6 +72,9 @@ pub(crate) enum ReadBack {
 pub(crate) enum SkillRoot {
     /// A documented native root, home-relative.
     Native(&'static str),
+    /// The `skills` folder of the Claude config directory: `CLAUDE_CONFIG_DIR`
+    /// when set, else `.claude` under the home.
+    ClaudeSkills,
     /// The portable cross-client root, `~/.agents/skills`, for a harness with
     /// no documented native skill mechanism.
     Portable,
@@ -179,10 +182,7 @@ const PORTABLE_ONLY: &[SkillRoot] = &[SkillRoot::Portable];
 /// cross-client root. A harness with no native mechanism gets the portable root
 /// alone, so no root is written twice.
 static SKILL_ROOTS: &[(&str, &[SkillRoot])] = &[
-    (
-        "claude",
-        &[SkillRoot::Native(".claude/skills"), SkillRoot::Portable],
-    ),
+    ("claude", &[SkillRoot::ClaudeSkills, SkillRoot::Portable]),
     ("codex", PORTABLE_ONLY),
     ("opencode", PORTABLE_ONLY),
     (

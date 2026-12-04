@@ -67,6 +67,8 @@ pub(crate) struct DirectWriteEnv {
     xdg_config_home: Option<PathBuf>,
     appdata: Option<PathBuf>,
     copilot_home: Option<PathBuf>,
+    /// The Claude config directory: `CLAUDE_CONFIG_DIR` when set.
+    claude_config_dir: Option<PathBuf>,
 }
 
 impl DirectWriteEnv {
@@ -88,6 +90,9 @@ impl DirectWriteEnv {
             xdg_config_home: std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
             appdata: std::env::var_os("APPDATA").map(PathBuf::from),
             copilot_home: std::env::var_os("COPILOT_HOME").map(PathBuf::from),
+            claude_config_dir: std::env::var_os("CLAUDE_CONFIG_DIR")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
         }
     }
 
@@ -107,7 +112,15 @@ impl DirectWriteEnv {
             xdg_config_home,
             appdata,
             copilot_home,
+            claude_config_dir: None,
         }
+    }
+
+    /// Set the Claude config directory, as `CLAUDE_CONFIG_DIR` does. Test-only.
+    #[cfg(test)]
+    pub(crate) fn with_claude_config_dir(mut self, dir: PathBuf) -> DirectWriteEnv {
+        self.claude_config_dir = Some(dir);
+        self
     }
 
     /// The home directory this environment resolves roots under, when it is known.
@@ -120,6 +133,14 @@ impl DirectWriteEnv {
         (!self.home.as_os_str().is_empty()).then(|| self.home.join(relative))
     }
 
+    /// The Claude config directory: `CLAUDE_CONFIG_DIR` when set, else `.claude`
+    /// under the home. `None` when neither is known.
+    pub(crate) fn claude_root(&self) -> Option<PathBuf> {
+        self.claude_config_dir
+            .clone()
+            .or_else(|| self.under_home(".claude"))
+    }
+
     /// The Copilot fallback directory: `COPILOT_HOME` when set, else the
     /// `.copilot` directory under the home.
     fn copilot_fallback_dir(&self) -> Option<PathBuf> {
@@ -129,12 +150,13 @@ impl DirectWriteEnv {
     }
 }
 
-/// The skill root a record names, joined to the home directory. `None` when
-/// the home is unknown, so the caller refuses rather than writing to a
-/// relative path.
+/// The skill root a record names, joined to the home directory, or the Claude
+/// skills folder under the Claude config directory. `None` when that base is
+/// unknown, so the caller refuses rather than writing to a relative path.
 pub(crate) fn resolve_skill_root(root: SkillRoot, env: &DirectWriteEnv) -> Option<PathBuf> {
     match root {
         SkillRoot::Native(relative) => env.under_home(relative),
+        SkillRoot::ClaudeSkills => env.claude_root().map(|dir| dir.join("skills")),
         SkillRoot::Portable => env.under_home(PORTABLE_SKILL_ROOT),
     }
 }
