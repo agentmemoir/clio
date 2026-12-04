@@ -1,1 +1,0 @@
-With `CLAUDE_CONFIG_DIR` set, `clio install` and `clio uninstall` now read and write Claude Code's settings, MCP entry and skills in that directory instead of the home folder, so install no longer reports a false failure there; the OpenCode config now follows `XDG_CONFIG_HOME` when it is set.

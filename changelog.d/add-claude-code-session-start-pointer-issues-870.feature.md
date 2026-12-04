@@ -1,1 +1,0 @@
-`clio install` now also writes the clio-recall and clio-remember skills; `clio install --harness claude` adds a Claude Code session-start hook that points to the Clio skills, and `clio uninstall --harness claude` removes the skills and the hook.
