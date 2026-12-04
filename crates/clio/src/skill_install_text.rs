@@ -29,7 +29,7 @@ use crate::agent_harness::HarnessRecord;
 use crate::agent_harness_write::WriteError;
 use crate::skill_install::{RootConflict, SkillOutcome, SkillRootOutcome};
 use crate::skill_install_plan::ConflictReason;
-use clio_mcp::skill_assets::SKILL_ASSETS;
+use crate::skill_packages::PACKAGES;
 use std::path::Path;
 
 /// The hermes reason line: its client has no documented native skill mechanism, so it receives the portable copy.
@@ -76,10 +76,23 @@ fn outcome_lines(outcome: &SkillOutcome) -> String {
 /// The line for a root that was already current: the asset count, the word unchanged, and the fact that nothing was written.
 fn current_line(dir: &Path) -> String {
     format!(
-        "{} skill assets already current in {}; unchanged, nothing written",
-        SKILL_ASSETS.len(),
+        "{} already current in {}; unchanged, nothing written",
+        assets_text(dir),
         dir.display()
     )
+}
+
+/// The asset count of the package at `dir` with its noun, such as `1 skill asset` or `18 skill assets`. The package is found by its directory name, and a directory outside the table counts as zero.
+fn assets_text(dir: &Path) -> String {
+    let count = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| PACKAGES.iter().find(|(package, _)| *package == name))
+        .map_or(0, |(_, assets)| assets.len());
+    match count {
+        1 => String::from("1 skill asset"),
+        count => format!("{count} skill assets"),
+    }
 }
 
 /// The lines for one written root: every file it wrote, then every unowned file it kept.
@@ -89,8 +102,8 @@ fn root_lines(root: &SkillRootOutcome) -> String {
         lines.push(current_line(&root.dir));
     } else {
         lines.push(format!(
-            "installed {} skill assets into {}; wrote {}",
-            SKILL_ASSETS.len(),
+            "installed {} into {}; wrote {}",
+            assets_text(&root.dir),
             root.dir.display(),
             root.written.join(", ")
         ));
@@ -108,7 +121,7 @@ fn root_lines(root: &SkillRootOutcome) -> String {
 /// The refusal text: every conflicting root, every path, and every reason, then what `--force` does and does not do.
 fn refusal_text(conflicts: &[RootConflict]) -> String {
     let mut lines = vec![format!(
-        "refused to write the clio-mcp skill package because {} skill root{} hold{} paths clio cannot vouch for:",
+        "refused to write the clio skill packages because {} skill root{} hold{} paths clio cannot vouch for:",
         conflicts.len(),
         if conflicts.len() == 1 { "" } else { "s" },
         if conflicts.len() == 1 { "s" } else { "" }
@@ -168,10 +181,10 @@ pub(crate) fn failure_message(record: &HarnessRecord, error: &WriteError) -> Str
 pub(crate) fn portable_failure_message(error: &WriteError) -> String {
     match error {
         WriteError::Io { detail } => {
-            format!("could not install the portable clio-mcp skill assets: {detail}")
+            format!("could not install the portable clio skill assets: {detail}")
         }
         WriteError::Unparseable { path, snippet } => format!(
-            "could not install the portable clio-mcp skill assets: {} {snippet}",
+            "could not install the portable clio skill assets: {} {snippet}",
             path.display()
         ),
     }

@@ -216,7 +216,7 @@ fn the_failure_messages_name_the_harness_or_the_portable_assets() {
     );
     assert_eq!(
         portable_failure_message(&io),
-        "could not install the portable clio-mcp skill assets: failed to create /a/clio-mcp: denied"
+        "could not install the portable clio skill assets: failed to create /a/clio-mcp: denied"
     );
     let unparseable = WriteError::Unparseable {
         path: PathBuf::from("/a/clio-mcp/SKILL.md"),
@@ -228,6 +228,6 @@ fn the_failure_messages_name_the_harness_or_the_portable_assets() {
     );
     assert_eq!(
         portable_failure_message(&unparseable),
-        "could not install the portable clio-mcp skill assets: /a/clio-mcp/SKILL.md line 4: broken"
+        "could not install the portable clio skill assets: /a/clio-mcp/SKILL.md line 4: broken"
     );
 }

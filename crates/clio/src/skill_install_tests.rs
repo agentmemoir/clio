@@ -23,6 +23,7 @@ use crate::agent_harness::{self, HarnessRecord};
 use crate::agent_harness_targets::{DirectWriteEnv, OsLayout};
 use crate::install_cli::run_with_skills;
 use crate::install_cli_decide::Verb;
+use clio_mcp::skill_assets::SKILL_ASSETS;
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -175,7 +176,11 @@ fn no_harness_install_writes_only_the_portable_root() {
     let SkillOutcome::Written { roots } = &outcome else {
         panic!("the first portable install writes: {outcome:?}");
     };
-    assert_eq!(roots.len(), 1, "the portable install writes one root");
+    assert_eq!(
+        roots.len(),
+        PACKAGES.len(),
+        "the portable install writes every package"
+    );
     assert_eq!(
         roots[0].dir,
         scratch
@@ -230,7 +235,7 @@ fn a_portable_write_failure_names_the_failing_path_and_cause() {
 fn the_skill_step_runs_before_registration() {
     let scratch = Scratch::new("order");
     let order = RefCell::new(Vec::new());
-    let skill = |_: Option<&HarnessRecord>, _: &DirectWriteEnv, force: bool| {
+    let skill = |_: Verb, _: Option<&HarnessRecord>, _: &DirectWriteEnv, force: bool| {
         assert!(!force, "a plain install carries no force");
         order.borrow_mut().push("skill");
         Ok(())
@@ -257,7 +262,7 @@ fn the_skill_step_runs_before_registration() {
 #[test]
 fn a_skill_failure_stops_registration() {
     let scratch = Scratch::new("stop");
-    let skill = |_: Option<&HarnessRecord>, _: &DirectWriteEnv, _: bool| {
+    let skill = |_: Verb, _: Option<&HarnessRecord>, _: &DirectWriteEnv, _: bool| {
         Err("skill write failed".to_owned())
     };
 
@@ -328,7 +333,7 @@ fn install_portable_and_report_names_the_unknown_home_failure() {
     let message = install_portable_and_report(&unknown_home_env(), false)
         .expect_err("an unknown home cannot resolve the portable root");
     assert!(
-        message.contains("could not install the portable clio-mcp skill assets"),
+        message.contains("could not install the portable clio skill assets"),
         "{message}"
     );
     assert!(
@@ -424,6 +429,6 @@ fn an_unparseable_portable_write_names_the_path_and_the_snippet() {
     let message = portable_failure_message(&error);
     assert_eq!(
         message,
-        "could not install the portable clio-mcp skill assets: /skills/clio-mcp/SKILL.md line 4: broken"
+        "could not install the portable clio skill assets: /skills/clio-mcp/SKILL.md line 4: broken"
     );
 }

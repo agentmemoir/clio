@@ -101,7 +101,7 @@ fn install_help_names_the_portable_default_and_an_example() {
     );
     assert!(
         text.contains(
-            "With no --harness, write the portable skill package to ~/.agents/skills/clio-mcp and skip server registration."
+            "With no --harness, write the portable skill packages to ~/.agents/skills and skip server registration."
         ),
         "{text}"
     );
@@ -121,7 +121,7 @@ fn install_help_names_the_portable_default_and_an_example() {
 
 #[test]
 fn install_help_states_the_installed_package_identity_once() {
-    let sentence = "The skill package directory is clio-mcp, and the same name is the name field in that package's SKILL.md frontmatter.";
+    let sentence = "The skill package directories are clio-mcp, clio-recall, and clio-remember, and each name is the name field in that package's SKILL.md frontmatter.";
     let text = help_text(Verb::Install);
     assert_eq!(
         text.matches(sentence).count(),
@@ -171,11 +171,11 @@ fn uninstall_help_omits_the_portable_default() {
     );
     assert!(!text.contains("portable skill package"), "{text}");
     assert!(
-        text.contains("With --skill-only, remove only the installed clio-mcp skill package"),
+        text.contains("With --skill-only, remove only the installed clio skill packages"),
         "{text}"
     );
     assert!(
-        text.contains("removes that copy only when no harness still references it"),
+        text.contains("removes each package there only when no harness still references it"),
         "{text}"
     );
     assert!(

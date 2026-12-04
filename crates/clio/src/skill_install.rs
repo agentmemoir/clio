@@ -3,7 +3,7 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for installing the embedded `clio-mcp` skill package from the binary into every skill root the selected harness reads.
+//! This module is responsible for installing the embedded skill packages from the binary into every skill root the selected harness reads.
 //!
 //! ## Owns
 //! - Resolving every skill root for a harness through the injectable `DirectWriteEnv` seam
@@ -14,7 +14,7 @@
 //! - The skill outcome value: written, unchanged, or refused with every conflict reason
 //!
 //! ## Does not own
-//! - The embedded asset table (`clio_mcp::skill_assets`)
+//! - The package table and its embedded assets (`skill_packages`, `clio_mcp::skill_assets`)
 //! - What the marker records or how its digest is taken (`skill_marker`)
 //! - The decision between no-op, write, and conflict (`skill_install_plan`)
 //! - The outcome text and the failure messages (`skill_install_text`)
@@ -39,7 +39,7 @@ use crate::skill_install_text::{
     failure_message, outcome_text, portable_failure_message, portable_outcome_text, refused,
 };
 use crate::skill_marker::{self, SKILL_MARKER_FILE, SkillMarker};
-use clio_mcp::skill_assets::{SKILL_ASSETS, references};
+use crate::skill_packages::PACKAGES;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -140,9 +140,9 @@ fn write_into_all(
 ) -> Result<SkillOutcome, WriteError> {
     let mut work = Vec::with_capacity(roots.len());
     let mut conflicts = Vec::new();
-    for package in resolve_packages(roots, env, missing)? {
-        match plan_package(&package, force, harness)? {
-            Ok(plan) => work.push((package, plan)),
+    for (package, assets) in resolve_packages(roots, env, missing)? {
+        match plan_package(&package, assets, force, harness)? {
+            Ok(plan) => work.push((package, assets, plan)),
             Err(reasons) => conflicts.push(RootConflict {
                 dir: package,
                 reasons,
@@ -154,14 +154,14 @@ fn write_into_all(
     }
     if work
         .iter()
-        .all(|(_, plan)| matches!(plan, RootWork::Current))
+        .all(|(_, _, plan)| matches!(plan, RootWork::Current))
     {
         return Ok(SkillOutcome::Unchanged {
-            roots: work.into_iter().map(|(package, _)| package).collect(),
+            roots: work.into_iter().map(|(package, _, _)| package).collect(),
         });
     }
     let mut roots = Vec::with_capacity(work.len());
-    for (package, plan) in work {
+    for (package, assets, plan) in work {
         roots.push(match plan {
             RootWork::Current => SkillRootOutcome {
                 dir: package,
@@ -172,26 +172,31 @@ fn write_into_all(
                 files,
                 preserved_foreign,
                 marker,
-            } => write_package(&package, &files, preserved_foreign, &marker)?,
+            } => write_package(&package, assets, &files, preserved_foreign, &marker)?,
         });
     }
     Ok(SkillOutcome::Written { roots })
 }
 
-/// Every package directory, `<root>/clio-mcp`, in mapping order. A root that resolves to a path already in the set is kept once, so a harness whose native root equals the portable root never gets a duplicate.
+/// One package directory with the assets to write into it.
+type PackageWork = (PathBuf, &'static [(&'static str, &'static str)]);
+
+/// Every package directory, `<root>/<name>`, with its assets, in mapping order: each root's packages in table order. A directory that a root resolves to a path already in the set is kept once, so a harness whose native root equals the portable root never gets a duplicate.
 fn resolve_packages(
     roots: &[SkillRoot],
     env: &DirectWriteEnv,
     missing: &str,
-) -> Result<Vec<PathBuf>, WriteError> {
-    let mut packages: Vec<PathBuf> = Vec::with_capacity(roots.len());
+) -> Result<Vec<PackageWork>, WriteError> {
+    let mut packages = Vec::with_capacity(roots.len() * PACKAGES.len());
     for root in roots {
         let path = resolve_skill_root(*root, env).ok_or_else(|| WriteError::Io {
             detail: missing.to_owned(),
         })?;
-        let package = path.join(SKILL_DIR_NAME);
-        if !packages.contains(&package) {
-            packages.push(package);
+        for (name, assets) in PACKAGES {
+            let package = path.join(name);
+            if !packages.iter().any(|(seen, _)| *seen == package) {
+                packages.push((package, *assets));
+            }
         }
     }
     Ok(packages)
@@ -230,6 +235,7 @@ pub(crate) enum InstalledMarker {
 /// The expected marker carries the install state too: the recorded state when a marker is there, and otherwise whether this installation must create the package directory plus the `harness` that asked for it.
 fn plan_package(
     package: &Path,
+    assets: &[(&str, &str)],
     force: bool,
     harness: Option<&str>,
 ) -> Result<Result<RootWork, Vec<ConflictReason>>, WriteError> {
@@ -243,7 +249,7 @@ fn plan_package(
             }]));
         }
     };
-    let expected = SkillMarker::from_assets(SKILL_ASSETS, &skill_marker::catalog_hash())
+    let expected = SkillMarker::from_assets(assets, &skill_marker::catalog_hash())
         .with_install_state(marker.as_ref(), harness, package.exists());
     Ok(
         match plan_install(marker.as_ref(), &expected, &on_disk, force) {
@@ -282,6 +288,7 @@ pub(crate) fn installed_marker(package: &Path) -> Result<InstalledMarker, WriteE
 /// The references go first and the router goes last, so a failure on a reference leaves no loadable router that points at a missing file. Only the files the plan named are touched, so a plan holding nothing but the marker rewrites the marker and leaves every asset's bytes and timestamp alone. The marker written is the one the plan built from the incoming assets and the install state.
 fn write_package(
     package: &Path,
+    assets: &[(&str, &str)],
     files: &[String],
     preserved_foreign: Vec<String>,
     marker: &SkillMarker,
@@ -289,17 +296,12 @@ fn write_package(
     std::fs::create_dir_all(package).map_err(|error| io_error("create", package, &error))?;
     let planned = |name: &str| files.iter().any(|file| file == name);
     let mut written = Vec::with_capacity(files.len() + 1);
-    for (name, text) in references() {
+    // The router is the first asset, so the references are written first and the router last.
+    for &(name, text) in assets[1..].iter().chain(&assets[..1]) {
         if planned(name) {
             write_asset(package, name, text)?;
-            written.push((*name).to_owned());
+            written.push(name.to_owned());
         }
-    }
-    // The router is the first embedded asset; `references()` starts after it.
-    let (name, text) = SKILL_ASSETS[0];
-    if planned(name) {
-        write_asset(package, name, text)?;
-        written.push(name.to_owned());
     }
     if planned(SKILL_MARKER_FILE) && write_marker(package, marker)? {
         written.push(SKILL_MARKER_FILE.to_owned());

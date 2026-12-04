@@ -24,8 +24,8 @@
 
 use crate::agent_harness::{self, HarnessRecord, SkillRoot};
 use crate::agent_harness_targets::{DirectWriteEnv, resolve_skill_root};
-use crate::skill_install::SKILL_DIR_NAME;
 use crate::skill_marker::SKILL_MARKER_FILE;
+use crate::skill_packages::PACKAGES;
 use crate::skill_uninstall::UninstallError;
 use std::path::{Component, Path, PathBuf};
 
@@ -48,7 +48,7 @@ pub(crate) fn marker_key_is_relative(key: &str) -> bool {
         && components.all(|component| matches!(component, Component::Normal(_)))
 }
 
-/// Every package directory, `<root>/clio-mcp`, in mapping order. A root that resolves to a path already in the set is kept once, so a harness whose native root equals the portable root never gets a duplicate.
+/// Every package directory, `<root>/<name>`, in mapping order: each root's packages in table order. A directory that a root resolves to twice is kept once, so a harness whose native root equals the portable root never gets a duplicate.
 pub(crate) fn package_dirs(
     record: Option<&HarnessRecord>,
     env: &DirectWriteEnv,
@@ -66,14 +66,16 @@ pub(crate) fn package_dirs(
             "cannot resolve the portable skill root because the home directory is unknown",
         ),
     };
-    let mut packages: Vec<PathBuf> = Vec::with_capacity(roots.len());
+    let mut packages: Vec<PathBuf> = Vec::with_capacity(roots.len() * PACKAGES.len());
     for root in roots {
         let path = resolve_skill_root(*root, env).ok_or_else(|| UninstallError::Io {
             detail: missing.clone(),
         })?;
-        let package = path.join(SKILL_DIR_NAME);
-        if !packages.contains(&package) {
-            packages.push(package);
+        for (name, _) in PACKAGES {
+            let package = path.join(name);
+            if !packages.contains(&package) {
+                packages.push(package);
+            }
         }
     }
     Ok(packages)

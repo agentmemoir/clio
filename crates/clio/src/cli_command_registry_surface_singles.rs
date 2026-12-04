@@ -49,7 +49,7 @@ const HARNESS_OPTIONAL: Flag = Flag::text("harness", "<name>", "Harness `install
 /// package and leaves the harness registration alone.
 const UNINSTALL_SKILL_ONLY: Flag = Flag::toggle(
     "skill-only",
-    "Removes only the installed clio-mcp skill package; keeps the harness registration.",
+    "Removes only the installed clio skill packages; keeps the harness registration.",
 );
 
 /// The `--force` flag of `install`: it replaces the files the installed skill
