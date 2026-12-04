@@ -398,7 +398,7 @@ impl MemoryItem {
                 if self.source_type.is_some() {
                     return Err(AmError::new(
                         ErrorCode::InvalidArgument,
-                        "fact items must not include source_type; set it only for belief",
+                        "fact items must not include source_type; omit it (it is for belief items only)",
                     ));
                 }
             }

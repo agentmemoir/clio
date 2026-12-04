@@ -202,7 +202,13 @@ fn admission_candidate_props() -> Vec<(&'static str, Value)> {
             ),
         ),
         ("epistemic_kind", en("Fact or belief.", &EPISTEMIC_KINDS)),
-        ("source_type", en("Provenance source type.", &SOURCE_TYPES)),
+        (
+            "source_type",
+            en(
+                "Provenance source type, for belief items only; omit it for fact items.",
+                &SOURCE_TYPES,
+            ),
+        ),
         ("confidence", num("Optional confidence in 0.0..=1.0.")),
         (
             "evidence_ref",
