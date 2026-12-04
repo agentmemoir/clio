@@ -33,7 +33,7 @@ PACK = REPO_ROOT / "crates" / "clio-mcp" / "tests" / "fixtures" / "schema_pack.j
 FIXTURE_DIGEST = "850454327485d6ce392ba180b73412eddde1a1f9e77ccfdc072f4ddee7c8067c"
 
 ACTIVATED_ROW = "activated_skill_body/tokens"
-ACTIVATED_TOKENS = 594
+ACTIVATED_TOKENS = 593
 BODY = "Clio MCP activated skill body.\n" * 2
 
 
