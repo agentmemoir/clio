@@ -28,6 +28,7 @@ use crate::install_cli::run_with_skills;
 use crate::install_cli_decide::Verb;
 use crate::skill_install_plan::ConflictReason;
 use crate::skill_marker::{owned_files, payload_digest};
+use clio_mcp::skill_assets::SKILL_ASSETS;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
@@ -39,8 +40,8 @@ fn two_identical_installs_leave_every_asset_and_the_marker_unchanged() {
     let first = install_portable(&env(&scratch.root), false).expect("the first install writes");
     assert_eq!(
         written(&first).len(),
-        1,
-        "the portable install writes one root"
+        PACKAGES.len(),
+        "the portable install writes every package"
     );
     let before = snapshot(&dir);
     assert_eq!(
@@ -367,7 +368,7 @@ fn the_install_command_exits_non_zero_when_a_root_refuses() {
         &|| env(&scratch.root),
         &|_: &HarnessRecord, _: &Path| panic!("registration must not run after a refusal"),
         &|_: &HarnessRecord| panic!("uninstall must not run"),
-        &|record: Option<&HarnessRecord>, env: &DirectWriteEnv, force: bool| {
+        &|_: Verb, record: Option<&HarnessRecord>, env: &DirectWriteEnv, force: bool| {
             crate::skill_install::install_and_report(record.expect("a harness"), env, force)
         },
     );

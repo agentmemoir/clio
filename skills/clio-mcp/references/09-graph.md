@@ -23,4 +23,4 @@ graph_query({"seed_id": "itm-a"})
 
 ## Exact arguments
 
-Call `tool_describe` with a tool name from the list above for the exact arguments. For example: `tool_describe("graph_link")`.
+With discovery on, call `tool_describe` with a tool name from the list above for the exact arguments; otherwise use the tool schema in `tools/list`. For example: `tool_describe("graph_link")`.

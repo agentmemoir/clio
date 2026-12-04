@@ -29,6 +29,10 @@
 //!   `agent_harness_delegate_read` and `agent_harness_write`)
 //! - Starting the vendor process and collecting its output; see
 //!   `agent_harness_delegate_spawn`
+//! - The `OpenCode` protocol key and its instructions pointer; see
+//!   `agent_harness_delegate_opencode`
+//! - The `Codex` config settings and its instructions paragraph; see
+//!   `agent_harness_delegate_codex`
 //! - Printing results or choosing process exit codes; callers do that
 //!
 //! ## Boundary
@@ -51,6 +55,12 @@ use std::path::{Path, PathBuf};
 mod spawn;
 use spawn::run_vendor;
 
+#[path = "agent_harness_delegate_opencode.rs"]
+mod opencode;
+
+#[path = "agent_harness_delegate_codex.rs"]
+mod codex;
+
 /// How a harness binary is found: a binary name, and its `PATH` candidates in
 /// search order.
 type BinaryLookup = Box<dyn Fn(&str) -> Vec<PathBuf>>;
@@ -59,17 +69,29 @@ type BinaryLookup = Box<dyn Fn(&str) -> Vec<PathBuf>>;
 pub(crate) struct DelegateEnv {
     lookup: BinaryLookup,
     home: PathBuf,
+    /// The Codex home: `CODEX_HOME` when set, else `.codex` under the home.
+    codex_home: PathBuf,
+    clio_config_dir: PathBuf,
 }
 
 impl DelegateEnv {
     /// The real machine: the binary comes from `PATH`, the config file from
     /// the user's home directory.
     pub(crate) fn production() -> DelegateEnv {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        let codex_home = std::env::var_os("CODEX_HOME")
+            .filter(|value| !value.is_empty())
+            .map_or_else(|| home.join(".codex"), PathBuf::from);
         DelegateEnv {
             lookup: Box::new(path_candidates),
-            home: std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default(),
+            home,
+            codex_home,
+            clio_config_dir: clio_config::config::default_config_dir(&|key| {
+                std::env::var(key).ok()
+            })
+            .unwrap_or_default(),
         }
     }
 
@@ -79,17 +101,23 @@ impl DelegateEnv {
     pub(crate) fn with(
         lookup: impl Fn(&str) -> Vec<PathBuf> + 'static,
         home: PathBuf,
+        clio_config_dir: PathBuf,
     ) -> DelegateEnv {
         DelegateEnv {
             lookup: Box::new(lookup),
+            codex_home: home.join(".codex"),
             home,
+            clio_config_dir,
         }
     }
 
     /// The harness's user-scope config file under this home directory. The
     /// file name comes from the registry record, so each harness names its
-    /// own file.
+    /// own file. `Codex` reads its file from its home, which `CODEX_HOME` moves.
     fn config_path(&self, record: &HarnessRecord) -> PathBuf {
+        if record.name == "codex" {
+            return self.codex_home.join("config.toml");
+        }
         self.home.join(record.config_file)
     }
 }
@@ -174,7 +202,11 @@ pub(crate) fn install(
     exe: &Path,
     env: &DelegateEnv,
 ) -> Result<String, DelegateError> {
-    run_and_verify(record, server_name, Some(exe), env, Want::Present)
+    opencode::check_pointer(record, env)?;
+    codex::check(record, server_name, env)?;
+    let message = run_and_verify(record, server_name, Some(exe), env, Want::Present)?;
+    opencode::install_pointer(record, env)?;
+    Ok(message)
 }
 
 /// Run the vendor command that removes the Clio registration, then verify
@@ -185,7 +217,11 @@ pub(crate) fn uninstall(
     server_name: &str,
     env: &DelegateEnv,
 ) -> Result<String, DelegateError> {
-    run_and_verify(record, server_name, None, env, Want::Absent)
+    codex::check(record, server_name, env)?;
+    let message = run_and_verify(record, server_name, None, env, Want::Absent)?;
+    opencode::uninstall_pointer(record, env)?;
+    codex::uninstall_settings(record, env)?;
+    Ok(message)
 }
 
 fn run_and_verify(
@@ -218,7 +254,8 @@ fn run_and_verify(
         .flatten();
     let (code, output) = run_step(record, env, &argv, &snippet, stdin)?;
     if want == Want::Present {
-        set_protocol(record, server_name, env)?;
+        opencode::set_protocol(record, server_name, env)?;
+        codex::set_settings(record, server_name, env)?;
     }
     let entry = read_entry(record, &env.config_path(record), server_name, exe)
         .map_err(|detail| DelegateError::VerificationFailed { detail })?;
@@ -251,43 +288,6 @@ fn run_and_verify(
             output,
         }),
     }
-}
-
-/// `OpenCode` needs `"protocol": "auto"` on Clio's entry, or it fails the MCP
-/// `initialize` handshake. The vendor add rewrites the entry, so the key is set
-/// again after every add. Other harnesses have no such key and nothing is written.
-fn set_protocol(
-    record: &HarnessRecord,
-    server_name: &str,
-    env: &DelegateEnv,
-) -> Result<(), DelegateError> {
-    if record.name != "opencode" {
-        return Ok(());
-    }
-    let ReadBack::Json { key_prefixes } = record.read_back else {
-        return Err(DelegateError::VerificationFailed {
-            detail: format!(
-                "{} has no JSON key path, so Clio cannot set its protocol",
-                record.name
-            ),
-        });
-    };
-    crate::agent_harness_write::set_server_string(
-        &env.config_path(record),
-        key_prefixes,
-        server_name,
-        "protocol",
-        "auto",
-    )
-    .map_err(|err| match err {
-        WriteError::Unparseable { path, snippet } => DelegateError::VerificationFailed {
-            detail: format!(
-                "{} is not valid JSON; set \"protocol\": \"auto\" by hand: {snippet}",
-                path.display()
-            ),
-        },
-        WriteError::Io { detail } => DelegateError::VerificationFailed { detail },
-    })
 }
 
 /// Remove Clio's entry from a JSONC config with comments kept, used for a
@@ -400,7 +400,8 @@ fn repair_stale(
     let add_snippet = record.manual_snippet(server_name, exe);
     let confirm = add_confirmation(record);
     let (add_code, add_output) = run_step(record, env, &add_argv, &add_snippet, confirm)?;
-    set_protocol(record, server_name, env)?;
+    opencode::set_protocol(record, server_name, env)?;
+    codex::set_settings(record, server_name, env)?;
     match read(env)? {
         Some(value) if entry_points_at(&value, exe) => Ok("installed".to_owned()),
         Some(_) => Err(DelegateError::VerificationFailed {

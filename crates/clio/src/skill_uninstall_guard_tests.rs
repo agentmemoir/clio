@@ -23,6 +23,7 @@ use crate::agent_harness::{HarnessRecord, Mechanism, ReadBack};
 use crate::agent_harness_targets::{DirectWriteEnv, OsLayout};
 use crate::skill_install::SKILL_DIR_NAME;
 use crate::skill_marker::SKILL_MARKER_FILE;
+use crate::skill_packages::PACKAGES;
 use crate::skill_uninstall::UninstallError;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -149,14 +150,16 @@ fn a_windows_prefix_is_not_relative() {
     assert!(!marker_key_is_relative("C:\\skills\\SKILL.md"));
 }
 
+/// The package directories of one skill root, in table order.
+fn packages_in(root: &Path) -> Vec<PathBuf> {
+    PACKAGES.iter().map(|(name, _)| root.join(name)).collect()
+}
+
 #[test]
 fn no_record_resolves_the_portable_package() {
     let scratch = Scratch::new("portable");
     let packages = package_dirs(None, &env(&scratch.root)).expect("the portable root resolves");
-    assert_eq!(
-        packages,
-        vec![scratch.root.join(".agents/skills").join(SKILL_DIR_NAME)]
-    );
+    assert_eq!(packages, packages_in(&scratch.root.join(".agents/skills")));
 }
 
 #[test]
@@ -166,10 +169,11 @@ fn a_harness_resolves_its_native_package_before_the_portable_one() {
         .expect("the claude roots resolve");
     assert_eq!(
         packages,
-        vec![
-            scratch.root.join(".claude/skills").join(SKILL_DIR_NAME),
-            scratch.root.join(".agents/skills").join(SKILL_DIR_NAME),
+        [
+            packages_in(&scratch.root.join(".claude/skills")),
+            packages_in(&scratch.root.join(".agents/skills")),
         ]
+        .concat()
     );
 }
 
@@ -178,10 +182,7 @@ fn a_portable_only_harness_resolves_one_package() {
     let scratch = Scratch::new("portable-only");
     let packages = package_dirs(Some(&cursor_record()), &env(&scratch.root))
         .expect("the cursor root resolves");
-    assert_eq!(
-        packages,
-        vec![scratch.root.join(".agents/skills").join(SKILL_DIR_NAME)]
-    );
+    assert_eq!(packages, packages_in(&scratch.root.join(".agents/skills")));
 }
 
 #[test]

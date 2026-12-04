@@ -93,10 +93,10 @@ const FORCE_PARAGRAPH: &str = "--force replaces the files the skill package owns
 
 /// The installed package identity, stated once where a user installing reads it:
 /// the directory the package lands in, and the name its frontmatter carries.
-const PACKAGE_IDENTITY_PARAGRAPH: &str = "The skill package directory is clio-mcp, and the same name is the name field in that package's SKILL.md frontmatter.";
+const PACKAGE_IDENTITY_PARAGRAPH: &str = "The skill package directories are clio-mcp, clio-recall, and clio-remember, and each name is the name field in that package's SKILL.md frontmatter.";
 
 /// What `uninstall --skill-only` removes and what it leaves alone.
-const SKILL_ONLY_PARAGRAPH: &str = "With --skill-only, remove only the installed clio-mcp skill package and keep the server registration. With no --harness it targets ~/.agents/skills/clio-mcp and removes that copy only when no harness still references it. When a path from the home directory to the package, or the marker itself, is a symbolic link, the copy is left untouched and nothing is removed.";
+const SKILL_ONLY_PARAGRAPH: &str = "With --skill-only, remove only the installed clio skill packages (clio-mcp, clio-recall, and clio-remember) and keep the server registration. For claude, the session-start hook and its pointer file are removed with them, and a plain uninstall for claude removes them too. With no --harness it targets ~/.agents/skills and removes each package there only when no harness still references it. When a path from the home directory to a package, or the marker itself, is a symbolic link, that copy is left untouched and nothing is removed.";
 
 /// The surface help: the usage line, what the verb does, the supported list
 /// from the registry, and one example.
@@ -119,7 +119,7 @@ pub(crate) fn help_text(verb: Verb) -> String {
     let mut text = format!("{usage}\n\n{}\n\n", verb.purpose());
     if verb == Verb::Install {
         text.push_str(
-            "With no --harness, write the portable skill package to ~/.agents/skills/clio-mcp and skip server registration.\n\n",
+            "With no --harness, write the portable skill packages to ~/.agents/skills and skip server registration.\n\n",
         );
         text.push_str(PACKAGE_IDENTITY_PARAGRAPH);
         text.push_str("\n\n");

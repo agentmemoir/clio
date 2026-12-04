@@ -135,7 +135,7 @@ fn uninstall_missing_harness_usage_error_lists_every_supported_harness() {
 #[test]
 fn install_with_no_harness_writes_the_portable_package_and_skips_registration() {
     let calls = RefCell::new(Vec::new());
-    let skill = |record: Option<&HarnessRecord>, _: &DirectWriteEnv, _: bool| {
+    let skill = |_: Verb, record: Option<&HarnessRecord>, _: &DirectWriteEnv, _: bool| {
         calls
             .borrow_mut()
             .push(record.map_or("portable", |record| record.name));
@@ -156,7 +156,7 @@ fn install_with_no_harness_writes_the_portable_package_and_skips_registration() 
 
 #[test]
 fn a_portable_skill_failure_exits_1_and_skips_registration() {
-    let skill = |_: Option<&HarnessRecord>, _: &DirectWriteEnv, _: bool| {
+    let skill = |_: Verb, _: Option<&HarnessRecord>, _: &DirectWriteEnv, _: bool| {
         Err("could not install the portable clio-mcp skill assets: blocked".to_owned())
     };
     let code = run_with_skills(
@@ -173,7 +173,7 @@ fn a_portable_skill_failure_exits_1_and_skips_registration() {
 
 #[test]
 fn an_unknown_harness_writes_no_skill_and_registers_nothing() {
-    let skill = |_: Option<&HarnessRecord>, _: &DirectWriteEnv, _: bool| {
+    let skill = |_: Verb, _: Option<&HarnessRecord>, _: &DirectWriteEnv, _: bool| {
         panic!("the skill step must not run for an unknown harness")
     };
     let code = run_with_skills(
@@ -191,7 +191,7 @@ fn an_unknown_harness_writes_no_skill_and_registers_nothing() {
 #[test]
 fn a_selected_harness_runs_the_skill_step_then_registers() {
     let order = RefCell::new(Vec::new());
-    let skill = |record: Option<&HarnessRecord>, _: &DirectWriteEnv, _: bool| {
+    let skill = |_: Verb, record: Option<&HarnessRecord>, _: &DirectWriteEnv, _: bool| {
         let record = record.expect("a selected harness reaches the skill step");
         order.borrow_mut().push(format!("skill {}", record.name));
         Ok(())
@@ -233,7 +233,7 @@ fn a_no_harness_install_writes_only_the_portable_skill_root() {
 #[test]
 fn the_force_flag_reaches_the_skill_step() {
     let seen = RefCell::new(Vec::new());
-    let skill = |record: Option<&HarnessRecord>, _: &DirectWriteEnv, force: bool| {
+    let skill = |_: Verb, record: Option<&HarnessRecord>, _: &DirectWriteEnv, force: bool| {
         seen.borrow_mut().push(match record {
             Some(record) => format!("{} {force}", record.name),
             None => format!("portable {force}"),

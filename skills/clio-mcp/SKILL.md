@@ -30,10 +30,9 @@ Read the one row below that matches the task. Then open only that reference file
 ## Call rules
 
 - Read only the group reference file you need.
-- With discovery on (`--discovery on` or `mcp.discovery` true), call `tool_describe(name)` for exact arguments. With default settings, read the tool's schema in `tools/list`.
-- If the reference and the tool's schema disagree, trust the tool's schema.
-- Call a listed tool directly. With discovery on, call a hidden tool with `tool_invoke`.
-- With discovery on, if you cannot find the tool, call `tool_search`.
+- With discovery on, call `tool_describe` for exact arguments; otherwise use `tools/list`.
+- If the reference and schema differ, trust the schema.
+- Call listed tools directly; with discovery on, call hidden ones with `tool_invoke`, or search with `tool_search`.
 - Do not read every reference file as a discovery step.
 
 ## Turn budget

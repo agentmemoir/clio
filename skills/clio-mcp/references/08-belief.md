@@ -17,4 +17,4 @@ belief_history({"belief_id_or_proposition": "Friday deploys are risky"})
 
 ## Exact arguments
 
-Call `tool_describe` with a tool name from the list above for the exact arguments. For example: `tool_describe("belief_observe")`.
+With discovery on, call `tool_describe` with a tool name from the list above for the exact arguments; otherwise use the tool schema in `tools/list`. For example: `tool_describe("belief_observe")`.

@@ -56,7 +56,7 @@ pub(crate) enum Mechanism {
 pub(crate) enum ReadBack {
     /// A JSON config. The server entry is looked up under each key prefix in
     /// order, with the server name appended; the first prefix that names it
-    /// wins. The workspace pins no TOML/YAML/JSONC parser.
+    /// wins.
     Json {
         key_prefixes: &'static [&'static [&'static str]],
     },

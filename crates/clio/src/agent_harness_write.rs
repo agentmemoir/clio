@@ -299,7 +299,7 @@ pub(crate) fn set_server_string(
 ///
 /// # Errors
 /// `Unparseable` when the bytes are not valid JSONC, `Io` on a read failure.
-fn parse_jsonc_file(path: &Path) -> Result<Option<CstRootNode>, WriteError> {
+pub(crate) fn parse_jsonc_file(path: &Path) -> Result<Option<CstRootNode>, WriteError> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -371,7 +371,7 @@ pub(crate) fn unix_nanos() -> u128 {
 /// The file `path` names with symlinks resolved: when `path` itself is a
 /// symlink, the edit follows it to its target so the link keeps working. A
 /// missing file has nothing to resolve and is returned as-is.
-fn effective_path(path: &Path) -> Result<PathBuf, WriteError> {
+pub(crate) fn effective_path(path: &Path) -> Result<PathBuf, WriteError> {
     let mut current = path.to_path_buf();
     for _ in 0..8 {
         let is_link = match fs::symlink_metadata(&current) {

@@ -29,6 +29,7 @@
 use super::*;
 use crate::agent_harness::{self, HarnessRecord};
 use crate::agent_harness_targets::{DirectWriteEnv, OsLayout};
+use clio_mcp::skill_assets::SKILL_ASSETS;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -107,9 +108,13 @@ fn claude_writes_the_native_and_portable_roots() {
     let native = package(&scratch.root, &[".claude", "skills"]);
     let portable = package(&scratch.root, &[".agents", "skills"]);
     let roots = written(&outcome);
-    assert_eq!(roots.len(), 2, "claude reads two roots");
+    assert_eq!(
+        roots.len(),
+        2 * PACKAGES.len(),
+        "claude reads two roots, each with every package"
+    );
     assert_eq!(roots[0].dir, native);
-    assert_eq!(roots[1].dir, portable);
+    assert_eq!(roots[PACKAGES.len()].dir, portable);
     assert_all_assets(&native);
     assert_all_assets(&portable);
     assert!(
@@ -126,9 +131,13 @@ fn the_claude_code_alias_writes_the_native_and_portable_roots() {
         install(record("claude-code"), &env(&scratch.root), false).expect("the assets install");
     let native = package(&scratch.root, &[".claude", "skills"]);
     let portable = package(&scratch.root, &[".agents", "skills"]);
-    assert_eq!(written(&outcome).len(), 2, "the alias resolves to claude");
+    assert_eq!(
+        written(&outcome).len(),
+        2 * PACKAGES.len(),
+        "the alias resolves to claude"
+    );
     assert_eq!(written(&outcome)[0].dir, native);
-    assert_eq!(written(&outcome)[1].dir, portable);
+    assert_eq!(written(&outcome)[PACKAGES.len()].dir, portable);
 }
 
 #[test]
@@ -138,9 +147,13 @@ fn antigravity_writes_the_gemini_and_portable_roots() {
         install(record("antigravity"), &env(&scratch.root), false).expect("the assets install");
     let native = package(&scratch.root, &[".gemini", "config", "skills"]);
     let portable = package(&scratch.root, &[".agents", "skills"]);
-    assert_eq!(written(&outcome).len(), 2, "antigravity reads two roots");
+    assert_eq!(
+        written(&outcome).len(),
+        2 * PACKAGES.len(),
+        "antigravity reads two roots"
+    );
     assert_eq!(written(&outcome)[0].dir, native);
-    assert_eq!(written(&outcome)[1].dir, portable);
+    assert_eq!(written(&outcome)[PACKAGES.len()].dir, portable);
     assert_all_assets(&native);
     assert_all_assets(&portable);
 }
@@ -152,7 +165,7 @@ fn codex_writes_only_the_portable_root() {
     let portable = package(&scratch.root, &[".agents", "skills"]);
     assert_eq!(
         written(&outcome).len(),
-        1,
+        PACKAGES.len(),
         "codex reads the portable root only"
     );
     assert_eq!(written(&outcome)[0].dir, portable);
@@ -171,7 +184,7 @@ fn github_copilot_writes_only_the_portable_root() {
     let portable = package(&scratch.root, &[".agents", "skills"]);
     assert_eq!(
         written(&outcome).len(),
-        1,
+        PACKAGES.len(),
         "github copilot reads the portable root only"
     );
     assert_eq!(written(&outcome)[0].dir, portable);
@@ -193,7 +206,7 @@ fn hermes_uses_the_portable_root_and_states_the_reason() {
     let portable = package(&scratch.root, &[".agents", "skills"]);
     assert_eq!(
         written(&outcome).len(),
-        1,
+        PACKAGES.len(),
         "hermes reads the portable root only"
     );
     assert_eq!(written(&outcome)[0].dir, portable);
@@ -306,16 +319,16 @@ fn a_second_run_writes_nothing_in_either_root() {
     let SkillOutcome::Unchanged { roots } = &second else {
         panic!("an identical second run is a no-op: {second:?}");
     };
-    assert_eq!(roots.len(), 2);
+    assert_eq!(roots.len(), 2 * PACKAGES.len());
     let text = outcome_text(record("claude"), &second);
     assert_eq!(
         text.matches("unchanged").count(),
-        2,
+        2 * PACKAGES.len(),
         "every root says it is unchanged: {text}"
     );
     assert_eq!(
         text.matches("nothing written").count(),
-        2,
+        2 * PACKAGES.len(),
         "every root says nothing was written: {text}"
     );
 }

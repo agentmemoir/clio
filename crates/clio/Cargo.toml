@@ -35,6 +35,9 @@ jiff = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 jsonc-parser = { workspace = true }
+# The Codex config is TOML. The edit keeps its comments and every table Clio
+# does not own, so only Clio's own keys change.
+toml_edit = { workspace = true }
 anstyle = { workspace = true }
 cliclack = { workspace = true }
 # The one random source in the workspace, already used by the encryption-key

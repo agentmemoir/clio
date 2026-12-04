@@ -104,6 +104,15 @@
       "candidate_sha256": "4f931d6ba0746eadf01d6fb8c61e07f406dae70c3e51884e76df74a2d5c1c237",
       "max_bytes": 139235,
       "max_tokens": 29768
+    },
+    {
+      "decision_id": "mcp-store-source-type-belief-only-2026-12-04",
+      "date": "2026-12-04",
+      "reason": "The store and admit_preview descriptions now state that source_type is for belief items only, and the refusal for fact items names the fix. The canonical tools array now measures 139376 bytes and 29801 cl100k_base tokens. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "7b91b7bab77da1d4f0fd162e1476f149a5df4176",
+      "candidate_sha256": "850454327485d6ce392ba180b73412eddde1a1f9e77ccfdc072f4ddee7c8067c",
+      "max_bytes": 139376,
+      "max_tokens": 29801
     }
   ]
 }
