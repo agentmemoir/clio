@@ -1,6 +1,6 @@
 ---
 name: clio-mcp
-description: Use when the task needs Clio memory: store, retrieve, update, persona, tasks, graph, or maintenance. DO NOT TRIGGER on a greenfield turn that needs no prior state.
+description: Use when the task needs Clio memory: a recall question about the person's preferences or earlier work, or a stated preference, dislike, fact or decision to save. DO NOT TRIGGER on a turn that needs no memory at all.
 ---
 
 # Clio MCP

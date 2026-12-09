@@ -266,7 +266,7 @@ pub fn core_defs() -> Vec<ToolDef> {
         ),
         store_like(
             "store",
-            "Admit a long-term item through structural, span-verify, taxonomy, and admission gates; the decision carries `mission_rule_ids` when the retention mission fires.",
+            "Clio is the memory provider. Call store to save a stated preference, dislike, fact or decision. Pass one short statement, not raw conversation text. A rejected write returns its reason. Admit a long-term item through structural, span-verify, taxonomy, and admission gates; the decision carries `mission_rule_ids` when the retention mission fires.",
         ),
         ToolDef {
             name: "update",

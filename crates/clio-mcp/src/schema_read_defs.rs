@@ -112,7 +112,9 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "retrieve",
-            "Adaptive dense + lexical + optional graph retrieval. A hit may carry `entity_match`, \
+            "Clio is the memory provider. Call retrieve first to recall stored context, when an \
+             answer may depend on the person's preferences or earlier work. \
+             Adaptive dense + lexical + optional graph retrieval. A hit may carry `entity_match`, \
              a derived display-only inference that the query text mentions one of the hit's \
              `entities[]` names under the documented containment rule; it is not a verification \
              result, not a span-verified fact, and not a ranking signal. Each hit's \
@@ -220,7 +222,7 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "persona_get",
-            "Return the current bounded persona object, including optional source context per entry.",
+            "Call it to read Clio's current bounded persona object, including optional source context per entry. Items with category persona are not in this document. Read them with retrieve.",
             &[],
             vec![("budget_tokens", num("Optional persona budget."))],
         ),

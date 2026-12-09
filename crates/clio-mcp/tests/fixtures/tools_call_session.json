@@ -14,14 +14,14 @@
     "all"
   ],
   "capture": {
-    "source_commit": "da54add39837481d70b917676b051faf0e929518",
-    "binary_sha256": "f9dbc86c12130982b7597690a301b33bbd9ee7f1085d296428622af9fdc35359",
-    "captured_at": "2026-12-09T18:26:50Z"
+    "source_commit": "2023f1f4d90942960b5b81bc6131d3edbc95b007",
+    "binary_sha256": "c00c5cbc0c001a08910edb403928c113aed7b5108f71ea2927bab774d83356b9",
+    "captured_at": "2026-12-09T20:14:12Z"
   },
   "exchanges": [
     {
       "request": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}}}",
-      "response": "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"clio-mcp\",\"version\":\"0.2.3\"}},\"cacheScope\":\"private\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"instructions\":\"Clio is the memory provider for this agent. Call retrieve to recall stored context. Call store to save a lasting preference.\",\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],\"ttlMs\":300000}}"
+      "response": "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"clio-mcp\",\"version\":\"0.2.3\"}},\"cacheScope\":\"private\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"instructions\":\"Clio is the memory provider for this agent. To answer a recall question, call retrieve first. When the person states a preference, dislike, fact or decision, call store to save it. Store admits the item through the admission gate, and a rejected write returns its reason. Report the store result. Do not say a preference is saved unless store saved it. Pass one short statement to store, not raw conversation text.\",\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],\"ttlMs\":300000}}"
     },
     {
       "request": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}},\"name\":\"ranking_env_get\",\"arguments\":{}}}",

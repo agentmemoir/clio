@@ -40,5 +40,15 @@ fn discover_instructions_name_clio_and_retrieve() {
         for word in ["Clio", "retrieve", "store"] {
             assert!(text.contains(word), "{word} is missing from {instructions}");
         }
+        for phrase in [
+            "call retrieve first",
+            "admission gate",
+            "a rejected write returns its reason",
+        ] {
+            assert!(
+                text.contains(phrase),
+                "{phrase} is missing from {instructions}"
+            );
+        }
     }
 }

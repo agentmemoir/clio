@@ -27,8 +27,11 @@ use serde_json::{Value, json};
 /// What the agent is told about Clio: the memory provider, and when to call
 /// `retrieve` and `store`.
 const INSTRUCTIONS: &str = "Clio is the memory provider for this agent. \
-    Call retrieve to recall stored context. \
-    Call store to save a lasting preference.";
+    To answer a recall question, call retrieve first. \
+    When the person states a preference, dislike, fact or decision, call store to save it. \
+    Store admits the item through the admission gate, and a rejected write returns its reason. \
+    Report the store result. Do not say a preference is saved unless store saved it. \
+    Pass one short statement to store, not raw conversation text.";
 
 /// The `server/discover` result: versions, capabilities, identity, and instructions.
 #[must_use]
