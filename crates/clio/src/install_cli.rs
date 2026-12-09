@@ -17,6 +17,8 @@
 //!   removed with them on uninstall (see `claude_pointer`)
 //! - The skill-only uninstall flow: remove the recorded skill packages, and for
 //!   Claude the pointer, and never touch the harness registration
+//! - Running the instruction block step after the registration (see
+//!   `install_cli_steps`)
 //! - Threading `--force` from the parsed decision into the skill step, so a
 //!   conflicting skill package is replaced instead of refused
 //! - The `clio` executable lookup, with an injected seam for tests
@@ -68,6 +70,10 @@ use crate::claude_pointer;
 use crate::cli_top_level::report_surface_usage_error;
 use crate::install_cli_decide::{Decision, Verb, decide};
 use crate::install_cli_help::{print_help, success_text, supported_hint};
+use crate::install_cli_steps::{Steps, run_block_step};
+use crate::instruction_block;
+#[cfg(test)]
+use crate::instruction_block::InstructionBlockError;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -92,22 +98,25 @@ fn run(verb: Verb, args: &[String]) -> ExitCode {
     let uninstall = |record: &HarnessRecord| -> Result<String, DelegateError> {
         agent_harness_delegate::uninstall(record, SERVER_NAME, &DelegateEnv::production())
     };
-    run_with_skills(
+    run_with_steps(
         verb,
         args,
         &current_exe,
         &|| DirectWriteEnv::production(),
         &install,
         &uninstall,
-        &|verb, record, skill_env, force| match (verb, record) {
-            (Verb::Install, Some(record)) => install_skill_step(record, skill_env, force),
-            (Verb::Install, None) => {
-                crate::skill_install::install_portable_and_report(skill_env, force)
-            }
-            (Verb::Uninstall, Some(record)) if is_claude(record) => {
-                remove_skill_only(Some(record), skill_env)
-            }
-            (Verb::Uninstall, _) => Ok(()),
+        &Steps {
+            skill: &|verb, record, skill_env, force| match (verb, record) {
+                (Verb::Install, Some(record)) => install_skill_step(record, skill_env, force),
+                (Verb::Install, None) => {
+                    crate::skill_install::install_portable_and_report(skill_env, force)
+                }
+                (Verb::Uninstall, Some(record)) if is_claude(record) => {
+                    remove_skill_only(Some(record), skill_env)
+                }
+                (Verb::Uninstall, _) => Ok(()),
+            },
+            block: &instruction_block::step,
         },
     )
 }
@@ -142,7 +151,8 @@ fn run_with(
     )
 }
 
-/// [`run`] with the executable lookup, the direct-write environment, both delegate calls, and the skill step injected, so a test can decide outcomes without spawning a process or touching the host environment (the `mcp_options_with` pattern).
+/// [`run_with_steps`] with the block step left out. Test-only: the skill tests use it, so they never touch an instruction file.
+#[cfg(test)]
 pub(crate) fn run_with_skills(
     verb: Verb,
     args: &[String],
@@ -151,6 +161,35 @@ pub(crate) fn run_with_skills(
     install_call: &dyn Fn(&HarnessRecord, &Path) -> Result<String, DelegateError>,
     uninstall_call: &dyn Fn(&HarnessRecord) -> Result<String, DelegateError>,
     skill_step: SkillStep<'_>,
+) -> ExitCode {
+    let block_step = |_: Verb,
+                      _: &HarnessRecord,
+                      _: &DirectWriteEnv|
+     -> Result<Option<String>, InstructionBlockError> { Ok(None) };
+    let steps = Steps {
+        skill: skill_step,
+        block: &block_step,
+    };
+    run_with_steps(
+        verb,
+        args,
+        exe,
+        direct_write_env,
+        install_call,
+        uninstall_call,
+        &steps,
+    )
+}
+
+/// [`run`] with the executable lookup, the direct-write environment, both delegate calls, and the steps injected, so a test can decide outcomes without spawning a process or touching the host environment (the `mcp_options_with` pattern).
+pub(crate) fn run_with_steps(
+    verb: Verb,
+    args: &[String],
+    exe: &dyn Fn() -> std::io::Result<PathBuf>,
+    direct_write_env: &dyn Fn() -> DirectWriteEnv,
+    install_call: &dyn Fn(&HarnessRecord, &Path) -> Result<String, DelegateError>,
+    uninstall_call: &dyn Fn(&HarnessRecord) -> Result<String, DelegateError>,
+    steps: &Steps<'_>,
 ) -> ExitCode {
     let decision = match decide(verb, args) {
         Ok(decision) => decision,
@@ -162,7 +201,7 @@ pub(crate) fn run_with_skills(
             ExitCode::SUCCESS
         }
         Decision::Portable { force } => {
-            if let Err(message) = skill_step(Verb::Install, None, &direct_write_env(), force) {
+            if let Err(message) = (steps.skill)(Verb::Install, None, &direct_write_env(), force) {
                 return fail(verb, &message);
             }
             println!("{}", supported_hint());
@@ -174,22 +213,27 @@ pub(crate) fn run_with_skills(
         },
         Decision::Run { record, force } => {
             if skill_step_applies(verb, record)
-                && let Err(message) = skill_step(verb, Some(record), &direct_write_env(), force)
+                && let Err(message) = (steps.skill)(verb, Some(record), &direct_write_env(), force)
             {
                 return fail(verb, &message);
             }
-            match record.mechanism {
+            let registration = match record.mechanism {
                 Mechanism::DirectWrite => run_direct_write(verb, record, exe, direct_write_env),
                 Mechanism::Delegate => match verb {
-                    Verb::Install => {
-                        let path = match exe() {
-                            Ok(path) => path,
-                            Err(error) => return fail(verb, &exe_failure_message(&error)),
-                        };
-                        report(verb, record, install_call(record, &path))
-                    }
+                    Verb::Install => match exe() {
+                        Ok(path) => report(verb, record, install_call(record, &path)),
+                        Err(error) => fail(verb, &exe_failure_message(&error)),
+                    },
                     Verb::Uninstall => report(verb, record, uninstall_call(record)),
                 },
+            };
+            // The block runs whatever the registration reported, so a block
+            // failure never hides a registration that did run.
+            let block = run_block_step(verb, record, &direct_write_env(), steps.block);
+            if registration == ExitCode::SUCCESS {
+                block
+            } else {
+                registration
             }
         }
     }
@@ -378,7 +422,7 @@ fn report(verb: Verb, record: &HarnessRecord, outcome: Result<String, DelegateEr
 }
 
 /// One CLI failure shape: a clear message on stderr, exit 1.
-fn fail(verb: Verb, message: &str) -> ExitCode {
+pub(crate) fn fail(verb: Verb, message: &str) -> ExitCode {
     eprintln!("clio {}: {message}", verb.label());
     ExitCode::from(1)
 }
@@ -394,3 +438,7 @@ mod portable_tests;
 #[cfg(test)]
 #[path = "install_cli_direct_write_tests.rs"]
 mod direct_write_tests;
+
+#[cfg(test)]
+#[path = "install_cli_instruction_tests.rs"]
+mod instruction_tests;

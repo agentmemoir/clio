@@ -1,0 +1,1 @@
+Clio writes a clio-memory block to the global instruction file of Claude Code, Codex, OpenCode and Antigravity on install, and removes it on uninstall. The block tells the agent that Clio is its memory provider and how to use its read and write tools. Cursor, GitHub Copilot and Hermes get no instruction file.
