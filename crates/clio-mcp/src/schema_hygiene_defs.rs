@@ -31,7 +31,7 @@ pub fn hygiene_defs() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: "hygiene_audit",
-            description: "Read-only ranked noise scan: candidates by descending hygiene_noise_score with masked previews; never mutates memory.",
+            description: "Clio runs read-only ranked noise scan: candidates by descending hygiene_noise_score with masked previews; never mutates memory.",
             required: &[],
             props: vec![
                 ("min_score", num("Rank floor in 0.0..=1.0 (default 0.40).")),
@@ -44,7 +44,7 @@ pub fn hygiene_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "hygiene_clean",
-            description: "Confirmed cleanup: flag | archive | discard (delete alias, non-compliance) | apply_suggested (apply each candidate's suggested_action; a keep suggestion is skipped). Without confirm=true: dry-run counts only, zero writes. Never performs compliance erasure or DEK destruction.",
+            description: "Clio runs confirmed cleanup: flag | archive | discard (delete alias, non-compliance) | apply_suggested (apply each candidate's suggested_action; a keep suggestion is skipped). Without confirm=true: dry-run counts only, zero writes. Never performs compliance erasure or DEK destruction.",
             required: &[],
             props: vec![
                 (
@@ -90,7 +90,7 @@ pub fn hygiene_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "hygiene_log_list",
-            description: "Masked durable hygiene-log rows (one row per item per clean action); every cleanup is reconstructible without secret leakage.",
+            description: "Clio lists masked durable hygiene-log rows (one row per item per clean action); every cleanup is reconstructible without secret leakage.",
             required: &[],
             props: vec![
                 ("limit", num("Page size, 1..=200 (default 50).")),

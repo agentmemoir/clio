@@ -47,8 +47,8 @@ pub fn request_defs() -> Vec<ToolDef> {
 fn start_def() -> ToolDef {
     ToolDef {
         name: "subject_request_start",
-        description: "Open one durable subject request, or replay the stored one of the \
-                      same id and scope, and report its separated status. The request id \
+        description: "Clio opens one durable subject request, or replays the stored one of the \
+                      same id and scope, and reports its separated status. The request id \
                       binds immutably to the kind and scope.",
         required: &["request_id", "kind"],
         props: props(vec![
@@ -77,7 +77,7 @@ fn start_def() -> ToolDef {
 fn status_def() -> ToolDef {
     ToolDef {
         name: "subject_request_status",
-        description: "Report one stored request's state, technical completion, pending \
+        description: "Clio reports one stored request's state, technical completion, pending \
                       operator actions, and outcome as separate fields.",
         required: &["request_id"],
         props: props(vec![("request_id", s("Durable request id."))]),
@@ -88,8 +88,8 @@ fn status_def() -> ToolDef {
 fn retry_def() -> ToolDef {
     ToolDef {
         name: "subject_request_retry",
-        description: "Retry a confirmed erasure through its durable request id, then report \
-                      the request. Requires a harness or system actor and confirm=true.",
+        description: "Clio retries a confirmed erasure through its durable request id, then reports \
+                      the request. It requires a harness or system actor and confirm=true.",
         required: &["request_id", "subject_id", "legal_basis"],
         props: props(vec![
             ("request_id", s("Durable request id.")),
@@ -111,7 +111,7 @@ fn retry_def() -> ToolDef {
 fn copy_def() -> ToolDef {
     ToolDef {
         name: "subject_request_copy",
-        description: "Record one copy-inventory disposition for a request and report it. \
+        description: "Clio records one copy-inventory disposition for a request and reports it. \
                       Metadata only: no copy content, digest, key, or token.",
         required: &[
             "copy_id",
@@ -150,7 +150,7 @@ fn copy_def() -> ToolDef {
 fn exception_def() -> ToolDef {
     ToolDef {
         name: "subject_request_exception",
-        description: "Record a request-level retention exception and report the request; an \
+        description: "Clio records a request-level retention exception and reports the request; an \
                       approved exception yields a partial final outcome.",
         required: &["request_id", "reason"],
         props: props(vec![
@@ -164,7 +164,7 @@ fn exception_def() -> ToolDef {
 fn events_def() -> ToolDef {
     ToolDef {
         name: "subject_request_events",
-        description: "Read one content-free page of the local events bound to one request \
+        description: "Clio reads one content-free page of the local events bound to one request \
                       (sequence, action id, state) in ascending order.",
         required: &["request_id"],
         props: props(vec![
@@ -182,7 +182,7 @@ fn events_def() -> ToolDef {
 fn path_complete_def() -> ToolDef {
     ToolDef {
         name: "subject_request_path_complete",
-        description: "Record a verified Done result for one product-controlled path and report the request. Requires a harness or system actor in the request bank. Terminal requests cannot change.",
+        description: "Clio records a verified Done result for one product-controlled path and reports the request. It requires a harness or system actor in the request bank. Terminal requests cannot change.",
         required: &["request_id", "product_path"],
         props: props(vec![
             ("request_id", s("Durable request id.")),
@@ -198,7 +198,7 @@ fn path_complete_def() -> ToolDef {
 fn close_def() -> ToolDef {
     ToolDef {
         name: "subject_request_close",
-        description: "Accept closure for one request, finalize its outcome, and report the \
+        description: "Clio accepts closure for one request, finalizes its outcome, and reports the \
                       request. A request with an open required action is refused.",
         required: &["request_id", "product_path"],
         props: props(vec![
@@ -215,7 +215,7 @@ fn close_def() -> ToolDef {
 fn peer_status_def() -> ToolDef {
     ToolDef {
         name: "subject_request_peer_status",
-        description: "Report the derived peer state slots of one request from its durable \
+        description: "Clio reports the derived peer state slots of one request from its durable \
                       per-peer rows.",
         required: &["request_id"],
         props: props(vec![("request_id", s("Durable request id."))]),
@@ -226,8 +226,8 @@ fn peer_status_def() -> ToolDef {
 fn peer_retry_def() -> ToolDef {
     ToolDef {
         name: "subject_request_peer_retry",
-        description: "Reconcile the pending erasure actions a restart left on one request \
-                      and report the request; a settled peer action is proven by its durable \
+        description: "Clio reconciles the pending erasure actions a restart left on one request \
+                      and reports the request; a settled peer action is proven by its durable \
                       evidence, never repeated.",
         required: &["request_id"],
         props: props(vec![
@@ -244,7 +244,7 @@ fn peer_retry_def() -> ToolDef {
 fn peer_disposition_def() -> ToolDef {
     ToolDef {
         name: "subject_request_peer_disposition",
-        description: "Record one peer disposition for a request and report the request and \
+        description: "Clio records one peer disposition for a request and reports the request and \
                       its peer states.",
         required: &["request_id", "peer_id", "disposition"],
         props: props(vec![

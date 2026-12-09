@@ -262,7 +262,7 @@ pub fn core_defs() -> Vec<ToolDef> {
     let mut defs = vec![
         store_like(
             "admit_preview",
-            "Run category + five-factor scoring; returns the decision (carrying `mission_rule_ids` when the retention mission fires) without writing.",
+            "Clio runs category + five-factor scoring; returns the decision (carrying `mission_rule_ids` when the retention mission fires) without writing.",
         ),
         store_like(
             "store",
@@ -270,7 +270,7 @@ pub fn core_defs() -> Vec<ToolDef> {
         ),
         ToolDef {
             name: "update",
-            description: "Route an update by rule: `discrete` supersedes the item and stores \
+            description: "Clio routes an update by rule: `discrete` supersedes the item and stores \
 `new_value` on a replacement whose id is returned; `continuous` applies EMA.",
             required: &["target", "new_value", "update_rule"],
             props: vec![
@@ -293,7 +293,7 @@ pub fn core_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "invalidate",
-            description: "Close the item's validity on both time axes; never deletes.",
+            description: "Clio closes the item's validity on both time axes; never deletes.",
             required: &["item_id"],
             props: vec![
                 ("item_id", s("Item to invalidate.")),
@@ -305,7 +305,7 @@ pub fn core_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "discard",
-            description: "Logged operations-removal from active use; dry-run without `confirm`.",
+            description: "Clio logs an operations-removal from active use; dry-run without `confirm`.",
             required: &["item_id", "reason"],
             props: vec![
                 ("item_id", s("Item to remove from active use.")),
@@ -324,7 +324,7 @@ pub fn core_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "consolidate",
-            description: "Trigger the maintenance wave: dirty-path refresh, eligible \
+            description: "Clio triggers the maintenance wave: dirty-path refresh, eligible \
 hub distillation, and reconcile of the bank's consolidated units; never blocks \
 leaf writes. The same structural maintenance also runs automatically: the \
 runtime's maintenance trigger checks each bank's pressure and fires when that \
@@ -349,7 +349,7 @@ cooldown are tunable. This tool remains the deterministic, caller-invoked path."
         },
         ToolDef {
             name: "graph_link",
-            description: "Declare an explicit association edge; identity includes the relationship label.",
+            description: "Clio declares an explicit association edge; identity includes the relationship label.",
             required: &["source_id", "target_id", "relationship"],
             props: vec![
                 ("source_id", s("Source item id (must exist in the bank).")),

@@ -34,7 +34,7 @@ pub(crate) fn record_defs() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: "persona_put_stable",
-            description: "Upsert a discrete/categorical stable persona entry under invalidation semantics.",
+            description: "Clio upserts a discrete/categorical stable persona entry under invalidation semantics.",
             required: &["key", "value"],
             props: vec![
                 ("key", s("Stable attribute key.")),
@@ -60,7 +60,7 @@ pub(crate) fn record_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "persona_observe_preference",
-            description: "EMA-update a continuous scalar preference intensity.",
+            description: "Clio EMA-updates a continuous scalar preference intensity.",
             required: &["key", "observed_value"],
             props: vec![
                 ("key", s("Preference key.")),
@@ -82,7 +82,7 @@ pub(crate) fn record_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "task_upsert",
-            description: "Create a gated task-history version.",
+            description: "Clio creates a gated task-history version.",
             required: &["task_id", "definition", "status"],
             props: vec![
                 ("task_id", s("Caller task identifier.")),
@@ -99,7 +99,7 @@ pub(crate) fn record_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "failure_record",
-            description: "Store a structured, gated failure record with a length-capped lesson.",
+            description: "Clio stores a structured, gated failure record with a length-capped lesson.",
             required: &["task_id", "attempt_n", "what_failed", "lesson"],
             props: vec![
                 ("task_id", s("Task this failure belongs to.")),
@@ -119,7 +119,7 @@ pub(crate) fn record_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "triple_add",
-            description: "Write a bi-temporal SPO edge through episodic admission; default supersede closes prior open subject+predicate.",
+            description: "Clio writes a bi-temporal SPO edge through episodic admission; default supersede closes prior open subject+predicate.",
             required: &["subject", "predicate", "object", "epistemic_kind"],
             props: vec![
                 ("subject", s("SPO subject.")),
@@ -161,7 +161,7 @@ pub(crate) fn record_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "triple_end",
-            description: "Expire open SPO edges without replacement; history is retained.",
+            description: "Clio expires open SPO edges without replacement; history is retained.",
             required: &["subject", "predicate", "valid_until"],
             props: vec![
                 ("subject", s("SPO subject.")),
@@ -182,7 +182,7 @@ pub(crate) fn record_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "belief_observe",
-            description: "Append a confidence-history entry; create the belief (gated) when the identity is new.",
+            description: "Clio appends a confidence-history entry; creates the belief (gated) when the identity is new.",
             required: &["proposition", "confidence", "evidence_ref", "source_type"],
             props: vec![
                 (

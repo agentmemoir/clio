@@ -14,9 +14,9 @@
     "all"
   ],
   "capture": {
-    "source_commit": "2023f1f4d90942960b5b81bc6131d3edbc95b007",
-    "binary_sha256": "c00c5cbc0c001a08910edb403928c113aed7b5108f71ea2927bab774d83356b9",
-    "captured_at": "2026-12-09T20:14:12Z"
+    "source_commit": "91651cdd70b69cdca7589d78e423aa797aeb9c6c",
+    "binary_sha256": "63444382f6359a85aa21ac46b4b3522cb88091a8ad7355f884c390627eb35196",
+    "captured_at": "2026-12-09T21:02:32Z"
   },
   "exchanges": [
     {
