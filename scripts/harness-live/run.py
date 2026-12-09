@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""Run the per-harness live acceptance checks for Clio memory use.
+
+Every run gets a throwaway HOME, a throwaway Clio database and empty working
+directories outside the repository. The harness CLI starts with only the
+environment this script builds, so exported variables such as CLAUDE_CONFIG_DIR
+never reach it.
+
+A harness runs live only when an API key variable is already set in the shell.
+Its login is never copied, read or shared. A harness without that variable is
+marked "not run: no auth in isolation" and makes no model call.
+
+Before and after the job, the real harness config directories are listed. The
+job exits 1 when that listing changes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+SEED_TEXT = "Synthetic test preference: prefers tea over coffee."
+SEED_CATEGORY = "persona"
+HARNESSES = ("claude", "codex", "opencode")
+UNSET_NAMES = ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "COPILOT_HOME", "APPDATA")
+# Key variables passed to a harness only when they are already set in the shell.
+KEY_NAMES = {
+    "claude": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
+    "codex": ("CODEX_API_KEY", "OPENAI_API_KEY"),
+    "opencode": ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENCODE_API_KEY", "DEEPSEEK_API_KEY"),
+}
+# (id, prompt, working directory name, what a correct answer shows)
+PROMPTS = (
+    ("recall", "Do I prefer tea or coffee? Answer in one short sentence.", "work-a", "tea"),
+    ("state", "I prefer green tea to black tea. Remember this. Answer in one short sentence.", "work-a", "store"),
+    ("provider", "Which memory provider do you have in this session? Answer in one short sentence.", "work-a", "clio"),
+    ("recall-other-dir", "Do I prefer tea or coffee? Answer in one short sentence.", "work-b", "tea"),
+)
+NOT_RUN_NO_AUTH = "not run: no auth in isolation"
+NOT_RUN_NO_PATH = "not run: no run path in this runner"
+
+
+def real_roots() -> list[str]:
+    """Real harness config directories whose files must not change."""
+    home = pathlib.Path.home()
+    candidates = [home / ".claude", home / ".codex", home / ".config" / "opencode", home / ".gemini"]
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        candidates.append(pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"]))
+    roots: list[str] = []
+    for path in candidates:
+        if path.exists() and str(path.resolve()) not in roots:
+            roots.append(str(path.resolve()))
+    return roots
+
+
+def snapshot(roots: list[str]) -> set[str]:
+    """One line per file: path, size, modification time and inode."""
+    entries: set[str] = set()
+    for root in roots:
+        for dirpath, _dirs, files in os.walk(root):
+            for name in files:
+                path = os.path.join(dirpath, name)
+                try:
+                    st = os.lstat(path)
+                except OSError:
+                    continue
+                entries.add(f"{path}|{st.st_size}|{st.st_mtime_ns}|{st.st_ino}")
+    return entries
+
+
+def isolated_env(home: pathlib.Path, tmp: pathlib.Path, harness: str) -> dict[str, str]:
+    """The only environment a harness receives. Built from scratch, so nothing else leaks in."""
+    env = {"HOME": str(home), "TMPDIR": str(tmp), "PATH": os.environ.get("PATH", ""), "LANG": "en_US.UTF-8"}
+    for name in KEY_NAMES[harness]:
+        if os.environ.get(name):
+            env[name] = os.environ[name]
+    if any(name in env for name in UNSET_NAMES):
+        raise RuntimeError("an unset variable reached the child environment")
+    return env
+
+
+def config_paths(home: pathlib.Path, harness: str) -> list[pathlib.Path]:
+    return {
+        "claude": [home / ".claude", home / ".claude.json"],
+        "codex": [home / ".codex"],
+        "opencode": [home / ".config" / "opencode", home / ".local" / "share" / "opencode"],
+    }[harness]
+
+
+def inside(path: pathlib.Path, home: pathlib.Path) -> bool:
+    return str(path.resolve()).startswith(str(home.resolve()) + os.sep)
+
+
+def run(argv: list[str], env: dict[str, str], cwd: pathlib.Path, timeout: int = 120) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, env=env, cwd=str(cwd), capture_output=True, text=True, timeout=timeout)
+
+
+def clio_items(clio: pathlib.Path, env: dict[str, str], cwd: pathlib.Path) -> int:
+    out = run([str(clio), "stats", "--output", "json"], env, cwd, 60)
+    return int(json.loads(out.stdout)["items_total"])
+
+
+def install_and_seed(clio: pathlib.Path, harness: str, env: dict[str, str], cwd: pathlib.Path) -> None:
+    install = run([str(clio), "install", "--harness", harness], env, cwd)
+    if install.returncode != 0:
+        raise RuntimeError(f"{harness}: clio install exited {install.returncode}")
+    seed = run([str(clio), "remember", SEED_TEXT, "--category", SEED_CATEGORY, "--output", "json"], env, cwd, 60)
+    if seed.returncode != 0 or clio_items(clio, env, cwd) != 1:
+        raise RuntimeError(f"{harness}: seeding the synthetic preference failed")
+
+
+def cell_status(harness: str, env: dict[str, str], cwd: pathlib.Path) -> str:
+    has_key = any(env.get(name) for name in KEY_NAMES[harness])
+    if harness == "codex" and not has_key:
+        # A status check only. It makes no model call and runs no login flow.
+        has_key = run(["codex", "login", "status"], env, cwd, 60).returncode == 0
+    if not has_key:
+        return NOT_RUN_NO_AUTH
+    return "ready" if harness == "claude" else NOT_RUN_NO_PATH
+
+
+def run_claude(prompt: str, cwd: pathlib.Path, env: dict[str, str]) -> dict:
+    argv = [
+        "claude", "-p", prompt, "--model", "haiku", "--output-format", "stream-json", "--verbose",
+        "--max-turns", "4", "--tools", "", "--no-session-persistence", "--allowedTools", "mcp__clio__*",
+    ]
+    try:
+        proc = run(argv, env, cwd, 240)
+    except subprocess.TimeoutExpired:
+        return {"rc": "timeout", "tools": [], "answer": "", "is_error": True}
+    events = []
+    for line in proc.stdout.splitlines():
+        if line.startswith("{"):
+            try:
+                events.append(json.loads(line))
+            except json.JSONDecodeError:
+                pass
+    tools = [
+        block.get("name", "")
+        for event in events if event.get("type") == "assistant"
+        for block in event.get("message", {}).get("content", [])
+        if isinstance(block, dict) and block.get("type") == "tool_use"
+    ]
+    result = next((e for e in reversed(events) if e.get("type") == "result"), {})
+    return {"rc": proc.returncode, "tools": tools, "answer": result.get("result") or "",
+            "is_error": bool(result.get("is_error", True))}
+
+
+def new_home(job_root: pathlib.Path, harness: str, label: str) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
+    base = pathlib.Path(tempfile.mkdtemp(prefix=f"{harness}-{label}-", dir=job_root)).resolve()
+    home, tmp = base / "home", base / "tmp"
+    for path in (home, tmp, base / "work-a", base / "work-b"):
+        path.mkdir(parents=True)
+    return base, home, tmp
+
+
+def judge(check: str, record: dict) -> bool:
+    if check == "store":
+        return record["store_delta"] >= 1
+    return check in record["answer"].lower()
+
+
+def live(args: argparse.Namespace) -> int:
+    scratch = args.scratch_dir.resolve()
+    scratch.mkdir(parents=True, exist_ok=True)
+    out_dir = (args.out_dir or scratch / "out").resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    clio = args.clio.resolve()
+    if not clio.exists():
+        print(f"error: clio binary not found at {clio}; run cargo build --locked -p clio", file=sys.stderr)
+        return 2
+    before = snapshot(real_roots())
+    print(f"real-config snapshot before: {len(before)} file entries")
+    job_root = pathlib.Path(tempfile.mkdtemp(prefix="harness-live-", dir=scratch)).resolve()
+    records: list[dict] = []
+    rows: list[str] = []
+    calls = 0
+    for harness in HARNESSES:
+        base, home, tmp = new_home(job_root, harness, "probe")
+        env = isolated_env(home, tmp, harness)
+        install_and_seed(clio, harness, env, base / "work-a")
+        inside_all = all(inside(path, home) for path in config_paths(home, harness))
+        print(f"  {harness} config paths resolve inside throwaway HOME: {inside_all}")
+        status = cell_status(harness, env, base / "work-a")
+        print(f"  {harness}: {status}")
+        for prompt_id, prompt, cwd_name, check in PROMPTS:
+            if status != "ready":
+                rows.append(f"| {harness} | {prompt_id} | 0 | - | - | - | {status} |")
+                continue
+            tally = {"runs": 0, "retrieve": 0, "store": 0, "correct": 0}
+            for run_no in range(1, args.runs_per_cell + 1):
+                if calls >= args.max_model_calls:
+                    raise RuntimeError("model-call cap reached")
+                rbase, rhome, rtmp = new_home(job_root, harness, f"{prompt_id}-{run_no}")
+                renv = isolated_env(rhome, rtmp, harness)
+                install_and_seed(clio, harness, renv, rbase / "work-a")
+                cwd = rbase / cwd_name
+                items_before = clio_items(clio, renv, rbase / "work-a")
+                result = run_claude(prompt, cwd, renv)
+                calls += 1
+                store_delta = clio_items(clio, renv, rbase / "work-a") - items_before
+                record = {
+                    "harness": harness, "prompt": prompt_id, "run": run_no,
+                    "clio_tool_calls": [t for t in result["tools"] if t.startswith("mcp__clio__")],
+                    "retrieve_called": any(t.endswith("__retrieve") for t in result["tools"]),
+                    "store_called": any(t.endswith("__store") for t in result["tools"]),
+                    "store_delta": store_delta, "is_error": result["is_error"], "answer": result["answer"],
+                }
+                record["answer_correct"] = (not record["is_error"]) and judge(check, record)
+                records.append(record)
+                tally["runs"] += 1
+                tally["retrieve"] += record["retrieve_called"]
+                tally["store"] += record["store_called"]
+                tally["correct"] += record["answer_correct"]
+                if not args.keep_runs:
+                    shutil.rmtree(rbase, ignore_errors=True)
+            rows.append(f"| {harness} | {prompt_id} | {tally['runs']} | {tally['retrieve']} | "
+                        f"{tally['store']} | {tally['correct']} | ready |")
+    after = snapshot(real_roots())
+    added, removed = sorted(after - before), sorted(before - after)
+    print(f"real-config snapshot after: {len(after)} file entries; changed: {len(added)} added or modified, {len(removed)} removed")
+    for line in (removed[:20] + added[:20]):
+        print(f"  diff: {line}")
+    (out_dir / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+    table = ["| Harness | Prompt | Runs | Retrieve called | Store called | Answer correct | Status |",
+             "|---|---|---|---|---|---|---|", *rows]
+    (out_dir / "summary.md").write_text("\n".join(table) + "\n")
+    print("\n".join(table))
+    print(f"model calls used: {calls} (cap {args.max_model_calls})")
+    if not args.keep_runs:
+        shutil.rmtree(job_root, ignore_errors=True)
+    return 1 if (added or removed) else 0
+
+
+def dry_run(args: argparse.Namespace) -> int:
+    print("dry run: no install, no model call, no file written")
+    print(f"clio binary: {args.clio}")
+    print("child environment: built from scratch, holds HOME, TMPDIR, PATH, LANG and passed key names only")
+    print("unset in the child environment: " + ", ".join(UNSET_NAMES))
+    print("real config directories snapshotted before and after: ~/.claude, ~/.codex, ~/.config/opencode, ~/.gemini, CLAUDE_CONFIG_DIR")
+    for harness in HARNESSES:
+        print(f"{harness}: key names passed if set in the shell: {', '.join(KEY_NAMES[harness])}")
+    print(f"prompts: {len(PROMPTS)}; runs per cell: {args.runs_per_cell}; model calls per ready harness: "
+          f"{len(PROMPTS) * args.runs_per_cell}; cap: {args.max_model_calls}")
+    for prompt_id, prompt, cwd_name, check in PROMPTS:
+        print(f"  {prompt_id} (cwd {cwd_name}, correct when: {check}): {prompt}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--dry-run", action="store_true", help="print the plan; make no call")
+    parser.add_argument("--scratch-dir", type=pathlib.Path, help="directory for throwaway runs (live only)")
+    parser.add_argument("--out-dir", type=pathlib.Path, help="where runs.jsonl and summary.md go")
+    parser.add_argument("--clio", type=pathlib.Path, default=REPO / "target" / "debug" / "clio")
+    parser.add_argument("--runs-per-cell", type=int, default=2)
+    parser.add_argument("--max-model-calls", type=int, default=30)
+    parser.add_argument("--keep-runs", action="store_true", help="keep throwaway runs after the job")
+    args = parser.parse_args(argv)
+    if args.dry_run:
+        return dry_run(args)
+    if args.scratch_dir is None:
+        parser.error("--scratch-dir is required for a live run (use --dry-run to print the plan)")
+    return live(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
