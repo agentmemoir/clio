@@ -9,10 +9,11 @@
 //! ## Owns
 //! - Read-tool routing and shared argument helpers (`limit`, domain lists,
 //!   `time_axis`)
-//! - Item primitives (`get`, `get_snapshot`, `get_gist`, `maintenance_status`),
-//!   `persona_get`, and the `inspect` listing
+//! - Item primitives (`get`, `get_snapshot`, `get_gist`, `maintenance_status`)
+//!   and the `inspect` listing
 //!
 //! ## Does not own
+//! - The `persona_get` answer (see `persona`)
 //! - Retrieval/compose/graph handlers (see `read_retrieve`)
 //! - History/triple/belief handlers (see `read_history`)
 //! - Transport framing (see `protocol`/`stdio`/`http`)
@@ -37,6 +38,8 @@ mod read_freshness;
 #[path = "read_inspect_supersession.rs"]
 mod read_inspect_supersession;
 
+mod persona;
+
 mod read_item_lifecycle;
 
 /// Route one bound read tool to its in-process handler.
@@ -58,7 +61,7 @@ pub(crate) fn dispatch(state: &McpState, name: &str, args: &Value) -> Result<Val
         "get_snapshot" => get_snapshot(state, args),
         "get_gist" => get_gist(state, args),
         "maintenance_status" => maintenance_status(state, args),
-        "persona_get" => persona_get(state, args),
+        "persona_get" => persona::persona_get(state, args),
         "inspect" => inspect(state, args),
         "audit_trail" => audit_trail(state, args),
         "summarize" => crate::summarize_tools::summarize(state, args),
@@ -227,25 +230,6 @@ fn maintenance_status(state: &McpState, args: &Value) -> Result<Value, AmError> 
         std::time::Instant::now(),
     );
     Ok(value)
-}
-
-/// `persona_get()`: bounded persona document under the persona budget.
-#[inline(never)]
-fn persona_get(state: &McpState, args: &Value) -> Result<Value, AmError> {
-    let ctx = state.resolve_ctx(args)?;
-    let timestamp = state.resolve_timestamp(args)?;
-    let budget =
-        opt_usize(args, "budget_tokens").unwrap_or(clio_persona::DEFAULT_PERSONA_TOKEN_BUDGET);
-    let outcome = clio_persona::persona_get(&clio_persona::PersonaGetArgs {
-        store: &*state.persona,
-        ctx: &ctx,
-        budget_tokens: budget,
-        timestamp: &timestamp,
-    })?;
-    Ok(json!({
-        "document": outcome.document,
-        "dropped_keys": outcome.dropped_keys
-    }))
 }
 
 /// `inspect(filter?, limit?, offset?)`: item listing with optional context.

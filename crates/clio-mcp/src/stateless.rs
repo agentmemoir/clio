@@ -10,11 +10,12 @@
 //! ## Owns
 //! - The supported-revision list, `params._meta` validation, and the
 //!   unsupported-version and required-capability refusals
-//! - The required-metadata rule, the transport flag, and the `server/discover`
-//!   result
+//! - The required-metadata rule, the transport flag, and `server/discover`
+//!   routing
 //! - The one cache-hint pair every cacheable result carries
 //!
 //! ## Does not own
+//! - The `server/discover` result (see `discovery_result`)
 //! - The revision constant and the tool catalogue (see the crate root and
 //!   `protocol`)
 //! - Transport framing and gates (see `http`, `http_candidate`, `stdio`)
@@ -31,6 +32,8 @@ use crate::protocol::{
 };
 use crate::runtime::McpState;
 use serde_json::{Map, Value, json};
+
+mod discovery_result;
 
 /// Wire name of the header carrying the revision the client is using.
 ///
@@ -271,7 +274,7 @@ pub(crate) fn dispatch(state: &McpState, transport: Transport, msg: &Value) -> O
         ));
     }
     Some(match method {
-        "server/discover" => ok(id, &discover(transport)),
+        "server/discover" => ok(id, &discovery_result::discover(transport)),
         "tools/list" => match tools_list(state, params) {
             Ok(result) => ok(id, &result),
             Err(err) => reject(id, err.code, err.message, err.data),
@@ -377,19 +380,6 @@ fn stamp_result(result: &mut Value) {
         Some(Value::Object(existing)) => existing.extend(identity),
         _ => result["_meta"] = Value::Object(identity),
     }
-}
-
-/// The `server/discover` result: versions, capabilities, and identity.
-#[must_use]
-fn discover(transport: Transport) -> Value {
-    json!({
-        "resultType": "complete",
-        "supportedVersions": SUPPORTED_REVISIONS,
-        "capabilities": { "tools": { "listChanged": transport == Transport::Http } },
-        "ttlMs": CACHE_HINTS.ttl_ms,
-        "cacheScope": CACHE_HINTS.scope,
-        "_meta": result_meta()
-    })
 }
 
 /// The visible catalogue page, stamped with the fields the revision requires.
