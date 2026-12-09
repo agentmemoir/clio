@@ -41,7 +41,7 @@ FROZEN_ROWS = {BYTES_ROW: 6393, TOKENS_ROW: 1518}
 
 ACTIVATED_ROW = "activated_skill_body/tokens"
 ACTIVATED_PATH = REPO_ROOT / "skills" / "clio-mcp" / "SKILL.md"
-ACTIVATED_TOKENS = 593
+ACTIVATED_TOKENS = 602
 
 UNDER = "Wayfinder skill entry point.\n" * 2
 BYTE_GROWTH = ("x" * 80 + "\n") * 100
@@ -309,7 +309,7 @@ class ActivatedBodyTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "fail", result)
         self.assertEqual(
             result["failures"],
-            [f"{ACTIVATED_ROW}: candidate 699 exceeds baseline 593 by 106"],
+            [f"{ACTIVATED_ROW}: candidate 708 exceeds baseline 602 by 106"],
         )
         self.assertEqual(result["delta"], 106)
 

@@ -30,10 +30,10 @@ import budget_targets
 REPO_ROOT = HERE.parents[1]
 PACK = REPO_ROOT / "crates" / "clio-mcp" / "tests" / "fixtures" / "schema_pack.json"
 
-FIXTURE_DIGEST = "61a403a862ba38362940d62cfbcf89976052f52a7de43f78d42ffe12e84ba852"
+FIXTURE_DIGEST = "43f888efd9860c4391e80d311a5db02c243afbc441ed01862735b11e3a1b63cf"
 
 ACTIVATED_ROW = "activated_skill_body/tokens"
-ACTIVATED_TOKENS = 593
+ACTIVATED_TOKENS = 602
 BODY = "Clio MCP activated skill body.\n" * 2
 
 
@@ -84,19 +84,19 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(report["format"], "clio_mcp_budget_check")
         self.assertEqual(report["verdict"], "pass")
         expected_allowance = {
-            "decision_id": "mcp-triple-canonical-source-type-belief-only-2026-12-04",
-            "date": "2026-12-04",
-            "base_commit": "08bac5c782d3c98e8052dccf90a28540093f5712",
-            "max_bytes": 139421,
-            "max_tokens": 29811,
+            "decision_id": "mcp-tool-texts-clio-memory-provider-2026-12-10",
+            "date": "2026-12-10",
+            "base_commit": "2023f1f4d90942960b5b81bc6131d3edbc95b007",
+            "max_bytes": 139844,
+            "max_tokens": 29897,
         }
         self.assertEqual(report["allowance"], expected_allowance)
         self.assertEqual(report["failures"], [])
         self.assertEqual(
             report["candidate"],
-            {"sha256": FIXTURE_DIGEST, "bytes": 139421, "tokens": 29811},
+            {"sha256": FIXTURE_DIGEST, "bytes": 139844, "tokens": 29897},
         )
-        self.assertEqual([arm["delta"] for arm in report["arms"]], [33789, 8120])
+        self.assertEqual([arm["delta"] for arm in report["arms"]], [34212, 8206])
         for arm in report["arms"]:
             self.assertEqual(arm["verdict"], "pass")
             self.assertEqual(arm["allowance"], expected_allowance)

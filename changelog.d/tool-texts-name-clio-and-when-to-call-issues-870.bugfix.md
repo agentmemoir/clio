@@ -1,0 +1,1 @@
+Agents are told that Clio is their memory provider: server/discover and the tool descriptions say to call retrieve first for a recall question and to call store for a stated preference, dislike, fact or decision, and a rejected store returns its reason.

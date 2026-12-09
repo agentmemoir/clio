@@ -125,3 +125,23 @@ fn canonical_put_source_type_description_names_the_belief_rule() {
         "{description}"
     );
 }
+
+#[test]
+fn store_description_names_clio_and_when_to_call_it() {
+    let description = tool_def("store")["description"]
+        .as_str()
+        .expect("store description")
+        .to_owned();
+    assert!(
+        description.contains("Clio is the memory provider"),
+        "{description}"
+    );
+    assert!(
+        description.contains("Call store to save a stated preference, dislike, fact or decision"),
+        "{description}"
+    );
+    assert!(
+        description.contains("not raw conversation text"),
+        "{description}"
+    );
+}

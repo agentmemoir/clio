@@ -222,3 +222,31 @@ fn the_published_provenance_floor_states_the_omitted_default() {
         assert!(doc.contains(needle), "the schema states {claim}: {doc}");
     }
 }
+
+/// The published description of one read tool, from its definition.
+fn read_description(name: &str) -> &'static str {
+    crate::schema_read_defs::read_defs()
+        .into_iter()
+        .find(|def| def.name == name)
+        .unwrap_or_else(|| panic!("{name} published"))
+        .description
+}
+
+#[test]
+fn retrieve_and_persona_get_descriptions_name_clio_and_when_to_call_them() {
+    let retrieve = read_description("retrieve");
+    assert!(
+        retrieve.contains("Clio is the memory provider"),
+        "{retrieve}"
+    );
+    assert!(retrieve.contains("Call retrieve first"), "{retrieve}");
+    let persona = read_description("persona_get");
+    assert!(persona.contains("Clio's"), "{persona}");
+    assert!(persona.contains("Call it to read"), "{persona}");
+    assert!(
+        persona.contains(
+            "Items with category persona are not in this document. Read them with retrieve."
+        ),
+        "{persona}"
+    );
+}

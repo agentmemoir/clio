@@ -32,7 +32,7 @@ RECORD = HERE / "baseline" / "frozen-v1.json"
 FIXTURES = HERE / "baseline" / "clients"
 
 #: Digest of the committed record file. An edit or an append changes this value.
-FROZEN_V1_SHA256 = "49955cc76801d3080614e3730dcc97933308e92bb9bd5d9a34062cc2854ac4ed"
+FROZEN_V1_SHA256 = "4bead76f13cbe117e712b466c8994cca6a2875279c6989512f91b5e422a96b8a"
 
 LABELS = frozenset(
     {"Measured", "Vendor-measured", "External", "Inferred", "Decision", "Unverified"}
