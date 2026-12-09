@@ -7,7 +7,8 @@
 //! document for one bank, built under the persona token budget.
 //!
 //! ## Owns
-//! - The `persona_get` answer: the document and the keys it dropped
+//! - The `persona_get` answer: the document, the keys it dropped, and the note
+//!   that persona-category items are read with `retrieve`
 //!
 //! ## Does not own
 //! - Persona storage and document shaping (see `clio_persona`)
@@ -25,6 +26,10 @@ use crate::runtime::McpState;
 use clio_types::AmError;
 use serde_json::{Value, json};
 
+/// The note every `persona_get` answer carries: items stored under the persona
+/// category are read with `retrieve`, not from this document.
+const NOTE: &str = "Items with category persona are not in this document. Read them with retrieve.";
+
 /// `persona_get()`: bounded persona document under the persona budget.
 #[inline(never)]
 pub(super) fn persona_get(state: &McpState, args: &Value) -> Result<Value, AmError> {
@@ -40,7 +45,8 @@ pub(super) fn persona_get(state: &McpState, args: &Value) -> Result<Value, AmErr
     })?;
     Ok(json!({
         "document": outcome.document,
-        "dropped_keys": outcome.dropped_keys
+        "dropped_keys": outcome.dropped_keys,
+        "note": NOTE
     }))
 }
 

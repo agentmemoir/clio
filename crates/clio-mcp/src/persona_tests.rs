@@ -35,3 +35,15 @@ fn persona_get_returns_the_stored_stable_entry() {
         "{persona}"
     );
 }
+
+#[test]
+fn persona_get_on_an_empty_persona_names_retrieve() {
+    let s = state();
+    let persona = call(&s, "persona_get", json!({}));
+    assert_eq!(persona["ok"], json!(true), "{persona}");
+    let note = persona["note"].clone();
+    assert!(
+        note.as_str().is_some_and(|text| text.contains("retrieve")),
+        "note is {note}: {persona}"
+    );
+}

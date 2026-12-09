@@ -4,8 +4,8 @@
 //! # Responsibility
 //!
 //! This module is responsible for the `server/discover` result: the supported
-//! revisions, the transport's list-change flag, the cache hints, and the server
-//! identity.
+//! revisions, the transport's list-change flag, the cache hints, the server
+//! identity, and the instructions for the agent.
 //!
 //! ## Owns
 //! - The shape of the `server/discover` result object
@@ -24,7 +24,13 @@
 use super::{CACHE_HINTS, SUPPORTED_REVISIONS, Transport, result_meta};
 use serde_json::{Value, json};
 
-/// The `server/discover` result: versions, capabilities, and identity.
+/// What the agent is told about Clio: the memory provider, and when to call
+/// `retrieve` and `store`.
+const INSTRUCTIONS: &str = "Clio is the memory provider for this agent. \
+    Call retrieve to recall stored context. \
+    Call store to save a lasting preference.";
+
+/// The `server/discover` result: versions, capabilities, identity, and instructions.
 #[must_use]
 pub(super) fn discover(transport: Transport) -> Value {
     json!({
@@ -33,6 +39,7 @@ pub(super) fn discover(transport: Transport) -> Value {
         "capabilities": { "tools": { "listChanged": transport == Transport::Http } },
         "ttlMs": CACHE_HINTS.ttl_ms,
         "cacheScope": CACHE_HINTS.scope,
+        "instructions": INSTRUCTIONS,
         "_meta": result_meta()
     })
 }

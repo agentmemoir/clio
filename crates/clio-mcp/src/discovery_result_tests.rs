@@ -30,3 +30,15 @@ fn discover_result_fields_follow_the_transport() {
         "{http}"
     );
 }
+
+#[test]
+fn discover_instructions_name_clio_and_retrieve() {
+    for transport in [Transport::Stdio, Transport::Http] {
+        let result = discover(transport);
+        let instructions = result["instructions"].clone();
+        let text = instructions.as_str().unwrap_or_default();
+        for word in ["Clio", "retrieve", "store"] {
+            assert!(text.contains(word), "{word} is missing from {instructions}");
+        }
+    }
+}
