@@ -21,6 +21,7 @@
 
 use super::*;
 use std::fs;
+use std::io;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -198,7 +199,7 @@ fn remove_of_block_only_file_leaves_empty_file() {
 #[test]
 fn broken_markers_are_refused_and_file_is_unchanged() {
     type IsExpected = fn(&ManagedBlockError) -> bool;
-    let cases: [(String, IsExpected); 4] = [
+    let cases: [(String, IsExpected); 5] = [
         (format!("keep\n{}\nbody\n", begin_line()), |e| {
             matches!(e, ManagedBlockError::BeginWithoutEnd { .. })
         }),
@@ -212,6 +213,10 @@ fn broken_markers_are_refused_and_file_is_unchanged() {
         (format!("{}\nbody\n{}\n", end_line(), begin_line()), |e| {
             matches!(e, ManagedBlockError::EndBeforeBegin { .. })
         }),
+        (
+            format!("{}\nbody\n{}\n{}\n", begin_line(), end_line(), end_line()),
+            |e| matches!(e, ManagedBlockError::DuplicateEnd { .. }),
+        ),
     ];
     for (content, is_expected) in cases {
         let dir = TempDir::new("broken");
@@ -327,4 +332,110 @@ fn apply_then_remove_restores_original_bytes() {
         assert_eq!(remove(&file, ID).unwrap(), Outcome::Removed);
         assert_eq!(read_file(&file), original, "round trip for {original:?}");
     }
+}
+
+#[test]
+fn error_messages_name_the_file_and_the_problem() {
+    let path = PathBuf::from("AGENTS.md");
+    let cases = [
+        (
+            ManagedBlockError::InvalidBlockId {
+                id: "a b".to_owned(),
+            },
+            "a b",
+        ),
+        (ManagedBlockError::BodyHasMarker, "marker line"),
+        (
+            ManagedBlockError::BeginWithoutEnd { path: path.clone() },
+            "begin marker without an end marker",
+        ),
+        (
+            ManagedBlockError::EndWithoutBegin { path: path.clone() },
+            "end marker without a begin marker",
+        ),
+        (
+            ManagedBlockError::DuplicateBegin { path: path.clone() },
+            "more than one begin marker",
+        ),
+        (
+            ManagedBlockError::DuplicateEnd { path: path.clone() },
+            "more than one end marker",
+        ),
+        (
+            ManagedBlockError::EndBeforeBegin { path: path.clone() },
+            "end marker before its begin marker",
+        ),
+        (
+            ManagedBlockError::Io {
+                path,
+                source: io::Error::other("disk full"),
+            },
+            "disk full",
+        ),
+    ];
+    for (error, expected) in cases {
+        let message = error.to_string();
+        assert!(message.contains(expected), "{message:?} lacks {expected:?}");
+    }
+}
+
+#[test]
+fn only_an_io_error_has_a_source() {
+    let io_failure = ManagedBlockError::Io {
+        path: PathBuf::from("AGENTS.md"),
+        source: io::Error::other("disk full"),
+    };
+    assert!(std::error::Error::source(&io_failure).is_some());
+    assert!(std::error::Error::source(&ManagedBlockError::BodyHasMarker).is_none());
+}
+
+#[test]
+fn symlink_loop_is_refused_with_an_io_error() {
+    let dir = TempDir::new("symlink-loop");
+    let first = dir.file("first.md");
+    let second = dir.file("second.md");
+    symlink("second.md", &first).expect("the symlink can be created");
+    symlink("first.md", &second).expect("the symlink can be created");
+
+    let err = apply(&first, ID, "rule").expect_err("a symlink loop must be refused");
+    assert!(matches!(err, ManagedBlockError::Io { .. }), "{err:?}");
+    let err = remove(&first, ID).expect_err("a symlink loop must be refused");
+    assert!(matches!(err, ManagedBlockError::Io { .. }), "{err:?}");
+}
+
+#[test]
+fn absolute_symlink_target_is_written_through_the_link() {
+    let dir = TempDir::new("absolute-link");
+    let real = dir.file("real.md");
+    let link = dir.file("AGENTS.md");
+    write_fixture(&real, "keep\n");
+    symlink(&real, &link).expect("the symlink can be created");
+
+    assert_eq!(apply(&link, ID, "rule").unwrap(), Outcome::Updated);
+    assert_eq!(read_file(&real), format!("keep\n\n{}", block("rule")));
+}
+
+#[test]
+fn path_below_a_regular_file_is_refused_with_an_io_error() {
+    let dir = TempDir::new("below-file");
+    let plain = dir.file("plain");
+    write_fixture(&plain, "not a directory\n");
+    let below = plain.join("AGENTS.md");
+
+    let err = apply(&below, ID, "rule").expect_err("a path below a file must be refused");
+    assert!(matches!(err, ManagedBlockError::Io { .. }), "{err:?}");
+    let err = remove(&below, ID).expect_err("a path below a file must be refused");
+    assert!(matches!(err, ManagedBlockError::Io { .. }), "{err:?}");
+}
+
+#[test]
+fn directory_as_target_is_refused_with_an_io_error() {
+    let dir = TempDir::new("directory-target");
+    let target = dir.file("AGENTS.md");
+    fs::create_dir(&target).expect("the directory can be created");
+
+    let err = apply(&target, ID, "rule").expect_err("a directory target must be refused");
+    assert!(matches!(err, ManagedBlockError::Io { .. }), "{err:?}");
+    let err = remove(&target, ID).expect_err("a directory target must be refused");
+    assert!(matches!(err, ManagedBlockError::Io { .. }), "{err:?}");
 }

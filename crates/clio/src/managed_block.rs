@@ -360,20 +360,17 @@ fn write_file(target: &Path, path: &Path, bytes: &[u8]) -> Result<(), ManagedBlo
 
 /// Write `bytes` to a temp sibling of `target`, then rename it over `target`.
 fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
-    let dir = match target.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir,
-        _ => Path::new("."),
-    };
+    let dir = target
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     fs::create_dir_all(dir)?;
     let mode = match fs::metadata(target) {
         Ok(meta) => meta.permissions().mode() & 0o7777,
         Err(source) if source.kind() == io::ErrorKind::NotFound => NEW_FILE_MODE,
         Err(source) => return Err(source),
     };
-    let name = target.file_name().map_or_else(
-        || "file".to_owned(),
-        |name| name.to_string_lossy().into_owned(),
-    );
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
     let temp = dir.join(format!(
         ".{name}.clio-{}-{}.tmp",
         std::process::id(),
