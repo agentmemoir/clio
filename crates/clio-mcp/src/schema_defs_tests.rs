@@ -145,3 +145,26 @@ fn store_description_names_clio_and_when_to_call_it() {
         "{description}"
     );
 }
+
+#[test]
+fn every_published_tool_description_names_clio() {
+    let tools = crate::schema::schema_pack()["tools"]
+        .as_array()
+        .expect("tools")
+        .clone();
+    assert!(!tools.is_empty(), "the published pack lists no tools");
+    let unnamed: Vec<&str> = tools
+        .iter()
+        .filter(|tool| {
+            !tool["description"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Clio")
+        })
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert!(
+        unnamed.is_empty(),
+        "tool descriptions without Clio: {unnamed:?}"
+    );
+}

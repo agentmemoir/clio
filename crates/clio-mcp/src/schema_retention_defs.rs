@@ -55,7 +55,7 @@ pub fn retention_defs() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: "admit_preview_batch",
-            description: "Dry-run a batch of candidates under the bank profile: per-item decisions (each carrying `mission_rule_ids` when the retention mission fires) plus summary counts, writing nothing.",
+            description: "Clio dry-runs a batch of candidates under the bank profile: per-item decisions (each carrying `mission_rule_ids` when the retention mission fires) plus summary counts, writing nothing.",
             required: &["items"],
             props: {
                 let mut props = vec![
@@ -84,13 +84,13 @@ pub fn retention_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "retention_profile_get",
-            description: "Show the effective per-bank retention profile, its source, the optional retention mission (statement and example counts when set), and the fields stored but not yet honored.",
+            description: "Clio shows the effective per-bank retention profile, its source, the optional retention mission (statement and example counts when set), and the fields stored but not yet honored.",
             required: &[],
             props: bank_actor(),
         },
         ToolDef {
             name: "retention_profile_set",
-            description: "Validate and store a per-bank retention profile; without confirm=true it previews the change and writes nothing.",
+            description: "Clio validates and stores a per-bank retention profile; without confirm=true it previews the change and writes nothing.",
             required: &["profile"],
             props: {
                 let mut props = vec![

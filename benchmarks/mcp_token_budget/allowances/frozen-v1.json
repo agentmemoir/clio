@@ -131,6 +131,15 @@
       "candidate_sha256": "43f888efd9860c4391e80d311a5db02c243afbc441ed01862735b11e3a1b63cf",
       "max_bytes": 139844,
       "max_tokens": 29897
+    },
+    {
+      "decision_id": "mcp-all-tool-descriptions-clio-2026-12-10",
+      "date": "2026-12-10",
+      "reason": "Every published MCP tool description now names Clio (issue 870). The 83 descriptions that named no Clio open with a Clio clause, for example \"Clio opens one durable subject request\" in place of \"Open one durable subject request\". The maintenance_status description is reworded to fit its frozen 120-character and 25-token bound and keeps its published 256-per-band cap. The canonical tools array now measures 140529 bytes and 30104 cl100k_base tokens: 685 bytes and 207 tokens above master's 139844 bytes and 29897 tokens. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "76653c2260ca837858d991cae888748edbd9db3d",
+      "candidate_sha256": "5d5e18150d540118070f7b042650ceb95090a76ef9fcf654f1807a0f713b5eb1",
+      "max_bytes": 140529,
+      "max_tokens": 30104
     }
   ]
 }

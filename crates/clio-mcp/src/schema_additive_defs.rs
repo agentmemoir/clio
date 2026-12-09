@@ -79,7 +79,7 @@ pub fn additive_defs() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: "batch",
-            description: "Execute Core write mutations atomically in ONE transaction; any admission failure rolls everything back.",
+            description: "Clio executes Core write mutations atomically in ONE transaction; any admission failure rolls everything back.",
             required: &["operations"],
             props: vec![
                 (
@@ -95,22 +95,22 @@ pub fn additive_defs() -> Vec<ToolDef> {
         },
         scratchpad_like(
             "scratchpad_write",
-            "Store process-local working notes; data is lost when the MCP process exits. Never durable or indexed (64 KB / 100-key caps).",
+            "Clio stores process-local working notes; data is lost when the MCP process exits. Never durable or indexed (64 KB / 100-key caps).",
             &["key", "content"],
         ),
         scratchpad_like(
             "scratchpad_read",
-            "Read one scratchpad key, or the whole session scratchpad when key is omitted.",
+            "Clio reads one scratchpad key, or the whole session scratchpad when key is omitted.",
             &[],
         ),
         scratchpad_like(
             "scratchpad_clear",
-            "Drop one scratchpad key, or purge the session scratchpad when key is omitted.",
+            "Clio drops one scratchpad key, or purge the session scratchpad when key is omitted.",
             &[],
         ),
         ToolDef {
             name: "canonical_put",
-            description: "Single-slot upsert: closes the prior value on both time axes and inserts the admitted revision.",
+            description: "Clio runs single-slot upsert: closes the prior value on both time axes and inserts the admitted revision.",
             required: &["key", "value", "category", "epistemic_kind"],
             props: vec![
                 ("key", s("Canonical slot key (e.g. primary_database_host).")),
@@ -152,7 +152,7 @@ pub fn additive_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "canonical_get",
-            description: "Read the currently active slot value, or a historical value at `as_of`.",
+            description: "Clio reads the currently active slot value, or a historical value at `as_of`.",
             required: &["key"],
             props: vec![
                 ("key", s("Canonical slot key.")),
@@ -164,7 +164,7 @@ pub fn additive_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "shared_store",
-            description: "Store an admitted item in the cross-agent shared bank (bank forced to `shared`).",
+            description: "Clio stores an admitted item in the cross-agent shared bank (bank forced to `shared`).",
             required: &["item", "epistemic_kind", "actor"],
             props: vec![
                 (
@@ -196,7 +196,7 @@ pub fn additive_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "shared_retrieve",
-            description: "Hybrid search scoped exclusively to the shared bank.",
+            description: "Clio runs hybrid search scoped exclusively to the shared bank.",
             required: &["query", "actor"],
             props: vec![("query", s("Search text."))]
                 .into_iter()
@@ -205,7 +205,7 @@ pub fn additive_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "shared_discard",
-            description: "Confirmed operations removal from the shared bank (dry-run without confirm).",
+            description: "Clio runs confirmed operations removal from the shared bank (dry-run without confirm).",
             required: &["item_id", "reason", "actor"],
             props: vec![
                 ("item_id", s("Item to remove from active use.")),
@@ -218,7 +218,7 @@ pub fn additive_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "validate",
-            description: "Reviewer loop: attest, update (auditable correction), invalidate, or discard a memory item.",
+            description: "Clio runs the reviewer loop: attest, update (auditable correction), invalidate, or discard a memory item.",
             required: &["item_id", "action"],
             props: vec![
                 ("item_id", s("Target memory item id.")),
@@ -241,7 +241,7 @@ pub fn additive_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "stats",
-            description: "Read-only memory counts by bank, tier, category, age band, and provenance class. Two lists: `by_age_band` buckets active items by age in half-life units (the unit is the retention half-life in days, and each band's boundaries in days appear in its label), and `by_provenance_class` counts user_stated, agent_inferred, third_party, and fact. Pressure counts (flagged, stale summaries, archive candidates) appear when their sources answer, and a count that cannot be answered is left out rather than shown as zero. Tier is the semantic-versus-episodic split (semantic is category-scoped, episodic is the remainder) and nothing else.",
+            description: "Clio reports read-only memory counts by bank, tier, category, age band, and provenance class. Two lists: `by_age_band` buckets active items by age in half-life units (the unit is the retention half-life in days, and each band's boundaries in days appear in its label), and `by_provenance_class` counts user_stated, agent_inferred, third_party, and fact. Pressure counts (flagged, stale summaries, archive candidates) appear when their sources answer, and a count that cannot be answered is left out rather than shown as zero. Tier is the semantic-versus-episodic split (semantic is category-scoped, episodic is the remainder) and nothing else.",
             required: &[],
             props: bank_actor(),
         },

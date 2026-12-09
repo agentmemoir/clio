@@ -64,25 +64,25 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
     vec![
         read(
             "get",
-            "Exact fetch by id (metadata + refs). A soft-deleted item is still returned, marked by two top-level booleans: `discarded` (operations removal) and `archived` (hygiene archive). A hub-distilled unit also carries a `freshness` key: its proof count, last reconciliation, stale state and reason, and the per-revision evidence trail (source ids and times only).",
+            "Clio fetches exactly by id (metadata + refs). A soft-deleted item is still returned, marked by two top-level booleans: `discarded` (operations removal) and `archived` (hygiene archive). A hub-distilled unit also carries a `freshness` key: its proof count, last reconciliation, stale state and reason, and the per-revision evidence trail (source ids and times only).",
             &["item_id"],
             vec![("item_id", s("Item id."))],
         ),
         read(
             "get_snapshot",
-            "Return the authoritative structured snapshot only. It also carries two top-level booleans: `discarded` (operations removal) and `archived` (hygiene archive).",
+            "Clio returns the authoritative structured snapshot only. It also carries two top-level booleans: `discarded` (operations removal) and `archived` (hygiene archive).",
             &["item_id"],
             vec![("item_id", s("Item id."))],
         ),
         read(
             "get_gist",
-            "Return the non-authoritative prose gist only. It also carries two top-level booleans: `discarded` (operations removal) and `archived` (hygiene archive).",
+            "Clio returns the non-authoritative prose gist only. It also carries two top-level booleans: `discarded` (operations removal) and `archived` (hygiene archive).",
             &["item_id"],
             vec![("item_id", s("Item id."))],
         ),
         read(
             "summarize",
-            "Regenerate the prose gist for one item (`scope` = item id) or every active item in the resolved bank (`scope` = \"bank\") from existing snapshots; snapshots are never altered. Archived and discarded items are reported as skipped, never summarized.",
+            "Clio regenerates the prose gist for one item (`scope` = item id) or every active item in the resolved bank (`scope` = \"bank\") from existing snapshots; snapshots are never altered. Archived and discarded items are reported as skipped, never summarized.",
             &["scope"],
             vec![
                 (
@@ -97,7 +97,7 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "maintenance_status",
-            "Leaf queryability, dirty ancestors, pressure/trigger fields; 256 per band; gaps unavailable/incomplete, not fatal.",
+            "Clio reports leaf queryability, dirty ancestors, pressure/trigger; 256 per band; unavailable/incomplete not fatal.",
             &[],
             vec![
                 ("item_id", s("Optional item id.")),
@@ -106,7 +106,7 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "intent_gate",
-            "Return whether retrieval is needed for this turn.",
+            "Clio returns whether retrieval is needed for this turn.",
             &["turn_text"],
             vec![("turn_text", s("Turn text to classify."))],
         ),
@@ -168,7 +168,7 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "compose_context",
-            "Return the bounded context pack under the token budget. Each \
+            "Clio returns the bounded context pack under the token budget. Each \
              included hit contributes one form: flow (default) is the narrative \
              channel and must not be the only source of a numeric or \
              identity-bearing claim, so read `get_snapshot` for the exact \
@@ -213,7 +213,7 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "associations",
-            "List co-activation/explicit edges with effective weights.",
+            "Clio lists co-activation/explicit edges with effective weights.",
             &["item_id"],
             vec![
                 ("item_id", s("Item whose neighbors are listed.")),
@@ -228,13 +228,13 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "task_get",
-            "Fetch a task record, including its optional source context.",
+            "Clio fetches a task record, including its optional source context.",
             &["task_id"],
             vec![("task_id", s("Task id."))],
         ),
         read(
             "task_history",
-            "Prior attempts/steps for a task.",
+            "Clio lists prior attempts/steps for a task.",
             &["task_id"],
             vec![
                 ("task_id", s("Task id.")),
@@ -243,7 +243,7 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "failures_for_task",
-            "Prior failures for the same or similar task.",
+            "Clio lists prior failures for the same or similar task.",
             &["task_id_or_query"],
             vec![
                 ("task_id_or_query", s("Task id or free-text query.")),
@@ -252,7 +252,7 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "memtree_query",
-            "Query MemTree leaves/ancestor summaries.",
+            "Clio queries MemTree leaves/ancestor summaries.",
             &[],
             vec![
                 (
@@ -274,13 +274,13 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "memtree_get",
-            "Fetch one MemTree node.",
+            "Clio fetches one MemTree node.",
             &["node_id"],
             vec![("node_id", s("Node id."))],
         ),
         read(
             "temporal_history",
-            "Trajectory for a fact, preference trend, or belief, with optional source context per record.",
+            "Clio returns the trajectory for a fact, preference trend, or belief, with optional source context per record.",
             &["target"],
             vec![
                 ("target", s("Target item/attribute/belief.")),
@@ -293,7 +293,7 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "triple_query",
-            "Pattern query over bi-temporal SPO edges.",
+            "Clio runs pattern query over bi-temporal SPO edges.",
             &[],
             vec![
                 ("subject", s("Optional subject.")),
@@ -310,7 +310,7 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "belief_history",
-            "Full confidence trajectory for a belief, with the belief's optional source context.",
+            "Clio returns the full confidence trajectory for a belief, with the belief's optional source context.",
             &["belief_id_or_proposition"],
             vec![(
                 "belief_id_or_proposition",
@@ -319,7 +319,7 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "graph_query",
-            "Bounded multi-hop traversal over association edges.",
+            "Clio runs bounded multi-hop traversal over association edges.",
             &["seed_id"],
             vec![
                 ("seed_id", s("Seed item id.")),
@@ -333,7 +333,7 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "inspect",
-            "List items with epistemic_kind, scores, validity windows, and optional source context for authorized readers (never payloads/DEKs).",
+            "Clio lists items with epistemic_kind, scores, validity windows, and optional source context for authorized readers (never payloads/DEKs).",
             &[],
             vec![
                 (
@@ -373,7 +373,7 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "correct",
-            "Auditable correction via update/invalidate rules; dry-run without `confirm`.",
+            "Clio runs an auditable correction via update/invalidate rules; dry-run without `confirm`.",
             &["item_id", "reason"],
             vec![
                 (
@@ -402,13 +402,13 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "audit_trail",
-            "Reconstruct value/confidence/evidence history with lineage traversal.",
+            "Clio reconstructs value/confidence/evidence history with lineage traversal.",
             &["item_id"],
             vec![("item_id", s("Item id (any revision in the lineage)."))],
         ),
         read(
             "erase_request",
-            "Compliance crypto-shred request path (never aliases discard).",
+            "Clio runs the compliance crypto-shred request path (never aliases discard).",
             &["subject_id", "legal_basis", "request_id"],
             vec![
                 ("subject_id", s("Data subject to erase.")),

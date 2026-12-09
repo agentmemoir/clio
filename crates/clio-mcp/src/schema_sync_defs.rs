@@ -54,7 +54,7 @@ pub fn sync_defs() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: "sync_push",
-            description: "Push local mutations for the given banks to the remote sync server since the durable push cursor; cursors advance only after durable accept. A bound call refuses a bank outside the credential's list or a `shared` bank the deployment has not enabled, and names the credential as `principal` in the response.",
+            description: "Clio pushes local mutations for the given banks to the remote sync server since the durable push cursor; cursors advance only after durable accept. A bound call refuses a bank outside the credential's list or a `shared` bank the deployment has not enabled, and names the credential as `principal` in the response.",
             required: &["remote"],
             props: vec![
                 ("remote", s("Remote sync server endpoint `host:port`.")),
@@ -76,7 +76,7 @@ pub fn sync_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "sync_pull",
-            description: "Pull remote mutations and apply them idempotently (LWW + conflict journal); the pull cursor freezes at the last durable position when a mutation is dead-lettered. A bound call refuses a bank outside the credential's list or a `shared` bank the deployment has not enabled, and names the credential as `principal` in the response.",
+            description: "Clio pulls remote mutations and applies them idempotently (LWW + conflict journal); the pull cursor freezes at the last durable position when a mutation is dead-lettered. A bound call refuses a bank outside the credential's list or a `shared` bank the deployment has not enabled, and names the credential as `principal` in the response.",
             required: &["remote"],
             props: vec![
                 ("remote", s("Remote sync server endpoint `host:port`.")),
@@ -98,7 +98,7 @@ pub fn sync_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "sync_status",
-            description: "Masked local sync status: per-bank cursors, pending pushes, conflicts, open dead letters, endpoint, and auth/encryption state. Never returns tokens or DEK material. A bound call refuses a bank outside the credential's list or a `shared` bank the deployment has not enabled.",
+            description: "Clio reports the masked local sync status: per-bank cursors, pending pushes, conflicts, open dead letters, endpoint, and auth/encryption state. Never returns tokens or DEK material. A bound call refuses a bank outside the credential's list or a `shared` bank the deployment has not enabled.",
             required: &[],
             props: vec![
                 ("banks", banks.clone()),
@@ -124,13 +124,13 @@ pub fn sync_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "sync_key_status",
-            description: "Masked local sync-key report: the store as the literal `file` or `keystore`, a non-reversible fingerprint of 16 lowercase hex characters that two nodes can compare, the creation time when the store kept it and null when it did not, the key count, and a per-key list naming each key's fingerprint, creation time, whether it is the current key, and the store that holds it. Never returns the key or any prefix of it.",
+            description: "Clio reports a masked local sync-key report: the store as the literal `file` or `keystore`, a non-reversible fingerprint of 16 lowercase hex characters that two nodes can compare, the creation time when the store kept it and null when it did not, the key count, and a per-key list naming each key's fingerprint, creation time, whether it is the current key, and the store that holds it. Never returns the key or any prefix of it.",
             required: &[],
             props: vec![],
         },
         ToolDef {
             name: "sync_serve",
-            description: "Start the sync server on a background thread for the given banks; auto-stops after the TTL (default 30 minutes). Requires a harness or system (administrator) credential when a principal is present, and the scoped credential store passed as `token_file` (records added with `clio auth token add`); every served bank must be inside that credential's grant, so an out-of-grant bank is refused. `dev: true` serves without authentication on a loopback bind, so it is an exercise/debug path; a non-loopback bind needs both the operator setting `sync.allow_public_bind` and the credential store passed as `token_file`, in every mode, dev included. The operator setting `sync.max_envelope_skew_secs` bounds how far in the past an applied push's authenticated `transaction_time` may sit behind the applying node's clock. It defaults to `0`, and `0` disables the window: with no age bound a backlog a peer stored while offline still applies, which a store-and-forward log needs. An always-online fleet can set a positive value instead, and a push older than it is refused as stale, writes nothing, and lets the cursor advance past the row. A stamp far in the future is refused by a separate, larger allowance, so a fast peer clock cannot drop its data.",
+            description: "Clio starts the sync server on a background thread for the given banks; auto-stops after the TTL (default 30 minutes). It requires a harness or system (administrator) credential when a principal is present, and the scoped credential store passed as `token_file` (records added with `clio auth token add`); every served bank must be inside that credential's grant, so an out-of-grant bank is refused. `dev: true` serves without authentication on a loopback bind, so it is an exercise/debug path; a non-loopback bind needs both the operator setting `sync.allow_public_bind` and the credential store passed as `token_file`, in every mode, dev included. The operator setting `sync.max_envelope_skew_secs` bounds how far in the past an applied push's authenticated `transaction_time` may sit behind the applying node's clock. It defaults to `0`, and `0` disables the window: with no age bound a backlog a peer stored while offline still applies, which a store-and-forward log needs. An always-online fleet can set a positive value instead, and a push older than it is refused as stale, writes nothing, and lets the cursor advance past the row. A stamp far in the future is refused by a separate, larger allowance, so a fast peer clock cannot drop its data.",
             required: &[],
             props: vec![
                 (
@@ -157,7 +157,7 @@ pub fn sync_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "sync_ack_skip",
-            description: "Operator ack-skip of one dead-lettered (permanently rejected) sync mutation so the pull cursor may advance past it. Without confirm=true: dry-run shape only. A bound call refuses an acknowledgement whose mutation bank is outside the credential's list or a `shared` bank the deployment has not enabled.",
+            description: "Clio runs an operator ack-skip of one dead-lettered (permanently rejected) sync mutation so the pull cursor may advance past it. Without confirm=true: dry-run shape only. A bound call refuses an acknowledgement whose mutation bank is outside the credential's list or a `shared` bank the deployment has not enabled.",
             required: &["sync_mutation_id"],
             props: vec![
                 (

@@ -31,12 +31,12 @@ pub fn portability_defs() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: "export",
-            description: "Write one JSON memory_export_bundle with a completeness_manifest \
+            description: "Clio writes one JSON memory_export_bundle with a completeness_manifest \
                           (version, counts, checksums, filter, complete flag). \
                           content_mode defaults to ciphertext_backup; dsar_plaintext needs \
                           readable_export_opt_in=true and a base64-encoded 32-byte X25519 \
                           public key of the recipient, and the bundle is sealed to it, so \
-                          only the matching secret key opens it. Requires a harness/system \
+                          only the matching secret key opens it. It requires a harness/system \
                           actor; no DEKs, API keys, or sync credentials in the file.",
             required: &["destination"],
             props: vec![
@@ -80,9 +80,9 @@ pub fn portability_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "review_export",
-            description: "Write one content-free file of the ordered local event review rows \
+            description: "Clio writes one content-free file of the ordered local event review rows \
                           (sequence, action id, state) under durable destination custody. \
-                          Requires a harness/system actor; refuses to overwrite an existing \
+                          It requires a harness/system actor; refuses to overwrite an existing \
                           destination.",
             required: &["destination"],
             props: vec![
@@ -99,7 +99,7 @@ pub fn portability_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "import",
-            description: "Idempotent, manifest-validated JSON import of a prior export. \
+            description: "Clio runs an idempotent, manifest-validated JSON import of a prior export. \
                           Re-importing the same bundle skips everything (would_skip); \
                           force=true overwrites differing rows with an auditable reason. \
                           Every new long-term row passes the admission gates; \
@@ -120,7 +120,7 @@ pub fn portability_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "import_provider",
-            description: "Provider importer: import memories from external memory providers \
+            description: "Clio runs the provider importer: import memories from external memory providers \
                           (Mem0 supported; other providers return PROVIDER_IMPORT_UNSUPPORTED). \
                           Dry-run report precedes writes. Credentials are masked in all output.",
             required: &["provider"],

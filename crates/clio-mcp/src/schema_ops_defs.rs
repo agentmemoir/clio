@@ -57,7 +57,7 @@ pub fn ops_defs() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: "diagnose",
-            description: "Read-only install/database health snapshot: backend reachability, \
+            description: "Clio returns a read-only install/database health snapshot: backend reachability, \
                           schema version, banks, index coverage counts, and embedding \
                           readiness. Never mutates memory. A bound caller's `bank`, when it \
                           passes one, selects the bank inside its grant, and a caller without \
@@ -70,7 +70,7 @@ pub fn ops_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "verify",
-            description: "Deeper read-only consistency pass over referential integrity and index coverage; aggregate ok is false when any error-severity finding exists. A pass for a named bank is also not ok while another bank carries an error finding, and names those codes in notes; a bound caller's pass reads no other bank and so carries no such note.",
+            description: "Clio runs a deeper read-only consistency pass over referential integrity and index coverage; aggregate ok is false when any error-severity finding exists. A pass for a named bank is also not ok while another bank carries an error finding, and names those codes in notes; a bound caller's pass reads no other bank and so carries no such note.",
             required: &[],
             props: vec![
                 (
@@ -84,7 +84,7 @@ pub fn ops_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "doctor",
-            description: "Compose an ordered repair plan from verify findings. Default dry_run=true prints the plan and registers nothing; dry_run=false registers the plan and returns its id without touching the store.",
+            description: "Clio composes an ordered repair plan from verify findings. Default dry_run=true prints the plan and registers nothing; dry_run=false registers the plan and returns its id without touching the store.",
             required: &[],
             props: vec![
                 (
@@ -102,7 +102,7 @@ pub fn ops_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "repair",
-            description: "Apply allowlisted repairs from a doctor plan id or an explicit action list. confirm=true is required to mutate; unknown actions are refused and successful runs re-verify and report residual findings.",
+            description: "Clio applies allowlisted repairs from a doctor plan id or an explicit action list. confirm=true is required to mutate; unknown actions are refused and successful runs re-verify and report residual findings.",
             required: &[],
             props: vec![
                 ("plan_id", s("Doctor-returned plan id to apply.")),
@@ -123,7 +123,7 @@ pub fn ops_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "reindex",
-            description: "Rebuild derived dense and/or lexical indexes. confirm=true is the live switch and starts the rebuild; dry_run is report-only, defaulting to the opposite of confirm, so a report-only run applies nothing and is not reported as ok. A live dense rebuild also needs an embedding sidecar.",
+            description: "Clio rebuilds derived dense and/or lexical indexes. confirm=true is the live switch and starts the rebuild; dry_run is report-only, defaulting to the opposite of confirm, so a report-only run applies nothing and is not reported as ok. A live dense rebuild also needs an embedding sidecar.",
             required: &[],
             props: vec![
                 (
