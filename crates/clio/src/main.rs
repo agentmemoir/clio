@@ -150,6 +150,7 @@ mod http_bind;
 mod install_cli;
 mod install_cli_decide;
 mod install_cli_help;
+mod managed_block;
 mod mcp_cli;
 mod mcp_discovery_flag;
 mod mcp_tools_flag;
