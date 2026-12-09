@@ -27,10 +27,6 @@
 //!
 //! Keep this module focused on managed text blocks in plain text files.
 
-// Nothing in the binary calls this module yet; the harness install paths are
-// the first callers.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};

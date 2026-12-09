@@ -69,6 +69,8 @@ pub(crate) struct DirectWriteEnv {
     copilot_home: Option<PathBuf>,
     /// The Claude config directory: `CLAUDE_CONFIG_DIR` when set.
     claude_config_dir: Option<PathBuf>,
+    /// The Codex home: `CODEX_HOME` when set.
+    codex_home: Option<PathBuf>,
 }
 
 impl DirectWriteEnv {
@@ -93,6 +95,9 @@ impl DirectWriteEnv {
             claude_config_dir: std::env::var_os("CLAUDE_CONFIG_DIR")
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),
+            codex_home: std::env::var_os("CODEX_HOME")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
         }
     }
 
@@ -113,6 +118,7 @@ impl DirectWriteEnv {
             appdata,
             copilot_home,
             claude_config_dir: None,
+            codex_home: None,
         }
     }
 
@@ -120,6 +126,13 @@ impl DirectWriteEnv {
     #[cfg(test)]
     pub(crate) fn with_claude_config_dir(mut self, dir: PathBuf) -> DirectWriteEnv {
         self.claude_config_dir = Some(dir);
+        self
+    }
+
+    /// Set the Codex home, as `CODEX_HOME` does. Test-only.
+    #[cfg(test)]
+    pub(crate) fn with_codex_home(mut self, dir: PathBuf) -> DirectWriteEnv {
+        self.codex_home = Some(dir);
         self
     }
 
@@ -147,6 +160,28 @@ impl DirectWriteEnv {
         self.copilot_home
             .clone()
             .or_else(|| self.under_home(".copilot"))
+    }
+
+    /// The Codex home: `CODEX_HOME` when set, else `.codex` under the home.
+    pub(crate) fn codex_root(&self) -> Option<PathBuf> {
+        self.codex_home
+            .clone()
+            .or_else(|| self.under_home(".codex"))
+    }
+
+    /// The `OpenCode` config directory: `opencode` under `XDG_CONFIG_HOME` when
+    /// that is an absolute path, else under `.config` in the home.
+    pub(crate) fn opencode_root(&self) -> Option<PathBuf> {
+        self.xdg_config_home
+            .clone()
+            .filter(|dir| dir.is_absolute())
+            .or_else(|| self.under_home(".config"))
+            .map(|dir| dir.join("opencode"))
+    }
+
+    /// The Gemini directory under the home, which Antigravity reads its global rules from.
+    pub(crate) fn gemini_root(&self) -> Option<PathBuf> {
+        self.under_home(".gemini")
     }
 }
 
