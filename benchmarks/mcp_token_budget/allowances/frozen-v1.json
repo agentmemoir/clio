@@ -3,7 +3,7 @@
   "format_version": 1,
   "baseline": {
     "path": "benchmarks/mcp_token_budget/baseline/frozen-v1.json",
-    "sha256": "49955cc76801d3080614e3730dcc97933308e92bb9bd5d9a34062cc2854ac4ed"
+    "sha256": "4bead76f13cbe117e712b466c8994cca6a2875279c6989512f91b5e422a96b8a"
   },
   "records": [
     {
@@ -122,6 +122,15 @@
       "candidate_sha256": "61a403a862ba38362940d62cfbcf89976052f52a7de43f78d42ffe12e84ba852",
       "max_bytes": 139421,
       "max_tokens": 29811
+    },
+    {
+      "decision_id": "mcp-tool-texts-clio-memory-provider-2026-12-10",
+      "date": "2026-12-10",
+      "reason": "The persona_get, retrieve and store descriptions now name Clio and say when to call them, and the server/discover instructions say when to call retrieve and store (issue 870). The canonical tools array now measures 139844 bytes and 29897 cl100k_base tokens. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "2023f1f4d90942960b5b81bc6131d3edbc95b007",
+      "candidate_sha256": "43f888efd9860c4391e80d311a5db02c243afbc441ed01862735b11e3a1b63cf",
+      "max_bytes": 139844,
+      "max_tokens": 29897
     }
   ]
 }
