@@ -63,7 +63,7 @@ fn leaf() -> CertificateDer<'static> {
 fn verifier(supplied: Option<&str>) -> Arc<WebPkiServerVerifier> {
     WebPkiServerVerifier::builder_with_provider(
         Arc::new(trust_roots(supplied).expect("the roots build")),
-        Arc::new(default_provider()),
+        Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
     )
     .build()
     .expect("a verifier builds from a non-empty root store")
@@ -163,12 +163,14 @@ fn server_config() -> Arc<ServerConfig> {
         rustls::pki_types::PrivateKeyDer::from_pem_reader(file).expect("the fixture key reads")
     };
     Arc::new(
-        ServerConfig::builder_with_provider(Arc::new(default_provider()))
-            .with_safe_default_protocol_versions()
-            .expect("safe protocol versions")
-            .with_no_client_auth()
-            .with_single_cert(certs, key)
-            .expect("a server config builds from the fixture"),
+        ServerConfig::builder_with_provider(
+            Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
+        )
+        .with_safe_default_protocol_versions()
+        .expect("safe protocol versions")
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .expect("a server config builds from the fixture"),
     )
 }
 
