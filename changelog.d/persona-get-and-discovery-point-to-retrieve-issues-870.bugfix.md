@@ -1,0 +1,1 @@
+Installed agents are pointed at retrieve: persona_get now says that items in the persona category are read with retrieve, and server/discover now carries instructions that name Clio as the memory provider and say when to call retrieve and store.
