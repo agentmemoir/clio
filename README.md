@@ -1,4 +1,4 @@
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/clio-banner-dark.svg"><img alt="Clio: governed long-term memory for AI agents" src=".github/assets/clio-banner-light.svg" width="100%"></picture></p>
+<p align="center"><img src=".github/assets/clio-banner.webp" alt="Clio: governed long-term memory for AI agents" width="100%"></p>
 
 <p align="center">Runs on your machine. Connects to your agent over MCP.</p>
 
