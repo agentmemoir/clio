@@ -7,7 +7,7 @@
 # Installs the prebuilt clio binary for this machine into a directory the user
 # owns. No admin rights, no compiler, no package manager.
 #
-#   curl -fsSL https://github.com/agentmemoir/clio/releases/latest/download/install.sh | sh
+#   curl -fsSL https://agentmemoir.com/s/clio/install.sh | sh
 #
 # Override the target directory with CLIO_INSTALL_DIR, and the release tag with
 # CLIO_VERSION. Both are read from the environment, so a pinned install is:

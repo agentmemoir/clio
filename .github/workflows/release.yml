@@ -441,7 +441,7 @@ jobs:
             echo "Install:"
             echo
             echo '```sh'
-            echo "curl -fsSL https://github.com/agentmemoir/clio/releases/latest/download/install.sh | sh"
+            echo "curl -fsSL https://agentmemoir.com/s/clio/install.sh | sh"
             echo '```'
           } > release-notes.md
           cat release-notes.md
