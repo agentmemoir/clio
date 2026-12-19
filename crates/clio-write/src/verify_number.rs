@@ -9,6 +9,8 @@
 //! ## Owns
 //! - Digit-run discovery, locale grouping/decimal normalize, tolerance compare
 //! - Token boundaries that do not merge range operators (`10 - 15`)
+//! - Linear scanning: a digit run is one token, never re-read from each of its
+//!   chars
 //!
 //! ## Does not own
 //! - Entity/date matchers or verify orchestration
@@ -36,14 +38,13 @@ pub fn match_number(
     let mut i = 0;
     while i < chars.len() {
         if is_num_start(chars[i]) {
-            let (end, parsed) = scan_number(&chars, i, config);
-            if let Some(n) = parsed
+            let token = scan_number(&chars, i, config);
+            if let Some(n) = token.parsed
                 && numbers_equal(n, expected, config.number_tolerance)
             {
-                return Ok((i, end));
+                return Ok((i, token.end));
             }
-            // Advance one char on miss so ranges like `10 - 15` still find both.
-            i += 1;
+            i = token.resume;
         } else {
             i += 1;
         }
@@ -66,16 +67,32 @@ fn is_num_start(ch: char) -> bool {
     ch.is_ascii_digit() || CURRENCY.contains(&ch) || ch == '+' || ch == '-'
 }
 
+/// One scanned numeric token.
+struct Token {
+    /// Exclusive end of the token.
+    end: usize,
+    /// Parsed value, when the token has digits and parses.
+    parsed: Option<f64>,
+    /// Where the next scan starts after a miss. It is past the sign when the
+    /// prefix has one, so `-$5` still yields `$5`, and the token end
+    /// otherwise. A start inside the digit run would only re-read a suffix of
+    /// the same run, which is not a separate number and made the scan
+    /// quadratic.
+    resume: usize,
+}
+
 /// Scan one numeric token: optional leading sign/currency, then digits with
 /// one locale decimal and grouping separators. Does **not** consume spaces or
 /// additional `+`/`-` operators (those start a new scan from the next char).
-fn scan_number(chars: &[char], start: usize, config: &VerifyConfig) -> (usize, Option<f64>) {
+fn scan_number(chars: &[char], start: usize, config: &VerifyConfig) -> Token {
     let mut end = start;
     // Leading currency and at most one sign.
     while end < chars.len() && CURRENCY.contains(&chars[end]) {
         end += 1;
     }
+    let mut sign = None;
     if end < chars.len() && (chars[end] == '+' || chars[end] == '-') {
+        sign = Some(end);
         end += 1;
     }
     while end < chars.len() && CURRENCY.contains(&chars[end]) {
@@ -91,11 +108,19 @@ fn scan_number(chars: &[char], start: usize, config: &VerifyConfig) -> (usize, O
         }
     }
     if end == digit_start {
-        return (start + 1, None);
+        // No digits: every start inside this prefix also finds none.
+        return Token {
+            end,
+            parsed: None,
+            resume: end,
+        };
     }
     let token: String = chars[start..end].iter().collect();
-    let parsed = parse_number_token(token.trim(), config.comma_grouping);
-    (end, parsed)
+    Token {
+        end,
+        parsed: parse_number_token(token.trim(), config.comma_grouping),
+        resume: sign.map_or(end, |at| at + 1),
+    }
 }
 
 fn parse_number_token(raw: &str, comma_grouping: bool) -> Option<f64> {
@@ -119,3 +144,7 @@ fn parse_number_token(raw: &str, comma_grouping: bool) -> Option<f64> {
 fn numbers_equal(a: f64, b: f64, tol: f64) -> bool {
     (a - b).abs() <= tol
 }
+
+#[cfg(test)]
+#[path = "verify_number_tests.rs"]
+mod verify_number_tests;

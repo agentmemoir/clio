@@ -47,6 +47,30 @@ pub(crate) fn gist_of(shell: &Value) -> Result<Option<String>, AmError> {
     }
 }
 
+/// Largest `source_text` a verifying write accepts, in UTF-8 bytes. Span
+/// verification is linear in this text, so the cap bounds the work one call
+/// can ask for.
+pub(crate) const SOURCE_TEXT_MAX_BYTES: usize = 64 * 1024;
+
+/// The `source_text` argument of a verifying write, refused when it is over
+/// [`SOURCE_TEXT_MAX_BYTES`]. Never truncated: a cut haystack could ground a
+/// different span.
+pub(crate) fn source_text_arg(args: &Value) -> Result<Option<&str>, AmError> {
+    let text = opt_str(args, "source_text");
+    if let Some(text) = text
+        && text.len() > SOURCE_TEXT_MAX_BYTES
+    {
+        return Err(AmError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "source_text must be at most {SOURCE_TEXT_MAX_BYTES} UTF-8 bytes, got {}",
+                text.len()
+            ),
+        ));
+    }
+    Ok(text)
+}
+
 /// An item needs content: a non-blank gist, or a snapshot. An item with neither
 /// would store an empty memory, so every store-path entry refuses it.
 pub(crate) fn require_content(args: &Value) -> Result<(), AmError> {
@@ -88,7 +112,7 @@ pub(crate) fn store_path(
     let mut req = VerifiedStoreRequest {
         item,
         ctx: &ctx,
-        source_text: opt_str(args, "source_text"),
+        source_text: source_text_arg(args)?,
         evidence_ref: opt_str(args, "evidence_ref"),
         fields: &fields,
         verify: VerifyConfig::default(),
