@@ -26,7 +26,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const ID: &str = "clio-test";
+pub(super) const ID: &str = "clio-test";
 
 fn begin_line() -> String {
     format!("<!-- clio:begin {ID} -->")
@@ -41,10 +41,10 @@ fn block(body: &str) -> String {
 }
 
 /// A directory unique per call, removed when the guard drops.
-struct TempDir(PathBuf);
+pub(super) struct TempDir(PathBuf);
 
 impl TempDir {
-    fn new(label: &str) -> Self {
+    pub(super) fn new(label: &str) -> Self {
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
@@ -56,7 +56,7 @@ impl TempDir {
         Self(path)
     }
 
-    fn file(&self, name: &str) -> PathBuf {
+    pub(super) fn file(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
 }
@@ -67,7 +67,7 @@ impl Drop for TempDir {
     }
 }
 
-fn write_fixture(path: &Path, text: &str) {
+pub(super) fn write_fixture(path: &Path, text: &str) {
     fs::write(path, text).expect("the fixture can be written");
 }
 

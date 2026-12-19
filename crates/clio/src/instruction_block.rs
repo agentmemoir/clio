@@ -33,10 +33,7 @@ use crate::install_cli_decide::Verb;
 use crate::instruction_block_targets::{InstructionFile, instruction_file};
 use crate::managed_block::{self, ManagedBlockError, Outcome};
 use std::fmt;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The id in the block's markers: `<!-- clio:begin clio-memory -->` and `<!-- clio:end clio-memory -->`.
 pub(crate) const BLOCK_ID: &str = "clio-memory";
@@ -81,9 +78,6 @@ impl fmt::Display for InstructionBlockError {
         }
     }
 }
-
-/// Monotonic counter for scratch folder names.
-static SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// The install or uninstall step for one harness record. `Ok(None)` when the
 /// harness has no documented global instruction file. On success, the output
@@ -146,33 +140,10 @@ fn outcome_line(outcome: Outcome, path: &Path) -> String {
     format!("instruction block {word}: {}", path.display())
 }
 
-/// The size the file would have after the block is applied. The block is
-/// applied to a scratch copy first, so the byte rules stay in `managed_block`.
+/// The size the file would have after the block is applied. The size is
+/// computed in memory by `managed_block`, so no scratch file is written.
 fn planned_size(path: &Path) -> Result<u64, InstructionBlockError> {
-    let dir = std::env::temp_dir().join(format!(
-        "clio-instruction-block-plan-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
-    let copy = dir.join("instruction-file.md");
-    let planned = plan_in_scratch(path, &dir, &copy);
-    let _ = fs::remove_dir_all(&dir);
-    planned
-}
-
-fn plan_in_scratch(path: &Path, dir: &Path, copy: &Path) -> Result<u64, InstructionBlockError> {
-    let io_error = |source: io::Error| {
-        InstructionBlockError::Block(ManagedBlockError::Io {
-            path: path.to_path_buf(),
-            source,
-        })
-    };
-    fs::create_dir_all(dir).map_err(io_error)?;
-    if path.exists() {
-        fs::copy(path, copy).map_err(io_error)?;
-    }
-    managed_block::apply(copy, BLOCK_ID, BLOCK_BODY).map_err(InstructionBlockError::Block)?;
-    fs::metadata(copy).map(|meta| meta.len()).map_err(io_error)
+    managed_block::applied_len(path, BLOCK_ID, BLOCK_BODY).map_err(InstructionBlockError::Block)
 }
 
 #[cfg(test)]
