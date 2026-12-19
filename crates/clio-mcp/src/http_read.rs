@@ -25,7 +25,7 @@
 //! changes here. Changes to routing or tool behavior should not require
 //! changes here.
 
-use crate::http::{MAX_BODY, MAX_HEAD_BYTES};
+use crate::http::{MAX_BODY, MAX_BODY_VALUES, MAX_HEAD_BYTES};
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read};
 use std::net::TcpStream;
@@ -193,8 +193,44 @@ pub(crate) fn read_body(
         }
     }
     let end = (body_start + content_length).min(buf.len());
+    // Judged on the bytes, before the text copy and the parse, so a body of
+    // many small values is refused before it can build a large tree.
+    if json_value_bound(&buf[body_start..end]) > MAX_BODY_VALUES {
+        return Err((
+            413,
+            format!("request body holds more than {MAX_BODY_VALUES} JSON values"),
+        ));
+    }
     request.body = String::from_utf8_lossy(&buf[body_start..end]).into_owned();
     Ok(())
+}
+
+/// An upper bound on the JSON values a body parses into, in one pass.
+///
+/// After the first value, every value follows a `[`, a `,` or a `:` outside a
+/// string, so one plus the count of those bytes is never below the number of
+/// values. Bytes inside a string, escaped quotes included, are not counted.
+fn json_value_bound(body: &[u8]) -> usize {
+    let mut count = 1;
+    let mut in_string = false;
+    let mut escaped = false;
+    for &byte in body {
+        if in_string {
+            match (escaped, byte) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => in_string = false,
+                _ => {}
+            }
+        } else {
+            match byte {
+                b'"' => in_string = true,
+                b'[' | b',' | b':' => count += 1,
+                _ => {}
+            }
+        }
+    }
+    count
 }
 
 /// Header names that must appear at most once. Each one decides how the
