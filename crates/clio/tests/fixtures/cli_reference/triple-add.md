@@ -11,7 +11,7 @@ clio triple add S P O [--epistemic-kind fact|belief] [--source-type T] [--confid
 
 ## Description
 
---epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is required with belief and must be omitted with fact
+--epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is optional with belief and must be omitted with fact; the server sets it from the actor and lowers a higher claim
 
 ## Arguments
 
@@ -26,7 +26,7 @@ clio triple add S P O [--epistemic-kind fact|belief] [--source-type T] [--confid
 | Option | Kind | Default | Description |
 | --- | --- | --- | --- |
 | `--epistemic-kind fact\|belief` | enum: fact, belief | `fact` | `triple_add_call` defaults it to `fact`; accepts `fact` or `belief`. |
-| `--source-type T` | enum: user_stated, agent_inferred, third_party |  | `source_type_arg` requires it with `belief`: `user_stated\|agent_inferred\|third_party`. |
+| `--source-type T` | enum: user_stated, agent_inferred, third_party |  | `source_type_arg` accepts it with `belief`: `user_stated\|agent_inferred\|third_party`. |
 | `--confidence N` | float |  | `triple_add_call` parses a unit confidence. |
 | `--context TEXT` | text |  | `context_arg` bounds it to 4096 bytes. |
 | `--valid-from TS` | text |  | `triple_add_call` sets `valid_from`. |

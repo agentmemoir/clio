@@ -129,7 +129,7 @@ pub fn additive_defs() -> Vec<ToolDef> {
                 (
                     "source_type",
                     en(
-                        "Required iff belief; omit it for fact items.",
+                        "Belief only; omit it for fact items.",
                         &SOURCE_TYPES,
                     ),
                 ),

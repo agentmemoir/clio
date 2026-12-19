@@ -98,7 +98,7 @@ fn triple_add_matches_the_registered_usage_and_parser() {
     let spec = record("triple add");
     assert_eq!(
         spec.full_usage(),
-        "usage: clio triple add S P O [--epistemic-kind fact|belief] [--source-type T] [--confidence N] [--context TEXT] [--valid-from TS] [--valid-until TS] [--supersede true|false] [--subject-id ID] [--update-rule discrete] [--dry-run] [--bank BANK] [--output json|text]\n       --epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is required with belief and must be omitted with fact",
+        "usage: clio triple add S P O [--epistemic-kind fact|belief] [--source-type T] [--confidence N] [--context TEXT] [--valid-from TS] [--valid-until TS] [--supersede true|false] [--subject-id ID] [--update-rule discrete] [--dry-run] [--bank BANK] [--output json|text]\n       --epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is optional with belief and must be omitted with fact; the server sets it from the actor and lowers a higher claim",
         "triple add full usage"
     );
     assert_eq!(

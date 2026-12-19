@@ -13,7 +13,7 @@ clio remember TEXT --category C [--bank BANK] [--actor ACTOR] [--epistemic-kind 
 
 --context records where the memory came from, such as a conversation type or workflow stage; it is not searchable and recall does not match on it, so put anything you want to find later in TEXT. It is at most 4096 UTF-8 bytes, rejected when empty or oversized, never truncated
 
---epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is required with belief and must be omitted with fact
+--epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is optional with belief and must be omitted with fact; the server sets it from the actor and lowers a higher claim
 
 ## Arguments
 
@@ -30,7 +30,7 @@ clio remember TEXT --category C [--bank BANK] [--actor ACTOR] [--epistemic-kind 
 | `--actor ACTOR` | text |  | Names the acting identity; `cli_read_args::base_args` passes it to the tool and `auth_cli` reads it for the actor commands. |
 | `--epistemic-kind fact\|belief` | enum: fact, belief | `fact` | Marks `fact` or `belief`; `cli_write_core` defaults to `fact`. |
 | `--confidence N` | float |  | `parse_unit_f64` bounds the value. |
-| `--source-type T` | enum: user_stated, agent_inferred, third_party |  | Names belief provenance (`user_stated`, `agent_inferred`, `third_party`); required with belief. |
+| `--source-type T` | enum: user_stated, agent_inferred, third_party |  | Names belief provenance (`user_stated`, `agent_inferred`, `third_party`); belief only, set from the actor when absent. |
 | `--evidence-ref E` | text |  | `cli_write_core` forwards evidence. |
 | `--context TEXT` | text |  | `context_arg` bounds and rejects it. |
 | `--dry-run` |  |  | `cli_write_core` previews instead. |

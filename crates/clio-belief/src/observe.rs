@@ -171,6 +171,7 @@ pub enum BeliefObserveOutcome {
 fn emit(
     sink: &dyn BeliefSink,
     args: &BeliefObserveArgs<'_>,
+    source_type: SourceType,
     outcome: &str,
     belief_id: &str,
     key: &str,
@@ -188,7 +189,7 @@ fn emit(
         proposition_key: key.into(),
         entry_count,
         confidence: args.confidence,
-        source_type: args.source_type.into(),
+        source_type: source_type.as_str().into(),
         admission_score,
         rejection_reason,
     });
@@ -253,6 +254,7 @@ pub fn belief_observe(
         emit(
             args.sink,
             args,
+            source_type,
             "rejected",
             "",
             &key,
@@ -287,6 +289,7 @@ pub fn belief_observe(
     emit(
         args.sink,
         args,
+        source_type,
         "created",
         &belief.id,
         &key,
@@ -338,6 +341,7 @@ fn append_to_existing(
         emit(
             args.sink,
             args,
+            source_type,
             "rejected",
             &existing.id,
             key,
@@ -359,6 +363,7 @@ fn append_to_existing(
     emit(
         args.sink,
         args,
+        source_type,
         "appended",
         &existing.id,
         key,

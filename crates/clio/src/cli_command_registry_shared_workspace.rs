@@ -137,7 +137,7 @@ const EPISTEMIC_KIND_REQUIRED: Flag = Flag {
 
 /// The `--epistemic-kind`/`--source-type` pairing `shared store` prints under
 /// its usage line.
-const SOURCE_TYPE_PAIRING_NOTE: &str = "--epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is required with belief and must be omitted with fact";
+const SOURCE_TYPE_PAIRING_NOTE: &str = "--epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is optional with belief and must be omitted with fact; the server sets it from the actor and lowers a higher claim";
 
 /// The `shared store` printed line: the parser's accepted set keeps the
 /// `category`-first order the dispatcher already merges, so the line is pinned.
@@ -165,7 +165,7 @@ pub(crate) const SHARED_STORE: CommandSpec = CommandSpec {
         Flag::choice(
             "source-type",
             "T",
-            "Names belief provenance (`user_stated`, `agent_inferred`, `third_party`); required with belief.",
+            "Names belief provenance (`user_stated`, `agent_inferred`, `third_party`); belief only, set from the actor when absent.",
             SourceType::WIRE,
         ),
         Flag::float("confidence", "N", "`parse_unit_f64` bounds the value."),

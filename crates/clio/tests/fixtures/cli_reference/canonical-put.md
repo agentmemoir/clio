@@ -11,7 +11,7 @@ clio canonical put KEY VALUE --category C --epistemic-kind K [--source-type T] [
 
 ## Description
 
---epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is required with belief and must be omitted with fact
+--epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is optional with belief and must be omitted with fact; the server sets it from the actor and lowers a higher claim
 
 ## Arguments
 
@@ -26,7 +26,7 @@ clio canonical put KEY VALUE --category C --epistemic-kind K [--source-type T] [
 | --- | --- | --- | --- |
 | `--category C` | enum: task_spec, schema, tool_config, output_constraint, persona |  | `canonical_put_call` requires the slot category from `task_spec\|schema\|tool_config\|output_constraint\|persona`. |
 | `--epistemic-kind K` | enum: fact, belief |  | `canonical_put_call` requires and validates `fact` or `belief`. |
-| `--source-type T` | enum: user_stated, agent_inferred, third_party |  | `source_type_arg` requires it with `belief`: `user_stated\|agent_inferred\|third_party`. |
+| `--source-type T` | enum: user_stated, agent_inferred, third_party |  | `source_type_arg` accepts it with `belief`: `user_stated\|agent_inferred\|third_party`. |
 | `--confidence N` | float |  | `parse_unit_f64` bounds it to `0.0..=1.0`. |
 | `--source-text TEXT` | text |  | `canonical_put_call` sets the `source_text`. |
 | `--evidence-ref E` | text |  | Sets the entry's `evidence_ref`. |

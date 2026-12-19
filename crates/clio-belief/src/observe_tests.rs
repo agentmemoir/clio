@@ -420,3 +420,31 @@ fn an_agent_claiming_user_stated_records_agent_inferred() {
     }
     assert_eq!(history.current_source_type, Some(SourceType::AgentInferred));
 }
+
+#[test]
+fn telemetry_reports_the_stored_source_type_not_the_claim() {
+    let setup = setup();
+    let env = passing_env();
+    for confidence in [0.4, 0.6] {
+        belief_observe(
+            &setup.store,
+            &EmptySignals,
+            &args(
+                &setup,
+                AdmissionPolicy::new(&env),
+                "user likes coffee",
+                confidence,
+                "user_stated",
+                None,
+            ),
+        )
+        .expect("observe");
+    }
+    let claimed: Vec<String> = setup
+        .sink
+        .events()
+        .into_iter()
+        .map(|event| event.source_type)
+        .collect();
+    assert_eq!(claimed, ["agent_inferred", "agent_inferred"]);
+}

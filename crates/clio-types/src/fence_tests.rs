@@ -68,3 +68,23 @@ fn attribute_values_and_plain_text_are_escaped_and_kept() {
     );
     assert_eq!(fence("memory", &[], ""), "<memory></memory>");
 }
+
+#[test]
+fn variation_selectors_fillers_and_format_controls_are_shown() {
+    for c in [
+        '\u{34F}',
+        '\u{115F}',
+        '\u{17B4}',
+        '\u{180B}',
+        '\u{3164}',
+        '\u{FE0F}',
+        '\u{FFA0}',
+        '\u{FFF9}',
+        '\u{13430}',
+        '\u{1BCA0}',
+        '\u{1D173}',
+        '\u{E0100}',
+    ] {
+        assert_eq!(escape(&c.to_string()), format!("&#x{:X};", u32::from(c)));
+    }
+}
