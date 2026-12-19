@@ -99,3 +99,29 @@ fn install_empty_store_installs_once_and_keeps_the_winner() {
     );
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn install_empty_store_leaves_an_entry_it_did_not_create() {
+    let dir = temp_dir("temp-name-taken");
+    let path = dir.join("clio.kms.json");
+    // The sequence is process-wide, so the next names are all taken here.
+    let taken = temp_path(&path, "create");
+    let name = taken.to_string_lossy().into_owned();
+    let prefix = name.trim_end_matches(".create");
+    let (stem, first) = prefix.rsplit_once('.').expect("a sequence number");
+    let first: u64 = first.parse().expect("a sequence number");
+    let decoys: Vec<PathBuf> = (first + 1..first + 65)
+        .map(|seq| PathBuf::from(format!("{stem}.{seq}.create")))
+        .collect();
+    for decoy in &decoys {
+        fs::write(decoy, b"not ours").expect("the decoy can be written");
+    }
+
+    install_empty_store(&path).expect("a taken temp name is skipped");
+
+    for decoy in &decoys {
+        let text = fs::read(decoy).expect("the decoy is still there");
+        assert_eq!(text, b"not ours", "{}", decoy.display());
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}

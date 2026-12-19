@@ -306,6 +306,10 @@ fn process_mem0_item(
     }
 }
 
+#[cfg(test)]
+#[path = "provider_adapter_query_tests.rs"]
+mod provider_adapter_query_tests;
+
 fn build_mem0_url(
     base: &str,
     page: u64,
@@ -325,13 +329,31 @@ fn build_mem0_url(
     let mut url = format!("{path}{sep}page={page}&page_size={page_size}");
     if let Some(u) = user_id {
         url.push_str("&user_id=");
-        url.push_str(u);
+        url.push_str(&percent_encode(u));
     }
     if let Some(a) = agent_id {
         url.push_str("&agent_id=");
-        url.push_str(a);
+        url.push_str(&percent_encode(a));
     }
     url
+}
+
+/// Percent-encode `value` for a query component: every byte outside the RFC 3986
+/// unreserved set is written as `%XX`, so a value cannot add a parameter.
+fn percent_encode(value: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(char::from(byte));
+            }
+            _ => {
+                let _ = write!(out, "%{byte:02X}");
+            }
+        }
+    }
+    out
 }
 
 /// GET one provider page, retrying a transient failure. A host an MCP caller

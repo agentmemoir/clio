@@ -254,3 +254,61 @@ fn file_is_safe_truth_table() {
         "euid-owned 0757 is unsafe"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn open_refuses_a_binary_in_a_world_writable_directory() {
+    let dir = exec_dir("path-world-writable").expect("an executable test directory");
+    let path = dir.join("claude");
+    fs::write(&path, "#!/bin/sh\nexit 0\n").expect("the stub can be written");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+        .expect("the stub mode can be set");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o777))
+        .expect("the directory can be made world-writable");
+
+    let result = Held::open(&path);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))
+        .expect("the directory mode can be restored");
+
+    let err = result
+        .err()
+        .expect("a binary in a directory other users can write is refused");
+    assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_sticky_root_directory_is_safe_and_a_world_writable_user_directory_is_not() {
+    assert!(dir_is_safe(0, 0o1777, 1000), "/tmp shape is safe");
+    assert!(
+        !dir_is_safe(1000, 0o777, 1000),
+        "a user's world-writable directory is not"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn open_refuses_a_link_that_sits_in_a_directory_other_users_can_write() {
+    let fixture = Fixture::new("path-link-in-open-dir");
+    let open = fixture.root.join("open");
+    fs::create_dir(&open).expect("the directory can be created");
+    std::os::unix::fs::symlink("/bin/sh", open.join("claude")).expect("the link can be created");
+    std::os::unix::fs::symlink("/bin", open.join("bin")).expect("the link can be created");
+    fs::set_permissions(&open, fs::Permissions::from_mode(0o777))
+        .expect("the directory mode can be set");
+    for candidate in [open.join("claude"), open.join("bin").join("sh")] {
+        let err = Held::open(&candidate)
+            .err()
+            .expect("another user can retarget the link");
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_a_sticky_directory_is_trusted_only_from_the_caller_or_root() {
+    assert!(link_is_safe(0o041_777, 0, 1000));
+    assert!(link_is_safe(0o041_777, 1000, 1000));
+    assert!(!link_is_safe(0o041_777, 1001, 1000));
+    assert!(link_is_safe(0o040_755, 1001, 1000));
+}
