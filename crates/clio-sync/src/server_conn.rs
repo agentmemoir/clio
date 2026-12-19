@@ -77,9 +77,10 @@ use crate::http::{
     BODY_CAP_BYTES, HEAD_CAP_BYTES, READ_SLICE, ReadRequestError, Route, io_read, read_request,
 };
 use crate::server::{ServeOptions, handle_pull, handle_push, handle_status};
+use crate::tls::{Conn, accept};
 use clio_types::{AmError, ErrorCode};
 use std::io::Write;
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -150,7 +151,7 @@ fn connection_limit_message() -> String {
 fn refuse_over_cap(stream: TcpStream) -> Result<(), AmError> {
     let _ = stream.set_write_timeout(Some(REFUSAL_WRITE_SLICE));
     write_json(
-        stream,
+        Conn::Plain(stream),
         503,
         &refusal_body("service_unavailable", &connection_limit_message()),
     )
@@ -187,6 +188,9 @@ pub(crate) fn serve_loop(ctx: &ServeContext) {
                             })
                             .expect("connection worker spawn");
                     }
+                    // A TLS peer cannot read a plain refusal, and a handshake
+                    // here would stall the accept loop, so it is closed unanswered.
+                    None if ctx.options.tls.is_some() => drop(stream),
                     None => {
                         let _ = refuse_over_cap(stream);
                     }
@@ -202,7 +206,7 @@ pub(crate) fn serve_loop(ctx: &ServeContext) {
 
 /// Handle one connection from first byte to response. The total request
 /// deadline starts here, at the first accepted byte.
-fn handle_connection(options: &ServeOptions, mut stream: TcpStream) -> Result<(), AmError> {
+fn handle_connection(options: &ServeOptions, stream: TcpStream) -> Result<(), AmError> {
     let deadline = Instant::now() + Duration::from_secs(options.deadline_secs);
     // Bound response writes too: a client that never reads must not hold its
     // connection slot on a stalled write.
@@ -212,6 +216,13 @@ fn handle_connection(options: &ServeOptions, mut stream: TcpStream) -> Result<()
             format!("write timeout setup failed: {e}"),
         )
     })?;
+    // The handshake runs under the same deadline as the read. A failed one has
+    // no channel to answer on, so the connection closes without a response.
+    let mut stream = match &options.tls {
+        None => Conn::Plain(stream),
+        Some(config) => accept(config, stream, deadline)
+            .map_err(|_| AmError::new(ErrorCode::Internal, "sync TLS handshake failed"))?,
+    };
     let request = match read_request(&mut stream, deadline) {
         Ok(request) => request,
         Err(ReadRequestError::OversizeHead) => {
@@ -296,7 +307,7 @@ fn handle_connection(options: &ServeOptions, mut stream: TcpStream) -> Result<()
 /// peer's request bytes unread in its receive queue aborts the connection, and
 /// the reset discards the response the peer has not read yet.
 pub(crate) fn write_json(
-    mut stream: TcpStream,
+    mut stream: Conn,
     status: u16,
     body: &serde_json::Value,
 ) -> Result<(), AmError> {
@@ -317,15 +328,11 @@ pub(crate) fn write_json(
     // is queued behind the payload, so the peer reads the response first and the
     // close afterwards. A best-effort call by decision — a peer that has already
     // gone away makes this fail, and there is nothing left to say to it.
-    let _ = stream.shutdown(Shutdown::Write);
+    stream.close_write();
     Ok(())
 }
 
-pub(crate) fn write_status_error(
-    stream: TcpStream,
-    status: u16,
-    err: &AmError,
-) -> Result<(), AmError> {
+pub(crate) fn write_status_error(stream: Conn, status: u16, err: &AmError) -> Result<(), AmError> {
     write_json(
         stream,
         status,

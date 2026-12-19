@@ -17,7 +17,7 @@ the key is read from CLIO_SYNC_KEY_FILE when set, otherwise from the store `clio
 
 | Option | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `--remote HOST:PORT` | text |  | Names the peer `sync_cli::transfer_args` sends to, as `host:port`; the transfer refuses to run without it. |
+| `--remote HOST:PORT` | text |  | Names the peer `sync_cli::transfer_args` sends to, as `host:port`, or `https://host:port` for TLS; the transfer refuses to run without it. |
 | `--mode push\|pull\|bidirectional` | enum: push, pull, bidirectional | `pull` | Selects the operation `sync_cli::transfer_args` sends: `push`, `pull`, or `bidirectional`; absent, the sync tool uses `pull`. |
 | `--banks a,b` | text |  | Limits the transfer to the named banks; `sync_cli::banks_arg` splits the comma list and refuses one that names no bank. |
 | `--token T` | text |  | Bearer token for the peer `sync_cli::secret_flag` sends; absent, it falls back to `CLIO_SYNC_TOKEN`. |

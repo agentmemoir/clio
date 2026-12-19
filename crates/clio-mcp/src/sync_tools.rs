@@ -258,6 +258,7 @@ pub fn sync_serve_with(
             max_envelope_skew_secs: Some(state.sync_max_envelope_skew_secs()),
             device_id: state.device_id.clone(),
             sync_key: None,
+            tls: crate::sync_tls::server_tls(state)?,
         },
         denial,
     )?;
@@ -283,6 +284,7 @@ pub(crate) fn client_cfg(
         store: state.store.clone(),
         sync: state.sync.clone(),
         remote: remote.map(str::to_owned),
+        tls_ca: crate::sync_tls::tls_ca(state),
         token: token.map(str::to_owned),
         cipher: Vec::new(),
         allow_plaintext: false,

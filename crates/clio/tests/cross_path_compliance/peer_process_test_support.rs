@@ -400,6 +400,7 @@ fn client<T: Store + SyncStore + 'static>(
         allow_plaintext: false,
         max_envelope_skew_secs: clio_sync::ENVELOPE_SKEW_DEFAULT_SECS,
         trust_erasure_carriers: false,
+        tls_ca: None,
     }
 }
 
