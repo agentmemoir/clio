@@ -1,0 +1,1 @@
+A provider host that an MCP `config_set` adds to `provider.allow_hosts` is resolved once at fetch time, and the fetch is refused when any address the name resolves to is loopback, private, link-local, metadata or otherwise non-public. Hosts from the config file, `clio config set` and `CLIO_PROVIDER_ALLOW_HOSTS` keep their operator authority.

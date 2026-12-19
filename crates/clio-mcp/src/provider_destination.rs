@@ -11,6 +11,10 @@
 //! - Host normalisation (case, one trailing dot) and the operator allowlist match
 //! - The address-class refusal for a host the allowlist does not name
 //! - Reading the allowlist out of the effective config document
+//! - Refusing an MCP `config_set` that would allowlist a non-public host, so a
+//!   credential cannot widen the list past the address-class refusal
+//! - Recording the hosts an MCP `config_set` added, so a fetch to one of them
+//!   judges the resolved address at connect time
 //! - Requiring the judged host to be the fetchable host, by asking for the
 //!   unambiguous split rather than the lenient one
 //!
@@ -32,7 +36,9 @@
 use std::net::IpAddr;
 
 use clio_types::net::strict_http_target;
-use clio_types::{AmError, BUILT_IN_PROVIDER_HOST, ErrorCode, HttpTarget, is_denied_destination};
+use clio_types::{
+    AmError, BUILT_IN_PROVIDER_HOST, ErrorCode, HttpTarget, is_denied_destination, is_loopback_host,
+};
 use serde_json::Value;
 
 use crate::runtime::McpState;
@@ -104,6 +110,120 @@ pub(crate) fn check_provider_target(
              add it there to reach this provider"
         ),
     ))
+}
+
+/// Refuse an MCP `config_set` of `provider.allow_hosts` that names a loopback,
+/// private, link-local, metadata, or otherwise non-public host.
+///
+/// An allowlist entry is authoritative, which is what lets an operator point
+/// the provider tool at an internal service. That authority belongs to the
+/// operator, who writes the config file, runs `clio config set`, or sets
+/// `CLIO_PROVIDER_ALLOW_HOSTS`. An MCP credential that could add such an entry
+/// would turn the provider pull into a probe of this host's own services, so
+/// the MCP surface refuses it and leaves public names to the caller. Any other
+/// path, and a value the config validation will refuse anyway, passes here.
+///
+/// # Errors
+/// [`ErrorCode::Forbidden`] naming the first non-public entry.
+pub(crate) fn refuse_private_allow_hosts(path: &str, value: &Value) -> Result<(), AmError> {
+    if path != "provider.allow_hosts" {
+        return Ok(());
+    }
+    let entries = value.as_array().map(Vec::as_slice).unwrap_or_default();
+    for entry in entries.iter().filter_map(Value::as_str) {
+        let host = normalise_host(entry);
+        let bare = host
+            .strip_prefix('[')
+            .and_then(|inner| inner.strip_suffix(']'))
+            .unwrap_or(&host);
+        let private =
+            is_loopback_host(&host) || bare.parse::<IpAddr>().is_ok_and(is_denied_destination);
+        if private {
+            return Err(AmError::new(
+                ErrorCode::Forbidden,
+                format!(
+                    "provider.allow_hosts entry `{host}` is a loopback, private, link-local, \
+                     metadata or otherwise non-public address; an MCP caller may not allowlist \
+                     it. The operator names an internal provider in the config file, with \
+                     `clio config set`, or with `CLIO_PROVIDER_ALLOW_HOSTS`"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The `provider.allow_hosts` entries an MCP `config_set` of `value` adds:
+/// every entry the effective allowlist does not already name. Empty for any
+/// other path.
+///
+/// Read from `runtime` before the set, so an entry that the operator already
+/// allowlisted keeps its authority when an MCP caller sets the list again.
+pub(crate) fn added_allow_hosts(
+    path: &str,
+    value: &Value,
+    runtime: &clio_config::Runtime,
+) -> Vec<String> {
+    if path != "provider.allow_hosts" {
+        return Vec::new();
+    }
+    let effective = runtime.effective_raw();
+    let before: Vec<String> = effective
+        .pointer(ALLOW_HOSTS_POINTER)
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(Value::as_str)
+                .map(normalise_host)
+                .collect()
+        })
+        .unwrap_or_default();
+    value
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(Value::as_str)
+        .map(normalise_host)
+        .filter(|host| !host.is_empty() && !before.contains(host))
+        .collect()
+}
+
+/// Remember `added` as hosts an MCP caller allowlisted in this process.
+///
+/// A poisoned lock is recovered, not skipped: skipping would let the host keep
+/// the operator's authority, so the record is kept whatever happened to the
+/// lock.
+pub(crate) fn record_mcp_allow_hosts(state: &McpState, added: Vec<String>) {
+    if added.is_empty() {
+        return;
+    }
+    state
+        .mcp_allow_hosts
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .extend(added);
+}
+
+/// Whether `url`'s host is one an MCP `config_set` added to the allowlist.
+///
+/// A fetch to such a host goes through `clio_index::get_json_public`, which
+/// resolves the name once and refuses a loopback, private, link-local,
+/// metadata or other non-public address. The allowlist entry gives an MCP
+/// caller a public name, never an address the operator did not name.
+pub(crate) fn mcp_added_host(state: &McpState, url: &str) -> bool {
+    // A URL that does not split has already been refused by the destination
+    // rule; answering true here keeps any later caller on the stricter fetch.
+    let Ok(target) = strict_http_target(url) else {
+        return true;
+    };
+    let host = normalise_host(&target.host);
+    state
+        .mcp_allow_hosts
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(&host)
 }
 
 /// The operator allowlist for this deployment.

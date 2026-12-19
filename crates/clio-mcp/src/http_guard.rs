@@ -3,13 +3,14 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for the one request guard that is not about
-//! credentials: Origin validation, which protects the Streamable HTTP transport
-//! against DNS rebinding.
+//! This module is responsible for the request guards that are not about
+//! credentials: Origin and Host validation, which protect the Streamable HTTP
+//! transport against DNS rebinding.
 //!
 //! ## Owns
 //! - `check_origin` and `origin_host_allowed` (DNS-rebinding protection)
-//! - The parse of an `Origin` value into the host it names
+//! - `check_host`: the `Host` a loopback listener answers to
+//! - The parse of an `Origin` or `Host` value into the host it names
 //!
 //! ## Does not own
 //! - Credential resolution and the 401 answer (see `http_auth`)
@@ -39,6 +40,25 @@ pub(crate) fn check_origin(cfg: &HttpConfig, req: &HttpRequest) -> Option<u16> {
     Some(403)
 }
 
+/// Host refusal or `None` when the request may proceed.
+///
+/// Every HTTP/1.1 request names its `Host`, so a request without one is a
+/// 400. A loopback listener answers only to a loopback name or an allowlisted
+/// host: a browser tricked by DNS rebinding sends the attacker's name in
+/// `Host` on every request, with or without an `Origin`, so this check does
+/// not rest on the browser sending `Origin`. A listener off loopback is reached
+/// under names this server cannot know, and it requires a credential, so its
+/// `Host` is not judged.
+pub(crate) fn check_host(cfg: &HttpConfig, req: &HttpRequest, loopback: bool) -> Option<u16> {
+    let Some(host) = req.get("host") else {
+        return Some(400);
+    };
+    if !loopback || origin_host_allowed(host, &cfg.allowed_origins) {
+        return None;
+    }
+    Some(403)
+}
+
 /// Origin host must be loopback or explicitly allowlisted.
 #[must_use]
 pub(crate) fn origin_host_allowed(origin: &str, extra: &[String]) -> bool {
@@ -56,9 +76,16 @@ pub(crate) fn origin_host_allowed(origin: &str, extra: &[String]) -> bool {
 /// follows the closing bracket, so `[::1]:8080` keeps its brackets and compares
 /// against the `[::1]` arm above. Splitting on every colon instead would leave
 /// `[`, an address no branch of the comparison names.
+///
+/// An authority that carries userinfo (`@`) or a backslash is refused: a URL
+/// reader takes the host after the `@`, so reading the text before it would
+/// judge `http://127.0.0.1:80@evil.example.com` as loopback.
 fn origin_host(origin: &str) -> Option<&str> {
     let authority = origin.split("://").nth(1).unwrap_or(origin);
     let authority = authority.split('/').next().unwrap_or(authority);
+    if authority.contains(['@', '\\']) {
+        return None;
+    }
     if let Some(after_open) = authority.strip_prefix('[') {
         let end = after_open.find(']')?;
         let rest = &after_open[end + 1..];

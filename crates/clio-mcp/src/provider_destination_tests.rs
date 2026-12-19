@@ -24,7 +24,7 @@
 
 use clio_types::ErrorCode;
 
-use super::{check_provider_target, normalise_host};
+use super::{check_provider_target, normalise_host, refuse_private_allow_hosts};
 
 /// The refusals every non-allowlisted destination receives, so a test states the
 /// rule it expects rather than one wording.
@@ -226,4 +226,111 @@ fn normalisation_removes_one_trailing_dot_and_lowercases() {
     assert_eq!(normalise_host("api.mem0.ai"), "api.mem0.ai");
     // Only one dot goes, so a malformed name keeps the shape it was typed in.
     assert_eq!(normalise_host("api.mem0.ai.."), "api.mem0.ai.");
+}
+
+/// An MCP caller may allowlist a public name but not a host that would turn the
+/// provider pull into a probe of this machine or its network.
+#[test]
+fn an_mcp_allowlist_entry_may_not_name_a_non_public_host() {
+    for host in [
+        "127.0.0.1",
+        "localhost",
+        "box.localhost",
+        "LOCALHOST.",
+        "[::1]",
+        "::1",
+        "10.0.0.5",
+        "192.168.1.1",
+        "169.254.169.254",
+        "100.64.0.1",
+        "[::ffff:127.0.0.1]",
+    ] {
+        let value = serde_json::json!(["api.mem0.ai", host]);
+        let err = refuse_private_allow_hosts("provider.allow_hosts", &value)
+            .expect_err("a non-public entry is refused");
+        assert_eq!(err.code, ErrorCode::Forbidden, "{host}: {err:?}");
+        assert!(err.message.contains("operator"), "{host}: {err:?}");
+    }
+    refuse_private_allow_hosts(
+        "provider.allow_hosts",
+        &serde_json::json!(["api.example.com"]),
+    )
+    .expect("a public name passes");
+    refuse_private_allow_hosts("embed.url", &serde_json::json!("http://127.0.0.1:1"))
+        .expect("another path is not this rule's");
+}
+
+/// A state whose effective config carries `provider`.
+fn state_with(provider: &serde_json::Value) -> std::sync::Arc<crate::runtime::McpState> {
+    crate::runtime::McpState::open_with_effective(
+        &crate::runtime::McpOpenOptions::default(),
+        &serde_json::json!({ "provider": provider }),
+    )
+    .expect("state")
+}
+
+/// The allowlist falls back to the built-in host when none is set, and the
+/// base URL and the allowlist compare read the operator list from the state.
+#[test]
+fn the_state_allowlist_drives_the_base_url_and_the_host_compare() {
+    let unset = state_with(&serde_json::json!({}));
+    assert_eq!(
+        super::allow_hosts_from(&unset),
+        vec![clio_types::BUILT_IN_PROVIDER_HOST.to_owned()]
+    );
+    let set = state_with(
+        &serde_json::json!({ "allow_hosts": [" Internal.Example.com ", "", "api.example.com", "b.example.com"] }),
+    );
+    assert_eq!(
+        super::allow_hosts_from(&set),
+        ["Internal.Example.com", "api.example.com", "b.example.com"]
+    );
+    assert!(super::allowlisted_host(
+        &set,
+        "https://internal.example.com/v1"
+    ));
+    assert!(!super::allowlisted_host(
+        &set,
+        "https://other.example.com/v1"
+    ));
+    let default = "https://api.example.com";
+    let pick = |options: serde_json::Value| {
+        super::checked_base_url(&set, &options, default).map(str::to_owned)
+    };
+    assert_eq!(pick(serde_json::json!({})).as_deref(), Ok(default));
+    assert_eq!(
+        pick(serde_json::json!({ "api_base_url": "", "base_url": "https://b.example.com" }))
+            .as_deref(),
+        Ok("https://b.example.com")
+    );
+    let err = pick(serde_json::json!({ "api_base_url": "http://127.0.0.1:1" }))
+        .expect_err("a loopback base URL is refused");
+    assert_eq!(err.code, ErrorCode::Forbidden, "{err:?}");
+}
+
+/// Regression for #975: a host an MCP `config_set` added to the allowlist was
+/// fetched with the plain resolver, so a public-looking name that resolves to a
+/// private address skipped the address-class rule. The host is now recorded,
+/// and the adapter fetches it through `clio_index::get_json_public`.
+#[test]
+fn a_host_added_over_mcp_is_fetched_public_only_and_an_operator_host_is_not() {
+    let state = state_with(&serde_json::json!({ "allow_hosts": ["internal.example.com"] }));
+    let set = serde_json::json!({
+        "path": "provider.allow_hosts",
+        "value": ["internal.example.com", "Added.Example.com."],
+        "scope": "session",
+    });
+    crate::config_tools::dispatch_write(&state, "config_set", &set).expect("the set applies");
+    assert!(super::mcp_added_host(
+        &state,
+        "https://added.example.com/v1"
+    ));
+    assert!(
+        !super::mcp_added_host(&state, "https://internal.example.com/v1"),
+        "an entry the operator already named keeps its authority"
+    );
+    // A refused set records nothing.
+    let refused = serde_json::json!({ "path": "provider.allow_hosts", "value": ["10.0.0.5"] });
+    assert!(crate::config_tools::dispatch_write(&state, "config_set", &refused).is_err());
+    assert!(!super::mcp_added_host(&state, "http://10.0.0.5/v1"));
 }

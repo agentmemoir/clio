@@ -194,6 +194,11 @@ pub struct McpState {
     ///
     /// Behind an `Arc` so a per-request clone serves one runtime, not a second document.
     pub config: Arc<std::sync::Mutex<clio_config::Runtime>>,
+    /// Provider hosts an MCP `config_set` added to `provider.allow_hosts` in this
+    /// process. A provider fetch to one of them resolves the name once and
+    /// refuses a non-public address (see `provider_destination`). Behind an
+    /// `Arc` so every per-request clone records into and reads one set.
+    pub(crate) mcp_allow_hosts: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
     /// Durable retention store file, when one is configured for this process.
     pub retention_path: Option<std::path::PathBuf>,
     /// Owner-only erasure-journal path a host-supplied document named (see

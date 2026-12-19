@@ -283,10 +283,37 @@ pub(crate) fn post_json<T: serde::de::DeserializeOwned>(
     if status != 200 {
         return Err(AmError::new(
             ErrorCode::Forbidden,
-            format!("remote rejected ({status}): {value}"),
+            format!("remote rejected ({status}){}", refusal_detail(&value)),
         ));
     }
     serde_json::from_value(value).map_err(io_bad_shape)
+}
+
+/// Longest peer refusal message the client repeats in its own error.
+const REFUSAL_MESSAGE_CHARS: usize = 200;
+
+/// The part of a peer's refusal the client repeats: the `code` and `message`
+/// of a sync server's `{ok: false, code, message}` answer, the code a short
+/// `snake_case` word and the message cut to `REFUSAL_MESSAGE_CHARS`.
+///
+/// Any other JSON is left out entirely. The remote is whatever host the caller
+/// named, so repeating an arbitrary body would hand back what an internal
+/// service answered on that port.
+fn refusal_detail(value: &serde_json::Value) -> String {
+    let code = value.get("code").and_then(serde_json::Value::as_str);
+    let message = value.get("message").and_then(serde_json::Value::as_str);
+    let sync_shaped = value.get("ok") == Some(&serde_json::Value::Bool(false));
+    match (sync_shaped, code, message) {
+        (true, Some(code), Some(message))
+            if !code.is_empty()
+                && code.len() <= 64
+                && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') =>
+        {
+            let message: String = message.chars().take(REFUSAL_MESSAGE_CHARS).collect();
+            format!(": {code}: {message}")
+        }
+        _ => String::new(),
+    }
 }
 
 /// POST one JSON request and return the peer's status with its parsed JSON

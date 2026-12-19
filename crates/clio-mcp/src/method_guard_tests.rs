@@ -129,7 +129,7 @@ fn the_live_route_asks_the_guard_first() {
         lib.contains("\nmod method_guard;"),
         "the guard is a production module"
     );
-    let route = source("http.rs");
+    let route = source("http_gate.rs");
     assert!(
         route.contains("method_guard::refuse"),
         "the live route asks the guard before it parses a body"
