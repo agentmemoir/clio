@@ -370,3 +370,31 @@ fn a_public_address_is_not_a_denied_destination() {
         assert!(!is_denied_destination(ip), "{text} must not be denied");
     }
 }
+
+/// A password may hold a delimiter a parser would stop at; none of it may show.
+#[test]
+fn a_password_holding_a_delimiter_is_redacted() {
+    for password in [
+        "pa?ss",
+        "p/ssword",
+        "pa#ss",
+        "p@ss/word",
+        "pa'ss",
+        "pa\"ss",
+        "pa ss",
+        "pa<ss",
+    ] {
+        let url = format!("postgres://ops:{password}@db/am");
+        assert_eq!(
+            redact_url_credentials(&url),
+            "postgres://***@db/am",
+            "{url}"
+        );
+    }
+    assert_eq!(
+        redact_url_credentials("https://a.example,postgres://ops:secret@db/am"),
+        "https://a.example,postgres://***@db/am"
+    );
+    let plain = "cannot reach http://db:5432 for admin@a.example";
+    assert_eq!(redact_url_credentials(plain), plain);
+}

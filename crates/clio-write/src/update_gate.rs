@@ -55,18 +55,20 @@ impl SignalSource for WithoutPrior<'_> {
 
 /// Pass the replacement through the same gates as a stored write: structural
 /// validation, the taxonomy check and admission scoring, exact duplicates
-/// included. The admitted revision carries the score it earned.
+/// included. The admitted revision carries the score it earned and is handed
+/// to `write`; the acceptance is reported only once that write succeeds.
 ///
 /// # Errors
 /// `InvalidArgument` when the gates refuse the value; structural or
-/// `factor_unavailable` errors from the gate.
+/// `factor_unavailable` errors from the gate; whatever `write` returns.
 pub(crate) fn admit_replacement(
     gate: &UpdateAdmission<'_>,
     ctx: &OpContext,
     timestamp: &str,
     prior: &MemoryItem,
     replacement: &MemoryItem,
-) -> Result<MemoryItem, AmError> {
+    write: &mut dyn FnMut(&MemoryItem) -> Result<(), AmError>,
+) -> Result<(), AmError> {
     let candidate = match (replacement.category, replacement.episodic_type) {
         (Some(category), _) => Candidate::Semantic(category),
         (None, Some(tag)) => Candidate::Episodic(tag),
@@ -88,23 +90,20 @@ pub(crate) fn admit_replacement(
         sink: gate.sink,
         timestamp,
     };
-    let mut admitted = None;
-    let decision = gated_create(&req, candidate, &source, &mut |item| {
-        admitted = Some(item.clone());
-        Ok(())
-    })?;
-    admitted.ok_or_else(|| {
-        AmError::new(
-            ErrorCode::InvalidArgument,
-            format!(
-                "update refused by the admission gates; nothing was written ({})",
-                decision
-                    .rejection_reason
-                    .as_deref()
-                    .unwrap_or("not admitted")
-            ),
-        )
-    })
+    let decision = gated_create(&req, candidate, &source, write)?;
+    if decision.pass {
+        return Ok(());
+    }
+    Err(AmError::new(
+        ErrorCode::InvalidArgument,
+        format!(
+            "update refused by the admission gates; nothing was written ({})",
+            decision
+                .rejection_reason
+                .as_deref()
+                .unwrap_or("not admitted")
+        ),
+    ))
 }
 
 #[cfg(test)]

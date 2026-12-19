@@ -91,12 +91,6 @@ impl Planner<'_> {
         };
         bank.clone_into(&mut carrier.bank_id);
         carrier.id.clone_from(&written);
-        // The carrier is stashed pre-admission, so it never passed the item
-        // create path's mask. Scrub it here so it carries the same value the
-        // record was masked to; the store fails a record whose context
-        // diverges from its carrier, and a hand-crafted bundle must not
-        // persist a secret on either side.
-        carrier.context = scrub_context(carrier.context.as_deref());
         Ok(Some(carrier))
     }
     /// Cache store lookups and defer carrier items whose row will be inserted

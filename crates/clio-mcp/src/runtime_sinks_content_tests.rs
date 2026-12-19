@@ -276,3 +276,24 @@ fn unreadable_neighbor_lets_a_duplicate_of_a_damaged_row_through() {
         "the only neighbor is unreadable, so the duplicate gate sees nothing: {texts:?}"
     );
 }
+
+/// A belief's identity key is its own text, so the log line drops it.
+#[test]
+fn a_belief_line_carries_no_proposition_text() {
+    let line = event_line(
+        "belief",
+        &json_value(&[
+            ("proposition_key", "the launch code is zulu"),
+            ("belief_id", "b-1"),
+        ]),
+    );
+    assert!(!line.contains("zulu"), "{line}");
+    assert!(line.contains("b-1"), "{line}");
+}
+
+fn json_value(fields: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+    fields
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+        .collect()
+}
