@@ -183,7 +183,8 @@ fn two_live_peers<S: PeerStore>(env: &Env, request: &str, open: impl Fn() -> S) 
             .is_some_and(|actions| !actions.is_empty()),
         "{first}"
     );
-    let peers = env.peer_status(request);
+    let held = format!("--request-id {request} --bank {BANK}");
+    let peers = env.value("peer-status", &held);
     assert_peer_slots(&peers, &["peer-a", "peer-b"]);
     assert_eq!(peers["peer-a"], json!("pending"), "peer a holds a copy");
     assert_eq!(peers["peer-b"], json!("pending"), "peer b holds a copy");
@@ -196,7 +197,7 @@ fn two_live_peers<S: PeerStore>(env: &Env, request: &str, open: impl Fn() -> S) 
     let close = env.command("request-close", &close_rest(request, BANK));
     assert_forbidden(&close);
     assert_open_copy(&close);
-    let status = env.status(request);
+    let status = env.value("request-status", &held);
     assert_eq!(
         status["request_outcome"],
         json!("open"),
@@ -290,8 +291,9 @@ fn scenario_refusals_incomplete_offline_peer() {
         &[BANK],
     );
     live_then_offline(&mut live, &env.scratch, BANK);
+    let held = format!("--request-id {request} --bank {BANK}");
     assert_eq!(
-        env.peer_status(request)[peer_label],
+        env.value("peer-status", &held)[peer_label],
         json!("pending"),
         "peer stays pending"
     );
@@ -302,12 +304,10 @@ fn scenario_refusals_incomplete_offline_peer() {
     assert_forbidden(&close);
     assert_open_copy(&close);
 
-    ok(
-        &env.command("peer-retry", &format!("--request-id {request}")),
-        "peer-retry",
-    );
+    let retry = format!("{held} --actor harness");
+    ok(&env.command("peer-retry", &retry), "peer-retry");
     assert_eq!(
-        env.peer_status(request)[peer_label],
+        env.value("peer-status", &held)[peer_label],
         json!("pending"),
         "still pending"
     );
