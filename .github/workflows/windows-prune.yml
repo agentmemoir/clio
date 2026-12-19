@@ -1,5 +1,8 @@
 # Windows prune: the only place the non-unix prune branch runs.
 #
+# It also runs the Windows link refusal of the key-store record (#980), which
+# is the other branch no Linux runner reaches.
+#
 # `prune_delete` refuses every confirmed removal on a platform with no directory
 # descriptor, and no Linux runner can reach that branch. This workflow runs just
 # the prune tests on Windows, so unrelated Windows behavior cannot make it red,
@@ -102,3 +105,8 @@ jobs:
       # lost call in the non-unix body fails this step.
       - name: Prune tests
         run: cargo test --locked -p clio-backup prune_delete
+
+      # The key-store record is opened as the entry at its path on Windows, and a
+      # link or junction there is refused. A lost flag fails this step.
+      - name: Key-store record link tests
+        run: cargo test --locked -p clio-config reparse_point

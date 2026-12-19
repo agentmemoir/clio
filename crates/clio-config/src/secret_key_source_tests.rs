@@ -199,6 +199,22 @@ fn a_link_at_the_marker_is_refused_and_its_target_is_never_repeated() {
     assert!(read(Some(&dir.marker())).is_err(), "a link is not followed");
 }
 
+/// Regression for #980: on Windows the marker was opened through a link.
+#[cfg(windows)]
+#[test]
+fn a_reparse_point_at_the_marker_is_refused_and_its_target_is_never_repeated() {
+    let dir = TempDir::new("reparse");
+    let target = dir.0.join("victim.txt");
+    fs::write(&target, "keystore\n").expect("the target is written");
+    std::os::windows::fs::symlink_file(&target, dir.marker()).expect("plant the link");
+    let error = read(Some(&dir.marker())).expect_err("a link is not followed");
+    assert!(
+        !error.message.contains("keystore\n"),
+        "the error never repeats the target: {}",
+        error.message
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_fifo_at_the_marker_is_refused_without_waiting() {
