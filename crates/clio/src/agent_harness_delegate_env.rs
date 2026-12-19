@@ -31,6 +31,7 @@
 
 use crate::agent_harness::HarnessRecord;
 use crate::agent_harness_delegate_path::path_candidates;
+use crate::agent_harness_targets::absolute_env_value;
 use std::path::PathBuf;
 
 /// How a harness binary is found: a binary name, and its `PATH` candidates in
@@ -54,9 +55,7 @@ impl DelegateEnv {
     /// The real machine: the binary comes from `PATH`, and each config file
     /// from the variable its vendor reads, or from the user's home directory.
     pub(crate) fn production() -> DelegateEnv {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_default();
+        let home = absolute_env_value(std::env::var_os("HOME")).unwrap_or_default();
         let codex_home = std::env::var_os("CODEX_HOME")
             .filter(|value| !value.is_empty())
             .map_or_else(|| home.join(".codex"), PathBuf::from);
@@ -114,6 +113,26 @@ impl DelegateEnv {
     pub(crate) fn with_xdg_config_home(mut self, dir: PathBuf) -> DelegateEnv {
         self.xdg_config_home = Some(dir);
         self
+    }
+
+    /// The first config root that is not an absolute path, named by its variable.
+    /// A config path under such a root would be relative, so the file would be
+    /// written under the working directory; the caller refuses instead.
+    pub(crate) fn relative_root(&self) -> Option<&'static str> {
+        if !self.home.is_absolute() {
+            return Some("HOME");
+        }
+        if self
+            .claude_config_dir
+            .as_ref()
+            .is_some_and(|dir| !dir.is_absolute())
+        {
+            return Some("CLAUDE_CONFIG_DIR");
+        }
+        if !self.codex_home.is_absolute() {
+            return Some("CODEX_HOME");
+        }
+        None
     }
 
     /// The harness's user-scope config file. The vendor's own variable moves it

@@ -254,3 +254,24 @@ fn file_is_safe_truth_table() {
         "euid-owned 0757 is unsafe"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn open_refuses_a_binary_in_a_world_writable_directory() {
+    let dir = exec_dir("path-world-writable").expect("an executable test directory");
+    let path = dir.join("claude");
+    fs::write(&path, "#!/bin/sh\nexit 0\n").expect("the stub can be written");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+        .expect("the stub mode can be set");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o777))
+        .expect("the directory can be made world-writable");
+
+    let result = Held::open(&path);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))
+        .expect("the directory mode can be restored");
+
+    let err = result
+        .err()
+        .expect("a binary in a directory other users can write is refused");
+    assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+}

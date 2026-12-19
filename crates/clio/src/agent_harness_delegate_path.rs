@@ -74,7 +74,7 @@ impl Held {
     /// no exec bit.
     pub(crate) fn open(path: &Path) -> std::io::Result<Held> {
         use rustix::fs::{Mode, OFlags};
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
         let fd =
             rustix::fs::open(path, OFlags::PATH, Mode::empty()).map_err(std::io::Error::from)?;
@@ -83,6 +83,13 @@ impl Held {
         if !metadata.is_file() || metadata.permissions().mode() & 0o111 == 0 {
             return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
         }
+        // The ownership and write-bit tests the platform without a descriptor
+        // applies, so a binary another user can rewrite is refused here too.
+        let euid = rustix::process::geteuid().as_raw();
+        if !file_is_safe(metadata.uid(), metadata.permissions().mode(), euid) {
+            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        }
+        parents_are_safe(&std::fs::canonicalize(path)?)?;
         Ok(Held {
             file,
             path: path.to_path_buf(),
@@ -103,6 +110,23 @@ impl Held {
         command.arg0(self.path());
         command
     }
+}
+
+/// Judge every directory above `exec_path`, as the platform without a descriptor does: each must be owned by the caller, or by root with no group write, and none may be writable by other users.
+#[cfg(target_os = "linux")]
+fn parents_are_safe(exec_path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let euid = rustix::process::geteuid().as_raw();
+    let mut parent = exec_path.parent();
+    while let Some(dir) = parent {
+        let meta = std::fs::metadata(dir)?;
+        if !meta.is_dir() || !dir_is_safe(meta.uid(), meta.permissions().mode(), euid) {
+            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        }
+        parent = dir.parent();
+    }
+    Ok(())
 }
 
 /// The harness binary where no descriptor can be started: its canonical path,
@@ -172,7 +196,7 @@ impl Held {
 /// Whether a directory owned by `uid` with `mode` keeps another user from
 /// replacing its entries, given the effective user id `euid`. The caller may
 /// own it, or root may own it with no group write; other write is never safe.
-#[cfg(all(unix, any(test, not(target_os = "linux"))))]
+#[cfg(unix)]
 fn dir_is_safe(uid: u32, mode: u32, euid: u32) -> bool {
     (uid == euid || (uid == 0 && (mode & 0o020) == 0)) && (mode & 0o002) == 0
 }
@@ -180,7 +204,7 @@ fn dir_is_safe(uid: u32, mode: u32, euid: u32) -> bool {
 /// Whether a file owned by `uid` with `mode` keeps another user from rewriting
 /// it, given the effective user id `euid`. Root or the caller must own it, and
 /// group and other write must be clear.
-#[cfg(all(unix, any(test, not(target_os = "linux"))))]
+#[cfg(unix)]
 fn file_is_safe(uid: u32, mode: u32, euid: u32) -> bool {
     (uid == 0 || uid == euid) && (mode & 0o022) == 0
 }

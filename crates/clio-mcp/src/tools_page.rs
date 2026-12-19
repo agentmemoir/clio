@@ -95,6 +95,35 @@ pub enum ToolScope {
 ///
 /// Every caller shares one immutable value, so a listing and a listener agree
 /// on the view even when the configuration changes between their calls.
+/// Refuse `target` unless the active view advertises it. A wrapper that is advertised
+/// runs its target, so the target must be advertised too, as the direct route requires.
+pub(crate) fn require_advertised(
+    state: &McpState,
+    target: &str,
+    scope: ToolScope,
+) -> Result<(), clio_types::AmError> {
+    // The command line dispatches against the whole bound catalogue; only a client's
+    // call is bounded by the advertised view.
+    if !matches!(scope, ToolScope::Advertised) {
+        return Ok(());
+    }
+    let advertised = visible_view(state)
+        .map_err(|_| {
+            clio_types::AmError::new(
+                clio_types::ErrorCode::Internal,
+                "the active tool profile could not be read".to_owned(),
+            )
+        })?
+        .advertises(target);
+    if advertised {
+        return Ok(());
+    }
+    Err(clio_types::AmError::new(
+        clio_types::ErrorCode::InvalidArgument,
+        format!("unknown tool `{target}`"),
+    ))
+}
+
 pub(crate) fn visible_view(state: &McpState) -> Result<Arc<ToolSnapshot>, RpcError> {
     if let Some(snapshot) = state.tool_signals.current() {
         return Ok(snapshot);
