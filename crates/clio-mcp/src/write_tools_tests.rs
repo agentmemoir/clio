@@ -382,3 +382,22 @@ fn store_defaults_ids_when_the_item_has_no_id() {
     // Leaf published for the generated id (no caller subject_id either).
     assert!(s.leaves.get("bank-a", id).is_some());
 }
+
+#[test]
+fn strict_string_arguments_name_the_argument_on_failure() {
+    assert_eq!(strict_opt_str(&json!({}), "k").unwrap(), None);
+    assert_eq!(strict_opt_str(&json!({"k": null}), "k").unwrap(), None);
+    assert_eq!(strict_opt_str(&json!({"k": "v"}), "k").unwrap(), Some("v"));
+    let wrong_type = strict_opt_str(&json!({"k": 1}), "k").unwrap_err();
+    assert_eq!(wrong_type.code, ErrorCode::InvalidType);
+    let blank = strict_string(&json!(" "), "k").unwrap_err();
+    assert_eq!(blank.code, ErrorCode::InvalidArgument);
+}
+
+#[test]
+fn an_unknown_source_type_is_refused_before_the_server_sets_one() {
+    let ctx = clio_types::OpContext::new(clio_types::Bank::new("b"), clio_types::Actor::Agent);
+    let args = json!({"source_type": "oracle"});
+    let err = recorded_source(&ctx, EpistemicKind::Belief, &args).unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
+}

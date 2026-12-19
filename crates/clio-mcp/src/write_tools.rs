@@ -147,7 +147,6 @@ pub(crate) fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, AmError
         .ok_or_else(|| AmError::new(ErrorCode::InvalidArgument, format!("{key} is required")))
 }
 
-/// Optional non-empty string argument.
 /// The source type the server records for an item of `kind` written in `ctx`.
 ///
 /// Provenance is set from the resolved actor; a caller's `source_type` can only
@@ -163,6 +162,7 @@ pub(crate) fn recorded_source(
     Ok(clio_types::SourceType::recorded(kind, ctx.actor, claimed))
 }
 
+/// Optional non-empty string argument.
 pub(crate) fn opt_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key)
         .and_then(Value::as_str)
