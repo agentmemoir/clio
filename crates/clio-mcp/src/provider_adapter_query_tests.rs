@@ -7,7 +7,7 @@
 #[test]
 fn provider_query_values_are_percent_encoded() {
     let url = super::build_mem0_url(
-        "https://memory.example/",
+        "https://example.com/",
         1,
         20,
         Some("a&page=99"),
