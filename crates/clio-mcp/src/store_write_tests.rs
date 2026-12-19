@@ -108,7 +108,7 @@ fn source_text_over_the_byte_cap_is_refused_untruncated() {
     assert_eq!(source_text_arg(&json!({})).expect("absent"), None);
     let over = format!("{at_cap}x");
     let refused = source_text_arg(&json!({ "source_text": over })).expect_err("over cap");
-    assert_eq!(refused.code, ErrorCode::InvalidArgument);
+    assert_eq!(refused.code, ErrorCode::OutOfRange);
     assert!(
         refused
             .message
@@ -137,7 +137,7 @@ fn store_path_refuses_an_oversized_source_text() {
     });
     for refused in [admit_preview(&state, &args), store(&state, &args)] {
         let error = refused.expect_err("oversized source_text");
-        assert_eq!(error.code, ErrorCode::InvalidArgument);
+        assert_eq!(error.code, ErrorCode::OutOfRange);
         assert!(
             error.message.contains("source_text must be at most"),
             "{}",

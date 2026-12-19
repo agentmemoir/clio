@@ -61,7 +61,7 @@ pub(crate) fn source_text_arg(args: &Value) -> Result<Option<&str>, AmError> {
         && text.len() > SOURCE_TEXT_MAX_BYTES
     {
         return Err(AmError::new(
-            ErrorCode::InvalidArgument,
+            ErrorCode::OutOfRange,
             format!(
                 "source_text must be at most {SOURCE_TEXT_MAX_BYTES} UTF-8 bytes, got {}",
                 text.len()
