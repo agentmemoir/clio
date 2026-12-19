@@ -49,6 +49,7 @@ const ALLOWED_SET_PATHS: &[&str] = &[
     "credentials.api_key",
     "sync.omit",
     "sync.allow_public_bind",
+    "sync.allow_remotes",
     "sync.max_envelope_skew_secs",
     "sync.trust_erasure_carriers",
     "store.database_url",
@@ -266,6 +267,16 @@ pub(crate) fn validate_set_value(path: &str, value: &Value) -> Result<(), AmErro
                 ));
             }
         },
+        "sync.allow_remotes" => {
+            let text = |e: &Value| e.as_str().is_some_and(|r| !r.trim().is_empty());
+            let listed = value.as_array().is_some_and(|all| all.iter().all(text));
+            if !listed {
+                return Err(AmError::new(
+                    ErrorCode::InvalidType,
+                    "sync.allow_remotes must be a list of non-empty host:port entries",
+                ));
+            }
+        }
         // The trust decision is a boolean and nothing else: a text value is
         // refused rather than guessed, so a typo cannot turn trust on.
         "sync.trust_erasure_carriers" => match value {

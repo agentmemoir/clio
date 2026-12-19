@@ -64,8 +64,11 @@ pub(crate) fn bind_is_loopback(addr: SocketAddr) -> bool {
 /// the part the operator cannot mitigate — is named rather than presented as
 /// harmless.
 ///
-/// It never echoes a token, a key, or any secret, because it is printed before
-/// any request arrives.
+/// It names the bearer token's exposure, because the token is the credential an
+/// on-path observer can replay, but it never echoes a token, a key, or any
+/// secret value: it is built from the address alone, before any request
+/// arrives. It names a tunnel rather than a TLS proxy, because the sync client
+/// speaks plain HTTP and cannot reach a proxy over TLS.
 pub(crate) fn public_bind_warning(addr: SocketAddr) -> String {
     format!(
         "sync serve: bind {addr} is not loopback: bank scope, record kind, \
@@ -77,8 +80,10 @@ pub(crate) fn public_bind_warning(addr: SocketAddr) -> String {
          a guessed value against them, though it does hold one stable value \
          per row, and an identifier the machine generated is sent unchanged \
          rather than as such a form; only the content and the admission score \
-         are sealed; put a TLS-terminating reverse proxy in front or bind a \
-         loopback address"
+         are sealed; the bearer token every client sends crosses in the clear \
+         as well, so anyone on the path can read and replay it; the sync client \
+         speaks plain HTTP only, so reach this bind through an encrypted tunnel \
+         such as an SSH port forward or a VPN, or bind a loopback address"
     )
 }
 
