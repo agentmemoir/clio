@@ -106,3 +106,96 @@ fn sqlite_refuses_an_edge_to_an_erased_subject() {
     let store = SqliteStore::open_in_memory(kms).expect("store");
     an_edge_to_an_erased_subject_is_refused(&store, "b-erased-edge", "s-erased");
 }
+
+/// The rest of the SQLite edge surface, so a change to this file is judged
+/// against every path it holds: read, list, reinforce, delete, audit, and the
+/// argument refusals.
+#[test]
+fn sqlite_edge_lifecycle_and_refusals() {
+    let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
+    let store = SqliteStore::open_in_memory(kms).expect("store");
+    let bank = "b-edge-life";
+    for id in ["n-a", "n-b"] {
+        store
+            .create_memory_item(&item(id, bank, "live"), "actor")
+            .expect("seed an endpoint");
+    }
+    store
+        .put_assoc_edge_impl(&edge("e-1", bank, "n-a", "n-b"))
+        .expect("an edge lands");
+    let got = store
+        .get_assoc_edge_impl(bank, "e-1")
+        .expect("read")
+        .expect("present");
+    assert_eq!(got.relationship.as_deref(), Some("mentor"));
+    assert_eq!(
+        store.list_assoc_edges_impl(bank, None).expect("list").len(),
+        1
+    );
+    assert_eq!(
+        store
+            .list_assoc_edges_impl(bank, Some("n-b"))
+            .expect("list")
+            .len(),
+        1
+    );
+
+    let reinforced = store
+        .reinforce_assoc_edge_impl(bank, "n-a", "n-b", 1_000, 0.5)
+        .expect("reinforce");
+    let again = store
+        .reinforce_assoc_edge_impl(bank, "n-b", "n-a", 2_000, 0.5)
+        .expect("reinforce the same pair");
+    assert_eq!(again.id, reinforced.id);
+    assert!(again.weight > reinforced.weight);
+    for (a, b, eta, code) in [
+        ("", "n-b", 0.5, ErrorCode::InvalidArgument),
+        ("n-a", "n-a", 0.5, ErrorCode::InvalidArgument),
+        ("n-a", "n-b", 1.5, ErrorCode::OutOfRange),
+    ] {
+        let err = store
+            .reinforce_assoc_edge_impl(bank, a, b, 3_000, eta)
+            .expect_err("refused");
+        assert_eq!(err.code, code, "{a:?} {b:?} {eta}");
+    }
+
+    let mut bad_edge = edge("", bank, "n-a", "n-b");
+    assert_eq!(
+        store.put_assoc_edge_impl(&bad_edge).unwrap_err().code,
+        ErrorCode::InvalidArgument
+    );
+    bad_edge.id = "e-heavy".into();
+    bad_edge.weight = 2.0;
+    assert_eq!(
+        store.put_assoc_edge_impl(&bad_edge).unwrap_err().code,
+        ErrorCode::OutOfRange
+    );
+
+    let detail = serde_json::json!({"edges": 1});
+    store
+        .record_assoc_audit_impl(bank, "assoc_prune", Some("n-a"), "actor", &detail)
+        .expect("assoc audit");
+    assert_eq!(
+        store
+            .record_assoc_audit_impl(bank, "", None, "actor", &detail)
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidArgument
+    );
+    store
+        .record_audit_event_impl(bank, "workspace_note", None, "actor", &detail)
+        .expect("audit event");
+
+    assert!(store.delete_assoc_edge_impl(bank, "e-1").expect("delete"));
+    assert!(
+        !store
+            .delete_assoc_edge_impl(bank, "e-1")
+            .expect("delete again")
+    );
+    assert!(
+        store
+            .get_assoc_edge_impl(bank, "e-1")
+            .expect("read")
+            .is_none()
+    );
+}
