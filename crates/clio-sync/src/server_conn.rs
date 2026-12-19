@@ -334,5 +334,9 @@ pub(crate) fn write_status_error(
 }
 
 #[cfg(test)]
+#[path = "server_conn_refusal_tests.rs"]
+mod server_conn_refusal_tests;
+
+#[cfg(test)]
 #[path = "server_conn_tests.rs"]
 pub(crate) mod server_conn_tests;

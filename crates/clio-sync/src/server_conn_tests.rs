@@ -428,25 +428,3 @@ fn ttl_expires_the_listener_and_stop_is_immediate_and_idempotent() {
     server.stop();
     wait_closed(&addr, 2, "stop()");
 }
-
-/// Each refusal a fully read request can still draw, through the real listener.
-#[test]
-fn a_malformed_head_a_missing_credential_and_a_bad_body_are_refused() {
-    let server = serve(&["b1"], Some("t1"), false, None, None).0;
-    let addr = server.addr().to_owned();
-    let foreign_bank = r#"{"bank":"b2","mutations":[]}"#;
-    for (credential, extra, body, expected) in [
-        ("", "Content-Length: 0\r\n", "", 400),
-        ("", "", "", 401),
-        ("Authorization: Bearer t1\r\n", "", foreign_bank, 403),
-    ] {
-        let request = format!(
-            "POST /sync/push HTTP/1.1\r\nHost: {addr}\r\n{credential}{extra}\
-             Content-Length: {}\r\n\r\n{body}",
-            body.len()
-        );
-        let (status, text) = raw_exchange(&addr, request.as_bytes());
-        assert_eq!(status, expected, "{credential}{extra}{body}: {text}");
-    }
-    server.stop();
-}
