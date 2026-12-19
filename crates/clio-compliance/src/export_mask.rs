@@ -286,4 +286,99 @@ mod tests {
         assert!(!snapshot.contains("sk-live-SECRET"), "{snapshot}");
         assert!(!masked.gist.expect("gist kept").contains("hunter2"));
     }
+
+    const SECRET: &str = "password: hunter2";
+
+    /// One record of each domain kind, every prose and context field holding
+    /// an inline secret.
+    struct Records {
+        triples: Vec<TripleRecord>,
+        tasks: Vec<TaskRecord>,
+        failures: Vec<FailureRecord>,
+        beliefs: Vec<BeliefObject>,
+        edges: Vec<clio_store::AssocEdgeRecord>,
+        stable: PersonaStableEntry,
+        pref: PersonaPreference,
+    }
+
+    fn records() -> Records {
+        use crate::export_tests as fx;
+        let mut triple = fx::triple("b");
+        triple.subject = SECRET.into();
+        triple.context = Some(SECRET.into());
+        let mut task = fx::task("b").1;
+        task.definition = SECRET.into();
+        task.steps = vec![SECRET.into()];
+        task.context = Some(SECRET.into());
+        let mut failure = fx::failure("b").1;
+        failure.what_failed = SECRET.into();
+        failure.lesson = SECRET.into();
+        let mut belief = fx::belief("b");
+        belief.proposition = SECRET.into();
+        let mut stable = fx::stable("b", SECRET, "2026-01-01T00:00:00Z");
+        stable.context = Some(SECRET.into());
+        Records {
+            triples: vec![triple],
+            tasks: vec![task],
+            failures: vec![failure],
+            beliefs: vec![belief],
+            edges: vec![clio_store::AssocEdgeRecord {
+                id: "edge-1".into(),
+                bank_id: "b".into(),
+                source_id: "a".into(),
+                target_id: "c".into(),
+                assoc_kind: clio_store::AssocKind::Explicit,
+                relationship: Some(SECRET.into()),
+                weight: 0.5,
+                last_updated_at: "2026-01-01T00:00:00Z".into(),
+            }],
+            stable,
+            pref: PersonaPreference {
+                context: Some(SECRET.into()),
+                bank_id: "b".into(),
+                key: "brevity_affinity".into(),
+                value: 0.7,
+                trend: 0.6,
+                confidence: None,
+                source: "explicit".into(),
+                source_ref: None,
+                admission_score: 0.7,
+                as_of: "2026-01-01T00:00:00Z".into(),
+            },
+        }
+    }
+
+    /// Every domain-record mask leaves no readable secret in either mode.
+    #[test]
+    fn domain_record_masks_leave_no_secret_in_either_mode() {
+        for mode in [
+            ExportContentMode::DsarPlaintext,
+            ExportContentMode::CiphertextBackup,
+        ] {
+            let mut r = records();
+            mask_triples(&mut r.triples, mode);
+            mask_tasks(&mut r.tasks, mode);
+            mask_failures(&mut r.failures, mode);
+            mask_beliefs(&mut r.beliefs, mode);
+            mask_assoc_edges(&mut r.edges, mode);
+            mask_stable(&mut r.stable, mode);
+            mask_preference(&mut r.pref, mode);
+            let all = format!(
+                "{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
+                r.triples, r.tasks, r.failures, r.beliefs, r.edges, r.stable, r.pref
+            );
+            assert!(!all.contains("hunter2"), "{mode:?}: {all}");
+            let sealed_edge = r.edges[0].relationship.as_deref().unwrap_or_default();
+            let sealed = sealed_edge.starts_with("[ciphertext_backup");
+            assert_eq!(
+                sealed,
+                mode == ExportContentMode::CiphertextBackup,
+                "{mode:?}"
+            );
+            assert_eq!(
+                r.pref.context.is_some(),
+                mode == ExportContentMode::DsarPlaintext
+            );
+        }
+    }
 }
