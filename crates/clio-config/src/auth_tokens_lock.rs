@@ -117,6 +117,20 @@ impl ExclusiveHold {
         Ok(Self { lock_path, file })
     }
 
+    /// The hold on a key-store record while a key is created beside it, so two
+    /// runs never both store a new key. The wait covers a password prompt.
+    ///
+    /// # Errors
+    /// As [`Self::acquire`].
+    pub(crate) fn for_key_record(record: &Path) -> Result<Self, AmError> {
+        Self::acquire_for(
+            record,
+            Duration::from_secs(30),
+            "key-store record",
+            "Clio run that is creating a key",
+        )
+    }
+
     /// The lock file this hold is on, for a refusal that names it.
     #[must_use]
     pub fn lock_path(&self) -> &Path {

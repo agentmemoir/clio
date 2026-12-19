@@ -147,3 +147,27 @@ fn another_instance_shred_is_visible_and_terminal() {
     ));
     cleanup(&dir);
 }
+
+/// Regression for #938: the erasure probe asked `ensure_dek`, which created and
+/// stored a key for a subject that had none.
+#[test]
+fn the_destroyed_probe_creates_no_key() {
+    use crate::dek::DekProvider;
+    let kms = crate::dek::LocalDevKms::new();
+    let mut slots = SlotStore::in_memory().unwrap();
+    assert!(!slots.destroyed("never-seen").unwrap());
+    assert!(
+        slots.lookup("never-seen").unwrap().is_none(),
+        "no slot is created"
+    );
+    assert!(slots.destroyed("").is_err(), "an empty subject is refused");
+
+    slots.ensure("live").unwrap();
+    assert!(!slots.destroyed("live").unwrap());
+    slots.destroy("live").unwrap();
+    assert!(slots.destroyed("live").unwrap());
+
+    assert!(!kms.dek_destroyed("never-seen").unwrap());
+    kms.destroy_dek("never-seen").unwrap();
+    assert!(kms.dek_destroyed("never-seen").unwrap());
+}

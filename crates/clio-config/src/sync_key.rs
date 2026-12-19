@@ -106,10 +106,6 @@ where
 ///
 /// Split out of [`record_source`] so [`generate`] can settle it before its first
 /// write rather than in the middle of one.
-/// How long a generation waits for another one, long enough for an operating
-/// system to ask for and get the login password.
-const SYNC_KEY_CREATE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-
 fn marker_destination<F>(get: &F) -> Result<PathBuf, AmError>
 where
     F: Fn(&str) -> Option<String>,
@@ -229,12 +225,7 @@ where
     // Two generations at once would both archive the current key and both store
     // a new one, and a keystore write replaces what is there. The hold on the
     // record makes the second wait and then rotate the key the first one stored.
-    let _hold = ExclusiveHold::acquire_for(
-        &marker,
-        SYNC_KEY_CREATE_WAIT,
-        "sync key-store record",
-        "`clio sync key` run",
-    )?;
+    let _hold = ExclusiveHold::for_key_record(&marker)?;
     let store = process_store(source);
     // The one custody shape rotation does not take on is refused before the
     // record is confirmed, so a refused run still leaves the machine exactly

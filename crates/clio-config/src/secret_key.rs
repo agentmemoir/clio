@@ -277,35 +277,20 @@ fn report_shadowed_file(path: &Path) {
     );
 }
 
-/// No key file and a reachable, empty keystore: the one path that stores a new
-/// key in the OS secret store.
-/// A new key for the keystore.
+/// A new key for the keystore: the one path that stores one in the OS store.
 ///
 /// A store that can be read but not written is refused rather than redirected to a
 /// key file. The operator chose the keystore, and a key in a file they were not
 /// told about is a key in a store they did not choose; the refusal says which
 /// store failed instead.
 ///
-/// Two first runs can both find the store empty, and a keystore write replaces
-/// what is there. So the read, the generation and the write happen under the
-/// exclusive hold on the key-store record, and a run that waited reads the key
-/// the first run stored instead of replacing it. The key returned is the one the
-/// store holds after the write, so a writer that takes no hold still cannot leave
-/// this run sealing under a key the store no longer has.
+/// Read, generation and write run under the key-store record's hold, so a run
+/// that waited reads the first run's key; the key returned is what the store holds.
 fn generate_into_keystore(
     store: &dyn SecretStore,
     marker: Option<&Path>,
 ) -> Result<LoadedKey, AmError> {
-    let _hold = marker
-        .map(|record| {
-            ExclusiveHold::acquire_for(
-                record,
-                KEY_CREATE_WAIT,
-                "Clio key-store record",
-                "Clio run that is creating the encryption key",
-            )
-        })
-        .transpose()?;
+    let _hold = marker.map(ExclusiveHold::for_key_record).transpose()?;
     if let Some(raw) = store.get()? {
         return keystore_key(&raw);
     }
@@ -324,11 +309,7 @@ fn generate_into_keystore(
     let held = store.get()?.ok_or_else(|| {
         AmError::new(
             ErrorCode::Internal,
-            format!(
-                "the Clio encryption key was stored in {}, and the store then held no key. Clio \
-                 did not use the new key, because nothing could read it again; run again",
-                display_name()
-            ),
+            "the OS secret store held no Clio encryption key after it was written; run again",
         )
     })?;
     keystore_key(&held)
@@ -341,10 +322,6 @@ fn keystore_key(raw: &Zeroizing<Vec<u8>>) -> Result<LoadedKey, AmError> {
         KeyLocation::Keystore,
     ))
 }
-
-/// How long a first run waits for another run that is creating the key. Long
-/// enough for an operating system to ask for and get the login password.
-const KEY_CREATE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The only place a key is generated.
 ///
