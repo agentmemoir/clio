@@ -36,6 +36,11 @@ jobs:
   verify:
     name: tag matches the workspace version
     runs-on: ubuntu-latest
+    # Job permissions replace the workflow default, so the read grant is
+    # repeated. `actions: read` lets the gate below read the CI runs.
+    permissions:
+      contents: read
+      actions: read
     outputs:
       version: ${{ steps.check.outputs.version }}
     steps:
@@ -49,6 +54,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The whole history, so the gate below can see whether master holds
+          # the tagged commit.
+          fetch-depth: 0
+
+      # A tag can name any commit, and a pushed tag starts this workflow. The
+      # release job signs what it publishes, so a commit that was never merged
+      # or never passed CI must stop here, before any build. The commit must be
+      # on master, and the push runs of the CI and scoped coverage workflows on
+      # that commit must have succeeded. A release commit changes Cargo.toml and
+      # CHANGELOG.md, so both workflows run on it. A tag pushed before those
+      # runs finish fails here; re-run the failed jobs once they pass.
+      - name: Refuse a commit that master and CI have not accepted
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit="$(git rev-parse HEAD)"
+          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/master; then
+            echo "::error::tag $GITHUB_REF_NAME names $commit, which is not on master"
+            exit 1
+          fi
+          for workflow in ci.yml scoped-coverage.yml; do
+            passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$commit&event=push&branch=master&status=success" --jq '.total_count')"
+            if [ "$passed" -lt 1 ]; then
+              echo "::error::$workflow has no successful push run on master for $commit"
+              exit 1
+            fi
+          done
+          echo "$commit is on master and passed ci.yml and scoped-coverage.yml"
 
       - name: Read the workspace version
         id: check
@@ -239,6 +272,10 @@ jobs:
     name: publish the release
     needs: [verify, build]
     runs-on: ubuntu-latest
+    # The one job that reads the signing key. The `release` environment is
+    # where the protection rules and the environment-scoped signing secret
+    # apply; docs/release-signing.md lists the settings.
+    environment: release
     # The build jobs hold the read-only default; this is the only job that
     # needs to create the release.
     permissions:
@@ -299,7 +336,7 @@ jobs:
           trap 'rm -rf "$work"' EXIT
           keyfile="$work/signing-key.pem"
           if [ -z "$SIGNING_KEY" ]; then
-            echo "::error::CLIO_RELEASE_SIGNING_KEY is not set, so checksums.txt cannot be signed. Add the release signing key to the repository secrets before tagging."
+            echo "::error::CLIO_RELEASE_SIGNING_KEY is not set, so checksums.txt cannot be signed. Add the release signing key as a secret of the release environment (gh secret set CLIO_RELEASE_SIGNING_KEY --env release) before tagging."
             exit 1
           fi
           printf '%s\n' "$SIGNING_KEY" > "$keyfile"

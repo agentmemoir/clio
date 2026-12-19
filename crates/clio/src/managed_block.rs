@@ -14,6 +14,7 @@
 //! - Refusing a file whose markers are broken, and a body that holds a marker
 //! - The atomic write through the target file, keeping the mode of an
 //!   existing file
+//! - The size a file would have after a block is applied, computed in memory
 //!
 //! ## Does not own
 //! - The text a block contains: the caller passes the body in
@@ -137,18 +138,45 @@ impl std::error::Error for ManagedBlockError {
 /// A new block goes at the end of the file after one blank line. A block that
 /// already holds `body` leaves the file unwritten.
 pub(crate) fn apply(path: &Path, block_id: &str, body: &str) -> Result<Outcome, ManagedBlockError> {
+    let plan = plan_apply(path, block_id, body)?;
+    if plan.outcome != Outcome::Unchanged {
+        write_file(&plan.target, path, plan.text.as_bytes())?;
+    }
+    Ok(plan.outcome)
+}
+
+/// The size in bytes the file at `path` would have after `apply` with the
+/// same arguments. The size is computed in memory; nothing is written.
+pub(crate) fn applied_len(
+    path: &Path,
+    block_id: &str,
+    body: &str,
+) -> Result<u64, ManagedBlockError> {
+    let plan = plan_apply(path, block_id, body)?;
+    Ok(u64::try_from(plan.text.len()).unwrap_or(u64::MAX))
+}
+
+/// What `apply` would do: the file it writes, the outcome, and the file's
+/// whole text afterwards.
+struct Plan {
+    target: PathBuf,
+    outcome: Outcome,
+    text: String,
+}
+
+fn plan_apply(path: &Path, block_id: &str, body: &str) -> Result<Plan, ManagedBlockError> {
     let markers = Markers::new(block_id)?;
     if body.lines().any(is_marker_line) {
         return Err(ManagedBlockError::BodyHasMarker);
     }
     let target = resolve_target(path)?;
     let Some(content) = read_existing(&target, path)? else {
-        write_file(
-            &target,
-            path,
-            block_text(&markers, body, "\n", true).as_bytes(),
-        )?;
-        return Ok(Outcome::Created);
+        let text = block_text(&markers, body, "\n", true);
+        return Ok(Plan {
+            target,
+            outcome: Outcome::Created,
+            text,
+        });
     };
     let eol = line_ending(&content);
     let lines = split_lines(&content);
@@ -156,15 +184,22 @@ pub(crate) fn apply(path: &Path, block_id: &str, body: &str) -> Result<Outcome, 
         let terminated = lines[span.end].ends_with('\n');
         let desired = block_text(&markers, body, eol, terminated);
         if lines[span.begin..=span.end].concat() == desired {
-            return Ok(Outcome::Unchanged);
+            return Ok(Plan {
+                target,
+                outcome: Outcome::Unchanged,
+                text: content,
+            });
         }
-        let next = format!(
+        let text = format!(
             "{}{desired}{}",
             lines[..span.begin].concat(),
             lines[span.end + 1..].concat()
         );
-        write_file(&target, path, next.as_bytes())?;
-        return Ok(Outcome::Updated);
+        return Ok(Plan {
+            target,
+            outcome: Outcome::Updated,
+            text,
+        });
     }
     let (separator, terminated) = if content.is_empty() {
         (String::new(), true)
@@ -175,12 +210,15 @@ pub(crate) fn apply(path: &Path, block_id: &str, body: &str) -> Result<Outcome, 
         // without one too, so `remove` can restore the file exactly.
         (format!("{eol}{eol}"), false)
     };
-    let next = format!(
+    let text = format!(
         "{content}{separator}{}",
         block_text(&markers, body, eol, terminated)
     );
-    write_file(&target, path, next.as_bytes())?;
-    Ok(Outcome::Updated)
+    Ok(Plan {
+        target,
+        outcome: Outcome::Updated,
+        text,
+    })
 }
 
 /// Remove the block `block_id` and the blank line before it from the file at `path`.
@@ -403,6 +441,9 @@ fn io_error(path: &Path, source: io::Error) -> ManagedBlockError {
     }
 }
 
+#[cfg(test)]
+#[path = "managed_block_len_tests.rs"]
+mod len_tests;
 #[cfg(test)]
 #[path = "managed_block_tests.rs"]
 mod tests;
