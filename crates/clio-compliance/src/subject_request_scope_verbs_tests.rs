@@ -69,7 +69,11 @@ fn stored(store: &SqliteStore, state: RequestState) -> String {
 }
 
 /// The reconcile facts `peer_retry` runs with; no step here reaches the journal.
-fn retry_env<'a>(store: &'a SqliteStore, sink: &'a dyn EraseSink) -> ErasureRetryEnv<'a> {
+fn retry_env<'a>(
+    store: &'a SqliteStore,
+    sink: &'a dyn EraseSink,
+    salt: &'a [u8],
+) -> ErasureRetryEnv<'a> {
     ErasureRetryEnv {
         store,
         peers: store,
@@ -77,7 +81,7 @@ fn retry_env<'a>(store: &'a SqliteStore, sink: &'a dyn EraseSink) -> ErasureRetr
         maint: None,
         actor: Actor::Harness,
         legal_basis: "GDPR_ART_17",
-        salt: &[0; 16],
+        salt,
         timestamp: NOW,
         sink,
     }
@@ -136,7 +140,7 @@ fn every_write_verb_refuses_a_foreign_bank_and_writes_nothing() {
             None,
         ),
     );
-    let salt = [0; 16];
+    let salt: [u8; 16] = rand::random();
     let args = retry_args(
         &store,
         &foreign,
@@ -152,7 +156,7 @@ fn every_write_verb_refuses_a_foreign_bank_and_writes_nothing() {
     );
     assert_foreign(
         "peer_retry",
-        peer_retry(&env, &foreign, &id, &retry_env(&store, &sink)),
+        peer_retry(&env, &foreign, &id, &retry_env(&store, &sink, &salt)),
     );
     let new_id = unique("req-scope-open");
     assert_foreign(
@@ -184,6 +188,7 @@ fn every_write_verb_refuses_a_foreign_bank_and_writes_nothing() {
 fn peer_retry_reconciles_only_its_own_request() {
     let store = store();
     let sink = EraseVecSink::default();
+    let salt: [u8; 16] = rand::random();
     let id = stored(&store, RequestState::InProgress);
     let other = erasure_action_id(&unique("req-other-bank"));
     let producer = ProtectedAction::Erasure.producer_id();
@@ -196,8 +201,13 @@ fn peer_retry_reconciles_only_its_own_request() {
             event_time: NOW,
         })
         .expect("the other request's intent records");
-    peer_retry(&env(&store), &ctx("bank-a"), &id, &retry_env(&store, &sink))
-        .expect("the owning bank retries its own request");
+    peer_retry(
+        &env(&store),
+        &ctx("bank-a"),
+        &id,
+        &retry_env(&store, &sink, &salt),
+    )
+    .expect("the owning bank retries its own request");
     let pending = store.pending_actions().expect("pending");
     assert!(
         pending.contains(&other),
@@ -210,9 +220,10 @@ fn peer_retry_reconciles_only_its_own_request() {
 fn peer_retry_requires_a_privileged_actor() {
     let store = store();
     let sink = EraseVecSink::default();
+    let salt: [u8; 16] = rand::random();
     let id = stored(&store, RequestState::InProgress);
     let agent = OpContext::new(Bank::new("bank-a".to_owned()), Actor::Agent);
-    let err = peer_retry(&env(&store), &agent, &id, &retry_env(&store, &sink))
+    let err = peer_retry(&env(&store), &agent, &id, &retry_env(&store, &sink, &salt))
         .expect_err("an agent cannot reconcile");
     assert_eq!(err.code, ErrorCode::Forbidden, "{err:?}");
 }
