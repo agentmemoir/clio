@@ -313,8 +313,20 @@ impl SignalSource for BatchSignals<'_> {
 pub struct StderrSinks;
 
 fn log_event(operation: &str, value: &impl serde::Serialize) {
-    let line = serde_json::to_string(value).unwrap_or_else(|_| "{}".into());
-    eprintln!("{operation} {line}");
+    eprintln!("{}", event_line(operation, value));
+}
+
+/// One stderr telemetry line: the event's ids, counts and decision, without
+/// its content preview or a belief's proposition key. Memory text must not leave the sealed store through a
+/// log, where a collector or a terminal keeps it beyond the reach of erasure.
+fn event_line(operation: &str, value: &impl serde::Serialize) -> String {
+    let mut event = serde_json::to_value(value).unwrap_or_default();
+    if let Some(fields) = event.as_object_mut() {
+        fields.remove("preview");
+        // The key is the belief's own text, lowercased.
+        fields.remove("proposition_key");
+    }
+    format!("{operation} {event}")
 }
 
 impl EventSink for StderrSinks {
@@ -382,3 +394,7 @@ mod runtime_sinks_duplicate_rejection_tests;
 #[cfg(test)]
 #[path = "runtime_sinks_content_tests.rs"]
 mod runtime_sinks_content_tests;
+
+#[cfg(test)]
+#[path = "runtime_sinks_log_tests.rs"]
+mod runtime_sinks_log_tests;

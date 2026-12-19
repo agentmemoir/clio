@@ -33,7 +33,7 @@
 //! Keep this module focused on the hosted chat extraction adapter.
 
 use crate::extract::{ExtractCandidate, ExtractRequest, Extractor, Transport};
-use clio_config::secret::{masked_clone, scrub_inline_secrets};
+use clio_config::secret::{scrub_inline_secrets, scrubbed_clone};
 use clio_types::{AmError, ErrorCode, validate_gist};
 use serde_json::{Value, json};
 
@@ -148,11 +148,10 @@ fn reserved_tag_at(bytes: &[u8], mut i: usize) -> Option<(&'static str, bool, us
     Some((tag, closing, i))
 }
 
-/// Serialize a tool payload for egress after masking secret-looking fields and
-/// scrubbing inline `key: secret` prose the structured mask cannot see.
+/// Serialize a JSON section for egress after masking secret-looking fields and
+/// scrubbing inline `key: secret` prose from every string leaf.
 fn scrub_payload(value: &Value) -> String {
-    let masked = masked_clone(value);
-    scrub_inline_secrets(&serde_json::to_string(&masked).expect("serde_json Value serializes"))
+    serde_json::to_string(&scrubbed_clone(value)).expect("serde_json Value serializes")
 }
 
 /// Deterministic user message: delimited sections for template, tool payload,
@@ -167,9 +166,7 @@ pub fn build_user_message(req: &ExtractRequest) -> String {
     let _ = writeln!(
         msg,
         "<schema_template>\n{}\n</schema_template>",
-        neutralize_delimiters(
-            &serde_json::to_string(&req.schema_template).expect("serde_json Value serializes")
-        )
+        neutralize_delimiters(&scrub_payload(&req.schema_template))
     );
     if let Some(payload) = &req.tool_payload {
         let _ = writeln!(

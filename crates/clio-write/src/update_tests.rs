@@ -17,7 +17,8 @@
 //! Changes to routing expectations should normally update tests here.
 
 use crate::triple::TripleVecSink;
-use crate::update::{ContinuousVecSink, UpdateArgs, UpdateOutcome, update};
+use crate::update::{ContinuousVecSink, UpdateAdmission, UpdateArgs, UpdateOutcome, update};
+use clio_admission::{AdmissionPolicy, RankingEnv, SignalSource, VecSink};
 use clio_store::{ContinuousStore, DekProvider, LocalDevKms, SqliteStore, Store};
 use clio_types::{Actor, Bank, ErrorCode, ItemKind, MemoryItem, OpContext, UpdateRule};
 use std::sync::Arc;
@@ -82,6 +83,26 @@ pub(crate) fn item(id: &str, bank: &str) -> MemoryItem {
     }
 }
 
+/// A neighbor source with an empty bank sample.
+#[derive(Debug)]
+pub(crate) struct NoNeighbors;
+
+impl SignalSource for NoNeighbors {
+    fn neighbor_texts(&self, _item: &MemoryItem) -> Result<Vec<String>, clio_types::AmError> {
+        Ok(Vec::new())
+    }
+}
+
+/// An admission gate over the system defaults and an empty bank sample.
+pub(crate) fn gate() -> UpdateAdmission<'static> {
+    let env: &'static RankingEnv = Box::leak(Box::new(RankingEnv::system_defaults()));
+    UpdateAdmission {
+        policy: AdmissionPolicy::new(env),
+        signal_source: &NoNeighbors,
+        sink: Box::leak(Box::new(VecSink::default())),
+    }
+}
+
 pub(crate) fn args<'a>(
     s: &'a SqliteStore,
     ctx: &'a OpContext,
@@ -102,6 +123,7 @@ pub(crate) fn args<'a>(
         timestamp: "2024-06-01T00:00:00Z",
         continuous_sink: cont,
         triple_sink: triple,
+        admission: gate(),
     }
 }
 
@@ -276,8 +298,8 @@ fn t_discrete_stores_the_value_and_links_the_replacement() {
         stored.snapshot
     );
     assert!(
-        stored.admission_score.is_none(),
-        "the replacement must not inherit the prior admission score: {:?}",
+        stored.admission_score.is_some(),
+        "the replacement carries the score the gates gave it: {:?}",
         stored.admission_score
     );
     assert!(stored.tx_until.is_none(), "the replacement must be active");

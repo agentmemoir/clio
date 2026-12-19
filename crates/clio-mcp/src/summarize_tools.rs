@@ -222,7 +222,8 @@ fn regenerate(
     };
     let request = ExtractRequest {
         context: None,
-        source_text: serde_json::to_string(&snapshot).expect("serialize snapshot as source text"),
+        source_text: serde_json::to_string(&clio_config::secret::scrubbed_clone(&snapshot))
+            .expect("serialize snapshot as source text"),
         tool_payload: None,
         schema_template: snapshot.clone(),
         verify_feedback: None,

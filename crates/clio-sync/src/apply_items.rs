@@ -111,7 +111,13 @@ pub(crate) fn apply_item_upsert(
             }
             _ => {}
         }
-        engine.store.update_memory_item(&item, "sync-apply")?;
+        match engine.store.update_memory_item(&item, "sync-apply") {
+            // A payload the store refuses stays refused on every retry.
+            Err(err) if err.code == ErrorCode::InvalidArgument => {
+                return dead_letter(engine, m, envelope_json, &err);
+            }
+            other => other?,
+        }
     } else {
         engine.store.create_memory_item(&item, "sync-apply")?;
     }

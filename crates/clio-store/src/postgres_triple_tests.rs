@@ -297,3 +297,38 @@ fn postgres_triple_context_parity() {
         .and_then(|t| t.context.clone());
     assert_eq!(listed_ctx.as_deref(), Some("pg carrier context"));
 }
+
+#[test]
+fn a_backdated_close_is_refused_and_the_prior_edge_stays_open() {
+    let _guard = lock_pg_test();
+    let Some(store) = open_pg() else {
+        return;
+    };
+    let bank = unique("pg-trip-backdated");
+    let (i1, i2, e1, e2) = (unique("i1"), unique("i2"), unique("e1"), unique("e2"));
+    let t = "2026-06-01T00:00:00Z";
+    let early = "2020-01-01T00:00:00Z";
+    store
+        .commit_triple_add(
+            &carrier(&i1, &bank, "Chicago", t, t),
+            &edge(&e1, &bank, &i1, "Chicago", t, t),
+            true,
+            "agent",
+        )
+        .unwrap();
+    let err = store
+        .commit_triple_add(
+            &carrier(&i2, &bank, "Boston", early, t),
+            &edge(&e2, &bank, &i2, "Boston", early, t),
+            true,
+            "agent",
+        )
+        .expect_err("a supersession cannot end the prior before it began");
+    assert_eq!(err.code, clio_types::ErrorCode::InvalidArgument, "{err:?}");
+    let err = store
+        .triple_end(&bank, "Alice", "lives_in", None, early, t)
+        .expect_err("an end cannot precede the start");
+    assert_eq!(err.code, clio_types::ErrorCode::InvalidArgument, "{err:?}");
+    let prior = store.get_triple(&bank, &e1).unwrap().unwrap();
+    assert_eq!(prior.valid_until, None, "the prior edge is still open");
+}

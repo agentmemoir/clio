@@ -227,7 +227,7 @@ pub struct TemplateApiExtractor<T: Transport> {
 
 impl<T: Transport> Extractor for TemplateApiExtractor<T> {
     fn extract(&self, req: &ExtractRequest) -> Result<ExtractCandidate, AmError> {
-        use clio_config::secret::{masked_clone, scrub_inline_secrets};
+        use clio_config::secret::{scrub_inline_secrets, scrubbed_clone};
         // Fail closed at the adapter boundary: this is a public entry point, so
         // a direct caller that bypassed the orchestration path must not be able
         // to egress an empty or unbounded context.
@@ -235,16 +235,16 @@ impl<T: Transport> Extractor for TemplateApiExtractor<T> {
             clio_types::validate_context(context)?;
         }
         // Egress is scrubbed like the hosted chat path: inline `key: secret`
-        // pairs leave the source text, secret-looking fields leave the tool
-        // payload and retry feedback, and the caller-supplied context leaves
-        // as scrubbed untrusted data, before the body crosses the process
-        // boundary.
+        // pairs leave the source text and retry feedback, secret-looking fields
+        // and inline secrets leave the template and the tool payload, and the
+        // caller-supplied context leaves as scrubbed untrusted data, before the
+        // body crosses the process boundary.
         let body = json!({
             "model": self.model,
             "temperature": self.temperature,
-            "template": req.schema_template,
+            "template": scrubbed_clone(&req.schema_template),
             "text": scrub_inline_secrets(&req.source_text),
-            "tool_payload": req.tool_payload.as_ref().map(masked_clone),
+            "tool_payload": req.tool_payload.as_ref().map(scrubbed_clone),
             "verify_feedback": req.verify_feedback.as_deref().map(scrub_inline_secrets),
             "context": req.context.as_deref().map(scrub_inline_secrets),
         });

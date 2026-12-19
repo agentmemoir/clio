@@ -204,6 +204,29 @@ pub fn masked_clone(value: &Value) -> Value {
     out
 }
 
+/// Return a masked deep clone of `value` with inline secrets scrubbed from
+/// every string leaf.
+///
+/// [`masked_clone`] judges a leaf by its name, so a secret written as prose
+/// under an ordinary name (`"note": "api_key: sk-live-…"`) survives it. A copy
+/// of memory content that leaves the process — a provider request, a log line —
+/// goes through this instead.
+#[must_use]
+pub fn scrubbed_clone(value: &Value) -> Value {
+    let mut out = masked_clone(value);
+    scrub_string_leaves(&mut out);
+    out
+}
+
+fn scrub_string_leaves(value: &mut Value) {
+    match value {
+        Value::String(text) => *text = scrub_inline_secrets(text),
+        Value::Array(items) => items.iter_mut().for_each(scrub_string_leaves),
+        Value::Object(map) => map.values_mut().for_each(scrub_string_leaves),
+        _ => {}
+    }
+}
+
 /// Mask a value that was selected out of a larger document at `path`.
 ///
 /// A path lookup can land on a scalar (for example `credentials.api_key`),
@@ -246,8 +269,12 @@ pub fn mask_string_secrets(path: &str, value: &mut Value) {
             }
         }
         Value::Array(items) => {
+            // A scalar element is judged by the array's own name: a list under
+            // `api_key` holds secrets exactly as one value there would.
+            let key = path.rsplit('.').next().unwrap_or(path);
+            let key = key.split('[').next().unwrap_or(key);
             for (i, item) in items.iter_mut().enumerate() {
-                mask_string_secrets(&format!("{path}[{i}]"), item);
+                mask_member(&format!("{path}[{i}]"), key, item);
             }
         }
         _ => {}

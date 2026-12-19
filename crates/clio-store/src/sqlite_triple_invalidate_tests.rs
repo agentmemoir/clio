@@ -74,3 +74,25 @@ fn invalidate_item_after_the_row_start_keeps_the_requested_stamp() {
     let row = s.get_memory_item(&bank, "item-a").unwrap().unwrap();
     assert_eq!(row.tx_until.as_deref(), Some("2026-03-01T00:00:00Z"));
 }
+
+#[test]
+fn invalidate_item_before_the_row_start_is_refused_and_writes_nothing() {
+    let s = store();
+    let bank = unique("b-inv-backdated");
+    s.create_memory_item(&item("item-a", &bank), "agent")
+        .expect("create");
+    let err = s
+        .invalidate_item(
+            &bank,
+            "item-a",
+            "2020-01-01T00:00:00Z",
+            START,
+            None,
+            "agent",
+        )
+        .expect_err("an item cannot end before it began");
+    assert_eq!(err.code, clio_types::ErrorCode::InvalidArgument, "{err:?}");
+    let row = s.get_memory_item(&bank, "item-a").unwrap().unwrap();
+    assert_eq!(row.valid_until, None, "the row is still open");
+    assert_eq!(row.tx_until, None, "the row is still open");
+}
