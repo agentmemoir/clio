@@ -3,18 +3,18 @@
 
 A tag push starts `.github/workflows/release.yml`, and its release job signs the checksum manifest with the release key. A tag can name any commit, so the workflow itself must refuse a commit that is not on master or that CI has not passed, and the job that holds the key must run in a deployment environment, where protection rules and an environment-scoped secret can apply.
 
-This check reads the workflow lines and states those properties as text that must be present:
+This check reads the workflow lines and states those properties as keys and text that must be present:
 
 - one job, the gate, checks out the whole history, runs `git merge-base --is-ancestor` against `origin/master`, and asks the Actions API for a successful push run of `ci.yml` and of `scoped-coverage.yml` on that commit;
 - every other job reaches the gate through `needs:`, so nothing builds or publishes before it passes;
 - the gate job has no `if:` or `continue-on-error`, and no other job has a job-level `if:` that could run it after the gate fails;
-- every job that reads the signing secret or holds `contents: write` or `write-all` declares `environment:`;
-- the job that reads the signing secret runs `release_gate_check.py --environment` before it reads the secret, holds `actions: read`, and has no `if:` or `continue-on-error`;
+- every job that reads the signing secret or holds `contents: write` or `write-all` declares `environment:`, and the job that reads the secret declares `environment: release`;
+- the job that reads the signing secret runs the environment check step before the step that reads the secret, holds `actions: read`, and has no `if:` or `continue-on-error`; the check step's script is a literal block of exactly the three lines in `ENVIRONMENT_SCRIPT`, so a `|| true`, a faked answer, or a folded block does not count, and the step sets no `shell:`;
 - the workflow never tells the reader to keep the signing key as a repository secret.
 
 Comment lines are ignored, so a guard written only in a comment does not count.
 
-It parses no YAML: a job is a two-space key under `jobs:`, and `needs:` is read in its inline forms. It proves that the guards are written, not that they work on a runner.
+It parses no YAML, because a full parse needs a library and every script here runs on the standard library alone. It reads the structure a reader would: a job is a two-space key under `jobs:`, a step starts with a six-space list dash, and a block scalar owns the lines indented deeper than its key. A key is matched as YAML spells it: quoted or not, after a list dash or not, with or without space before the colon. `needs:` is read in its inline forms, and `environment:` as a value or a nested `name:`. It proves that the guards are written, not that they work on a runner.
 
 With `--environment`, it reads the answers of `GET /repos/{owner}/{repo}/environments/release` and of that environment's `deployment-branch-policies`, and fails unless the environment requires a reviewer and allows deployments only from tags that match `v*`. An empty or unreadable answer is a finding, so a missing environment or a token without `actions: read` stops the release.
 
@@ -60,14 +60,31 @@ GATE_TOKENS = (
     ("scoped-coverage.yml", "the test workflow's result is not required"),
 )
 
-JOB_KEY = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
-NEEDS = re.compile(r"^    needs:\s*(.+?)\s*$")
-SIGNING = ("CLIO_RELEASE_SIGNING_KEY", "contents: write", "write-all")
-#: Text that lets a gate step pass or be skipped when its check fails.
-SWITCHES = ("continue-on-error", "if:")
+def key(name: str, indent: str = r"\s*") -> re.Pattern[str]:
+    """A mapping key as YAML spells it: after an optional list dash, quoted or not, with optional space before the colon. Group 2 is its value."""
+    return re.compile(rf"""^{indent}(?:-\s+)?(["']?){re.escape(name)}\1\s*:(?:\s+(.*?))?\s*$""")
+
+
+JOB_KEY = re.compile(r"""^  (["']?)([A-Za-z0-9_-]+)\1\s*:\s*$""")
+NEEDS = key("needs", "    ")
+JOB_IF = key("if", "    ")
+ENVIRONMENT = key("environment", "    ")
+ENVIRONMENT_NAME = key("name", "      ")
+SHELL = key("shell")
+ACTIONS_READ = re.compile(r"""^\s*(["']?)actions\1\s*:\s*read\s*$""")
+#: A key that gives a job a write token: `contents: write` or `permissions: write-all`.
+WRITE = re.compile(r"""^\s*(["']?)(contents|permissions)\1\s*:\s*(write|write-all)\s*$""")
+STEP = re.compile(r"^      - ")
+RUN = re.compile(r"""^(\s*(?:-\s+)?)(["']?)run\2\s*:\s*(.*?)\s*$""")
 SECRET = "CLIO_RELEASE_SIGNING_KEY"
-#: The step that refuses an unprotected `release` environment before signing.
-ENVIRONMENT_CHECK = "release_gate_check.py --environment"
+#: Keys that let a step pass or be skipped when its check fails, each with the name a finding shows.
+SWITCHES = (("continue-on-error", key("continue-on-error")), ("if:", key("if")))
+#: The whole script of the step that refuses an unprotected `release` environment before signing.
+ENVIRONMENT_SCRIPT = (
+    'environment="$(gh api "repos/$GITHUB_REPOSITORY/environments/release")" || environment=\'\'',
+    'policies="$(gh api "repos/$GITHUB_REPOSITORY/environments/release/deployment-branch-policies")" || policies=\'\'',
+    'python3 scripts/release_gate_check.py --environment "$environment" "$policies"',
+)
 
 NO_REVIEWER = "the `release` environment requires no reviewer, so a release signs with nobody approving it"
 NO_TAG_RULE = "the `release` environment does not limit deployments to tags that match `v*`, so a run from another branch or tag can sign"
@@ -91,7 +108,7 @@ def jobs(text: str) -> dict[str, list[str]]:
             continue
         match = JOB_KEY.match(line)
         if match:
-            current = match.group(1)
+            current = match.group(2)
             found[current] = []
         elif current is not None:
             found[current].append(line)
@@ -101,9 +118,69 @@ def jobs(text: str) -> dict[str, list[str]]:
 def needs(lines: list[str]) -> list[str]:
     for line in lines:
         match = NEEDS.match(line)
-        if match:
-            return [name.strip() for name in match.group(1).strip("[]").split(",") if name.strip()]
+        if match and match.group(2):
+            return [name.strip() for name in match.group(2).strip("[]").split(",") if name.strip()]
     return []
+
+
+def switches(lines: list[str]) -> list[str]:
+    return [word for word, pattern in SWITCHES if any(pattern.match(line) for line in lines)]
+
+
+def _scalar(value: str | None) -> str:
+    return (value or "").split(" #")[0].strip().strip("\"'")
+
+
+def environment_name(lines: list[str]) -> str | None:
+    """The job's `environment:`, written as a value or as a nested `name:`; None when the job has none."""
+    for index, line in enumerate(lines):
+        match = ENVIRONMENT.match(line)
+        if not match:
+            continue
+        if match.group(2):
+            return _scalar(match.group(2))
+        for nested in lines[index + 1 :]:
+            if nested.strip() and not nested.startswith("      "):
+                break
+            found = ENVIRONMENT_NAME.match(nested)
+            if found:
+                return _scalar(found.group(2))
+        return ""
+    return None
+
+
+def steps(lines: list[str]) -> list[list[str]]:
+    """The job's steps, each from its six-space list dash to the next one or to the first shallower line."""
+    found: list[list[str]] = []
+    open_step = False
+    for line in lines:
+        if STEP.match(line):
+            found.append([line])
+            open_step = True
+        elif open_step and (not line.strip() or line.startswith("        ")):
+            found[-1].append(line)
+        else:
+            open_step = False
+    return found
+
+
+def environment_check(step: list[str]) -> bool:
+    """Whether the step's `run:` is a literal block that holds exactly `ENVIRONMENT_SCRIPT`."""
+    for index, line in enumerate(step):
+        match = RUN.match(line)
+        if not match:
+            continue
+        if match.group(3) != "|":
+            return False
+        column = len(match.group(1))
+        body: list[str] = []
+        for inner in step[index + 1 :]:
+            if inner.strip() and len(inner) - len(inner.lstrip()) <= column:
+                break
+            if inner.strip():
+                body.append(inner.strip())
+        return tuple(body) == ENVIRONMENT_SCRIPT
+    return False
 
 
 def findings(text: str) -> list[str]:
@@ -118,7 +195,7 @@ def findings(text: str) -> list[str]:
     else:
         body = "\n".join(table[gate])
         out += [f"job {gate}: missing `{token}`: {why}" for token, why in GATE_TOKENS if token not in body]
-        out += [f"job {gate}: `{word}` can let the gate pass or be skipped when its check fails" for word in SWITCHES if word in body]
+        out += [f"job {gate}: `{word}` can let the gate pass or be skipped when its check fails" for word in switches(table[gate])]
 
     def reaches(name: str, seen: frozenset[str] = frozenset()) -> bool:
         if name == gate:
@@ -128,11 +205,14 @@ def findings(text: str) -> list[str]:
     for name, lines in table.items():
         if gate is not None and name != gate and not reaches(name):
             out.append(f"job {name}: does not need {gate}, so it runs before the gate passes")
-        if name != gate and any(line.startswith("    if:") for line in lines):
+        if name != gate and any(JOB_IF.match(line) for line in lines):
             out.append(f"job {name}: a job-level `if:` can run it after the gate fails")
         body = "\n".join(lines)
-        if any(token in body for token in SIGNING) and not any(line.startswith("    environment:") for line in lines):
+        environment = environment_name(lines)
+        if (SECRET in body or any(WRITE.match(line) for line in lines)) and environment is None:
             out.append(f"job {name}: holds the signing secret or a write token with no `environment:`")
+        elif SECRET in body and environment != "release":
+            out.append(f"job {name}: runs in environment `{environment}`, not `release`, so the release protection rules do not apply to it")
         if SECRET in body:
             out += signing_findings(name, lines)
     if re.search(r"repository secret", text, re.IGNORECASE):
@@ -142,15 +222,17 @@ def findings(text: str) -> list[str]:
 
 def signing_findings(name: str, lines: list[str]) -> list[str]:
     """What the job that reads the signing key lacks to refuse an unprotected environment before it signs."""
-    body = "\n".join(lines)
-    check = next((index for index, line in enumerate(lines) if ENVIRONMENT_CHECK in line), None)
-    secret = next(index for index, line in enumerate(lines) if SECRET in line)
+    job_steps = steps(lines)
+    check = next((index for index, step in enumerate(job_steps) if environment_check(step)), None)
+    secret = next((index for index, step in enumerate(job_steps) if SECRET in "\n".join(step)), None)
     out: list[str] = []
-    if check is None or check > secret:
-        out.append(f"job {name}: does not run `{ENVIRONMENT_CHECK}` before it reads the signing key, so it signs in an unprotected environment")
-    if "actions: read" not in body:
+    if check is None or secret is None or check > secret:
+        out.append(f"job {name}: does not run the environment check step, a literal `run: |` block of exactly `ENVIRONMENT_SCRIPT`, before the step that reads the signing key, so it can sign in an unprotected environment")
+    elif any(SHELL.match(line) for line in job_steps[check]):
+        out.append(f"job {name}: the environment check step sets `shell:`, which can change whether its refusal fails the step")
+    if not any(ACTIONS_READ.match(line) for line in lines):
         out.append(f"job {name}: has no `actions: read`, so it cannot read the release environment's protection rules")
-    out += [f"job {name}: `{word}` can let it sign when the environment check fails" for word in SWITCHES if word in body]
+    out += [f"job {name}: `{word}` can let it sign when the environment check fails" for word in switches(lines)]
     return out
 
 
@@ -235,13 +317,25 @@ jobs:
       contents: write
       actions: read
     steps:
-      - run: python3 scripts/release_gate_check.py --environment "$environment" "$policies"
+      - name: Refuse an unprotected release environment
+        run: |
+          environment="$(gh api "repos/$GITHUB_REPOSITORY/environments/release")" || environment=''
+          policies="$(gh api "repos/$GITHUB_REPOSITORY/environments/release/deployment-branch-policies")" || policies=''
+          python3 scripts/release_gate_check.py --environment "$environment" "$policies"
       - env:
           KEY: ${{ secrets.CLIO_RELEASE_SIGNING_KEY }}
 """
 
 #: The step in `GATED` that refuses an unprotected environment.
-ENV_STEP = '      - run: python3 scripts/release_gate_check.py --environment "$environment" "$policies"\n'
+ENV_STEP = """      - name: Refuse an unprotected release environment
+        run: |
+          environment="$(gh api "repos/$GITHUB_REPOSITORY/environments/release")" || environment=''
+          policies="$(gh api "repos/$GITHUB_REPOSITORY/environments/release/deployment-branch-policies")" || policies=''
+          python3 scripts/release_gate_check.py --environment "$environment" "$policies"
+"""
+
+#: The first line of the environment check's script, which a faked answer replaces.
+BODY_LINE = ENV_STEP.splitlines(keepends=True)[2]
 
 #: The API answer for a `release` environment that requires a reviewer and admits custom deployment rules.
 PROTECTED = {
@@ -297,9 +391,20 @@ def _self_test() -> int:
         ("repository secret advice", GATED.replace("KEY: ${{", "# add it to the repository secrets\n          KEY: ${{"), ["repository secret"]),
         ("environment not checked", GATED.replace(ENV_STEP, ""), ["job release: does not run"]),
         ("environment checked after signing", GATED.replace(ENV_STEP, "") + ENV_STEP, ["job release: does not run"]),
-        ("environment check skipped", GATED.replace(ENV_STEP, ENV_STEP.replace("      - run:", "      - if: false\n        run:")), ["`if:` can let it sign"]),
-        ("environment check may fail", GATED.replace(ENV_STEP, ENV_STEP.replace("      - run:", "      - continue-on-error: true\n        run:")), ["`continue-on-error` can let it sign"]),
+        ("environment check skipped", GATED.replace(ENV_STEP, ENV_STEP.replace("        run: |\n", "        if: false\n        run: |\n")), ["`if:` can let it sign"]),
+        ("environment check may fail", GATED.replace(ENV_STEP, ENV_STEP.replace("        run: |\n", "        continue-on-error: true\n        run: |\n")), ["`continue-on-error` can let it sign"]),
         ("environment not readable", GATED.replace("      contents: write\n      actions: read\n", "      contents: write\n"), ["has no `actions: read`"]),
+        ("spaced if on a gate step", GATED.replace("      - run: |\n", "      - if : false\n        run: |\n"), ["`if:`"]),
+        ("quoted if on a gate step", GATED.replace("      - run: |\n", "      - 'if': false\n        run: |\n"), ["`if:`"]),
+        ("spaced if on the environment check", GATED.replace(ENV_STEP, ENV_STEP.replace("        run: |\n", "        if : false\n        run: |\n")), ["`if:` can let it sign"]),
+        ("spaced if on the release job", GATED.replace("  release:\n    needs: [build]\n", "  release:\n    needs: [build]\n    if : always()\n"), ["job release: a job-level", "`if:` can let it sign"]),
+        ("environment check result discarded", GATED.replace('"$policies"\n', '"$policies" || true\n'), ["job release: does not run"]),
+        ("environment answer faked", GATED.replace(BODY_LINE, "          environment='{}'\n"), ["job release: does not run"]),
+        ("environment check folded", GATED.replace(ENV_STEP, ENV_STEP.replace("run: |", "run: >")), ["job release: does not run"]),
+        ("environment check with its own shell", GATED.replace(ENV_STEP, ENV_STEP.replace("        run: |\n", "        shell: bash {0}\n        run: |\n")), ["`shell:`"]),
+        ("signing job in another environment", GATED.replace("    environment: release\n", "    environment: other\n"), ["job release: runs in environment `other`"]),
+        ("environment named in mapping form", GATED.replace("    environment: release\n", "    environment:\n      name: release\n"), []),
+        ("spaced write permission without environment", GATED.replace("  build:\n    needs: verify\n", "  build:\n    needs: verify\n    permissions:\n      contents : write\n"), ["job build: holds the signing secret"]),
         ("no jobs", "on: push\n", ["no jobs found"]),
     ]
     checks = [(name, findings(text), expected) for name, text, expected in cases]
