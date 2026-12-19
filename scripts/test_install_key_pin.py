@@ -85,6 +85,18 @@ class KeyPinTests(InstallerCase):
             self.assert_installed(self.install(self.release_with_pin(body)))
             (self.install_dir / "clio").unlink()
 
+    def test_two_installs_under_umask_002_both_succeed(self) -> None:
+        # The installer creates its own directory, so a second run must accept it
+        # whatever umask the first run inherited.
+        release = self.release_with_pin(f"{fingerprint(self.key)}\n")
+        old = os.umask(0o002)
+        try:
+            self.assert_installed(self.install(release))
+            (self.install_dir / "clio").unlink()
+            self.assert_installed(self.install(release))
+        finally:
+            os.umask(old)
+
     def test_a_key_the_list_does_not_hold_is_refused(self) -> None:
         (self.base / "other").mkdir()
         other, _ = make_keypair(self.base / "other")

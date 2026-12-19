@@ -315,7 +315,9 @@ release is wrong or the transfer was altered."
     [ -f "$workdir/$BIN_NAME-$target/$BIN_NAME" ] \
         || die "the archive did not contain the expected binary at $BIN_NAME-$target/$BIN_NAME"
 
-    mkdir -p "$INSTALL_DIR"
+    # Created without group or other write permission whatever the caller's
+    # umask, so the check above accepts this directory on the next run.
+    (umask 022 && mkdir -p "$INSTALL_DIR")
     # Install to a fresh name in the destination directory and rename, so a
     # download that is interrupted here cannot leave a half-written binary on
     # the user's PATH under the real name. mktemp creates that name itself, so
