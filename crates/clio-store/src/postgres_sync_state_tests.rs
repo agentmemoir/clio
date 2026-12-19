@@ -169,3 +169,33 @@ fn postgres_sync_state_reads_back_what_was_written() {
     );
     assert!(!store.persona_context_erased(&bank).expect("probe"));
 }
+
+/// A redelivery of an operator-acked id keeps the row acked.
+#[test]
+fn postgres_dead_letter_reopen_keeps_an_acked_row_acked() {
+    let _guard = lock_pg_test();
+    let Some(store) = pg() else { return };
+    let row = SyncDeadLetterRow {
+        sync_mutation_id: unique("pg-dlq-acked"),
+        bank_id: unique("pg-dlq-acked-bank"),
+        reason_code: "malformed".into(),
+        detail: "first".into(),
+        envelope_json: "{}".into(),
+        status: DeadLetterStatus::Open,
+        first_seen: "2026-06-02T00:00:00Z".into(),
+        last_error: None,
+        updated_at: None,
+    };
+    store.dead_letter_open(&row).expect("open");
+    store
+        .dead_letter_ack_skip(&row.sync_mutation_id, "2026-06-03T00:00:00Z")
+        .expect("ack");
+    store.dead_letter_open(&row).expect("reopen");
+    assert_eq!(
+        store
+            .dead_letter_status(&row.sync_mutation_id)
+            .expect("status"),
+        Some(DeadLetterStatus::AckedSkip),
+        "a redelivery must not reopen an acked row"
+    );
+}

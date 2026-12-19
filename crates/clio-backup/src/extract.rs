@@ -36,7 +36,7 @@
 //! Keep this module focused on extracting an archive's declared members.
 
 use crate::KEY_MEMBER;
-use crate::container::{ArchiveReader, MemberHeader};
+use crate::container::{ArchiveReader, MemberHeader, ReaderBounds};
 use crate::dump_meta::{DUMP_TABLES_PREFIX, DumpMeta};
 use crate::extract_dump_tables::{
     check_dump_tables_complete, declared_table, read_dump_meta, take_dump_table,
@@ -133,7 +133,11 @@ pub fn extract_members(
             return Err(staging::io_error(&context, &error));
         }
     };
-    let mut reader = ArchiveReader::new(file)?;
+    // The declared members must fit before any is staged, and the reader
+    // inflates no more than they declare.
+    crate::free_space::require_room(dir, manifest.declared_member_bytes())?;
+    let bounds = ReaderBounds::for_declared(manifest.declared_member_bytes());
+    let mut reader = ArchiveReader::with_bounds(file, bounds)?;
     let mut payload: Option<ExtractedMember> = None;
     let mut key: Option<ExtractedMember> = None;
     // A Postgres dump's table members are declared by `dump/meta.json`, not by
@@ -149,7 +153,10 @@ pub fn extract_members(
         if header.name == manifest.payload.member {
             let taken = take_payload(&mut reader, manifest, &header, dir, &mut journal)?;
             if postgres {
-                meta = Some(read_dump_meta(&taken, manifest)?);
+                let read = read_dump_meta(&taken, manifest)?;
+                crate::free_space::require_room(dir, read.table_member_bytes())?;
+                reader.allow_more(read.table_member_bytes());
+                meta = Some(read);
             }
             payload = Some(taken);
         } else if header.name == KEY_MEMBER {
@@ -336,6 +343,10 @@ pub(crate) fn staging_failure(member: &str, did: &str, error: &AmError) -> AmErr
 #[cfg(test)]
 #[path = "extract_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "extract_bounds_tests.rs"]
+mod extract_bounds_tests;
 
 /// The staging-directory refusals, which are the machine's fault.
 #[cfg(test)]

@@ -191,6 +191,7 @@ impl TaskRecord {
                 "task record id, bank_id, item_id, task_id, and subject_id are required",
             ));
         }
+        crate::validate_subject_id(&self.subject_id)?;
         if self.version < 1 {
             return Err(AmError::new(
                 ErrorCode::OutOfRange,
@@ -277,6 +278,7 @@ impl FailureRecord {
                 "failure record id, bank_id, item_id, task_id, and subject_id are required",
             ));
         }
+        crate::validate_subject_id(&self.subject_id)?;
         if self.attempt_n < 1 {
             return Err(AmError::new(
                 ErrorCode::OutOfRange,

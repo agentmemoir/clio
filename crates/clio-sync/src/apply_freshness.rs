@@ -198,8 +198,10 @@ pub(crate) fn unplaceable_stamp_value(err: &AmError) -> Option<&str> {
 /// the past is refused as an age bound: `max_envelope_skew_secs` seconds, which
 /// is the operator setting. A stamp too far in the future is refused by
 /// [`ENVELOPE_FUTURE_ALLOWANCE_SECS`], which keeps a fast clock from reordering
-/// the merge. A past bound of `0` disables both distance bounds, but a stamp
-/// this build cannot place is refused at every bound.
+/// the merge. A past bound of `0` disables the age bound only: the future
+/// allowance applies at every setting, because a stamp far ahead of real time
+/// wins every later comparison whatever the age bound is. A stamp this build
+/// cannot place is refused at every bound.
 pub(crate) fn is_stale(engine: &ApplyEngine<'_>, transaction_time: &str) -> bool {
     let Some(written) = writer_stamp_epoch(transaction_time) else {
         // A stamp this crate cannot place says nothing about freshness, so the
@@ -207,16 +209,19 @@ pub(crate) fn is_stale(engine: &ApplyEngine<'_>, transaction_time: &str) -> bool
         // stamp as malformed, not as old.
         return true;
     };
+    let now = (engine.clock)();
+    let max_ahead = i64::try_from(ENVELOPE_FUTURE_ALLOWANCE_SECS).unwrap_or(i64::MAX);
+    // `saturating_sub` keeps an extreme clock reading from overflowing: either
+    // difference is then far larger than any bound and the stamp is refused.
+    if written.saturating_sub(now) > max_ahead {
+        return true;
+    }
     let max_age = engine.max_envelope_skew_secs;
     if max_age == 0 {
         return false;
     }
-    let now = (engine.clock)();
     let max_age = i64::try_from(max_age).unwrap_or(i64::MAX);
-    let max_ahead = i64::try_from(ENVELOPE_FUTURE_ALLOWANCE_SECS).unwrap_or(i64::MAX);
-    // `saturating_sub` keeps an extreme clock reading from overflowing: either
-    // difference is then far larger than any bound and the stamp is refused.
-    now.saturating_sub(written) > max_age || written.saturating_sub(now) > max_ahead
+    now.saturating_sub(written) > max_age
 }
 
 /// A clock seam pinned to one epoch second, for tests.

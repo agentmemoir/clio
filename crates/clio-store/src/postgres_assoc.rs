@@ -236,11 +236,24 @@ impl PostgresStore {
     }
 }
 
-/// Transaction-scoped association-edge upsert (batch executor reuse).
+/// Transaction-scoped association-edge upsert (batch executor reuse). An edge
+/// with an endpoint whose subject was erased is refused.
 pub(crate) fn put_assoc_edge_tx(
     tx: &mut postgres::Transaction<'_>,
     edge: &AssocEdgeRecord,
 ) -> Result<(), AmError> {
+    let erased: bool = tx
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM items i \
+             JOIN subject_keys k ON k.subject_id = i.subject_id \
+             WHERE i.bank_id = $1 AND i.id IN ($2, $3) AND k.status = 'shredded')",
+            &[&edge.bank_id, &edge.source_id, &edge.target_id],
+        )
+        .am("assoc edge erased-endpoint probe")?
+        .get(0);
+    if erased {
+        return Err(crate::sqlite_assoc::erased_endpoint_err());
+    }
     let ts = now_iso();
     let kind = edge.assoc_kind.as_str().to_owned();
     let weight = edge.weight;
@@ -307,3 +320,7 @@ pub(crate) fn record_audit_event_tx(
 #[cfg(test)]
 #[path = "postgres_assoc_edge_tests.rs"]
 mod postgres_assoc_edge_tests;
+
+#[cfg(test)]
+#[path = "postgres_assoc_erased_tests.rs"]
+mod postgres_assoc_erased_tests;

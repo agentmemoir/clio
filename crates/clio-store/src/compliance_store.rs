@@ -85,12 +85,8 @@ pub(crate) fn validate_spec(spec: &SubjectEraseSpec<'_>) -> Result<(), AmError> 
     if spec.bank_id.is_empty() {
         return Err(AmError::new(ErrorCode::MissingBank, "bank is required"));
     }
-    if spec.subject_id.trim().is_empty() {
-        return Err(AmError::new(
-            ErrorCode::InvalidArgument,
-            "subject_id is required",
-        ));
-    }
+    // A reserved key slot is never a subject, so no erasure can destroy one.
+    clio_types::validate_subject_id(spec.subject_id)?;
     if spec.request_id.trim().is_empty() || spec.legal_basis.trim().is_empty() {
         return Err(AmError::new(
             ErrorCode::InvalidArgument,
@@ -287,3 +283,7 @@ mod compliance_store_pg_export_read_tests;
 #[cfg(test)]
 #[path = "compliance_store_subject_shred_guard_tests.rs"]
 mod compliance_store_subject_shred_guard_tests;
+
+#[cfg(test)]
+#[path = "compliance_store_subject_id_tests.rs"]
+mod compliance_store_subject_id_tests;

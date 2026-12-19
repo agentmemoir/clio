@@ -348,3 +348,33 @@ fn sealed_content_short_circuits_both_effects() {
         ApplyOutcome::Applied
     );
 }
+
+/// Erasure keeps the endpoint item rows, so a synced edge to an erased
+/// subject would otherwise land again. It is quarantined as the erased subject
+/// and no edge is stored.
+#[test]
+fn assoc_to_an_erased_subject_dead_letters_as_erased_subject() {
+    let (store, kms) = fixture();
+    let bank = "b-edge-erased";
+    seed_endpoints(&store, bank);
+    store
+        .upsert_subject_key_ref("s1", "shredded", "shredded")
+        .expect("shred the endpoints' subject");
+    let up = env(
+        "m-erased",
+        bank,
+        ENTITY_KIND_ASSOC,
+        "edge-erased",
+        OP_UPSERT,
+        "2026-02-02T00:00:00Z",
+        "dev-a",
+        edge_value(bank, "edge-erased", "n-1", "n-2", "2026-02-02T00:00:00Z"),
+    );
+    assert_eq!(
+        apply(&store, Some(kms.as_ref()), &up),
+        ApplyOutcome::DeadLettered {
+            reason_code: "erased_subject".into()
+        }
+    );
+    assert!(store.get_assoc_edge(bank, "edge-erased").unwrap().is_none());
+}

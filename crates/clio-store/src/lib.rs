@@ -302,7 +302,7 @@ pub use sqlite_content::sqlite_content_digest;
 pub use sqlite_integrity::sqlite_integrity_ok;
 pub use sqlite_ops::sqlite_store_counts;
 pub use sqlite_snapshot::{
-    CONSISTENCY, METHOD, PAYLOAD_MEMBER, SnapshotFacts, snapshot_sqlite_into,
+    CONSISTENCY, METHOD, PAYLOAD_MEMBER, SnapshotFacts, StoreHold, snapshot_sqlite_into,
 };
 pub use store::Store;
 pub use store_lock::ExclusiveHold;

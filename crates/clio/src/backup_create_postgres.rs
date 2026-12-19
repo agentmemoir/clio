@@ -14,8 +14,9 @@
 //!
 //! ## Does not own
 //! - The dump transaction itself (see `clio-store`'s postgres dump half)
-//! - The SQLite create path and the shared report view (see
-//!   `backup_create_cli`, which owns the dispatch and the views)
+//! - The SQLite create path (see `backup_create_sqlite`) and the shared
+//!   report view (see `backup_create_cli`, which owns the dispatch and the
+//!   views)
 //! - Archive assembly (see `clio-backup`)
 //!
 //! ## Boundary

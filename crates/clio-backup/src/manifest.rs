@@ -162,6 +162,19 @@ pub struct BackupManifest {
 }
 
 impl BackupManifest {
+    /// The member bytes this manifest declares: the payload and, when the
+    /// archive carries one, the key member. A reader bounds what it inflates by
+    /// this figure, so a small archive cannot decode to far more than it says.
+    #[must_use]
+    pub fn declared_member_bytes(&self) -> u64 {
+        let keys = if self.keys.carries_key_member() {
+            self.keys.bytes.unwrap_or(0)
+        } else {
+            0
+        };
+        self.payload.bytes.saturating_add(keys)
+    }
+
     /// Serialize to deterministic JSON bytes.
     pub fn to_json_bytes(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("manifest serialization cannot fail")

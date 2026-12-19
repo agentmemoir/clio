@@ -16,6 +16,7 @@
 //! - Behavior coverage for the sealed branch of `apply_and_record`
 //! - Behavior coverage for a sealed denial carrier's actor gate
 //! - Behavior coverage for the envelope-bank refusal and `decode_push` failures
+//! - Behavior coverage for handle resolution on a sealed handled row
 //!
 //! ## Does not own
 //! - The plaintext carrier's erasure-actor and covered-bank gates
@@ -36,12 +37,13 @@ use crate::crypto::SyncCipherKey;
 use crate::denial::{DenialCarrier, denial_mutation, denied_bank_marker};
 use crate::denial_fixtures::FakeDenial;
 use crate::protocol::{
-    ENTITY_KIND_ITEM, OP_UPSERT, REASON_ERASED_SUBJECT, REASON_UNAUTHORIZED_ACTOR, SyncMutation,
+    ENTITY_KIND_ITEM, ENTITY_KIND_PERSONA, OP_UPSERT, REASON_ERASED_SUBJECT,
+    REASON_UNAUTHORIZED_ACTOR, SyncMutation,
 };
 use crate::server::server_tests::{http, push_body, sqlite};
 use crate::server::{SyncServer, SyncServerOptions, sync_serve_with_denial};
-use clio_store::{DeadLetterStatus, ErasureDenial, SqliteStore, Store, SyncStore};
-use clio_types::{Actor, ErrorCode};
+use clio_store::{DeadLetterStatus, ErasureDenial, PersonaStore, SqliteStore, Store, SyncStore};
+use clio_types::{Actor, ErrorCode, PersonaStableEntry};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -316,4 +318,91 @@ fn a_push_mutation_that_does_not_decode_is_refused_locally() {
         "the refusal names the mutation: {}",
         err.message
     );
+}
+
+/// One persona row as a client-feeding node sends it with a cipher: the opaque
+/// identifier handle on the wire, the record sealed under the peer's key.
+fn sealed_persona(mid: &str, handle: &str, payload: &Value, key: &SyncCipherKey) -> SyncMutation {
+    let mutation = env(
+        mid,
+        "b-a",
+        ENTITY_KIND_PERSONA,
+        handle,
+        OP_UPSERT,
+        &crate::clock::now_utc(),
+        "dev-a",
+        payload.clone(),
+    );
+    crate::envelope_fixtures::seal_content_for(mutation, key, payload)
+}
+
+/// A sealed persona row carries an opaque handle in place of its attribute key.
+/// The push route opens it and puts the real key back before apply, as the pull
+/// path does, so the row applies instead of being dead-lettered under the
+/// handle.
+#[test]
+fn a_sealed_handled_row_resolves_its_identifier_before_apply() {
+    let s = serve_sealed();
+    let addr = s.server.addr().to_owned();
+    let entry = PersonaStableEntry {
+        bank_id: "b-a".into(),
+        key: "style".into(),
+        value: "terse".into(),
+        confidence: None,
+        source: "explicit".into(),
+        source_ref: Some("ev".into()),
+        context: None,
+        admission_score: 0.5,
+        as_of: "2026-01-02".into(),
+        valid_until: None,
+    };
+    let payload = json!({"record": "stable", "entry": entry});
+    let row = sealed_persona("m-persona", "3f2a9c8b7d6e5f40", &payload, &paired_key());
+    let (status, ack) = push(&addr, &s.token, "b-a", std::slice::from_ref(&row));
+    assert_eq!(status, 200, "{ack}");
+    assert_eq!(ack["accepted"], json!(["m-persona"]), "{ack}");
+    assert_eq!(ack["rejected"], json!([]), "{ack}");
+    let doc = s.store.get_persona_document("b-a").expect("persona");
+    assert_eq!(
+        doc.stable.len(),
+        1,
+        "the opened row applies under its real key"
+    );
+    assert_eq!(doc.stable[0].key, "style");
+    assert!(
+        s.store
+            .dead_letter_list("b-a", DeadLetterStatus::Open, 10)
+            .unwrap()
+            .is_empty(),
+        "nothing is quarantined"
+    );
+    s.server.stop();
+}
+
+/// A sealed handled row whose payload holds no real identifier is refused and
+/// quarantined, never applied under the handle.
+#[test]
+fn a_sealed_handled_row_without_its_identifier_is_refused() {
+    let s = serve_sealed();
+    let addr = s.server.addr().to_owned();
+    let payload = json!({"record": "stable"});
+    let row = sealed_persona("m-noid", "3f2a9c8b7d6e5f40", &payload, &paired_key());
+    let (status, ack) = push(&addr, &s.token, "b-a", std::slice::from_ref(&row));
+    assert_eq!(status, 200, "{ack}");
+    assert_eq!(ack["rejected"], json!(["m-noid"]), "{ack}");
+    let rows = s
+        .store
+        .dead_letter_list("b-a", DeadLetterStatus::Open, 10)
+        .unwrap();
+    assert_eq!(rows.len(), 1, "the refusal is inspectable");
+    assert!(
+        rows[0].detail.contains("opaque identifier handle"),
+        "the refusal names the missing identifier: {}",
+        rows[0].detail
+    );
+    assert!(
+        !rows[0].detail.contains("3f2a9c8b7d6e5f40"),
+        "the refusal never names the handle"
+    );
+    s.server.stop();
 }

@@ -30,7 +30,7 @@
 //!
 //! Keep this module focused on archive verification.
 
-use crate::container::ArchiveReader;
+use crate::container::{ArchiveReader, ReaderBounds};
 use crate::dump_meta::{DUMP_TABLES_PREFIX, DumpMeta};
 use crate::free_space;
 use crate::inventory::read_manifest;
@@ -149,7 +149,8 @@ where
             ));
         }
     };
-    let mut reader = ArchiveReader::new(file)?;
+    let bounds = ReaderBounds::for_declared(manifest.declared_member_bytes());
+    let mut reader = ArchiveReader::with_bounds(file, bounds)?;
     // Beside the archive, so the extracted payload lands in the owner-only
     // directory the snapshot already uses.
     let staging_dir = path.parent().unwrap_or(Path::new("."));
@@ -183,7 +184,9 @@ where
             let staged = stage_payload(&mut reader, staging_dir, name)?;
             seen.members.push(payload_check(&manifest, &staged));
             if postgres {
-                seen.dump_meta = Some(parse_dump_meta(&staged, name)?);
+                let meta = parse_dump_meta(&staged, name)?;
+                reader.allow_more(meta.table_member_bytes());
+                seen.dump_meta = Some(meta);
             }
             seen.members.push(integrity_check(name, &staged, integrity));
         } else if name == KEY_MEMBER {
@@ -410,6 +413,10 @@ pub(crate) fn corrupt(member: &str, error: &AmError) -> AmError {
 #[cfg(test)]
 #[path = "verify_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "verify_bounds_tests.rs"]
+mod verify_bounds_tests;
 
 #[cfg(test)]
 #[path = "verify_fault_tests.rs"]

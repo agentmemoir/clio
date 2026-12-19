@@ -74,6 +74,19 @@ impl<R: Read> ArchiveReader<R> {
         })
     }
 
+    /// Raise the total-size cap by `bytes`, never past the default cap.
+    ///
+    /// A Postgres archive declares its table members in the dump meta, which
+    /// is read from the payload member, so the reader learns their sizes only
+    /// once that member is out.
+    pub fn allow_more(&mut self, bytes: u64) {
+        self.bounds.max_total_bytes = self
+            .bounds
+            .max_total_bytes
+            .saturating_add(bytes)
+            .min(ReaderBounds::default().max_total_bytes);
+    }
+
     /// Open the next member, or `None` after a clean end-of-archive marker.
     ///
     /// This never reads the payload: the declared size is checked against

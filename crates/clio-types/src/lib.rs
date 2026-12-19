@@ -39,6 +39,7 @@ pub mod mcp_tools;
 pub mod net;
 pub mod persona;
 pub mod read;
+pub mod subject;
 pub mod tokens;
 pub mod triple;
 
@@ -75,6 +76,7 @@ pub use persona::{
     validate_persona_source,
 };
 pub use read::{RetrieveHit, SearchDomain};
+pub use subject::{RESERVED_SUBJECT_PREFIX, validate_subject_id};
 pub use tokens::estimate_tokens;
 pub use triple::{
     TimeAxis, TripleAddOutcome, TripleEndOutcome, TripleQuery, TripleRecord, UpdateRule,
