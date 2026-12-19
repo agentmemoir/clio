@@ -18,7 +18,9 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::additive_tools_test_support_tests::{call, call_read, shared_state, state, store_args};
+use crate::additive_tools::additive_tools_test_support_tests::{
+    call, call_read, shared_state, state, store_args,
+};
 use clio_types::ErrorCode;
 use serde_json::json;
 

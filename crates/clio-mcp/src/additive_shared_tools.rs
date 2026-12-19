@@ -76,3 +76,7 @@ pub(crate) fn shared_discard(
         state, "discard", &shared, scope,
     ))
 }
+
+#[cfg(test)]
+#[path = "additive_tools_shared_tests.rs"]
+mod additive_tools_shared_tests;

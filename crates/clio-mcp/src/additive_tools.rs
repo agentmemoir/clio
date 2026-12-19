@@ -380,11 +380,8 @@ fn flag_band_count(state: &McpState, bank: &str, now: &str) -> Option<u64> {
 }
 
 #[cfg(test)]
-#[path = "additive_tools_shared_tests.rs"]
-mod additive_tools_shared_tests;
-#[cfg(test)]
 #[path = "additive_tools_test_support_tests.rs"]
-mod additive_tools_test_support_tests;
+pub(crate) mod additive_tools_test_support_tests;
 #[cfg(test)]
 #[path = "additive_tools_tests.rs"]
 mod additive_tools_tests;
