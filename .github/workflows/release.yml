@@ -277,9 +277,11 @@ jobs:
     # apply; docs/release-signing.md lists the settings.
     environment: release
     # The build jobs hold the read-only default; this is the only job that
-    # needs to create the release.
+    # needs to create the release. `actions: read` lets the first check below
+    # read the protection rules of the `release` environment.
     permissions:
       contents: write
+      actions: read
     steps:
       - name: Mount temporary storage
         run: |
@@ -291,6 +293,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # The release environment's settings are what stop a run from signing
+      # without review, and this workflow cannot set them. A job that names a
+      # missing environment creates it with no rules, so this step reads the
+      # settings back and stops unless a reviewer is required and only `v*`
+      # tags may deploy. An answer it cannot read also stops it.
+      - name: Refuse an unprotected release environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          environment="$(gh api "repos/$GITHUB_REPOSITORY/environments/release")" || environment=''
+          policies="$(gh api "repos/$GITHUB_REPOSITORY/environments/release/deployment-branch-policies")" || policies=''
+          python3 scripts/release_gate_check.py --environment "$environment" "$policies"
 
       - name: Download every archive
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

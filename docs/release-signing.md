@@ -20,6 +20,8 @@ The release job, the only job that reads the signing key, runs in the `release` 
 
 Create the `release` environment with these settings before the next tag. A job that names an environment that does not exist creates it with no protection rules and no secrets.
 
+Before it signs, the release job reads the `release` environment through the API and stops unless the environment requires a reviewer and its only deployment rule is the `v*` tag pattern. It also stops when it cannot read those settings, so the job token holds `actions: read`. `scripts/release_gate_check.py --environment` makes that decision, and its self-test covers each refusal. The check runs in the tagged commit's own workflow, so it catches missing settings on a normal release; it does not replace them.
+
 To replace the keypair, generate a 3072-bit RSA key with `umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out release-signing-key.pem`, write the public half with `openssl pkey -in release-signing-key.pem -pubout -out release-signing-key.pub.pem`, put the public half in `scripts/install.sh` in place of the current block, and update the pinned fingerprint in `release.yml` with `openssl pkey -pubin -in release-signing-key.pub.pem -outform DER | sha256sum`.
 
 Store the private half with `gh secret set CLIO_RELEASE_SIGNING_KEY --env release < release-signing-key.pem` in the `agentmemoir/clio` repository. Keep the key files in `$HOME/clio-release-signing/`. Back up the private half in a password manager or offline storage before you delete the local copy, and delete it only when it is no longer needed.
