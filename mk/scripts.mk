@@ -17,7 +17,7 @@ scripts-check: scripts-check-gate scripts-check-scoped-runner \
 	scripts-check-changelog scripts-check-prose \
 	scripts-check-env-mutation scripts-check-exec-tempdir \
 	scripts-check-lockfile-diff scripts-check-git-hygiene \
-	scripts-check-prompt-surface
+	scripts-check-prompt-surface scripts-check-release-gate
 
 scripts-check-gate:
 	python3 scripts/gate.py --self-test
@@ -125,3 +125,8 @@ scripts-check-git-hygiene:
 # Whether the summary of an MCP tool surface change names the tools and the parameters that moved. The snapshot the Rust test holds honest is read at two revisions with `git show`, because a diff of a committed schema pack is a wall of JSON and says nothing about which tool gained a parameter; the summary workflow is a job of its own, gated by a path filter, so this step is the only place its rules run on every change. The fixtures cover the added, removed, and changed rows, the description cut, and every failure exit. Runs no build.
 scripts-check-prompt-surface:
 	python3 scripts/prompt_surface_diff.py --self-test
+
+# Whether the release workflow publishes only a commit master and CI accepted. A tag can name any commit, so the gate job must check that master holds the commit and that the CI and scoped coverage push runs on it succeeded, every other job must need the gate, and the job that reads the signing key must run in an environment. Reads the workflow; runs no build.
+scripts-check-release-gate:
+	python3 scripts/release_gate_check.py --self-test
+	python3 scripts/release_gate_check.py
