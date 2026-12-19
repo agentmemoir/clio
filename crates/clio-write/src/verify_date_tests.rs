@@ -217,3 +217,28 @@ fn german_month_span_offsets_are_character_indices() {
     let span: String = source.chars().skip(start).take(end - start).collect();
     assert_eq!(span, "März 3, 2026");
 }
+
+/// A month name starts a word: one inside a longer word is not a date, and
+/// a long letter run is read once per word, not once per letter.
+#[test]
+fn month_name_starts_a_word_and_long_letter_runs_finish_fast() {
+    let config = VerifyConfig::default();
+    let date = serde_json::json!("2026-12-05");
+    assert_eq!(
+        match_date("due December 5, 2026", &date, &config),
+        Ok((4, 20))
+    );
+    assert_eq!(
+        match_date("(December 5, 2026)", &date, &config),
+        Ok((1, 17))
+    );
+    assert!(match_date("xDecember 5, 2026", &date, &config).is_err());
+    let source = format!("{}{}", "a".repeat(32 * 1024), "Decembe ".repeat(4 * 1024));
+    let started = std::time::Instant::now();
+    assert!(match_date(&source, &date, &config).is_err());
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(500),
+        "date match took {:?}",
+        started.elapsed()
+    );
+}

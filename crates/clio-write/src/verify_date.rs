@@ -147,7 +147,9 @@ fn next_date_token(chars: &[char], start: usize) -> Option<(usize, String)> {
         }
         return None;
     }
-    if chars[start].is_alphabetic() {
+    // A month name starts a word. Trying every letter inside a word read a
+    // full span window per letter, so a long letter run cost seconds.
+    if chars[start].is_alphabetic() && (start == 0 || !chars[start - 1].is_alphabetic()) {
         return month_name_token(chars, start);
     }
     None
