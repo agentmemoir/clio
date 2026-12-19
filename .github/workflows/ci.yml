@@ -355,6 +355,12 @@ jobs:
         if: always()
         run: make scripts-check-workflow-expressions
 
+      # Whether the release workflow refuses a tag on a commit that is not on
+      # master or has not passed CI, and keeps the signing job in an environment.
+      - name: Release gate check
+        if: always()
+        run: make scripts-check-release-gate
+
       - name: Span grounding self-check
         if: always()
         run: make scripts-check-span
