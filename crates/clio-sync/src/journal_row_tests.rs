@@ -7,7 +7,8 @@
 //! compiled into production builds.
 
 use crate::apply_fixtures::{fixture, upsert};
-use crate::journal_row::{journal_row, open_journal_content};
+use crate::journal_row::{item_subject_id, journal_row, open_journal_content};
+use crate::protocol::SyncContent;
 use clio_types::ErrorCode;
 
 const STAMP: &str = "2026-01-01T00:00:00Z";
@@ -53,5 +54,44 @@ fn journal_content_is_bound_to_its_bank() {
             .unwrap_err()
             .code,
         ErrorCode::Forbidden
+    );
+}
+
+#[test]
+fn a_nested_carrier_subject_names_the_sealing_dek() {
+    let task = serde_json::json!({"item": {"subject_id": "subj-t"}, "task": {"task_id": "t"}});
+    assert_eq!(item_subject_id(&task), "subj-t");
+    let top = serde_json::json!({"subject_id": "subj-b", "item": {"subject_id": "other"}});
+    assert_eq!(
+        item_subject_id(&top),
+        "subj-b",
+        "the payload's own subject wins"
+    );
+    assert_eq!(
+        item_subject_id(&serde_json::json!({"subject": "x"})),
+        "sync-journal"
+    );
+}
+
+#[test]
+fn a_task_journal_copy_is_shredded_with_its_subject() {
+    let (store, kms) = fixture();
+    let engine =
+        crate::apply::apply_freshness::test_engine(&*store, &*store, "node-1", Some(&*kms), STAMP);
+    let mut m = upsert("mutation-t", "bank-1", STAMP, "dev-a", "gist-t");
+    m.entity_kind = "task".into();
+    m.content = SyncContent::Plain(serde_json::json!({
+        "item": {"subject_id": "subj-task", "gist": "task secret"},
+        "task": {"task_id": "t"},
+    }));
+    let row = journal_row(&engine, &m).expect("row");
+    let sealed = row.content_sealed.as_deref().expect("sealed");
+    assert!(open_journal_content(&row, sealed, &*kms).is_ok());
+
+    kms.destroy_dek("subj-task").expect("destroy");
+    assert_eq!(
+        open_journal_content(&row, sealed, &*kms).unwrap_err().code,
+        ErrorCode::ErasedSubject,
+        "the copy must not outlive the subject's DEK"
     );
 }

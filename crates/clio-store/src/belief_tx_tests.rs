@@ -3,8 +3,9 @@
 //
 //! # Responsibility
 //!
-//! This module tests that `append_confidence` refuses a crypto-shredded
-//! subject and writes no confidence entry when it does.
+//! This module tests that a subject erasure deletes the subject's beliefs and
+//! their confidence history, and that a later `append_confidence` is refused
+//! and writes no confidence entry.
 //!
 //! ## Owns
 //! - SQLite + Postgres regression coverage for the belief append path after
@@ -78,16 +79,23 @@ fn sqlite_append_confidence_for_erased_subject_is_refused_without_entry() {
     store
         .erase_subject(&spec(&bank, &subject, &unique("bel-erase-request")))
         .unwrap();
-    let before = sqlite_entry_count(&store, &belief_id);
-    assert_eq!(before, 1, "belief create writes one confidence entry");
+    assert_eq!(
+        sqlite_entry_count(&store, &belief_id),
+        0,
+        "the erasure deletes the belief's confidence history"
+    );
+    assert!(
+        store.get_belief(&bank, &belief_id).unwrap().is_none(),
+        "the erasure deletes the belief"
+    );
 
     let err = store
         .append_confidence(&bank, &belief_id, &append_entry(), "agent")
         .unwrap_err();
-    assert_eq!(err.code, ErrorCode::ErasedSubject, "{err}");
+    assert_eq!(err.code, ErrorCode::InvalidArgument, "{err}");
     assert_eq!(
         sqlite_entry_count(&store, &belief_id),
-        before,
+        0,
         "a refused append adds no confidence entry"
     );
 }
@@ -113,16 +121,23 @@ fn postgres_append_confidence_for_erased_subject_is_refused_without_entry() {
     store
         .erase_subject(&spec(&bank, &subject, &unique("pg-bel-erase-request")))
         .unwrap();
-    let before = pg_entry_count(&store, &belief_id);
-    assert_eq!(before, 1, "belief create writes one confidence entry");
+    assert_eq!(
+        pg_entry_count(&store, &belief_id),
+        0,
+        "the erasure deletes the belief's confidence history"
+    );
+    assert!(
+        store.get_belief(&bank, &belief_id).unwrap().is_none(),
+        "the erasure deletes the belief"
+    );
 
     let err = store
         .append_confidence(&bank, &belief_id, &append_entry(), "agent")
         .unwrap_err();
-    assert_eq!(err.code, ErrorCode::ErasedSubject, "{err}");
+    assert_eq!(err.code, ErrorCode::InvalidArgument, "{err}");
     assert_eq!(
         pg_entry_count(&store, &belief_id),
-        before,
+        0,
         "a refused append adds no confidence entry"
     );
     store

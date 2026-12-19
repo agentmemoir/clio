@@ -69,10 +69,16 @@ pub fn journal_row(engine: &ApplyEngine<'_>, m: &SyncMutation) -> Result<SyncJou
     })
 }
 
+/// The data subject whose DEK seals a journal payload: the payload's own
+/// `subject_id`, else its carrier item's (a task or failure payload nests the
+/// subject under `item`), else the node-local journal subject. Sealing under the
+/// data subject's DEK is what lets that subject's erasure shred the copy.
 pub fn item_subject_id(content: &serde_json::Value) -> String {
-    content
-        .get("subject_id")
-        .and_then(serde_json::Value::as_str)
+    fn subject(v: &serde_json::Value) -> Option<&str> {
+        v.get("subject_id")?.as_str()
+    }
+    subject(content)
+        .or_else(|| content.get("item").and_then(subject))
         .unwrap_or("sync-journal")
         .to_owned()
 }

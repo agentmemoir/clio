@@ -26,7 +26,7 @@
 use crate::apply::stale_refused;
 use crate::apply::{ApplyOutcome, dead_letter, last_stale_refusal, quarantine, quarantine_stale};
 use crate::apply_fixtures::{fixture, upsert};
-use crate::protocol::{REASON_MALFORMED_STAMP, REASON_STALE_ENVELOPE};
+use crate::protocol::{REASON_ERASED_SUBJECT, REASON_MALFORMED_STAMP, REASON_STALE_ENVELOPE};
 use clio_store::{DeadLetterStatus, SyncStore as _};
 use clio_types::{AmError, ErrorCode};
 
@@ -183,4 +183,73 @@ fn a_bank_that_refused_nothing_reports_zero_and_no_status_line() {
         0,
         "an unreadable count reads as zero rather than an error"
     );
+}
+
+#[test]
+fn an_erased_subject_refusal_keeps_no_envelope_content() {
+    let (store, _kms) = fixture();
+    let m = upsert("m-erased", BANK, STAMP, "dev-a", "erased secret gist");
+    let sealed = upsert(
+        "m-erased-sealed",
+        BANK,
+        STAMP,
+        "dev-a",
+        "sealed secret gist",
+    );
+    let engine = crate::apply::apply_freshness::test_engine(
+        store.as_ref(),
+        store.as_ref(),
+        "node-1",
+        None,
+        &m.transaction_time,
+    );
+    let err = AmError::new(
+        ErrorCode::ErasedSubject,
+        "erased subject content resurrection",
+    );
+    let envelope = serde_json::to_string(&m).expect("envelope");
+    dead_letter(&engine, &m, &envelope, &err).expect("dead letter");
+    let envelope = serde_json::to_string(&sealed).expect("envelope");
+    quarantine(
+        &engine,
+        BANK,
+        &sealed,
+        &envelope,
+        REASON_ERASED_SUBJECT,
+        "denied",
+    )
+    .expect("quarantine");
+
+    let rows = store
+        .dead_letter_list(BANK, DeadLetterStatus::Open, 10)
+        .expect("list");
+    assert_eq!(rows.len(), 2, "both refusals stay visible");
+    for row in rows {
+        assert_eq!(row.reason_code, REASON_ERASED_SUBJECT);
+        assert!(
+            !row.envelope_json.contains("secret"),
+            "{}",
+            row.envelope_json
+        );
+    }
+}
+
+#[test]
+fn other_refusals_keep_the_envelope() {
+    let (store, _kms) = fixture();
+    let m = upsert("m-kept", BANK, STAMP, "dev-a", "kept gist");
+    let engine = crate::apply::apply_freshness::test_engine(
+        store.as_ref(),
+        store.as_ref(),
+        "node-1",
+        None,
+        &m.transaction_time,
+    );
+    let envelope = serde_json::to_string(&m).expect("envelope");
+    let err = AmError::new(ErrorCode::InvalidArgument, "bad");
+    dead_letter(&engine, &m, &envelope, &err).expect("dead letter");
+    let rows = store
+        .dead_letter_list(BANK, DeadLetterStatus::Open, 10)
+        .expect("list");
+    assert_eq!(rows[0].envelope_json, envelope);
 }

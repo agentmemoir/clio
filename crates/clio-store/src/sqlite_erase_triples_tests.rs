@@ -271,7 +271,15 @@ fn purging_sync_copies_with_no_triples_is_a_noop() {
     let bank = unique("b");
     s.with_conn(|conn| {
         let tx = conn.transaction().am("test tx").expect("tx");
-        assert_eq!(purge_sync_copies(&tx, &bank, &[]).expect("empty purge"), 0);
+        assert_eq!(
+            purge_sync_copies(
+                &tx,
+                &bank,
+                &crate::erase_sync_copies::SyncErasure::default()
+            )
+            .expect("empty purge"),
+            0
+        );
         tx.commit().am("test tx commit").expect("commit");
         Ok(())
     })
@@ -280,12 +288,6 @@ fn purging_sync_copies_with_no_triples_is_a_noop() {
 
 #[test]
 fn envelope_id_parsing_tolerates_junk() {
-    assert_eq!(
-        envelope_entity_id(r#"{"entity_id":"e-9"}"#).as_deref(),
-        Some("e-9")
-    );
-    assert_eq!(envelope_entity_id("not json"), None);
-    assert_eq!(envelope_entity_id(r#"{"entity_id":7}"#), None);
     assert_eq!(
         crate::sqlite_erase_purge::envelope_entity_kind("not json"),
         None

@@ -334,7 +334,7 @@ fn purge_bank_sweeps_the_subject_and_its_hub_distilled_referrers() {
         .with_conn(|conn| {
             let tx = conn.transaction().expect("tx");
             let items = select_items(&tx, &bank, &subject).expect("select items");
-            let out = purge_bank(&tx, &bank, &items)?;
+            let out = purge_bank(&tx, &bank, &subject, &items)?;
             tx.commit().am("test commit")?;
             Ok(out)
         })

@@ -155,8 +155,8 @@ impl ComplianceStore for SqliteStore {
 
 impl SqliteStore {
     /// The bank set the erasure effect fans out to for one subject: the
-    /// requesting bank plus every bank holding the subject's items, sorted.
-    /// This is the same `SELECT DISTINCT` the erasure transaction reads, so
+    /// requesting bank plus every bank holding the subject's items or beliefs,
+    /// sorted. This is the same bank query the erasure transaction reads, so
     /// the coordination seam takes its live set from here and never from a
     /// separately configured list.
     ///
@@ -166,8 +166,9 @@ impl SqliteStore {
         self.with_conn(|conn| {
             let mut stmt = conn
                 .prepare(
-                    "SELECT DISTINCT bank_id FROM items
-                     WHERE subject_id = ?1 ORDER BY bank_id",
+                    "SELECT bank_id FROM items WHERE subject_id = ?1
+                     UNION SELECT bank_id FROM beliefs WHERE subject_id = ?1
+                     ORDER BY bank_id",
                 )
                 .am("erase bank set prepare")?;
             let rows = stmt
@@ -246,15 +247,15 @@ fn erase_subject_tx(
     }
 
     // The DEK is global: fan the derived-structure purge out to every
-    // other bank where the subject's items actually reside.
+    // other bank where the subject's items or beliefs actually reside.
     let mut all_rows = items;
-    let mut purge = purge_bank(&tx, spec.bank_id, &all_rows)?;
+    let mut purge = purge_bank(&tx, spec.bank_id, spec.subject_id, &all_rows)?;
     for bank in &subject_banks {
         if bank == spec.bank_id {
             continue;
         }
         let rows = select_items(&tx, bank, spec.subject_id)?;
-        purge.absorb(purge_bank(&tx, bank, &rows)?);
+        purge.absorb(purge_bank(&tx, bank, spec.subject_id, &rows)?);
         all_rows.extend(rows);
     }
 

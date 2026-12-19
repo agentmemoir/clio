@@ -118,13 +118,13 @@ impl ComplianceStore for PostgresStore {
             // The DEK is global: fan the derived-structure purge out to every
             // other bank where the subject's items actually reside.
             let mut all_rows = items;
-            let mut purge = purge_bank(&mut tx, spec.bank_id, &all_rows)?;
+            let mut purge = purge_bank(&mut tx, spec.bank_id, spec.subject_id, &all_rows)?;
             for bank in &subject_banks {
                 if bank == spec.bank_id {
                     continue;
                 }
                 let rows = select_items(&mut tx, bank, spec.subject_id)?;
-                purge.absorb(purge_bank(&mut tx, bank, &rows)?);
+                purge.absorb(purge_bank(&mut tx, bank, spec.subject_id, &rows)?);
                 all_rows.extend(rows);
             }
 
@@ -292,8 +292,8 @@ impl ComplianceStore for PostgresStore {
 
 impl PostgresStore {
     /// The bank set the erasure effect fans out to for one subject: the
-    /// requesting bank plus every bank holding the subject's items, sorted.
-    /// This is the same `SELECT DISTINCT` the erasure transaction reads, so
+    /// requesting bank plus every bank holding the subject's items or beliefs,
+    /// sorted. This is the same bank query the erasure transaction reads, so
     /// the coordination seam takes its live set from here and never from a
     /// separately configured list.
     ///
@@ -303,7 +303,9 @@ impl PostgresStore {
         self.with_client(|client| {
             let rows = client
                 .query(
-                    "SELECT DISTINCT bank_id FROM items WHERE subject_id = $1 ORDER BY bank_id",
+                    "SELECT bank_id FROM items WHERE subject_id = $1
+                     UNION SELECT bank_id FROM beliefs WHERE subject_id = $1
+                     ORDER BY bank_id",
                     &[&subject_id],
                 )
                 .am("erase bank set")?;
