@@ -115,8 +115,8 @@ fn applied_len_matches_the_bytes_apply_writes_and_writes_nothing() {
         }
         let planned = applied_len(&file, ID, "rule").expect("the size can be planned");
         assert_eq!(
-            fs::read_to_string(&file).ok().as_deref(),
-            original,
+            fs::read(&file).ok(),
+            original.map(|text| text.as_bytes().to_vec()),
             "{name}: nothing written"
         );
         apply(&file, ID, "rule").expect("apply works");

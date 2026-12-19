@@ -274,26 +274,39 @@ fn antigravity_refuses_a_file_one_byte_over_the_limit_and_leaves_it_unchanged() 
     assert_eq!(home.read(".gemini/GEMINI.md"), original);
 }
 
+/// Links planted under TMPDIR, removed when the test ends.
+struct PlantedLinks(Vec<PathBuf>);
+
+impl Drop for PlantedLinks {
+    fn drop(&mut self) {
+        for link in &self.0 {
+            let _ = fs::remove_file(link);
+        }
+    }
+}
+
 #[test]
 fn antigravity_size_check_writes_nothing_through_planted_scratch_links() {
     let home = Home::new("scratch-link");
     let victim = home.root.join("victim");
     fs::create_dir_all(&victim).expect("victim folder");
-    // Links at the scratch names an earlier size check used under TMPDIR.
-    let planted: Vec<PathBuf> = (0..256)
-        .map(|seq| {
-            std::env::temp_dir().join(format!(
-                "clio-instruction-block-plan-{}-{seq}",
-                std::process::id()
-            ))
-        })
-        .filter(|link| std::os::unix::fs::symlink(&victim, link).is_ok())
-        .collect();
-    let result = install_in(&home, "antigravity");
-    for link in &planted {
+    // Links at the scratch names an earlier size check used under TMPDIR,
+    // removed again when the guard drops, also when an assertion fails.
+    let planted = PlantedLinks(
+        (0..256)
+            .map(|seq| {
+                std::env::temp_dir().join(format!(
+                    "clio-instruction-block-plan-{}-{seq}",
+                    std::process::id()
+                ))
+            })
+            .collect(),
+    );
+    for link in &planted.0 {
         let _ = fs::remove_file(link);
+        std::os::unix::fs::symlink(&victim, link).expect("a link can be planted");
     }
-    result.expect("install works");
+    install_in(&home, "antigravity").expect("install works");
     assert!(
         fs::read_dir(&victim)
             .expect("victim folder")
