@@ -4,7 +4,7 @@
 A check that decides whether a pull request may merge must run its script and
 read its allow-list from the base branch. The pull request can edit the checker
 that checks it, so such a check passes itself. Each policy workflow below checks
-out the base branch into the runner temporary directory, under trusted/, and
+out the base branch into the checkout at .policy-base, and
 runs only from that copy.
 
 The coverage report job holds write tokens. Its verdict comes from the job
@@ -39,9 +39,9 @@ POLICY_WORKFLOWS = (
     "prompt-surface-diff.yml",
 )
 REPORT_WORKFLOW = "coverage-full.yml"
-TRUSTED_CHECKOUT = "${{ runner.temp }}/trusted"
+TRUSTED_CHECKOUT = ".policy-base"
 
-# A script or allow-list path in a run step. A path under trusted/ is preceded by a slash and does not match.
+# A script or allow-list path in a run step. A path under .policy-base/ is preceded by a slash and does not match.
 CHECKER = re.compile(r"(?<![\w/.])scripts/[\w.-]+\.py")
 ALLOWLIST = re.compile(r"(?<![\w/.])\.github/domain-allowlist\.txt")
 # A path-filter entry lists a file that changes the check; it reads nothing.
@@ -60,7 +60,7 @@ def read_findings(name: str, text: str) -> list[str]:
 
 
 def checkout_findings(name: str, text: str) -> list[str]:
-    """A policy workflow checks the base branch out into the trusted path."""
+    """A policy workflow checks the base branch out into the .policy-base path."""
     if TRUSTED_CHECKOUT not in text:
         return [f"{name}: no checkout of the base branch into {TRUSTED_CHECKOUT}"]
     return []
@@ -96,22 +96,22 @@ CASES = (
     (
         "a checker run from the base branch copy",
         "dco.yml",
-        "on: pull_request\njobs:\n  dco:\n    steps:\n      - name: Check out the base\n        with:\n          path: ${{ runner.temp }}/trusted\n"
-        "      - name: Check\n        run: python3 \"$RUNNER_TEMP/trusted/scripts/dco_check.py\"\n",
+        "on: pull_request\njobs:\n  dco:\n    steps:\n      - name: Check out the base\n        with:\n          path: .policy-base\n"
+        "      - name: Check\n        run: python3 \".policy-base/scripts/dco_check.py\"\n",
         False,
     ),
     (
         "an allow-list read from the pull request checkout",
         "first-defence.yml",
-        "      - name: Check out the base\n        with:\n          path: ${{ runner.temp }}/trusted\n"
-        "      - name: URLs\n        run: python3 \"$RUNNER_TEMP/trusted/scripts/check_new_urls.py\" urls.txt .github/domain-allowlist.txt\n",
+        "      - name: Check out the base\n        with:\n          path: .policy-base\n"
+        "      - name: URLs\n        run: python3 \".policy-base/scripts/check_new_urls.py\" urls.txt .github/domain-allowlist.txt\n",
         True,
     ),
     (
         "a path filter and a comment name a checker",
         "golden-version.yml",
         "on:\n  push:\n    paths:\n      - scripts/golden_version_check.py\n# python3 scripts/golden_version_check.py\n"
-        "      - name: Base\n        with:\n          path: ${{ runner.temp }}/trusted\n",
+        "      - name: Base\n        with:\n          path: .policy-base\n",
         False,
     ),
     (
