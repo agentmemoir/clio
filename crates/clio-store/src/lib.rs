@@ -292,8 +292,10 @@ pub use postgres_restore_state::{PostgresTargetState, postgres_target_state};
 pub use restore_key_swap::{KeySwapReport, place_staged_key};
 pub use restore_space::{DiskSpace, SpaceCheck, SpaceFootprint, preflight_restore};
 pub use restore_state::{SqliteFileState, sqlite_file_state, sqlite_file_state_unheld};
-pub use restore_swap::{KeyPlacement, SwapReport, SwapRequest, swap_sqlite_store};
-pub use snapshot_keys::{KeyMemberSource, key_member_source};
+pub use restore_swap::{
+    KeyPlacement, SwapReport, SwapRequest, refuse_not_a_key_store, swap_sqlite_store,
+};
+pub use snapshot_keys::{KeyMemberSource, key_member_source, snapshot_key_store_into};
 pub use space_reconcile::{SpaceReconcile, configured_embedding_space, space_switch_confirmed};
 pub use sqlite::{STORE_BUSY_TIMEOUT, SqliteStore};
 pub use sqlite_content::sqlite_content_digest;

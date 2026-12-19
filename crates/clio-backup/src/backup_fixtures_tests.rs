@@ -82,13 +82,24 @@ pub(crate) fn staged_payload(dir: &Path, seed: u8) -> StagedFile {
     staging::stage_copy(&source, dir, "payload").expect("stage the payload")
 }
 
-/// Write a key-store file in `dir` and return a `KeySource` for it.
+/// The key-store file [`key_source`] writes in `dir`.
+pub(crate) fn key_store_file(dir: &Path) -> PathBuf {
+    dir.join("keys.kms.json")
+}
+
+/// Write a key-store file in `dir` and return it staged, as a `KeySource`.
 pub(crate) fn key_source(dir: &Path, subjects: u64) -> KeySource {
-    let path = dir.join("keys.kms.json");
+    let path = key_store_file(dir);
     let mut bytes = SQLITE_MAGIC.to_vec();
     bytes.extend(std::iter::repeat_n(0x5Au8, 128));
     std::fs::write(&path, bytes).expect("write the key store");
-    KeySource { path, subjects }
+    staged_key_source(&path, dir, subjects)
+}
+
+/// Stage the key-store file at `path` in `dir`, as a `KeySource`.
+pub(crate) fn staged_key_source(path: &Path, dir: &Path, subjects: u64) -> KeySource {
+    let file = staging::stage_copy(path, dir, "keys").expect("stage the key store");
+    KeySource { file, subjects }
 }
 
 /// A valid create request over `payload`, with no key member.

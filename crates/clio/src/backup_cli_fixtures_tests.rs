@@ -402,7 +402,8 @@ fn build_archive(
         clio_store::key_member_source(Some(&key_store_path(store)))
             .expect("read the key store")
             .map(|source| clio_backup::KeySource {
-                path: source.path,
+                file: clio_backup::staging::stage_copy(&source.path, &backup_dir, "keys")
+                    .expect("stage the key store"),
                 subjects: source.subjects,
             })
     } else {

@@ -223,7 +223,13 @@ pub(crate) fn key_source(kms_path: &Path) -> Option<KeySource> {
     clio::store::key_member_source(Some(kms_path))
         .expect("resolve the key member")
         .map(|source| KeySource {
-            path: source.path,
+            // A key store nothing is writing, so a byte copy is one state.
+            file: clio_backup::staging::stage_copy(
+                &source.path,
+                kms_path.parent().expect("the key store has a directory"),
+                "keys",
+            )
+            .expect("stage the key store"),
             subjects: source.subjects,
         })
 }

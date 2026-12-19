@@ -152,7 +152,8 @@ fn build_pg_archive(
         // A `None` path makes the archive carry no key member, so a restore
         // refuses for a missing key store instead of attempting a swap.
         keys: kms_path.map(|path| KeySource {
-            path: path.to_path_buf(),
+            file: clio_backup::staging::stage_copy(path, backup_dir, "keys")
+                .expect("stage the key store"),
             subjects: 2,
         }),
         method: clio_store::PG_METHOD.to_owned(),

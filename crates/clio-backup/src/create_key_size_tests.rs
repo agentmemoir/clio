@@ -21,11 +21,12 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::{KeySource, create_archive};
+use super::create_archive;
 use crate::KEY_MEMBER;
 use crate::container::ArchiveReader;
 use crate::fixtures::{
-    Scratch, dir_entries, key_source, names_with_extension, request, staged_payload,
+    Scratch, dir_entries, key_source, key_store_file, names_with_extension, request,
+    staged_key_source, staged_payload,
 };
 use crate::inventory::read_manifest;
 use std::path::Path;
@@ -43,7 +44,7 @@ fn a_created_archives_manifest_records_the_key_members_size() {
     let payload = staged_payload(scratch.path(), 21);
     let mut req = request(scratch.path(), payload);
     let key = key_source(scratch.path(), 1);
-    let key_path = key.path.clone();
+    let key_path = key_store_file(scratch.path());
     req.keys = Some(key);
 
     let report = create_archive(&req).expect("create an archive carrying its key store");
@@ -143,10 +144,7 @@ fn an_empty_key_store_is_refused_with_a_clear_error_and_no_leftovers() {
     let mut req = request(scratch.path(), payload);
     let empty = scratch.join("empty-keys.kms.json");
     std::fs::write(&empty, b"").expect("write the empty key store");
-    req.keys = Some(KeySource {
-        path: empty,
-        subjects: 1,
-    });
+    req.keys = Some(staged_key_source(&empty, scratch.path(), 1));
 
     let error = create_archive(&req).expect_err("an empty key store cannot be recorded");
 

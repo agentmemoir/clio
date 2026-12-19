@@ -46,10 +46,16 @@ pub const MAX_OPERATOR_TEXT: usize = 200;
 const NAME_ATTEMPTS: u32 = 8;
 
 /// The key store a snapshot should carry.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// The key store arrives already staged, as for the payload: only the store
+/// half can take a consistent copy of a live SQLite key store (see
+/// `clio-store`'s `snapshot_key_store_into`). A byte copy of the live file can
+/// catch a commit half-written, so this crate never copies the key store
+/// itself.
+#[derive(Debug)]
 pub struct KeySource {
-    /// File to copy verbatim as the key member.
-    pub path: PathBuf,
+    /// The staged, measured copy of the key store, carried as it is.
+    pub file: StagedFile,
     /// How many subject slots it holds.
     pub subjects: u64,
 }
@@ -164,16 +170,12 @@ pub struct CreateReport {
 /// a member cannot be staged or written, or the archive cannot be published.
 pub fn create_archive(request: &CreateRequest) -> Result<CreateReport, AmError> {
     archive_name::check_slug(&request.slug)?;
-    // Pass one for the key member: staged in the backup directory, copied
-    // verbatim, digested once, and removed on every path out of here.
-    let keys = match &request.keys {
-        Some(source) => Some((
-            stage_key_member(source, &request.backup_dir)?,
-            source.subjects,
-        )),
-        None => None,
-    };
-    let manifest = build_manifest(request, keys.as_ref())?;
+    // The key member arrives staged and measured, like the payload.
+    let keys = request
+        .keys
+        .as_ref()
+        .map(|source| (&source.file, source.subjects));
+    let manifest = build_manifest(request, keys)?;
     let manifest_bytes = manifest.to_json_bytes();
     let (id, final_path) = reserve_name(request)?;
 
@@ -186,7 +188,7 @@ pub fn create_archive(request: &CreateRequest) -> Result<CreateReport, AmError> 
     let uncompressed_bytes = manifest_bytes.len() as u64
         + request.payload.bytes()
         + additional_bytes
-        + keys.as_ref().map_or(0, |(staged, _)| staged.bytes());
+        + keys.map_or(0, |(staged, _)| staged.bytes());
     let mut writer = ArchiveWriter::new(atomic.take_writer()?);
     // The container's own failures already name the member they happened on; a
     // staged file that cannot be reopened is named here, so a failure always
@@ -204,7 +206,7 @@ pub fn create_archive(request: &CreateRequest) -> Result<CreateReport, AmError> 
         };
         writer.add_measured_member(&member.name, file, member.file.bytes())?;
     }
-    if let Some((staged, _)) = keys.as_ref() {
+    if let Some((staged, _)) = keys {
         let key_file = match staged.open() {
             Ok(file) => file,
             Err(error) => return Err(member_error(KEY_MEMBER, &error)),
@@ -226,7 +228,7 @@ pub fn create_archive(request: &CreateRequest) -> Result<CreateReport, AmError> 
         compression_ratio: ratio(uncompressed_bytes, archive_bytes),
         duration_ms: request.duration_ms,
         keys_included: keys.is_some(),
-        keys_subjects: keys.as_ref().map_or(0, |(_, subjects)| *subjects),
+        keys_subjects: keys.map_or(0, |(_, subjects)| subjects),
     })
 }
 
@@ -238,25 +240,6 @@ fn ratio(uncompressed: u64, archive: u64) -> f64 {
     #[allow(clippy::cast_precision_loss)]
     let value = uncompressed as f64 / archive as f64;
     (value * 100.0).round() / 100.0
-}
-
-/// Stage the key store in the backup directory: copied as it stands, digested
-/// once, and removed on every path out of the create.
-///
-/// What is copied is a key store whose per-subject keys are already wrapped
-/// under the Clio encryption key, and the Clio key is not in it, so the staged
-/// bytes are ciphertext rather than keys. The copy is still byte-for-byte: this
-/// is how a key store travels with a snapshot, and nothing here parses or
-/// rewrites what it copies.
-///
-/// Staging inside the backup directory is not a convenience: it keeps key
-/// material on the same owner-only filesystem as the archive it belongs in, so
-/// a staged key store never sits in a shared temporary directory.
-fn stage_key_member(key: &KeySource, backup_dir: &std::path::Path) -> Result<StagedFile, AmError> {
-    match staging::stage_copy(&key.path, backup_dir, "keys") {
-        Ok(staged) => Ok(staged),
-        Err(error) => Err(member_error(KEY_MEMBER, &error)),
-    }
 }
 
 /// Refuse a payload the ustar size field cannot encode.
@@ -282,14 +265,14 @@ fn check_writable_payload(request: &CreateRequest) -> Result<(), AmError> {
 /// Build the manifest from the measured facts.
 fn build_manifest(
     request: &CreateRequest,
-    keys: Option<&(StagedFile, u64)>,
+    keys: Option<(&StagedFile, u64)>,
 ) -> Result<BackupManifest, AmError> {
     check_writable_payload(request)?;
     let keys_info = match keys {
         Some((staged, subjects)) => KeysInfo {
             included: true,
             member: Some(KEY_MEMBER.to_owned()),
-            subjects: *subjects,
+            subjects,
             // The size the copy already measured, read from the staging record
             // rather than by measuring the file again.
             bytes: Some(staged.bytes()),

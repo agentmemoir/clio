@@ -21,7 +21,9 @@
 
 use super::*;
 use crate::container::ArchiveReader;
-use crate::fixtures::{Scratch, key_source, request, staged_payload};
+use crate::fixtures::{
+    Scratch, key_source, key_store_file, request, staged_key_source, staged_payload,
+};
 use crate::tar_header::{HEADER_SIZE, build_header};
 use flate2::write::GzEncoder;
 use std::io::Write;
@@ -388,10 +390,9 @@ fn a_key_member_that_is_not_a_key_store_database_is_refused() {
     let scratch = Scratch::new("verify-bad-keys");
     let payload = staged_payload(scratch.path(), 22);
     let mut req = request(scratch.path(), payload);
-    let key = key_source(scratch.path(), 1);
-    // A file that is not a SQLite key store must not pass as one.
-    std::fs::write(&key.path, b"{\"not\":\"a database\"}").expect("write a bad key store");
-    req.keys = Some(key);
+    let key_path = key_store_file(scratch.path());
+    std::fs::write(&key_path, b"{\"not\":\"a database\"}").expect("write a bad key store");
+    req.keys = Some(staged_key_source(&key_path, scratch.path(), 1));
     let report = crate::create::create_archive(&req).expect("create");
 
     let result = verify_archive(&report.path, &mut always_ok).expect("verify");

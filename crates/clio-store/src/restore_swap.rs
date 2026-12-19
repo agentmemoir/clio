@@ -311,8 +311,17 @@ fn refuse_open_handles(target: &Path, key: Option<&KeyPlacement>) -> Result<(), 
     Ok(())
 }
 
-/// Refuse a staged key file whose head is not a SQLite key-store database.
-pub(crate) fn refuse_not_a_key_store(staged: &Path) -> Result<(), AmError> {
+/// Refuse a staged key file that is not a sound SQLite key-store database.
+///
+/// The magic only says the file starts like a database. A key store copied
+/// while it was being written can keep the magic and still mix pages from two
+/// commits, so SQLite's own integrity check must pass too, before anything is
+/// replaced.
+///
+/// # Errors
+/// The file cannot be read, does not carry the SQLite magic, or fails
+/// `PRAGMA integrity_check`.
+pub fn refuse_not_a_key_store(staged: &Path) -> Result<(), AmError> {
     const MAGIC: &[u8] = b"SQLite format 3\0";
     let mut head = [0u8; 16];
     let mut file = std::fs::File::open(staged).map_err(|error| {
@@ -332,6 +341,15 @@ pub(crate) fn refuse_not_a_key_store(staged: &Path) -> Result<(), AmError> {
             ErrorCode::InvalidArgument,
             format!(
                 "the staged key store {} is not a SQLite key-store database",
+                staged.display()
+            ),
+        ));
+    }
+    if let Some(detail) = crate::sqlite_integrity::integrity_failure(staged) {
+        return Err(AmError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "the staged key store {} failed the SQLite integrity check: {detail}",
                 staged.display()
             ),
         ));
@@ -414,6 +432,11 @@ fn replace_key(key: Option<&KeyPlacement>) -> (bool, Option<String>) {
 #[cfg(test)]
 #[path = "restore_swap_tests.rs"]
 pub(crate) mod tests;
+
+/// The swap's staged-key refusals.
+#[cfg(test)]
+#[path = "restore_swap_key_refusal_tests.rs"]
+mod key_refusal_tests;
 
 /// The key-only swap's own tests.
 /// The swap's failure arms, each reached deliberately.

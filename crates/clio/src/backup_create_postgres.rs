@@ -107,7 +107,7 @@ pub(crate) fn take_snapshot_postgres(
         started_at: facts.started_at.clone(),
         duration_ms: facts.duration_ms,
         counts_complete: true,
-        keys: key_member(target)?,
+        keys: key_member(target, backup_dir)?,
         label: label.map(str::to_owned),
         note: note.map(str::to_owned),
         authority,
@@ -174,3 +174,7 @@ fn view_of_postgres(
         schema_version: facts.schema_version.clone(),
     }
 }
+
+#[cfg(test)]
+#[path = "backup_create_postgres_tests.rs"]
+mod tests;

@@ -50,9 +50,23 @@ fn postgres_target() -> ResolvedTarget {
     }
 }
 
+/// A sound SQLite key-store file in a fresh directory.
+fn staged_key_store(dir: &Path) -> PathBuf {
+    let path = dir.join("keys.kms.db");
+    let conn = rusqlite::Connection::open(&path).expect("create the staged key store");
+    conn.execute_batch(
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, body BLOB NOT NULL);
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 64)
+         INSERT INTO t (body) SELECT randomblob(200) FROM n;",
+    )
+    .expect("fill the staged key store");
+    path
+}
+
 #[test]
 fn a_key_member_needs_a_live_key_store_path() {
-    let staged = PathBuf::from("/staged/keys.kms.db");
+    let dir = crate::setup_support_tests::temp_dir("key-destination");
+    let staged = staged_key_store(&dir);
     let without = target_with(None);
     let error = key_destination(Some(&staged), &without).expect_err("no live key-store path");
     assert_eq!(error.exit_code(), ExitCode::from(2));
@@ -73,6 +87,29 @@ fn a_key_member_needs_a_live_key_store_path() {
         key_destination(None, &target)
             .expect("no key member")
             .is_none()
+    );
+}
+
+/// A key member that keeps the SQLite magic but has damaged pages is refused
+/// as a damaged archive before anything is written, for either backend.
+#[test]
+fn a_damaged_key_member_is_refused_before_anything_is_written() {
+    let dir = crate::setup_support_tests::temp_dir("key-destination-damaged");
+    let staged = staged_key_store(&dir);
+    let mut bytes = std::fs::read(&staged).expect("read the staged key store");
+    let page = usize::from(u16::from_be_bytes([bytes[16], bytes[17]]));
+    let end = (page * 3).min(bytes.len());
+    bytes[page + 8..end].fill(0x5A);
+    std::fs::write(&staged, bytes).expect("damage the staged key store");
+    let target = target_with(Some(PathBuf::from("/live/keys.kms.db")));
+
+    let error = key_destination(Some(&staged), &target).expect_err("a damaged key member");
+
+    assert_eq!(error.exit_code(), ExitCode::from(2));
+    assert!(
+        error.message().contains("integrity check"),
+        "{}",
+        error.message()
     );
 }
 

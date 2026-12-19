@@ -24,7 +24,8 @@ use crate::create::create_archive;
 use crate::extract::staging_tests::staged_names;
 use crate::extract::{ExtractedArchive, extract_members};
 use crate::fixtures::{
-    SQLITE_MAGIC, Scratch, dir_entries, key_source, payload_bytes, request, staged_payload,
+    SQLITE_MAGIC, Scratch, dir_entries, key_source, key_store_file, payload_bytes, request,
+    staged_payload,
 };
 use crate::inventory::read_manifest;
 use crate::manifest::BackupManifest;
@@ -53,9 +54,8 @@ fn snapshot(scratch: &Scratch, with_keys: bool) -> Snapshot {
     let payload = staged_payload(scratch.path(), PAYLOAD_SEED);
     let mut req = request(scratch.path(), payload);
     let key_store = if with_keys {
-        let keys = key_source(scratch.path(), 3);
-        req.keys = Some(keys.clone());
-        Some(keys.path)
+        req.keys = Some(key_source(scratch.path(), 3));
+        Some(key_store_file(scratch.path()))
     } else {
         None
     };

@@ -28,7 +28,7 @@
 use crate::KEY_MEMBER;
 use crate::container::{ArchiveReader, MAX_MANIFEST_BYTES, MemberDigest, ReaderBounds};
 use crate::create::create_archive;
-use crate::fixtures::{Scratch, dir_entries, key_source, request, staged_payload};
+use crate::fixtures::{Scratch, dir_entries, key_source, key_store_file, request, staged_payload};
 use crate::inventory::read_manifest;
 use crate::manifest::BackupManifest;
 use crate::staging::{self, StagedFile};
@@ -81,8 +81,7 @@ struct Snapshot {
 fn snapshot_with_keys(scratch: &Scratch) -> Snapshot {
     let payload = staged_payload(scratch.path(), 61);
     let mut req = request(scratch.path(), payload);
-    let keys = key_source(scratch.path(), 3);
-    req.keys = Some(keys.clone());
+    req.keys = Some(key_source(scratch.path(), 3));
     let report = create_archive(&req).expect("create an archive with a key member");
     // The caller owns the staged payload, exactly as the CLI does.
     drop(req);
@@ -91,7 +90,7 @@ fn snapshot_with_keys(scratch: &Scratch) -> Snapshot {
     Snapshot {
         archive: report.path,
         manifest,
-        key_store: keys.path,
+        key_store: key_store_file(scratch.path()),
     }
 }
 

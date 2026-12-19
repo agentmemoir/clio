@@ -100,21 +100,21 @@ impl SnapshotFacts {
 /// copy is wholly in the copy or wholly out of it, and the source's journal
 /// sidecars are never read or copied. The source is left exactly as it was.
 ///
-/// `staged` must not exist, or must be an empty file: `VACUUM INTO` refuses
-/// anything else, and that refusal is what keeps a half-finished file from a
-/// previous run out of this one.
+/// `staged` must not exist: it is created empty and owner-only before the
+/// copy, so any entry already there (a half-finished file from a previous run,
+/// or a symlink) is refused and left as it is.
 ///
 /// The copy is produced, then digested and counted by reading it and the source
-/// once more. The staged file is owner-only (SQLite creates it with the process
-/// umask, and the archive half's rule is that a copy of the store is never
-/// readable by anyone else), and every failure from the copy onwards removes it
+/// once more. The staged file is owner-only from its creation (the archive
+/// half's rule is that a copy of the store is never readable by anyone else),
+/// and every failure from the copy onwards removes it
 /// through [`StagedCopy`]: SQLite's own warning about an interrupted `VACUUM
 /// INTO` producing an incomplete file is exactly why a partial staged copy must
 /// not survive. On success the caller owns the file and decides what to do with
 /// it; this module never renames it into an archive.
 ///
 /// # Errors
-/// A missing or unreadable source, an existing non-empty `staged`, a failed
+/// A missing or unreadable source, an existing `staged`, a failed
 /// copy, or a digest read failure.
 pub fn snapshot_sqlite_into(source: &Path, staged: &Path) -> Result<SnapshotFacts, AmError> {
     if !source.is_file() {
@@ -152,7 +152,7 @@ pub fn snapshot_sqlite_into(source: &Path, staged: &Path) -> Result<SnapshotFact
     // makes the copy fail with "attempt to write a readonly database". The
     // open mode is the stronger guarantee anyway — SQLite cannot write a
     // connection opened `SQLITE_OPEN_READ_ONLY`.
-    refuse_existing_target(staged)?;
+    create_staged_target(staged)?;
     // From here the staged path is this run's to clean up: only a returned
     // `Ok` hands it over, so a half-written copy never outlives a failed run.
     let mut staged_copy = StagedCopy::new(staged);
@@ -166,12 +166,6 @@ pub fn snapshot_sqlite_into(source: &Path, staged: &Path) -> Result<SnapshotFact
     conn.execute("VACUUM INTO ?1", [staged.to_string_lossy().as_ref()])
         .am("copy the store into the staged snapshot")?;
     let duration_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
-    // SQLite creates the output file itself, with the process umask applied, so
-    // the copy is tightened to owner-only here: a staged store is a copy of the
-    // operator's memory, and it sits in the backup directory until the archive
-    // is published.
-    crate::local_kms_migrate::tighten_permissions(staged)
-        .am("tighten the staged snapshot permissions")?;
 
     let facts = measure(staged, &conn, started_at, duration_ms)?;
     drop(conn);
@@ -186,19 +180,19 @@ pub fn snapshot_sqlite_into(source: &Path, staged: &Path) -> Result<SnapshotFact
 /// incomplete file behind, so a copy this run did not finish must not outlive
 /// the run. One guard over the whole span is what makes that true: a new failure
 /// step is covered the moment it is written. A kill is out of its reach.
-struct StagedCopy<'a> {
+pub(crate) struct StagedCopy<'a> {
     path: &'a Path,
     owned: bool,
 }
 
 impl<'a> StagedCopy<'a> {
     /// Take responsibility for `path` from here on.
-    const fn new(path: &'a Path) -> Self {
+    pub(crate) const fn new(path: &'a Path) -> Self {
         Self { path, owned: true }
     }
 
     /// Hand the finished copy over, because the caller is taking it now.
-    const fn release(&mut self) {
+    pub(crate) const fn release(&mut self) {
         self.owned = false;
     }
 }
@@ -234,28 +228,38 @@ fn measure(
     })
 }
 
-/// Refuse a `staged` path that already holds bytes.
-fn refuse_existing_target(staged: &Path) -> Result<(), AmError> {
-    match std::fs::metadata(staged) {
-        Ok(meta) if meta.len() > 0 => Err(AmError::new(
+/// Create `staged` as a new, empty, owner-only file for `VACUUM INTO` to fill.
+///
+/// SQLite would otherwise create the file itself with the process umask, so the
+/// copy would be readable by others until a later `chmod`. An exclusive create
+/// with mode 0600 in the same `open` leaves no such window, and it refuses any
+/// existing entry at the path, a symlink included, without touching it.
+pub(crate) fn create_staged_target(staged: &Path) -> Result<(), AmError> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    match options.open(staged) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(AmError::new(
             ErrorCode::InvalidArgument,
             format!(
-                "the staged snapshot path {} already holds {} bytes; a snapshot target must be absent or empty",
-                staged.display(),
-                meta.len()
+                "the staged snapshot path {} already exists; a snapshot target must be absent",
+                staged.display()
             ),
         )),
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(crate::migrate::map_db_err(
-            "reading the staged snapshot path",
+            "creating the staged snapshot file",
             e,
         )),
     }
 }
 
 /// Stream `path` once, returning its size and lowercase-hex SHA-256.
-fn digest_file(path: &Path) -> Result<(u64, String), AmError> {
+pub(crate) fn digest_file(path: &Path) -> Result<(u64, String), AmError> {
     let mut file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(error) => {

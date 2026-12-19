@@ -368,6 +368,9 @@ fn a_staged_key_store_is_removed_when_a_later_step_fails() {
         "the error names the member: {}",
         error.message
     );
+    // The caller owns the staged key store, as it owns the payload: the CLI
+    // drops the request on the error path, and that removes it.
+    drop(req);
     let entries = dir_entries(scratch.path());
     assert!(
         entries
@@ -375,7 +378,6 @@ fn a_staged_key_store_is_removed_when_a_later_step_fails() {
             .all(|name| !name.contains("clio-snapshot-keys")),
         "a staged key store survived the failed run: {entries:?}"
     );
-    drop(req);
     let archives = names_with_extension(scratch.path(), "gz");
     assert!(archives.is_empty(), "no archive appeared: {archives:?}");
     let temporaries = names_with_extension(scratch.path(), "tmp");
