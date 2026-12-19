@@ -1,0 +1,1 @@
+Span verification of number and entity fields now takes time linear in the source text. A number inside a longer digit run no longer matches (26 is not found in 2026), while each number of a separated list such as 19.12.2026 or 3,7,9 still matches. Verifying writes refuse a source_text over 65536 UTF-8 bytes with out_of_range.
