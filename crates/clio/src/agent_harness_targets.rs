@@ -169,14 +169,22 @@ impl DirectWriteEnv {
         }
     }
 
-    /// The first delegate config root that is set to a relative path, named by
-    /// its variable.
-    pub(crate) fn relative_override(&self) -> Option<&'static str> {
-        let relative = |dir: &Option<PathBuf>| dir.as_ref().is_some_and(|d| !d.is_absolute());
-        if relative(&self.claude_config_dir) {
-            return Some("CLAUDE_CONFIG_DIR");
+    /// Refuse a delegate config root that is set to a relative path.
+    ///
+    /// # Errors
+    /// The message names the variable.
+    pub(crate) fn refuse_relative_overrides(&self) -> Result<(), String> {
+        for (name, dir) in [
+            ("CLAUDE_CONFIG_DIR", &self.claude_config_dir),
+            ("CODEX_HOME", &self.codex_home),
+        ] {
+            if dir.as_ref().is_some_and(|d| !d.is_absolute()) {
+                return Err(format!(
+                    "{name} is not an absolute path, so Clio will not write a config file under the working directory"
+                ));
+            }
         }
-        relative(&self.codex_home).then_some("CODEX_HOME")
+        Ok(())
     }
 
     /// The Codex home: `CODEX_HOME` when set, else `.codex` under the home.
