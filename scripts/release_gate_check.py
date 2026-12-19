@@ -7,7 +7,11 @@ This check reads the workflow lines and states those properties as text that mus
 
 - one job, the gate, checks out the whole history, runs `git merge-base --is-ancestor` against `origin/master`, and asks the Actions API for a successful push run of `ci.yml` and of `scoped-coverage.yml` on that commit;
 - every other job reaches the gate through `needs:`, so nothing builds or publishes before it passes;
-- every job that reads the signing secret or holds `contents: write` declares `environment:`.
+- the gate job has no `if:` or `continue-on-error`, and no other job has a job-level `if:` that could run it after the gate fails;
+- every job that reads the signing secret or holds `contents: write` or `write-all` declares `environment:`;
+- the workflow never tells the reader to keep the signing key as a repository secret.
+
+Comment lines are ignored, so a guard written only in a comment does not count.
 
 It parses no YAML: a job is a two-space key under `jobs:`, and `needs:` is read in its inline forms. It proves that the guards are written, not that they work on a runner.
 
@@ -41,6 +45,9 @@ WORKFLOW = Path(".github/workflows/release.yml")
 GATE_TOKENS = (
     ("fetch-depth: 0", "a shallow checkout cannot see whether master holds the commit"),
     ("merge-base --is-ancestor", "a tag on a commit that is not on master is released"),
+    ("head_sha=$commit", "a successful run on another commit is counted"),
+    ("event=push", "a pull request run is counted as a master run"),
+    ("branch=master", "a run on another branch is counted"),
     ("origin/master", "the ancestor check does not compare against master"),
     ("status=success", "a commit whose CI failed or never ran is released"),
     ("workflows/$workflow/runs", "the CI conclusion is not read from the Actions API"),
@@ -50,7 +57,9 @@ GATE_TOKENS = (
 
 JOB_KEY = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 NEEDS = re.compile(r"^    needs:\s*(.+?)\s*$")
-SIGNING = ("secrets.CLIO_RELEASE_SIGNING_KEY", "contents: write")
+SIGNING = ("CLIO_RELEASE_SIGNING_KEY", "contents: write", "write-all")
+#: Text that lets a gate step pass or be skipped when its check fails.
+SWITCHES = ("continue-on-error", "if:")
 
 
 def jobs(text: str) -> dict[str, list[str]]:
@@ -66,6 +75,8 @@ def jobs(text: str) -> dict[str, list[str]]:
             continue
         if line and not line.startswith(" ") and not line.startswith("#"):
             break
+        if line.lstrip().startswith("#"):
+            continue
         match = JOB_KEY.match(line)
         if match:
             current = match.group(1)
@@ -95,6 +106,7 @@ def findings(text: str) -> list[str]:
     else:
         body = "\n".join(table[gate])
         out += [f"job {gate}: missing `{token}`: {why}" for token, why in GATE_TOKENS if token not in body]
+        out += [f"job {gate}: `{word}` can let the gate pass or be skipped when its check fails" for word in SWITCHES if word in body]
 
     def reaches(name: str, seen: frozenset[str] = frozenset()) -> bool:
         if name == gate:
@@ -104,9 +116,13 @@ def findings(text: str) -> list[str]:
     for name, lines in table.items():
         if gate is not None and name != gate and not reaches(name):
             out.append(f"job {name}: does not need {gate}, so it runs before the gate passes")
+        if name != gate and any(line.startswith("    if:") for line in lines):
+            out.append(f"job {name}: a job-level `if:` can run it after the gate fails")
         body = "\n".join(lines)
         if any(token in body for token in SIGNING) and not any(line.startswith("    environment:") for line in lines):
             out.append(f"job {name}: holds the signing secret or a write token with no `environment:`")
+    if re.search(r"repository secret", text, re.IGNORECASE):
+        out.append("the workflow tells the reader to keep the signing key as a repository secret; it belongs to the `release` environment")
     return out
 
 
@@ -139,7 +155,7 @@ jobs:
       - run: |
           git merge-base --is-ancestor "$commit" refs/remotes/origin/master
           for workflow in ci.yml scoped-coverage.yml; do
-            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$commit&status=success"
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$commit&event=push&branch=master&status=success"
           done
   build:
     needs: verify
@@ -164,6 +180,16 @@ def _self_test() -> int:
         ("test workflow dropped", GATED.replace(" scoped-coverage.yml", ""), ["scoped-coverage.yml"]),
         ("build skips the gate", GATED.replace("    needs: verify\n", ""), ["job build: does not need", "job release: does not need"]),
         ("no environment", GATED.replace("    environment: release\n", ""), ["job release: holds the signing secret"]),
+        ("any commit counted", GATED.replace("head_sha=$commit&", ""), ["head_sha=$commit"]),
+        ("pull request run counted", GATED.replace("&event=push", ""), ["event=push"]),
+        ("other branch counted", GATED.replace("&branch=master", ""), ["branch=master"]),
+        ("gate step skipped", GATED.replace("      - run: |\n", "      - if: false\n        run: |\n"), ["`if:`"]),
+        ("gate step may fail", GATED.replace("      - run: |\n", "      - continue-on-error: true\n        run: |\n"), ["continue-on-error"]),
+        ("guard only in a comment", GATED.replace("          fetch-depth: 0\n", "          # fetch-depth: 0\n"), ["fetch-depth: 0"]),
+        ("build runs after a failed gate", GATED.replace("    needs: verify\n", "    needs: verify\n    if: always()\n"), ["job build: a job-level"]),
+        ("secret read by index", GATED.replace("    environment: release\n", "").replace("secrets.CLIO", "secrets['CLIO") .replace("SIGNING_KEY }}", "SIGNING_KEY'] }}"), ["job release: holds the signing secret"]),
+        ("write-all without environment", GATED.replace("  build:\n    needs: verify\n", "  build:\n    needs: verify\n    permissions: write-all\n"), ["job build: holds the signing secret"]),
+        ("repository secret advice", GATED.replace("KEY: ${{", "# add it to the repository secrets\n          KEY: ${{"), ["repository secret"]),
         ("no jobs", "on: push\n", ["no jobs found"]),
     ]
     failures = 0

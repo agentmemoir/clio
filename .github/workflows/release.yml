@@ -336,7 +336,7 @@ jobs:
           trap 'rm -rf "$work"' EXIT
           keyfile="$work/signing-key.pem"
           if [ -z "$SIGNING_KEY" ]; then
-            echo "::error::CLIO_RELEASE_SIGNING_KEY is not set, so checksums.txt cannot be signed. Add the release signing key to the repository secrets before tagging."
+            echo "::error::CLIO_RELEASE_SIGNING_KEY is not set, so checksums.txt cannot be signed. Add the release signing key as a secret of the release environment (gh secret set CLIO_RELEASE_SIGNING_KEY --env release) before tagging."
             exit 1
           fi
           printf '%s\n' "$SIGNING_KEY" > "$keyfile"

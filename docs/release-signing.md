@@ -8,13 +8,17 @@ The release owner holds the private half outside this repository, and it is not 
 
 ## Release gate
 
-A pushed `v*` tag starts `release.yml`, and a tag can name any commit. The `verify` job therefore refuses the tag unless master holds the tagged commit and the push runs of `ci.yml` and `scoped-coverage.yml` on that commit succeeded. Every build job and the release job need `verify`, so nothing is built or signed before it passes. A tag pushed before those runs finish fails; re-run the failed jobs once they pass. `scripts/release_gate_check.py` fails CI when any of these guards is removed.
+A pushed `v*` tag starts `release.yml`, and a tag can name any commit. The `verify` job therefore refuses the tag unless master holds the tagged commit and the push runs of `ci.yml` and `scoped-coverage.yml` on that commit succeeded. Every build job and the release job need `verify`, so nothing is built or signed before it passes. A tag pushed before those runs finish fails; re-run the failed jobs once they pass. `scripts/release_gate_check.py` fails CI when any of these guards is removed or switched off.
+
+GitHub runs `release.yml` as the tagged commit holds it. A tag on a commit whose `release.yml` has no gate, such as a commit from before the gate or a branch commit with an edited workflow, runs without it, so the gate alone does not stop an unmerged commit. The environment settings below are what stop such a run from signing.
 
 The release job, the only job that reads the signing key, runs in the `release` environment. Three repository settings complete the gate, and the workflow cannot set them itself:
 
 - The `release` environment allows deployments only from tags that match `v*` and requires a reviewer.
 - The signing key is an environment secret of `release`, and the repository secret of the same name is deleted, so no other job can read it.
 - A tag ruleset restricts who can create, update, and delete tags that match `v*`.
+
+Create the `release` environment with these settings before the next tag. A job that names an environment that does not exist creates it with no protection rules and no secrets.
 
 To replace the keypair, generate a 3072-bit RSA key with `umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out release-signing-key.pem`, write the public half with `openssl pkey -in release-signing-key.pem -pubout -out release-signing-key.pub.pem`, put the public half in `scripts/install.sh` in place of the current block, and update the pinned fingerprint in `release.yml` with `openssl pkey -pubin -in release-signing-key.pub.pem -outform DER | sha256sum`.
 
