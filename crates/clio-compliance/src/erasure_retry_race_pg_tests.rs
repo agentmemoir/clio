@@ -33,7 +33,7 @@ use crate::subject_request_events::ProtectedAction;
 use crate::subject_request_store_wiring::subject_request_store_wiring_pg_tests::erasure_retry_pg_tests::{
     pg_action_rows, pg_live_set, pg_tombstone_count,
 };
-use crate::subject_request_store_wiring::erasure_retry_reconcile_tests::resume_facts;
+use crate::erasure_reconcile::erasure_retry_reconcile_tests::resume_facts;
 use crate::subject_request_store_wiring::erasure_retry_tests::Attempt;
 use crate::subject_request_store_wiring::subject_request_store_wiring_pg_tests::pg_fixture_or_skip;
 use crate::subject_request_store_wiring::subject_request_store_wiring_tests::{

@@ -1,0 +1,1 @@
+Every subject-request tool now refuses a request that belongs to another bank, and a peer retry reconciles only the request it names. A request whose first start was interrupted now starts when the same request is opened again.

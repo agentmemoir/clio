@@ -50,10 +50,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// A scratch database directory removed when the guard drops (the
 /// `subject_request_events_store_tests.rs` fixture shape).
-pub(super) struct Scratch(pub(super) PathBuf);
+pub(crate) struct Scratch(pub(crate) PathBuf);
 
 impl Scratch {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(std::env::temp_dir().join(unique("clio-compliance-subject-request-wiring")))
     }
 }
@@ -65,17 +65,17 @@ impl Drop for Scratch {
 }
 
 /// A key provider for the file-backed scratch store.
-pub(super) fn kms() -> Arc<dyn DekProvider> {
+pub(crate) fn kms() -> Arc<dyn DekProvider> {
     Arc::new(LocalDevKms::new())
 }
 
 /// Open the file-backed SQLite store at `path`; a reopen is the restart boundary.
-pub(super) fn open_sqlite(path: &Path) -> SqliteStore {
+pub(crate) fn open_sqlite(path: &Path) -> SqliteStore {
     SqliteStore::open(path, kms()).expect("scratch sqlite opens")
 }
 
 /// A single-subject scope over a fresh bank and subject.
-pub(super) fn subject_scope() -> RequestScope {
+pub(crate) fn subject_scope() -> RequestScope {
     RequestScope::Subject {
         bank_id: unique("wiring-bank"),
         subject_id: unique("subject"),
@@ -83,7 +83,7 @@ pub(super) fn subject_scope() -> RequestScope {
 }
 
 /// The bank and subject a subject scope covers; the fixtures use no bank scope.
-pub(super) fn scope_parts(scope: &RequestScope) -> (String, String) {
+pub(crate) fn scope_parts(scope: &RequestScope) -> (String, String) {
     match scope {
         RequestScope::Subject {
             bank_id,
@@ -94,7 +94,7 @@ pub(super) fn scope_parts(scope: &RequestScope) -> (String, String) {
 }
 
 /// Open a request on a fresh ledger and start its work.
-pub(super) fn started_record(request_id: &str, scope: &RequestScope) -> SubjectRequestRecord {
+pub(crate) fn started_record(request_id: &str, scope: &RequestScope) -> SubjectRequestRecord {
     let mut ledger = SubjectRequestLedger::new();
     ledger
         .register(request_id, RequestKind::Erasure, scope, &[])
@@ -109,7 +109,7 @@ pub(super) fn started_record(request_id: &str, scope: &RequestScope) -> SubjectR
 }
 
 /// Persist `record`'s current state to the durable store.
-pub(super) fn persist(durable: &dyn DurableRequestStore, record: &SubjectRequestRecord) {
+pub(crate) fn persist(durable: &dyn DurableRequestStore, record: &SubjectRequestRecord) {
     durable.save(&record_to_row(record)).expect("the row saves");
 }
 
@@ -119,11 +119,11 @@ pub(super) fn persist(durable: &dyn DurableRequestStore, record: &SubjectRequest
 /// fan out to; the seam reads it back from this same store. The failure mode
 /// mirrors `MockEraseStore`. Carries the owner-only journal its erase args
 /// record into.
-pub(super) struct RetryStore {
-    pub(super) fail: AtomicBool,
+pub(crate) struct RetryStore {
+    pub(crate) fail: AtomicBool,
     dek_destroyed: AtomicBool,
     erase_calls: AtomicUsize,
-    pub(super) banks: Vec<String>,
+    pub(crate) banks: Vec<String>,
     journal: PathBuf,
     /// The per-test directory the journal lives in, removed on drop.
     #[expect(dead_code, reason = "read only by its own drop")]
@@ -131,7 +131,7 @@ pub(super) struct RetryStore {
 }
 
 impl RetryStore {
-    pub(super) fn failing() -> Self {
+    pub(crate) fn failing() -> Self {
         let dir = FixtureDir::create(&unique("erase-journal"));
         Self {
             fail: AtomicBool::new(true),
@@ -143,12 +143,12 @@ impl RetryStore {
         }
     }
 
-    pub(super) fn erase_calls(&self) -> usize {
+    pub(crate) fn erase_calls(&self) -> usize {
         self.erase_calls.load(Ordering::SeqCst)
     }
 
     /// The live bank set, read from the effect's own store.
-    pub(super) fn effect_bank_set(&self) -> Vec<String> {
+    pub(crate) fn effect_bank_set(&self) -> Vec<String> {
         self.banks.clone()
     }
 }
@@ -196,7 +196,7 @@ impl ComplianceStore for RetryStore {
 }
 
 /// Erase arguments bound to `store`, `ctx`, `sink`, and the store's journal.
-pub(super) fn erase_args<'a>(
+pub(crate) fn erase_args<'a>(
     store: &'a RetryStore,
     ctx: &'a OpContext,
     sink: &'a EraseVecSink,
@@ -221,7 +221,7 @@ pub(super) fn erase_args<'a>(
 }
 
 /// One semantic item carrying one data subject, for the fan-out fixture.
-pub(super) fn wiring_item(bank: &str, subject: &str) -> MemoryItem {
+pub(crate) fn wiring_item(bank: &str, subject: &str) -> MemoryItem {
     MemoryItem {
         id: unique("wiring-item"),
         bank_id: bank.into(),

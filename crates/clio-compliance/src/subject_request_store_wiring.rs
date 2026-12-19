@@ -368,7 +368,7 @@ pub fn record_retention_exception(
 
 #[cfg(test)]
 #[path = "subject_request_store_wiring_tests.rs"]
-mod subject_request_store_wiring_tests;
+pub(crate) mod subject_request_store_wiring_tests;
 
 #[cfg(test)]
 #[path = "subject_request_store_wiring_erase_tests.rs"]
@@ -378,15 +378,7 @@ mod subject_request_store_wiring_erase_tests;
 // module's shared erasure fixtures.
 #[cfg(test)]
 #[path = "erasure_retry_tests.rs"]
-mod erasure_retry_tests;
-
-#[cfg(test)]
-#[path = "erasure_retry_reconcile_tests.rs"]
-mod erasure_retry_reconcile_tests;
-
-#[cfg(test)]
-#[path = "erasure_reconcile_guard_tests.rs"]
-mod erasure_reconcile_guard_tests;
+pub(crate) mod erasure_retry_tests;
 
 // Declared beside the fold it drives, so the peer-row closure-fact suite
 // reuses this module's erasure and restart fixtures.

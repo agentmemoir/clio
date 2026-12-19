@@ -23,12 +23,6 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::erasure_retry_tests::{
-    Attempt, action_id, action_rows, live_set, load_row, persisted, tombstone_count,
-};
-use super::subject_request_store_wiring_tests::{
-    RetryStore, open_sqlite, persist, started_record, wiring_item,
-};
 use crate::erase::{EraseVecSink, erase_request};
 use crate::erasure_reconcile::{
     ErasureReconcileReport, ErasureResume, ErasureRetryEnv, reconcile_erasure_actions,
@@ -39,6 +33,12 @@ use crate::erasure_retry::{
 use crate::export_subject_scenarios_tests::FaultEvents;
 use crate::subject_request::{PeerState, SubjectRequestRecord};
 use crate::subject_request_events::ProtectedAction;
+use crate::subject_request_store_wiring::erasure_retry_tests::{
+    Attempt, action_id, action_rows, live_set, load_row, persisted, tombstone_count,
+};
+use crate::subject_request_store_wiring::subject_request_store_wiring_tests::{
+    RetryStore, open_sqlite, persist, started_record, wiring_item,
+};
 use crate::test_unique::unique;
 use clio_store::{
     ComplianceStore, ComplianceTombstoneView, ItemIdentity, LocalEventIntent, LocalEventState,
@@ -116,7 +116,7 @@ impl ComplianceStore for FaultStore {
 }
 
 /// Record one pending erasure intent for `request_id` over the real store.
-pub(super) fn record_erasure_intent(store: &SqliteStore, request_id: &str) {
+pub(crate) fn record_erasure_intent(store: &SqliteStore, request_id: &str) {
     let producer = ProtectedAction::Erasure.producer_id();
     store
         .record_intent(&LocalEventIntent {
@@ -130,7 +130,7 @@ pub(super) fn record_erasure_intent(store: &SqliteStore, request_id: &str) {
 }
 
 /// The resume facts a restart supplies for one attempt's live bank set.
-pub(super) fn resume_facts(attempt: &Attempt, live_banks: Vec<String>) -> ErasureResume {
+pub(crate) fn resume_facts(attempt: &Attempt, live_banks: Vec<String>) -> ErasureResume {
     ErasureResume {
         subject_id: attempt.subject.clone(),
         live_banks,

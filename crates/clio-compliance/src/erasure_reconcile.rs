@@ -10,7 +10,8 @@
 //! and what stays pending.
 //!
 //! ## Owns
-//! - `reconcile_erasure_actions` and `ErasureReconcileReport`
+//! - `reconcile_erasure_actions`, its one-request form
+//!   `reconcile_request_actions`, and `ErasureReconcileReport`
 //! - `ErasureResume` and `ErasureRetryEnv`, the facts a restart supplies
 //! - The refusal-class split: an unresolved peer, a hard effect error, or a
 //!   record the caller cannot resume stays pending with no outcome, because
@@ -152,6 +153,34 @@ pub fn reconcile_erasure_actions(
     env: &ErasureRetryEnv<'_>,
     resume: &dyn Fn(&SubjectRequestRecord) -> Option<ErasureResume>,
 ) -> Result<ErasureReconcileReport, AmError> {
+    reconcile_pending(durable, events, env, resume, None)
+}
+
+/// Reconcile only the pending actions of one request, as
+/// [`reconcile_erasure_actions`] does for all of them: the erasure action
+/// derived from `request_id` and the peer-denial actions scoped to it. Every
+/// other request's pending action is left untouched.
+///
+/// # Errors
+/// As [`reconcile_erasure_actions`].
+pub fn reconcile_request_actions(
+    durable: &dyn DurableRequestStore,
+    events: &dyn LocalEventStore,
+    env: &ErasureRetryEnv<'_>,
+    resume: &dyn Fn(&SubjectRequestRecord) -> Option<ErasureResume>,
+    request_id: &str,
+) -> Result<ErasureReconcileReport, AmError> {
+    reconcile_pending(durable, events, env, resume, Some(request_id))
+}
+
+/// The shared pass: every pending action, or only those of `only`'s request.
+fn reconcile_pending(
+    durable: &dyn DurableRequestStore,
+    events: &dyn LocalEventStore,
+    env: &ErasureRetryEnv<'_>,
+    resume: &dyn Fn(&SubjectRequestRecord) -> Option<ErasureResume>,
+    only: Option<&str>,
+) -> Result<ErasureReconcileReport, AmError> {
     let pending = events.pending_actions()?;
     if pending.is_empty() {
         return Ok(ErasureReconcileReport::default());
@@ -170,6 +199,9 @@ pub fn reconcile_erasure_actions(
         let Some(event) = actionable.get(&action_id) else {
             continue;
         };
+        if only.is_some_and(|request_id| !belongs_to(event, request_id)) {
+            continue;
+        }
         let outcome = if event.kind == ProtectedAction::PeerDenial.producer_id() {
             resume_peer_action(env, events, event)?
         } else {
@@ -209,6 +241,16 @@ fn resume_peer_action(
             Ok(ResumeOutcome::Settled)
         }
         None => Ok(ResumeOutcome::Pending),
+    }
+}
+
+/// Whether a pending event is one of `request_id`'s actions: a peer-denial
+/// event is scoped to its request id, and an erasure action id embeds it.
+fn belongs_to(event: &LocalEventView, request_id: &str) -> bool {
+    if event.kind == ProtectedAction::PeerDenial.producer_id() {
+        event.scope == request_id
+    } else {
+        request_id_of(&event.action_id) == Some(request_id)
     }
 }
 
@@ -382,3 +424,11 @@ fn bank_id_of(scope: &RequestScope) -> &str {
         RequestScope::Bank { bank_id } | RequestScope::Subject { bank_id, .. } => bank_id,
     }
 }
+
+#[cfg(test)]
+#[path = "erasure_retry_reconcile_tests.rs"]
+pub(crate) mod erasure_retry_reconcile_tests;
+
+#[cfg(test)]
+#[path = "erasure_reconcile_guard_tests.rs"]
+mod erasure_reconcile_guard_tests;
