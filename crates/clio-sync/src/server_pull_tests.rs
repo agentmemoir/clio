@@ -282,3 +282,43 @@ fn pull_skips_a_row_an_erasure_blanked_and_moves_the_cursor_past_it() {
         "the cursor moves past the erased rows"
     );
 }
+
+#[test]
+fn pull_refuses_an_unauthorized_bank_and_a_cipher_row_without_ciphertext() {
+    let (server, store) = serve(&["b1"], Some("t1"), false, None, None);
+    let addr = server.addr().to_owned();
+    let req = json!({ "bank": "other", "cursor": "", "limit": 10 });
+    let (status, page) = http(&addr, "POST", "/sync/pull", Some("t1"), Some(&req));
+    assert_eq!(status, 403, "{page}");
+    store
+        .journal_append(&SyncJournalRow {
+            seq: 0,
+            sync_mutation_id: "m-empty".into(),
+            bank_id: "b1".into(),
+            entity_kind: "item".into(),
+            entity_id: "i-1".into(),
+            op: "upsert".into(),
+            transaction_time: "2026-01-01T00:00:00Z".into(),
+            device_id: "dev-a".into(),
+            content_hash: "h1".into(),
+            content_sealed: None,
+            client_encrypted: true,
+            admission_receipt: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+        })
+        .expect("append");
+    let req = json!({ "bank": "b1", "cursor": "", "limit": 10 });
+    let (status, page) = http(&addr, "POST", "/sync/pull", Some("t1"), Some(&req));
+    assert_ne!(
+        status, 200,
+        "a cipher row with no ciphertext is not served: {page}"
+    );
+    server.stop();
+}
+
+#[test]
+fn a_denied_bank_is_forbidden_and_an_unreadable_authority_is_a_server_error() {
+    let status = |code| super::pull_refusal_status(&clio_types::AmError::new(code, "refused"));
+    assert_eq!(status(clio_types::ErrorCode::ErasedSubject), 403);
+    assert_eq!(status(clio_types::ErrorCode::Internal), 500);
+}
