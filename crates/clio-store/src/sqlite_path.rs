@@ -288,7 +288,10 @@ mod tests {
         let absent = dir.0.join("absent");
         let dangling = dir.0.join("dangling.db");
         std::os::windows::fs::symlink_file(&absent, &dangling).expect("plant the link");
-        assert!(ensure_owner_only(&dangling).is_err(), "a dangling link is refused");
+        assert!(
+            ensure_owner_only(&dangling).is_err(),
+            "a dangling link is refused"
+        );
         assert!(!absent.exists(), "nothing is created through the link");
     }
 
