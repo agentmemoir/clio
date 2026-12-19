@@ -24,6 +24,8 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
 import textwrap
@@ -89,13 +91,16 @@ class KeyPinTests(InstallerCase):
         # The installer creates its own directory, so a second run must accept it
         # whatever umask the first run inherited.
         release = self.release_with_pin(f"{fingerprint(self.key)}\n")
-        old = os.umask(0o002)
-        try:
-            self.assert_installed(self.install(release))
-            (self.install_dir / "clio").unlink()
-            self.assert_installed(self.install(release))
-        finally:
-            os.umask(old)
+        for umask in (0o002, 0o077):
+            old = os.umask(umask)
+            try:
+                shutil.rmtree(self.install_dir, ignore_errors=True)
+                self.assert_installed(self.install(release))
+                (self.install_dir / "clio").unlink()
+                self.assert_installed(self.install(release))
+                self.assertEqual(stat.S_IMODE(self.install_dir.stat().st_mode) & 0o022, 0)
+            finally:
+                os.umask(old)
 
     def test_a_key_the_list_does_not_hold_is_refused(self) -> None:
         (self.base / "other").mkdir()
