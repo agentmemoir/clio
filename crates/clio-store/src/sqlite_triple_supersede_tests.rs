@@ -139,6 +139,47 @@ fn t13_supersede_same_second_keeps_prior_in_history() {
 }
 
 #[test]
+fn a_backdated_close_is_refused_and_the_prior_fact_stays_readable() {
+    let s = store();
+    let bank = unique("b");
+    let t = "2026-06-01T00:00:00Z";
+    s.commit_triple_add(
+        &carrier("i1", &bank, t, t, "Chicago"),
+        &edge("e1", &bank, "i1", "Chicago", t, t),
+        true,
+        "agent",
+    )
+    .unwrap();
+    let early = "2020-01-01T00:00:00Z";
+    let err = s
+        .commit_triple_add(
+            &carrier("i2", &bank, early, t, "Boston"),
+            &edge("e2", &bank, "i2", "Boston", early, t),
+            true,
+            "agent",
+        )
+        .expect_err("a supersession cannot end the prior before it began");
+    assert_eq!(err.code, clio_types::ErrorCode::InvalidArgument, "{err:?}");
+    let err = s
+        .triple_end(&bank, "Alice", "lives_in", None, early, t)
+        .expect_err("an end cannot precede the start");
+    assert_eq!(err.code, clio_types::ErrorCode::InvalidArgument, "{err:?}");
+    let prior = s.get_triple(&bank, "e1").unwrap().unwrap();
+    assert_eq!(prior.valid_until, None, "the prior row is still open");
+    let visible = s
+        .query_triples(&TripleQuery {
+            bank_id: bank.clone(),
+            subject: None,
+            predicate: None,
+            object: Some("Chicago".into()),
+            as_of: Some("2026-07-01T00:00:00Z".into()),
+            time_axis: TimeAxis::Valid,
+        })
+        .unwrap();
+    assert_eq!(visible.len(), 1, "the prior fact is still visible");
+}
+
+#[test]
 fn t14_supersede_same_second_shows_both_rows_at_the_closing_instant() {
     let s = store();
     let bank = unique("b");

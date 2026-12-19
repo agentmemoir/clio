@@ -437,7 +437,8 @@ fn each_hand_over_names_itself_for_the_question() {
 
 #[test]
 fn an_existing_plan_refuses_an_address_it_cannot_open() {
-    let error = existing("mysql://h/db".to_owned(), SslChoice::Prefer, vec![], None)
-        .expect_err("a mysql server cannot be opened");
+    let address = "mysql://u:topsecret@h/db".to_owned();
+    let error = existing(address, SslChoice::Prefer, vec![], None).expect_err("no mysql");
     assert!(error.contains("mysql://"), "{error}");
+    assert!(!error.contains("topsecret"), "{error}");
 }

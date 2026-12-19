@@ -252,6 +252,33 @@ pub(crate) fn close_stamp(tx_from: &str, tx_until: &str) -> String {
     millis_to_rfc3339(from.saturating_add(1_000))
 }
 
+/// Refuse a valid-time close that would end a row before it began.
+///
+/// Reads are half-open, `valid_from <= as_of < valid_until`, so a row closed
+/// before its own start is visible at no instant: the fact would be hidden from
+/// every valid-time read while its row survives. A close at the start itself
+/// is a same-instant replacement and is allowed, and a stamp that cannot be
+/// placed on the clock is left to the checks that own it.
+///
+/// # Errors
+/// `InvalidArgument` when `valid_until` is before `valid_from`.
+pub(crate) fn refuse_close_before_start(
+    row_id: &str,
+    valid_from: &str,
+    valid_until: &str,
+) -> Result<(), AmError> {
+    match (stamp_instant(valid_from), stamp_instant(valid_until)) {
+        (Some(from), Some(until)) if until < from => Err(AmError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "valid time `{valid_until}` is before `{row_id}` began (`{valid_from}`); \
+                 a close cannot end a fact before it began"
+            ),
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// `YYYY-MM-DDThh:mm:ss[.fraction](Z|±hh:mm)` → (instant, offset in seconds east
 /// of UTC).
 ///

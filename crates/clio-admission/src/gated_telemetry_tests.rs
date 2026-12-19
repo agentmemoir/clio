@@ -54,6 +54,28 @@ fn reject_events_mask_secrets() {
 }
 
 #[test]
+fn reject_events_scrub_inline_secrets_inside_snapshot_values() {
+    let env = RankingEnv::system_defaults();
+    let policy = AdmissionPolicy::new(&env);
+    let sink = VecSink::default();
+    let ctx = ctx();
+    let mut item = gist_item("sec-2", "an ordinary note");
+    item.snapshot = Some(json!({"entity": "api_key: sk-live-SECRET", "tags": ["token=abc123"]}));
+    let source = weak_source();
+    let req = gate_req(&item, &ctx, policy.clone(), &sink, "2026-09-17T00:00:00Z");
+    gated_create(
+        &req,
+        Candidate::Episodic(EpisodicType::Gist),
+        &source,
+        &mut |_| panic!("reject must never write"),
+    )
+    .expect("reject");
+    let preview = sink.events()[0].preview.to_string();
+    assert!(!preview.contains("sk-live-SECRET"), "{preview}");
+    assert!(!preview.contains("abc123"), "{preview}");
+}
+
+#[test]
 fn scrub_never_panics_and_masks_secrets() {
     let env = RankingEnv::system_defaults();
     let policy = AdmissionPolicy::new(&env);

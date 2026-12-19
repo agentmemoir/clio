@@ -18,7 +18,7 @@
 //! Changes to SQLite triple read/end SQL should normally require changes here.
 
 use crate::item_persist::open_context;
-use crate::migrate::{IntoAmError, close_stamp, now_iso};
+use crate::migrate::{IntoAmError, close_stamp, now_iso, refuse_close_before_start};
 use crate::sqlite::SqliteStore;
 use crate::sqlite_triple_invalidate::invalidate_item_tx;
 use crate::triple_map::{filter_triples, map_triple_row, query_where_clause};
@@ -269,7 +269,7 @@ impl SqliteStore {
             let tx = conn.transaction().am("triple_end begin")?;
             let mut stmt = tx
                 .prepare(
-                    "SELECT id, object_ciphertext, tx_from FROM triples
+                    "SELECT id, object_ciphertext, tx_from, valid_from, valid_until FROM triples
                      WHERE bank_id = ?1 AND subject = ?2 AND predicate = ?3
                        AND tx_until IS NULL",
                 )
@@ -280,12 +280,14 @@ impl SqliteStore {
                         r.get::<_, String>(0)?,
                         r.get::<_, Option<String>>(1)?,
                         r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, Option<String>>(4)?,
                     ))
                 })
                 .am("triple_end query")?;
             let mut closed = Vec::new();
             for row in rows {
-                let (id, cipher, tx_from) = row.am("triple_end row")?;
+                let (id, cipher, tx_from, valid_from, open_until) = row.am("triple_end row")?;
                 // The asserted value is sealed, so an `object` filter
                 // is applied here after opening each candidate row's value
                 // rather than in SQL.
@@ -297,6 +299,9 @@ impl SqliteStore {
                     )? != wanted
                 {
                     continue;
+                }
+                if open_until.is_none() {
+                    refuse_close_before_start(&id, &valid_from, valid_until)?;
                 }
                 closed.push((id, tx_from));
             }

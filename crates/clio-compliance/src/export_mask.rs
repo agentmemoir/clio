@@ -37,7 +37,7 @@
 //! Keep this module focused on masking exported payload records.
 
 use crate::bundle::ExportContentMode;
-use clio_config::secret::{masked_clone, scrub_inline_secrets};
+use clio_config::secret::{scrub_inline_secrets, scrubbed_clone};
 use clio_types::{
     BeliefObject, CONTEXT_MAX_BYTES, FailureRecord, MemoryItem, PersonaPreference,
     PersonaStableEntry, TaskRecord, TripleRecord,
@@ -106,7 +106,7 @@ fn exported_context(context: Option<&str>, mode: ExportContentMode) -> Option<St
 /// the descriptive source context.
 pub(crate) fn mask_item(mut item: MemoryItem) -> MemoryItem {
     if let Some(snapshot) = item.snapshot.as_mut() {
-        *snapshot = masked_clone(snapshot);
+        *snapshot = scrubbed_clone(snapshot);
     }
     if let Some(gist) = item.gist.as_mut() {
         *gist = scrub_inline_secrets(gist);
@@ -253,5 +253,37 @@ mod tests {
         );
         assert_eq!(scrub_context(None), None);
         assert_eq!(scrub_context(Some("")), None);
+    }
+
+    /// A secret written as prose inside a snapshot value leaves the export
+    /// scrubbed, the same as one in the gist.
+    #[test]
+    fn mask_item_scrubs_inline_secrets_inside_snapshot_values() {
+        let item = MemoryItem {
+            id: "itm-1".into(),
+            bank_id: "b".into(),
+            subject_id: "itm-1".into(),
+            kind: clio_types::ItemKind::Semantic,
+            category: Some(clio_types::SemanticCategory::ALL[0].0),
+            episodic_type: None,
+            epistemic_kind: clio_types::EpistemicKind::Fact,
+            source_type: None,
+            confidence: None,
+            admission_score: None,
+            source_ref: None,
+            context: None,
+            snapshot: Some(serde_json::json!({"entity": "api_key: sk-live-SECRET"})),
+            gist: Some("password: hunter2".into()),
+            valid_from: "2026-01-01T00:00:00Z".into(),
+            valid_until: None,
+            tx_from: "2026-01-01T00:00:00Z".into(),
+            tx_until: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-01T00:00:00Z".into(),
+        };
+        let masked = mask_item(item);
+        let snapshot = masked.snapshot.expect("snapshot kept").to_string();
+        assert!(!snapshot.contains("sk-live-SECRET"), "{snapshot}");
+        assert!(!masked.gist.expect("gist kept").contains("hunter2"));
     }
 }

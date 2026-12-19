@@ -17,7 +17,9 @@
 //!
 //! Changes to the SQLite item invalidate SQL should normally require changes here.
 
-use crate::migrate::{IntoAmError, canonical_stamp, close_stamp, now_iso};
+use crate::migrate::{
+    IntoAmError, canonical_stamp, close_stamp, now_iso, refuse_close_before_start,
+};
 use clio_types::{AmError, ErrorCode, TripleEndOutcome};
 use rusqlite::{OptionalExtension, params};
 
@@ -38,16 +40,26 @@ pub(crate) fn invalidate_item_tx(
         Option<String>,
         String,
         String,
+        String,
     )> = tx
         .query_row(
-            "SELECT valid_until, tx_until, category, epistemic_kind, tx_from
+            "SELECT valid_until, tx_until, category, epistemic_kind, tx_from, valid_from
              FROM items WHERE id = ?1 AND bank_id = ?2",
             params![item_id, bank_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )
         .optional()
         .am("invalidate item lookup")?;
-    let Some((vu, tu, category, epistemic_kind, row_tx_from)) = open else {
+    let Some((vu, tu, category, epistemic_kind, row_tx_from, row_valid_from)) = open else {
         return Err(AmError::new(
             ErrorCode::ItemNotFound,
             format!("item `{item_id}` not found in bank"),
@@ -60,6 +72,7 @@ pub(crate) fn invalidate_item_tx(
             replacement_id: replacement_id.map(str::to_owned),
         });
     }
+    refuse_close_before_start(item_id, &row_valid_from, valid_until)?;
     let tx_until = canonical_stamp(tx_until).unwrap_or_else(|| tx_until.to_owned());
     let tx_close = close_stamp(&row_tx_from, &tx_until);
     let n = tx
