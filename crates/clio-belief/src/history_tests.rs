@@ -54,7 +54,7 @@ fn observe(
 fn fixture() -> (SqliteStore, OpContext) {
     let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
     let store = SqliteStore::open_in_memory(kms).expect("sqlite");
-    let ctx = OpContext::new(Bank::new("bank-history"), Actor::Agent);
+    let ctx = OpContext::new(Bank::new("bank-history"), Actor::User);
     let env = RankingEnv::default();
     observe(
         &store,

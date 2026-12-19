@@ -22,6 +22,7 @@ use crate::compose::{
 };
 use crate::fixtures_tests as fx;
 use crate::intent::{GateDecision, intent_gate};
+use crate::pack_fence::pack_fence_tests::fenced_fact as fenced;
 use crate::pack_forms::{FormTally, HitForm, REFERENCE_MARKER};
 use crate::token::estimate_tokens;
 use clio_config::ranking::IntentGateThresholds;
@@ -125,11 +126,11 @@ fn persona_entries_rank_and_truncate_by_budget() {
         entry("mid", "mid value", 0.5),
     ];
     let pack = Composer::new(Arc::new(fx::retriever(&store)))
-        .with_persona_budget(4)
+        .with_persona_budget(10)
         .compose(&req, None)
         .expect("compose");
     let persona = section(&pack, "persona");
-    assert!(persona.tokens <= 4);
+    assert!(persona.tokens <= 10);
     assert_eq!(persona.item_ids.first().map(String::as_str), Some("high"));
     assert!(!pack.truncated_ids.is_empty(), "{:?}", pack.truncated_ids);
     assert!(persona.truncated);
@@ -226,13 +227,11 @@ fn gistless_hits_render_as_marked_references() {
     let memory = section(&pack, "memory");
     let lines: Vec<&str> = memory.text.lines().collect();
     for id in ["S", "B"] {
-        let marked = format!("{REFERENCE_MARKER}{id}");
+        let marked = fenced(id, &format!("{REFERENCE_MARKER}{id}"));
         assert!(lines.contains(&marked.as_str()), "{lines:?}");
     }
-    assert!(
-        lines.iter().all(|l| l.starts_with(REFERENCE_MARKER)),
-        "{lines:?}"
-    );
+    let marked = format!(">{REFERENCE_MARKER}");
+    assert!(lines.iter().all(|l| l.contains(&marked)), "{lines:?}");
     assert!(!lines.contains(&"S") && !lines.contains(&"B"));
 }
 
@@ -267,19 +266,19 @@ fn form_tally_equals_record_fold() {
     );
 }
 
-// Budget regression: a fixed gist fixture renders the pre-phase text and
-// tokens; the only serialized delta is the additive `hit_forms` and
-// `form_tally` keys (`hit_forms` after `item_ids`, `form_tally` last).
+// Budget regression: a fixed gist fixture renders one fenced line, and the
+// budget is charged for it (`hit_forms` after `item_ids`, `form_tally` last).
 #[test]
-fn gist_pack_keeps_pre_phase_text_and_tokens() {
+fn gist_pack_pins_the_fenced_text_and_tokens() {
     let store = fx::store();
     let item = fx::item("A", "bank", "shared gist");
     fx::put_lexical(&store, &item, "shared gist");
     let req = request("bank", Some("shared"), 400);
     let pack = composer(&store).compose(&req, None).expect("compose");
-    let tokens = estimate_tokens("shared gist");
+    let line = r#"<memory id="A" kind="fact">shared gist</memory>"#;
+    let (tokens, text) = (estimate_tokens(line), serde_json::to_string(line).unwrap());
     let expected = format!(
-        r#"{{"sections":[{{"name":"persona","tokens":0,"item_ids":[],"text":"","truncated":false}},{{"name":"memory","tokens":{tokens},"item_ids":["A"],"hit_forms":["prose"],"text":"shared gist","truncated":false}}],"total_tokens":{},"budget_tokens":400,"persona_budget_tokens":392,"memory_budget_tokens":392,"truncated_ids":[],"retrieval_ran":true,"warnings":[],"form_tally":{{"prose":1,"exact":0,"reference":0}}}}"#,
+        r#"{{"sections":[{{"name":"persona","tokens":0,"item_ids":[],"text":"","truncated":false}},{{"name":"memory","tokens":{tokens},"item_ids":["A"],"hit_forms":["prose"],"text":{text},"truncated":false}}],"total_tokens":{},"budget_tokens":400,"persona_budget_tokens":392,"memory_budget_tokens":392,"truncated_ids":[],"retrieval_ran":true,"warnings":[],"form_tally":{{"prose":1,"exact":0,"reference":0}}}}"#,
         PACK_OVERHEAD_TOKENS + tokens
     );
     assert_eq!(
@@ -308,7 +307,7 @@ fn truncated_hit_absent_from_tally_and_record() {
     assert!(memory.truncated);
 }
 
-// The persona section keeps its pre-phase shape even beside a memory section with forms.
+// The persona section keeps its shape; each entry is one fenced line.
 #[test]
 fn persona_section_shape_unchanged() {
     let store = fx::store();
@@ -318,9 +317,10 @@ fn persona_section_shape_unchanged() {
     req.persona_entries = vec![entry("name", "Ada Lovelace", 0.9)];
     let pack = composer(&store).compose(&req, None).expect("compose");
     let persona = section(&pack, "persona");
-    let tokens = estimate_tokens("name") + estimate_tokens("Ada Lovelace");
+    let line = r#"<persona key="name">Ada Lovelace</persona>"#;
+    let (tokens, text) = (estimate_tokens(line), serde_json::to_string(line).unwrap());
     let expected = format!(
-        r#"{{"name":"persona","tokens":{tokens},"item_ids":["name"],"text":"name: Ada Lovelace","truncated":false}}"#
+        r#"{{"name":"persona","tokens":{tokens},"item_ids":["name"],"text":{text},"truncated":false}}"#
     );
     assert_eq!(
         serde_json::to_string(persona).expect("serialize persona"),
@@ -388,8 +388,8 @@ fn total_tokens_never_exceeds_budget_across_sizes() {
         );
     }
 }
-// Reference-path baseline: each marked reference costs 4 tokens (1 for the
-// bare id plus the marker's 3), and that cost is the truncation margin.
+// Reference-path baseline: each fenced marked reference costs 13 tokens, and
+// that cost is the truncation margin.
 #[test]
 fn reference_pack_pins_total_tokens_and_truncation_boundary() {
     let store = fx::store();
@@ -399,8 +399,8 @@ fn reference_pack_pins_total_tokens_and_truncation_boundary() {
         bare.snapshot = None;
         fx::put_lexical(&store, &bare, doc);
     }
-    let reference = estimate_tokens(&format!("{REFERENCE_MARKER}R"));
-    assert_eq!(reference, 4, "13 chars: ceil(13/4)");
+    let reference = estimate_tokens(&fenced("R", &format!("{REFERENCE_MARKER}R")));
+    assert_eq!(reference, 13, "49 chars: ceil(49/4)");
     let exact = PACK_OVERHEAD_TOKENS + 2 * reference;
     let tail = PACK_OVERHEAD_TOKENS + reference;
     for (budget, total, truncated) in [

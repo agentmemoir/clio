@@ -336,17 +336,26 @@ fn triple_end_with_object_filter_and_graph_link_invalid_args() {
 }
 
 #[test]
-fn triple_add_belief_requires_source_type() {
+fn triple_add_belief_records_the_server_set_source_type() {
+    // An agent's belief edge records agent_inferred, even when it claims more.
     let s = state();
     let out = call(
         &s,
         "triple_add",
         json!({
             "subject": "s", "predicate": "p", "object": "o",
-            "epistemic_kind": "belief", "bank": "bank-a"
+            "epistemic_kind": "belief", "source_type": "user_stated", "bank": "bank-a"
         }),
     );
-    assert_eq!(out["ok"], json!(false), "{out}");
+    assert_eq!(out["ok"], json!(true), "{out}");
+    let edge_id = out["new_edge_id"].as_str().expect("edge id");
+    let edge = clio_store::Store::get_triple(s.store.as_ref(), "bank-a", edge_id)
+        .expect("read back")
+        .expect("stored");
+    assert_eq!(
+        edge.source_type,
+        Some(clio_types::SourceType::AgentInferred)
+    );
 }
 
 #[test]

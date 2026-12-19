@@ -30,6 +30,7 @@ pub mod civil;
 pub mod context;
 pub mod decay;
 pub mod error;
+pub mod fence;
 pub mod gist;
 pub mod history;
 pub mod item;
@@ -39,6 +40,7 @@ pub mod mcp_tools;
 pub mod net;
 pub mod persona;
 pub mod read;
+mod source_policy;
 pub mod tokens;
 pub mod triple;
 

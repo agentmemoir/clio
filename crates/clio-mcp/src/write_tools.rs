@@ -148,6 +148,21 @@ pub(crate) fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, AmError
 }
 
 /// Optional non-empty string argument.
+/// The source type the server records for an item of `kind` written in `ctx`.
+///
+/// Provenance is set from the resolved actor; a caller's `source_type` can only
+/// lower it (see [`clio_types::SourceType::for_actor`]).
+pub(crate) fn recorded_source(
+    ctx: &clio_types::OpContext,
+    kind: EpistemicKind,
+    args: &Value,
+) -> Result<Option<clio_types::SourceType>, AmError> {
+    let claimed = opt_str(args, "source_type")
+        .map(clio_types::SourceType::parse)
+        .transpose()?;
+    Ok(clio_types::SourceType::recorded(kind, ctx.actor, claimed))
+}
+
 pub(crate) fn opt_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key)
         .and_then(Value::as_str)
@@ -285,6 +300,7 @@ pub(crate) fn build_item(
         .and_then(Value::as_str)
         .filter(|v| !v.is_empty())
         .map_or_else(|| item_id.clone(), str::to_owned);
+    let epistemic_kind = EpistemicKind::parse(req_str(args, "epistemic_kind")?)?;
     Ok(MemoryItem {
         id: item_id,
         bank_id: ctx.bank.as_str().into(),
@@ -292,10 +308,8 @@ pub(crate) fn build_item(
         kind,
         category,
         episodic_type: episodic,
-        epistemic_kind: EpistemicKind::parse(req_str(args, "epistemic_kind")?)?,
-        source_type: opt_str(args, "source_type")
-            .map(clio_types::SourceType::parse)
-            .transpose()?,
+        epistemic_kind,
+        source_type: recorded_source(ctx, epistemic_kind, args)?,
         confidence: opt_num(args, "confidence"),
         admission_score: None,
         source_ref: None,
