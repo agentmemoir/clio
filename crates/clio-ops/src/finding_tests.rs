@@ -129,6 +129,16 @@ fn an_empty_password_after_the_colon_is_still_redacted() {
 }
 
 #[test]
+fn a_raw_at_sign_in_a_password_and_a_second_address_are_redacted() {
+    let message = "open postgres://ops:pa@ss@db:5432/am failed; retry postgres://ops:two@db2/am";
+    let redacted = redact_credentials(message);
+    assert_eq!(
+        redacted,
+        "open postgres://***@db:5432/am failed; retry postgres://***@db2/am"
+    );
+}
+
+#[test]
 fn a_password_containing_an_at_sign_is_still_redacted() {
     // A percent-encoded `@` in a password cannot be mistaken for the userinfo
     // terminator, so the first `@` is the right one to split on.

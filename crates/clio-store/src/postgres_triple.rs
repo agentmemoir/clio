@@ -17,7 +17,7 @@
 //! Changes to Postgres supersession write SQL should normally require changes here.
 
 use crate::item_persist::{kind_columns, require_actor, seal_dual, source_type_sql};
-use crate::migrate::{IntoAmError, close_stamp, now_iso};
+use crate::migrate::{IntoAmError, close_stamp, now_iso, refuse_close_before_start};
 use crate::postgres::PostgresStore;
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::triple_cipher::TripleSeal;
@@ -77,13 +77,21 @@ pub(crate) fn commit_triple_add_tx(
     // tx_until is still the system's current belief and must supersede.
     let open_rows = tx
         .query(
-            "SELECT id, tx_from FROM triples
+            "SELECT id, tx_from, valid_from, valid_until FROM triples
              WHERE bank_id = $1 AND subject = $2 AND predicate = $3
                AND tx_until IS NULL
              FOR UPDATE",
             &[&edge.bank_id, &edge.subject, &edge.predicate],
         )
         .am("open triples query")?;
+    if supersede {
+        for r in open_rows
+            .iter()
+            .filter(|r| r.get::<_, Option<String>>(3).is_none())
+        {
+            refuse_close_before_start(r.get(0), r.get(2), &edge.valid_from)?;
+        }
+    }
     let prior_edges: Vec<(String, String)> =
         open_rows.iter().map(|r| (r.get(0), r.get(1))).collect();
     if supersede {

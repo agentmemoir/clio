@@ -88,6 +88,9 @@ fn refuses_the_schemes_this_store_does_not_support() {
     // A key/value string has no scheme to check and is not a target either.
     let err = parse_connection("host=localhost port=5432").expect_err("not a url");
     assert!(err.contains("postgres://"), "{err}");
+    // A value with no scheme is not echoed: nothing could find a password in it.
+    let err = parse_connection("user:topsecret@db/c").expect_err("no scheme");
+    assert!(!err.contains("topsecret"), "{err}");
 }
 
 #[test]

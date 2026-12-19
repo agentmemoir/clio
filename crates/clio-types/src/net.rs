@@ -121,22 +121,41 @@ fn is_denied_ipv6(ip: Ipv6Addr) -> bool {
 
 /// `url` with a `user:password@` userinfo replaced by `***`, so a refusal can
 /// echo the address without echoing the password in it.
-///
-/// A userinfo carrying only a user name is left alone: that address holds no
-/// password, and marking it would put a redaction mark on a value that never
-/// had a secret. The colon is what separates the password from the user name.
 fn mask_userinfo(url: &str) -> String {
-    let Some((head, tail)) = url.split_once("://") else {
-        return url.to_owned();
-    };
-    let Some((userinfo, rest)) = tail.split_once('@') else {
-        return url.to_owned();
-    };
-    if userinfo.contains(':') {
-        format!("{head}://***@{rest}")
-    } else {
-        url.to_owned()
+    redact_url_credentials(url)
+}
+
+/// `text` with the `user:password` userinfo of every `scheme://` address in it
+/// replaced by `***`.
+///
+/// The userinfo ends at the last `@` of the authority, because an `@` is legal
+/// inside a password: splitting at the first one would print the rest of the
+/// password as if it were the host. The authority ends at the first `/`, `?`,
+/// `#`, whitespace or quote. A userinfo carrying only a user name is left
+/// alone: that address holds no password. The colon is what separates the
+/// password from the user name.
+#[must_use]
+pub fn redact_url_credentials(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(sep) = rest.find("://") {
+        let (head, tail) = rest.split_at(sep + 3);
+        out.push_str(head);
+        let end = tail
+            .find(|c: char| c.is_whitespace() || "/?#`\"'<>".contains(c))
+            .unwrap_or(tail.len());
+        let authority = &tail[..end];
+        match authority.rsplit_once('@') {
+            Some((userinfo, host)) if userinfo.contains(':') => {
+                out.push_str("***@");
+                out.push_str(host);
+            }
+            _ => out.push_str(authority),
+        }
+        rest = &tail[end..];
     }
+    out.push_str(rest);
+    out
 }
 
 /// The lowercased scheme of `url`, or `None` when it carries no usable
