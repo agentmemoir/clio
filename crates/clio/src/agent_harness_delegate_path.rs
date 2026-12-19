@@ -29,6 +29,8 @@
 //!
 //! Keep this module focused on the binary between the lookup and the spawn.
 
+#[cfg(unix)]
+use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -89,7 +91,7 @@ impl Held {
         if !file_is_safe(metadata.uid(), metadata.permissions().mode(), euid) {
             return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
         }
-        parents_are_safe(&std::fs::canonicalize(path)?)?;
+        chain_is_safe(path)?;
         Ok(Held {
             file,
             path: path.to_path_buf(),
@@ -112,21 +114,66 @@ impl Held {
     }
 }
 
-/// Judge every directory above `exec_path`, as the platform without a descriptor does: each must be owned by the caller, or by root with no group write, and none may be writable by other users.
-#[cfg(target_os = "linux")]
-fn parents_are_safe(exec_path: &Path) -> std::io::Result<()> {
+/// Walk `path` as the kernel resolves it and judge every directory that holds
+/// an entry on the way, including each directory that holds a symbolic link. A
+/// directory another user can write to could retarget what runs.
+///
+/// # Errors
+/// A directory or link fails the ownership and write-bit test, a part of the
+/// path cannot be read, or there are too many links.
+#[cfg(unix)]
+fn chain_is_safe(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::path::Component;
 
     let euid = rustix::process::geteuid().as_raw();
-    let mut parent = exec_path.parent();
-    while let Some(dir) = parent {
-        let meta = std::fs::metadata(dir)?;
-        if !meta.is_dir() || !dir_is_safe(meta.uid(), meta.permissions().mode(), euid) {
-            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    let refused = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    let parts = |path: &Path| {
+        path.components()
+            .map(|part| part.as_os_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let mut pending = VecDeque::from(parts(&std::path::absolute(path)?));
+    let mut dir = PathBuf::from("/");
+    let mut links = 0;
+    while let Some(part) = pending.pop_front() {
+        match Path::new(&part).components().next() {
+            Some(Component::RootDir) => dir = PathBuf::from("/"),
+            Some(Component::ParentDir) => {
+                dir.pop();
+            }
+            Some(Component::Normal(_)) => {
+                let meta = std::fs::metadata(&dir)?;
+                let mode = meta.permissions().mode();
+                if !meta.is_dir() || !dir_is_safe(meta.uid(), mode, euid) {
+                    return Err(refused());
+                }
+                let entry = dir.join(&part);
+                let entry_meta = std::fs::symlink_metadata(&entry)?;
+                if !entry_meta.file_type().is_symlink() {
+                    dir = entry;
+                    continue;
+                }
+                links += 1;
+                if links > 40 || !link_is_safe(mode, entry_meta.uid(), euid) {
+                    return Err(refused());
+                }
+                for part in parts(&std::fs::read_link(&entry)?).into_iter().rev() {
+                    pending.push_front(part);
+                }
+            }
+            _ => {}
         }
-        parent = dir.parent();
     }
     Ok(())
+}
+
+/// Whether a link owned by `uid` can be followed from a directory with
+/// `dir_mode`. Any user can create an entry in a sticky directory such as
+/// /tmp, so there only the caller's and root's links count.
+#[cfg(unix)]
+fn link_is_safe(dir_mode: u32, uid: u32, euid: u32) -> bool {
+    dir_mode & 0o1000 == 0 || uid == 0 || uid == euid
 }
 
 /// The harness binary where no descriptor can be started: its canonical path,
@@ -144,8 +191,8 @@ pub(crate) struct Held {
 
 #[cfg(all(unix, not(target_os = "linux")))]
 impl Held {
-    /// Canonicalize `path`, judge the canonical file, then judge its parent
-    /// directory chain. A directory another user can write to, or another
+    /// Canonicalize `path`, judge the canonical file, then judge every directory
+    /// on the way to it. A directory another user can write to, or another
     /// user's file, could swap the executable after this call, so it is
     /// refused.
     ///
@@ -163,14 +210,7 @@ impl Held {
         if !metadata.is_file() || mode & 0o111 == 0 || !file_is_safe(metadata.uid(), mode, euid) {
             return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
         }
-        let mut parent = exec_path.parent();
-        while let Some(dir) = parent {
-            let meta = std::fs::metadata(dir)?;
-            if !meta.is_dir() || !dir_is_safe(meta.uid(), meta.permissions().mode(), euid) {
-                return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
-            }
-            parent = dir.parent();
-        }
+        chain_is_safe(path)?;
         Ok(Held {
             path: path.to_path_buf(),
             exec_path,

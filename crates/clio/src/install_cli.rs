@@ -257,6 +257,14 @@ fn install_skill_step(
     env: &DirectWriteEnv,
     force: bool,
 ) -> Result<(), String> {
+    // The registration step refuses these roots too, but only after this step.
+    if record.mechanism == Mechanism::Delegate
+        && let Some(name) = env.relative_override()
+    {
+        return Err(format!(
+            "{name} is not an absolute path, so Clio will not write a config file under the working directory"
+        ));
+    }
     if !is_claude(record) {
         return crate::skill_install::install_and_report(record, env, force);
     }

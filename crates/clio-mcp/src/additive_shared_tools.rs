@@ -51,13 +51,13 @@ pub(crate) fn shared_store(
 }
 
 /// `shared_retrieve(query, ...)`: hybrid search scoped to the shared bank.
-pub(crate) fn shared_retrieve(state: &McpState, args: &Value) -> Result<Value, AmError> {
+pub(crate) fn shared_retrieve(
+    state: &McpState,
+    args: &Value,
+    scope: crate::tools_page::ToolScope,
+) -> Result<Value, AmError> {
     let shared = shared_args(state, "shared_retrieve", args)?;
-    crate::tools_page::require_advertised(
-        state,
-        "retrieve",
-        crate::tools_page::ToolScope::Advertised,
-    )?;
+    crate::tools_page::require_advertised(state, "retrieve", scope)?;
     crate::read_retrieve::dispatch(state, "retrieve", &shared)
         .expect("retrieve is a bound read tool")
 }

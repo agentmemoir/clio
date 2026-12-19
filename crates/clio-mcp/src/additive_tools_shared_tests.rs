@@ -271,3 +271,26 @@ fn a_shared_wrapper_refuses_a_target_the_profile_hides() {
     let text = call(&state, "shared_discard", args).to_string();
     assert!(text.contains("unknown tool `discard`"), "{text}");
 }
+
+#[test]
+fn shared_retrieve_keeps_the_callers_scope() {
+    use crate::runtime::{McpOpenOptions, McpState};
+    // The `ops` preset hides `retrieve`. A CLI call is bound to no view, so it
+    // still runs, while an advertised MCP call is refused.
+    let state = McpState::open_with_effective(
+        &McpOpenOptions {
+            shared_bank_enabled: true,
+            ..McpOpenOptions::default()
+        },
+        &json!({ "mcp": { "tool_profile": "ops" } }),
+    )
+    .expect("a shared state under the ops preset");
+    let args = json!({ "query": "anything", "actor": "agent" });
+    let call = |scope| {
+        crate::write_tools::dispatch_in_scope(&state, "shared_retrieve", &args, scope).to_string()
+    };
+    let bound = call(crate::tools_page::ToolScope::Bound);
+    assert!(!bound.contains("unknown tool"), "{bound}");
+    let advertised = call(crate::tools_page::ToolScope::Advertised);
+    assert!(advertised.contains("unknown tool `retrieve`"), "{advertised}");
+}

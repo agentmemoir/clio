@@ -2,7 +2,7 @@ Skill install refuses a package path that runs through a symbolic link below the
 
 A managed block write no longer deletes an entry it did not create at its temp name.
 
-A relative `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `HOME` is refused before any file is written, and a relative `XDG_CONFIG_HOME` or `APPDATA` is ignored. The Linux harness binary check refuses a binary in a directory that other users can write, as the macOS check already did.
+A relative `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `HOME` is refused before any file is written, and a relative `XDG_CONFIG_HOME` or `APPDATA` is ignored. The harness binary check refuses a binary reached through a directory that other users can write, including the directory that holds a link to it. `shared retrieve` on the command line keeps working when the tool profile hides `retrieve`. A relative `COPILOT_HOME` names no config file. Key store creation leaves an entry it did not create at its temp name.
 
 The key directory gate opens a directory that lacks the owner's read bit on macOS (modes `0300` and `0100`) through its search permission.
 

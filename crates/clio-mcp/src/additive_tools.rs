@@ -26,7 +26,7 @@
 //!
 //! Keep this module focused on additive tool dispatch.
 
-use crate::additive_shared_tools::{shared_discard, shared_retrieve, shared_store};
+use crate::additive_shared_tools::{shared_discard, shared_store};
 use crate::runtime::{McpState, StderrSinks, StoreSignals};
 use crate::write_tools::{admission_policy, opt_bool, opt_context, opt_num, opt_str, req_str};
 use clio_compliance::{ValidateAction, canonical_get, canonical_subject};
@@ -86,7 +86,6 @@ pub(crate) fn dispatch_read(
 ) -> Option<Result<Value, AmError>> {
     let result = match name {
         "canonical_get" => canonical_get_tool(state, args),
-        "shared_retrieve" => shared_retrieve(state, args),
         "stats" => stats_tool(state, args),
         "hygiene_audit" | "hygiene_log_list" => {
             crate::hygiene_tools::dispatch_inner(state, name, args)

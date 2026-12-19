@@ -91,7 +91,9 @@ impl DirectWriteEnv {
             .unwrap_or_default(),
             xdg_config_home: absolute_env_value(std::env::var_os("XDG_CONFIG_HOME")),
             appdata: absolute_env_value(std::env::var_os("APPDATA")),
-            copilot_home: std::env::var_os("COPILOT_HOME").map(PathBuf::from),
+            copilot_home: std::env::var_os("COPILOT_HOME")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
             claude_config_dir: std::env::var_os("CLAUDE_CONFIG_DIR")
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),
@@ -159,10 +161,22 @@ impl DirectWriteEnv {
 
     /// The Copilot fallback directory: `COPILOT_HOME` when set, else the
     /// `.copilot` directory under the home.
+    /// A relative `COPILOT_HOME` is refused, as `claude_root` refuses one.
     fn copilot_fallback_dir(&self) -> Option<PathBuf> {
-        self.copilot_home
-            .clone()
-            .or_else(|| self.under_home(".copilot"))
+        match &self.copilot_home {
+            Some(dir) => dir.is_absolute().then(|| dir.clone()),
+            None => self.under_home(".copilot"),
+        }
+    }
+
+    /// The first delegate config root that is set to a relative path, named by
+    /// its variable.
+    pub(crate) fn relative_override(&self) -> Option<&'static str> {
+        let relative = |dir: &Option<PathBuf>| dir.as_ref().is_some_and(|d| !d.is_absolute());
+        if relative(&self.claude_config_dir) {
+            return Some("CLAUDE_CONFIG_DIR");
+        }
+        relative(&self.codex_home).then_some("CODEX_HOME")
     }
 
     /// The Codex home: `CODEX_HOME` when set, else `.codex` under the home.

@@ -281,3 +281,15 @@ fn a_relative_claude_or_codex_home_names_no_root() {
         Some(PathBuf::from("/abs/cfg"))
     );
 }
+
+#[test]
+fn a_relative_copilot_home_names_no_config_file() {
+    let env = super::DirectWriteEnv::with(
+        super::OsLayout::Linux,
+        std::path::PathBuf::new(),
+        None,
+        None,
+        Some(std::path::PathBuf::from("relative/copilot")),
+    );
+    assert!(super::direct_write_config("github copilot", &env).is_none());
+}

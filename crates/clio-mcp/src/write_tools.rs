@@ -83,7 +83,7 @@ pub fn dispatch_in_scope(
         return crate::ops_tools::dispatch_ops(state, name, args);
     }
     if crate::bound_read_tools().contains(&name) {
-        return tool_result(crate::read_tools::dispatch(state, name, args));
+        return tool_result(crate::read_tools::dispatch_in_scope(state, name, args, scope));
     }
     if dry_run_unsupported(name, args) {
         return tool_result(Err(AmError::new(
