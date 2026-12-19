@@ -94,7 +94,7 @@ fn score_item(
     let mut req = clio_write::VerifiedStoreRequest {
         item,
         ctx,
-        source_text: opt_str(params, "source_text"),
+        source_text: crate::store_write::source_text_arg(params)?,
         evidence_ref: opt_str(params, "evidence_ref"),
         fields: &fields,
         verify: clio_write::VerifyConfig::default(),

@@ -191,7 +191,7 @@ fn canonical_put(state: &McpState, args: &Value) -> Result<Value, AmError> {
     let mut req = clio_write::VerifiedStoreRequest {
         item,
         ctx: &ctx,
-        source_text: opt_str(args, "source_text"),
+        source_text: crate::store_write::source_text_arg(args)?,
         evidence_ref: opt_str(args, "evidence_ref"),
         fields: &fields,
         verify: clio_write::VerifyConfig::default(),

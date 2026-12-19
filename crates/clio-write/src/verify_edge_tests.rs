@@ -174,3 +174,38 @@ fn date_dotted_and_two_digit_year_ignored() {
     );
     assert!(!report.ok);
 }
+
+/// Where else: every matcher runs over the whole haystack. At the 64 KiB cap
+/// the MCP writes enforce, a source built to be slow for each matcher (long
+/// letter runs for month names, long digit runs for numbers and dates, a
+/// near-miss entity) still verifies quickly.
+#[test]
+fn every_matcher_stays_fast_on_a_capped_adversarial_source() {
+    let quarter = 16 * 1024;
+    let source = format!(
+        "{}{}{}{}",
+        "a".repeat(quarter),
+        "1".repeat(quarter),
+        "1-1/1.".repeat(quarter / 6),
+        "Decembe ".repeat(quarter / 8),
+    );
+    let fields = [
+        FieldSpec::new("entity", ExtractiveKind::Entity, true),
+        FieldSpec::new("amount", ExtractiveKind::Number, true),
+        FieldSpec::new("date", ExtractiveKind::Date, true),
+    ];
+    let snapshot = json!({
+        "entity": format!("{}b", "a".repeat(quarter / 2)),
+        "amount": 7,
+        "date": "2026-04-03",
+    });
+    let started = std::time::Instant::now();
+    let report = verify_snapshot(&source, &snapshot, &fields, &VerifyConfig::default());
+    assert!(!report.ok);
+    assert_eq!(report.failures.len(), 3, "{:?}", report.failures);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "verify took {:?}",
+        started.elapsed()
+    );
+}

@@ -34,15 +34,15 @@ pub fn match_entity(source: &str, value: &Value) -> Result<(usize, usize), Strin
     if needle.is_empty() {
         return Err("empty entity value".into());
     }
-    let hay: Vec<char> = source.chars().collect();
-    let need: Vec<char> = needle.chars().collect();
-    if need.len() > hay.len() {
-        return Err("entity not found as contiguous source span".into());
-    }
-    for start in 0..=(hay.len() - need.len()) {
-        if hay[start..start + need.len()] == need[..] {
-            return Ok((start, start + need.len()));
-        }
-    }
-    Err("entity not found as contiguous source span".into())
+    // `str::find` is linear in the source length. A valid UTF-8 needle can only
+    // match at a char boundary, so the byte offset maps to a scalar offset.
+    let byte = source
+        .find(needle)
+        .ok_or_else(|| "entity not found as contiguous source span".to_owned())?;
+    let start = source[..byte].chars().count();
+    Ok((start, start + needle.chars().count()))
 }
+
+#[cfg(test)]
+#[path = "verify_entity_tests.rs"]
+mod verify_entity_tests;

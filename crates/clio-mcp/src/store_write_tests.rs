@@ -97,3 +97,51 @@ fn a_repeated_store_is_refused_as_not_ok_and_a_dry_run_keeps_its_verdict() {
     assert_eq!(verdict["ok"], json!(true), "{verdict}");
     assert_eq!(verdict["pass"], json!(false), "{verdict}");
 }
+
+#[test]
+fn source_text_over_the_byte_cap_is_refused_untruncated() {
+    let at_cap = "é".repeat(SOURCE_TEXT_MAX_BYTES / 2);
+    assert_eq!(
+        source_text_arg(&json!({ "source_text": at_cap })).expect("at cap"),
+        Some(at_cap.as_str())
+    );
+    assert_eq!(source_text_arg(&json!({})).expect("absent"), None);
+    let over = format!("{at_cap}x");
+    let refused = source_text_arg(&json!({ "source_text": over })).expect_err("over cap");
+    assert_eq!(refused.code, ErrorCode::OutOfRange);
+    assert!(
+        refused
+            .message
+            .contains("at most 65536 UTF-8 bytes, got 65537"),
+        "{}",
+        refused.message
+    );
+}
+
+/// A store or preview with an oversized haystack is refused before the
+/// verifier runs, so one call cannot ask for unbounded span-verify work.
+#[test]
+fn store_path_refuses_an_oversized_source_text() {
+    let runtime = clio_config::Runtime::with_env(&|_: &str| None);
+    let state = crate::runtime::McpState::open_with_runtime(
+        &crate::runtime::McpOpenOptions::default(),
+        runtime,
+    )
+    .expect("state");
+    let args = json!({
+        "bank": "verify-cap",
+        "item": {"snapshot": {"amount": 5}},
+        "category": "task_spec",
+        "epistemic_kind": "fact",
+        "source_text": "1".repeat(SOURCE_TEXT_MAX_BYTES + 1),
+    });
+    for refused in [admit_preview(&state, &args), store(&state, &args)] {
+        let error = refused.expect_err("oversized source_text");
+        assert_eq!(error.code, ErrorCode::OutOfRange);
+        assert!(
+            error.message.contains("source_text must be at most"),
+            "{}",
+            error.message
+        );
+    }
+}
