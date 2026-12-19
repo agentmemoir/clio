@@ -292,5 +292,8 @@ fn shared_retrieve_keeps_the_callers_scope() {
     let bound = call(crate::tools_page::ToolScope::Bound);
     assert!(!bound.contains("unknown tool"), "{bound}");
     let advertised = call(crate::tools_page::ToolScope::Advertised);
-    assert!(advertised.contains("unknown tool `retrieve`"), "{advertised}");
+    assert!(
+        advertised.contains("unknown tool `retrieve`"),
+        "{advertised}"
+    );
 }
