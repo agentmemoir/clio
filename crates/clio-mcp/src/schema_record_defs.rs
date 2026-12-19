@@ -204,7 +204,7 @@ pub(crate) fn record_defs() -> Vec<ToolDef> {
                 ("as_of", s("Optional observation time; defaults to now.")),
                 (
                     "subject_id",
-                    s("Data-subject id for DEK selection; erasing this subject erases the belief."),
+                    s("Data-subject id for DEK selection and erasure."),
                 ),
                 context_prop(),
             ]

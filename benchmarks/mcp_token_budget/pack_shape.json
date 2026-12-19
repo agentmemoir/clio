@@ -40,21 +40,21 @@
     {
       "shape": "reference",
       "path": "crates/clio-mcp/tests/fixtures/schema_pack_reference.json",
-      "sha256": "9bf9e2238d0f8a9826a152a58db5785e06e6d11bf5a6533dde9c5d500af99cd0",
-      "bytes": 139771,
-      "tokens": 29976
+      "sha256": "b9ac7ef4b6d55e86801f7f36e44be6dc04f5cb42734db2c52eeca329c9634af0",
+      "bytes": 139743,
+      "tokens": 29970
     },
     {
       "shape": "flattened",
       "path": "crates/clio-mcp/tests/fixtures/schema_pack.json",
-      "sha256": "5315f240c41bedf7e27fdfd385bcc7c2d5c541cd9fcc712bd5d07f1c0f34d530",
-      "bytes": 140544,
-      "tokens": 30109
+      "sha256": "dd691974dbf880fdefacdfa984d089a252ef72f761cba1a4d8bd84091d59f089",
+      "bytes": 140516,
+      "tokens": 30103
     }
   ],
   "shipped": {
     "shape": "flattened",
     "path": "crates/clio-mcp/tests/fixtures/schema_pack.json",
-    "sha256": "5315f240c41bedf7e27fdfd385bcc7c2d5c541cd9fcc712bd5d07f1c0f34d530"
+    "sha256": "dd691974dbf880fdefacdfa984d089a252ef72f761cba1a4d8bd84091d59f089"
   }
 }
