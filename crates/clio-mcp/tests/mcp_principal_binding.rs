@@ -293,8 +293,8 @@ fn a_missing_or_unknown_secret_is_401_and_never_returns_a_tool_result() {
         ("Authorization: Basic abc\r\n".to_owned(), "wrong scheme"),
         ("Authorization: Bearer\r\n".to_owned(), "empty bearer"),
         (
-            format!("?token={unknown}\r\n"),
-            "secret in the query string",
+            format!("X-Clio-Token: {unknown}\r\n"),
+            "secret outside the Authorization header",
         ),
     ] {
         let (status, response) = post(port, &body, &extra);

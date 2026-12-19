@@ -11,6 +11,8 @@
 //! - Host normalisation (case, one trailing dot) and the operator allowlist match
 //! - The address-class refusal for a host the allowlist does not name
 //! - Reading the allowlist out of the effective config document
+//! - Refusing an MCP `config_set` that would allowlist a non-public host, so a
+//!   credential cannot widen the list past the address-class refusal
 //! - Requiring the judged host to be the fetchable host, by asking for the
 //!   unambiguous split rather than the lenient one
 //!
@@ -32,7 +34,9 @@
 use std::net::IpAddr;
 
 use clio_types::net::strict_http_target;
-use clio_types::{AmError, BUILT_IN_PROVIDER_HOST, ErrorCode, HttpTarget, is_denied_destination};
+use clio_types::{
+    AmError, BUILT_IN_PROVIDER_HOST, ErrorCode, HttpTarget, is_denied_destination, is_loopback_host,
+};
 use serde_json::Value;
 
 use crate::runtime::McpState;
@@ -104,6 +108,47 @@ pub(crate) fn check_provider_target(
              add it there to reach this provider"
         ),
     ))
+}
+
+/// Refuse an MCP `config_set` of `provider.allow_hosts` that names a loopback,
+/// private, link-local, metadata, or otherwise non-public host.
+///
+/// An allowlist entry is authoritative, which is what lets an operator point
+/// the provider tool at an internal service. That authority belongs to the
+/// operator, who writes the config file, runs `clio config set`, or sets
+/// `CLIO_PROVIDER_ALLOW_HOSTS`. An MCP credential that could add such an entry
+/// would turn the provider pull into a probe of this host's own services, so
+/// the MCP surface refuses it and leaves public names to the caller. Any other
+/// path, and a value the config validation will refuse anyway, passes here.
+///
+/// # Errors
+/// [`ErrorCode::Forbidden`] naming the first non-public entry.
+pub(crate) fn refuse_private_allow_hosts(path: &str, value: &Value) -> Result<(), AmError> {
+    if path != "provider.allow_hosts" {
+        return Ok(());
+    }
+    let entries = value.as_array().map(Vec::as_slice).unwrap_or_default();
+    for entry in entries.iter().filter_map(Value::as_str) {
+        let host = normalise_host(entry);
+        let bare = host
+            .strip_prefix('[')
+            .and_then(|inner| inner.strip_suffix(']'))
+            .unwrap_or(&host);
+        let private =
+            is_loopback_host(&host) || bare.parse::<IpAddr>().is_ok_and(is_denied_destination);
+        if private {
+            return Err(AmError::new(
+                ErrorCode::Forbidden,
+                format!(
+                    "provider.allow_hosts entry `{host}` is a loopback, private, link-local, \
+                     metadata or otherwise non-public address; an MCP caller may not allowlist \
+                     it. The operator names an internal provider in the config file, with \
+                     `clio config set`, or with `CLIO_PROVIDER_ALLOW_HOSTS`"
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The operator allowlist for this deployment.

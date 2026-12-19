@@ -10,8 +10,9 @@
 //! ## Owns
 //! - Minimal HTTP/1.1 request parsing and response writing for `/mcp`
 //! - The accept loop, connection cap, per-request dispatch (`http_candidate`),
-//!   and the two trust facts it reads: listener reachability and caller origin;
-//!   the credential source it accepts, and the bind rule requiring one
+//!   and the one trust fact it reads: whether the listener has a credential
+//!   source; the credential source it accepts, and the bind rule requiring one
+//! - The read order: the head, then its gates (`http_gate`), then the body
 //! - The transport resource bounds (values defined below):
 //!   - 64 KiB head cap (`MAX_HEAD_BYTES`) and 10 MiB body cap (`MAX_BODY`),
 //!     separate because a client controls the header block and body apart
@@ -45,14 +46,13 @@
 
 pub use self::http_start_guard::has_credential_source;
 use crate::conn_pool::{ConnPool, MAX_CONNECTIONS};
-use crate::http::http_start_guard::{
-    BindRefusal, bind_refusal, is_proxied_or_remote, serves_untrusted_network,
-};
-use crate::http_auth::{CredentialStore, authorize_request};
+use crate::http::http_start_guard::{BindRefusal, bind_refusal, serves_untrusted_network};
+use crate::http_auth::CredentialStore;
+use crate::http_auth_throttle::AuthThrottle;
 use crate::http_candidate::CandidatePost;
-use crate::http_guard::check_origin;
-use crate::http_post::{PostBody, PostContext, PostResponse, PostRoute, scoped_state};
-use crate::http_read::{HttpRequest, ReadBound, read_request};
+use crate::http_gate::Gate;
+use crate::http_post::{PostBody, PostContext, PostRoute, scoped_state};
+use crate::http_read::{ReadBound, read_body, read_head};
 use crate::protocol::McpHandler;
 use crate::runtime::McpState;
 use std::fmt::Write as _;
@@ -202,9 +202,10 @@ where
         return Err(std::io::Error::other(message));
     }
     let mut handler = McpHandler::new(state);
-    handler.set_network_trusted(!serves_untrusted_network(&cfg, loopback));
+    handler.set_network_trusted(!serves_untrusted_network(&cfg));
     let handler = Arc::new(handler);
     let pool = Arc::new(ConnPool::default());
+    let throttle = Arc::new(AuthThrottle::default());
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
         // `try_acquire` never blocks: a full pool refuses immediately instead
@@ -220,12 +221,18 @@ where
         let handler = Arc::clone(&handler);
         let cfg = cfg.clone();
         let post = Arc::clone(&post);
+        let throttle = Arc::clone(&throttle);
         std::thread::spawn(move || {
             // The slot guard is held for the whole connection and released by
             // Drop on every exit path: success, client error, server error,
             // write failure, timeout, or panic.
             let _slot = slot;
-            let _ = handle_conn(handler, cfg, post, stream, peer);
+            let gate = Gate {
+                cfg: &cfg,
+                loopback,
+                throttle: &throttle,
+            };
+            let _ = handle_conn(&handler, &gate, &*post, stream, peer);
         });
     }
     Ok(())
@@ -241,11 +248,10 @@ fn refuse_over_cap(stream: &mut TcpStream) {
     let _ = write_simple(stream, 503, &message);
 }
 
-#[allow(clippy::needless_pass_by_value)]
 fn handle_conn<P>(
-    handler: Arc<McpHandler>,
-    cfg: HttpConfig,
-    post: Arc<P>,
+    handler: &Arc<McpHandler>,
+    gate: &Gate<'_>,
+    post: &P,
     mut stream: TcpStream,
     peer: SocketAddr,
 ) -> std::io::Result<()>
@@ -257,21 +263,41 @@ where
     // slice of this same clock. A per-read timeout alone cannot bound a drip, and
     // routing is not cut off because nothing checks it after the read returns.
     let now = Instant::now();
-    let deadline_secs = cfg.deadline_secs.unwrap_or(DEFAULT_DEADLINE_SECS);
+    let deadline_secs = gate.cfg.deadline_secs.unwrap_or(DEFAULT_DEADLINE_SECS);
     let total = ReadBound::total(now, deadline_secs);
-    let head_secs = cfg.head_deadline_secs.unwrap_or(DEFAULT_HEAD_DEADLINE_SECS);
+    let head_secs = gate
+        .cfg
+        .head_deadline_secs
+        .unwrap_or(DEFAULT_HEAD_DEADLINE_SECS);
     let head = ReadBound::head(now, deadline_secs, head_secs);
     // Socket setup results are propagated: a socket that cannot take a
     // timeout cannot be bounded, so it must not hold a connection slot.
     stream.set_write_timeout(Some(WRITE_SLICE))?;
-    let req = match read_request(&mut stream, &total, &head) {
-        Ok(Some(req)) => req,
+    let (mut req, pending) = match read_head(&mut stream, &head) {
+        Ok(Some(read)) => read,
         Ok(None) => return Ok(()),
-        Err((status, message)) => {
-            return write_simple(&mut stream, status, &message);
+        Err((status, message)) => return write_simple(&mut stream, status, &message),
+    };
+    // Every gate is judged on the head, so a refused request is answered
+    // before any of its body is read.
+    let (status, body, extra) = match gate.admit(&req, peer.ip(), Instant::now()) {
+        Err(refusal) => refusal,
+        Ok(principal) => {
+            if let Err((status, message)) = read_body(&mut stream, &mut req, pending, &total, &head)
+            {
+                return write_simple(&mut stream, status, &message);
+            }
+            // The request-scoped state carries the credential's principal, so
+            // dispatch runs through the bound entry point and the shared
+            // `Mutex`-held state stays one instance rather than a per-request
+            // fork.
+            let request_state = scoped_state(handler, principal);
+            post.respond(PostContext {
+                state: &request_state,
+                req: &req,
+            })
         }
     };
-    let (status, body, extra) = route(&handler, &cfg, &req, &*post, peer);
     let mut response = String::new();
     let _ = write!(response, "HTTP/1.1 {status}\r\n");
     for (k, v) in extra {
@@ -298,77 +324,6 @@ where
     }
     finish(&mut stream);
     Ok(())
-}
-
-/// Core request routing for the accepted `peer`; returns the response parts.
-#[must_use]
-fn route<P>(
-    handler: &Arc<McpHandler>,
-    cfg: &HttpConfig,
-    req: &HttpRequest,
-    post: &P,
-    peer: SocketAddr,
-) -> PostResponse
-where
-    P: PostRoute,
-{
-    // One verb is served. A `GET` is refused with the same 405 as any other
-    // verb: every answer belongs to a POST, so there is nothing for a `GET`
-    // to open.
-    if let Some(refusal) = crate::method_guard::refuse(&req.method) {
-        let extra = refusal
-            .headers
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-            .collect();
-        return (
-            refusal.status,
-            PostBody::Buffered(refusal.body.to_owned()),
-            extra,
-        );
-    }
-    if let Some(status) = check_origin(cfg, req) {
-        return (status, PostBody::Buffered(String::new()), vec![]);
-    }
-    // Origin first, then credentials: a request from an unapproved Origin never
-    // reaches the credential comparison at all.
-    let principal = match authorize_request(cfg.credentials.as_deref(), req.get("authorization")) {
-        Ok(outcome) => outcome,
-        Err(status) => return (status, PostBody::Buffered(String::new()), vec![]),
-    };
-    if req.path != "/mcp" {
-        return (404, PostBody::Buffered(String::new()), vec![]);
-    }
-    let accepts = req
-        .get("accept")
-        .map_or_else(String::new, str::to_ascii_lowercase);
-    if !accepts_json(&accepts) {
-        return (406, PostBody::Buffered(String::new()), vec![]);
-    }
-    let content_type = req
-        .get("content-type")
-        .unwrap_or("application/json")
-        .to_ascii_lowercase();
-    if !content_type.starts_with("application/json") {
-        return (415, PostBody::Buffered(String::new()), vec![]);
-    }
-    // The request-scoped state carries the credential's principal, so dispatch
-    // runs through the bound entry point and the shared `Mutex`-held state stays
-    // one instance rather than a per-request fork; trust comes from this request.
-    let remote = is_proxied_or_remote(peer, &req.headers);
-    let request_state = scoped_state(handler, principal, remote);
-    post.respond(PostContext {
-        state: &request_state,
-        req,
-    })
-}
-
-/// Whether an `Accept` header admits a JSON answer.
-fn accepts_json(accept: &str) -> bool {
-    accept.is_empty()
-        || accept.contains("application/json")
-        || accept.contains("*/*")
-        || accept.contains("text/event-stream")
 }
 
 fn write_simple(stream: &mut TcpStream, status: u16, message: &str) -> std::io::Result<()> {
@@ -423,6 +378,7 @@ fn status_text(status: u16) -> &'static str {
         408 => "Request Timeout",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",
+        429 => "Too Many Requests",
         503 => "Service Unavailable",
         _ => "Error",
     }

@@ -137,8 +137,62 @@ fn origin_host_allowed_accepts_loopback_and_configured_hosts_only() {
         "http://[::1].evil",
         "http://[::1]evil",
         "http://[::1]:80@evil.example.com",
+        "http://127.0.0.1:80@evil.example.com",
+        "http://localhost@evil.example.com",
+        "http://127.0.0.1\\@evil.example.com",
         "",
     ] {
         assert!(!origin_host_allowed(origin, &extra), "must refuse {origin}");
     }
+}
+
+/// A request with no `Host` is malformed HTTP/1.1 on any listener.
+#[test]
+fn check_host_refuses_a_request_without_a_host() {
+    let req = request_with("POST", &[]);
+    for loopback in [true, false] {
+        assert_eq!(
+            check_host(&HttpConfig::default(), &req, loopback),
+            Some(400)
+        );
+    }
+}
+
+/// A loopback listener answers only to a loopback name, with or without a
+/// port, or to a host the operator named: a rebinding page's own name is
+/// refused even when the browser sends no `Origin`.
+#[test]
+fn check_host_on_loopback_allows_loopback_and_configured_names_only() {
+    let cfg = allowing("custom-host.example.com");
+    for host in [
+        "localhost",
+        "localhost:8080",
+        "127.0.0.1:38417",
+        "[::1]:38417",
+        "custom-host.example.com:9000",
+    ] {
+        let req = request_with("POST", &[("host", host)]);
+        assert_eq!(check_host(&cfg, &req, true), None, "must allow {host}");
+    }
+    for host in [
+        "evil.example.com",
+        "evil.example.com:8080",
+        "127.0.0.1@evil.example.com",
+        "localhost.evil.example.com",
+    ] {
+        let req = request_with("POST", &[("host", host)]);
+        assert_eq!(
+            check_host(&cfg, &req, true),
+            Some(403),
+            "must refuse {host}"
+        );
+    }
+}
+
+/// A listener off loopback is reached under names this server cannot know,
+/// so its `Host` is not judged; it requires a credential instead.
+#[test]
+fn check_host_off_loopback_does_not_judge_the_name() {
+    let req = request_with("POST", &[("host", "clio.internal.example:8080")]);
+    assert_eq!(check_host(&HttpConfig::default(), &req, false), None);
 }

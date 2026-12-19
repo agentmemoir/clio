@@ -24,7 +24,7 @@
 
 use clio_types::ErrorCode;
 
-use super::{check_provider_target, normalise_host};
+use super::{check_provider_target, normalise_host, refuse_private_allow_hosts};
 
 /// The refusals every non-allowlisted destination receives, so a test states the
 /// rule it expects rather than one wording.
@@ -226,4 +226,36 @@ fn normalisation_removes_one_trailing_dot_and_lowercases() {
     assert_eq!(normalise_host("api.mem0.ai"), "api.mem0.ai");
     // Only one dot goes, so a malformed name keeps the shape it was typed in.
     assert_eq!(normalise_host("api.mem0.ai.."), "api.mem0.ai.");
+}
+
+/// An MCP caller may allowlist a public name but not a host that would turn the
+/// provider pull into a probe of this machine or its network.
+#[test]
+fn an_mcp_allowlist_entry_may_not_name_a_non_public_host() {
+    for host in [
+        "127.0.0.1",
+        "localhost",
+        "box.localhost",
+        "LOCALHOST.",
+        "[::1]",
+        "::1",
+        "10.0.0.5",
+        "192.168.1.1",
+        "169.254.169.254",
+        "100.64.0.1",
+        "[::ffff:127.0.0.1]",
+    ] {
+        let value = serde_json::json!(["api.mem0.ai", host]);
+        let err = refuse_private_allow_hosts("provider.allow_hosts", &value)
+            .expect_err("a non-public entry is refused");
+        assert_eq!(err.code, ErrorCode::Forbidden, "{host}: {err:?}");
+        assert!(err.message.contains("operator"), "{host}: {err:?}");
+    }
+    refuse_private_allow_hosts(
+        "provider.allow_hosts",
+        &serde_json::json!(["api.example.com"]),
+    )
+    .expect("a public name passes");
+    refuse_private_allow_hosts("embed.url", &serde_json::json!("http://127.0.0.1:1"))
+        .expect("another path is not this rule's");
 }
