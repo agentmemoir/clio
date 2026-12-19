@@ -275,6 +275,36 @@ fn antigravity_refuses_a_file_one_byte_over_the_limit_and_leaves_it_unchanged() 
 }
 
 #[test]
+fn antigravity_size_check_writes_nothing_through_planted_scratch_links() {
+    let home = Home::new("scratch-link");
+    let victim = home.root.join("victim");
+    fs::create_dir_all(&victim).expect("victim folder");
+    // Links at the scratch names an earlier size check used under TMPDIR.
+    let planted: Vec<PathBuf> = (0..256)
+        .map(|seq| {
+            std::env::temp_dir().join(format!(
+                "clio-instruction-block-plan-{}-{seq}",
+                std::process::id()
+            ))
+        })
+        .filter(|link| std::os::unix::fs::symlink(&victim, link).is_ok())
+        .collect();
+    let result = install_in(&home, "antigravity");
+    for link in &planted {
+        let _ = fs::remove_file(link);
+    }
+    result.expect("install works");
+    assert!(
+        fs::read_dir(&victim)
+            .expect("victim folder")
+            .next()
+            .is_none(),
+        "the size check wrote through a planted link"
+    );
+    assert_eq!(home.read(".gemini/GEMINI.md"), block_text());
+}
+
+#[test]
 fn codex_override_file_adds_a_warning_and_the_block_still_goes_to_agents_md() {
     let home = Home::new("override");
     home.write(".codex/AGENTS.override.md", "Override rules.\n");

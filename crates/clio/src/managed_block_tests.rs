@@ -95,6 +95,42 @@ fn apply_with_same_body_twice_is_unchanged() {
 }
 
 #[test]
+fn applied_len_matches_the_bytes_apply_writes_and_writes_nothing() {
+    let dir = TempDir::new("applied-len");
+    let cases = [
+        ("missing.md", None),
+        ("empty.md", Some("")),
+        ("text.md", Some("# notes\n")),
+        ("no-eol.md", Some("# notes")),
+        ("crlf.md", Some("# notes\r\n")),
+        (
+            "old-block.md",
+            Some("before\n\n<!-- clio:begin clio-test -->\nold\n<!-- clio:end clio-test -->\n"),
+        ),
+    ];
+    for (name, original) in cases {
+        let file = dir.file(name);
+        if let Some(text) = original {
+            write_fixture(&file, text);
+        }
+        let planned = applied_len(&file, ID, "rule").expect("the size can be planned");
+        assert_eq!(
+            fs::read_to_string(&file).ok().as_deref(),
+            original,
+            "{name}: nothing written"
+        );
+        apply(&file, ID, "rule").expect("apply works");
+        let written = fs::metadata(&file).expect("the file exists").len();
+        assert_eq!(planned, written, "{name}");
+        assert_eq!(
+            applied_len(&file, ID, "rule").expect("unchanged plan"),
+            written,
+            "{name}: unchanged"
+        );
+    }
+}
+
+#[test]
 fn apply_with_new_body_replaces_only_the_block() {
     let dir = TempDir::new("replace");
     let file = dir.file("AGENTS.md");
