@@ -18,7 +18,7 @@ scripts-check: scripts-check-gate scripts-check-scoped-runner \
 	scripts-check-env-mutation scripts-check-exec-tempdir \
 	scripts-check-lockfile-diff scripts-check-git-hygiene \
 	scripts-check-prompt-surface scripts-check-release-gate \
-	scripts-check-diff-sentry-filter
+	scripts-check-diff-sentry-filter scripts-check-workflow-trust
 
 scripts-check-gate:
 	python3 scripts/gate.py --self-test
@@ -72,6 +72,7 @@ scripts-check-gate-install:
 	python3 scripts/test_gate_install.py
 	python3 scripts/test_gate_install_profiles.py
 	python3 scripts/test_install_manifest.py
+	sh scripts/test_gate_shim_trust.sh
 
 # Whether CI runs every suite `scripts-check` runs, and nothing else. A suite added here with no step in the workflow runs on a developer's machine and nowhere else, which is how the gate installer check and the Quick check went unrun. It also names the suites that run in more than one job, so a second runner is added on purpose. Reads this file and the workflow; runs no build.
 .PHONY: scripts-check-ci-parity
@@ -135,3 +136,8 @@ scripts-check-release-gate:
 # The malicious-diff scan reads its input through this filter, so the filter and the one installer line it drops have a test of their own.
 scripts-check-diff-sentry-filter:
 	python3 scripts/test_diff_sentry_filter.py
+
+# Whether a pull request policy check runs its checker and reads its allow-list from the base branch, and whether the coverage report job takes its verdict from the job result. A pull request can edit the files it is checked by, so a policy read from its checkout passes itself. Reads the workflows; runs no build.
+scripts-check-workflow-trust:
+	python3 scripts/workflow_trust_check.py --self-test
+	python3 scripts/workflow_trust_check.py

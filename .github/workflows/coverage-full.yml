@@ -256,7 +256,7 @@ jobs:
   report:
     name: report the result
     needs: [coverage, announce]
-    if: always() && needs.coverage.outputs.finished == 'true'
+    if: always() && (needs.coverage.result == 'success' || needs.coverage.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -273,38 +273,50 @@ jobs:
         id: body
         shell: bash
         env:
-          VERDICT: ${{ needs.coverage.outputs.verdict }}
+          VERDICT: ${{ needs.coverage.result == 'success' && 'pass' || 'fail' }}
+          REQUEST: ${{ inputs.request_number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          dir=coverage-summary
-          sha=$(cat "$dir/commit.txt")
           body="$RUNNER_TEMP/coverage-body.md"
-          if [ "$VERDICT" = "pass" ]; then
-            printf 'The full workspace coverage suite is green at %s.\n\nRun: %s\n' "$sha" "$RUN_URL" > "$body"
+          if [ -n "$REQUEST" ]; then
+            # A request on a pull request reports the result and the run only. The
+            # summary files come from the pull request's own run, so none of their
+            # text is quoted on the pull request.
+            if [ "$VERDICT" = "pass" ]; then
+              printf 'The full workspace coverage suite is green.\n\nRun: %s\n' "$RUN_URL" > "$body"
+            else
+              printf 'The full workspace coverage suite failed.\n\nRun: %s\n\nThe run log names the failing tests and the files below 80%% lines.\n' "$RUN_URL" > "$body"
+            fi
           else
-            {
-              printf 'Run: %s\n\nCommit: %s\n\nFailing tests:\n' "$RUN_URL" "$sha"
-              if [ -s "$dir/failing-tests.txt" ]; then
-                sed 's/^/- /' "$dir/failing-tests.txt"
-              else
-                echo '- none named in the run log'
-              fi
-              printf '\nFiles below 80%% lines (a file at exactly 80%% passes):\n'
-              if [ -s "$dir/low-files.txt" ]; then
-                head -n 200 "$dir/low-files.txt" | sed 's/^/- /'
-                total=$(wc -l < "$dir/low-files.txt")
-                if [ "$total" -gt 200 ]; then
-                  echo "- and $((total - 200)) more, in the coverage-summary artifact of the run"
+            dir=coverage-summary
+            sha=$(cat "$dir/commit.txt")
+            if [ "$VERDICT" = "pass" ]; then
+              printf 'The full workspace coverage suite is green at %s.\n\nRun: %s\n' "$sha" "$RUN_URL" > "$body"
+            else
+              {
+                printf 'Run: %s\n\nCommit: %s\n\nFailing tests:\n' "$RUN_URL" "$sha"
+                if [ -s "$dir/failing-tests.txt" ]; then
+                  sed 's/^/- /' "$dir/failing-tests.txt"
+                else
+                  echo '- none named in the run log'
                 fi
-              else
-                echo '- none listed'
-              fi
-              if [ ! -s "$dir/failing-tests.txt" ] && [ ! -s "$dir/low-files.txt" ]; then
-                printf '\nNo test or file is named, so the run failed for another reason. The run log has the error.\n'
-              fi
-              printf '\nThe failing tests and the files above must be fixed.\n'
-            } > "$body"
+                printf '\nFiles below 80%% lines (a file at exactly 80%% passes):\n'
+                if [ -s "$dir/low-files.txt" ]; then
+                  head -n 200 "$dir/low-files.txt" | sed 's/^/- /'
+                  total=$(wc -l < "$dir/low-files.txt")
+                  if [ "$total" -gt 200 ]; then
+                    echo "- and $((total - 200)) more, in the coverage-summary artifact of the run"
+                  fi
+                else
+                  echo '- none listed'
+                fi
+                if [ ! -s "$dir/failing-tests.txt" ] && [ ! -s "$dir/low-files.txt" ]; then
+                  printf '\nNo test or file is named, so the run failed for another reason. The run log has the error.\n'
+                fi
+                printf '\nThe failing tests and the files above must be fixed.\n'
+              } > "$body"
+            fi
           fi
           echo "body=$body" >> "$GITHUB_OUTPUT"
 
@@ -315,7 +327,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           NUMBER: ${{ inputs.request_number }}
-          VERDICT: ${{ needs.coverage.outputs.verdict }}
+          VERDICT: ${{ needs.coverage.result == 'success' && 'pass' || 'fail' }}
           CHECK_ID: ${{ needs.announce.outputs.check_id }}
           COMMENT_ID: ${{ needs.announce.outputs.comment_id }}
           BODY: ${{ steps.body.outputs.body }}
@@ -341,7 +353,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          VERDICT: ${{ needs.coverage.outputs.verdict }}
+          VERDICT: ${{ needs.coverage.result == 'success' && 'pass' || 'fail' }}
           BODY: ${{ steps.body.outputs.body }}
         run: |
           set -euo pipefail

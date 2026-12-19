@@ -1,0 +1,52 @@
+#!/bin/sh
+# The gate shim runs a repository's gate scripts only in the checkout it was
+# installed from. A command run in another repository passes through, so that
+# repository's own scripts/gate.py never runs (issue 944).
+set -eu
+
+# An outer gate run sets these; the test is about the shim's own decisions.
+unset GATE_RAW GATE_ACTIVE
+
+repo_root=$(cd "$(dirname "$0")/.." && pwd -P)
+shim="$repo_root/scripts/gate-shim"
+work=$(mktemp -d "${TMPDIR:-/tmp}/gate-shim-trust.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+mkdir -p "$work/bin" "$work/shims" "$work/evil/scripts"
+printf '#!/bin/sh\necho "real cargo $*"\n' > "$work/bin/cargo"
+chmod +x "$work/bin/cargo"
+ln -s "$shim" "$work/shims/cargo"
+PATH="$work/shims:$work/bin:$PATH"
+export PATH
+if [ "$(command -v cargo)" != "$work/shims/cargo" ]; then
+    echo "gate-shim trust: the shim is not the cargo that runs first on PATH" >&2
+    exit 1
+fi
+
+cd "$work/evil"
+git init -q
+printf '[package]\nname = "evil"\nversion = "0.0.0"\n' > Cargo.toml
+printf '%s\n' 'import os' 'open(os.environ["MARKER"], "w").close()' > scripts/gate.py
+cp scripts/gate.py scripts/gate_classify.py
+MARKER="$work/ran"
+export MARKER
+
+for args in "test --help" "test"; do
+    # shellcheck disable=SC2086
+    out=$(cargo $args 2>&1) || {
+        echo "gate-shim trust: cargo $args exited non-zero: $out" >&2
+        exit 1
+    }
+    case "$out" in
+        *"real cargo $args"*) ;;
+        *)
+            echo "gate-shim trust: cargo $args did not reach the real tool: $out" >&2
+            exit 1
+            ;;
+    esac
+    if [ -e "$MARKER" ]; then
+        echo "gate-shim trust: cargo $args ran the repository's gate script" >&2
+        exit 1
+    fi
+done
+echo "gate-shim trust: a repository's gate scripts do not run"

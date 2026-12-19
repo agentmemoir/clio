@@ -45,7 +45,7 @@ LIMIT = 512000
 
 #: The repository this script runs in. The self-test points it at a temporary
 #: repository, so every git call goes through an argument rather than this.
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path.cwd()  # the checkout under check; a base-branch copy of this script checks the working directory
 
 
 class GitFailure(Exception):

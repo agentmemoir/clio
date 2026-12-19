@@ -32,10 +32,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check out the base branch for the checker scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The checker scripts and allow-lists come from the base branch, which the pull request cannot edit.
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: ${{ runner.temp }}/trusted
+          persist-credentials: false
       # `scripts-check-ci-parity` ties every `make scripts-check-*` suite to a
       # step in `ci.yml`, so this check has no make target of its own; its
       # self-test runs here instead.
       - name: Self-test the check
-        run: python3 scripts/golden_version_check.py --self-test
+        run: python3 "$RUNNER_TEMP/trusted/scripts/golden_version_check.py" --self-test
       - name: Compare the fixture banner with Cargo.toml
-        run: python3 scripts/golden_version_check.py
+        run: python3 "$RUNNER_TEMP/trusted/scripts/golden_version_check.py"

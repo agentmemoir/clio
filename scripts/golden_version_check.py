@@ -27,7 +27,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path.cwd()  # the checkout under check; a base-branch copy of this script checks the working directory
 MANIFEST = ROOT / "Cargo.toml"
 FIXTURE = ROOT / "crates" / "clio" / "tests" / "fixtures" / "golden_cli_help.json"
 BANNER = "clio — clio "

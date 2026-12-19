@@ -27,13 +27,20 @@ jobs:
           # Both revisions are read out of the history, so the clone carries all of it.
           fetch-depth: 0
           persist-credentials: false
+      - name: Check out the base branch for the checker scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The checker scripts and allow-lists come from the base branch, which the pull request cannot edit.
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: ${{ runner.temp }}/trusted
+          persist-credentials: false
       - name: Self-test the diff script
-        run: python3 scripts/prompt_surface_diff.py --self-test
+        run: python3 "$RUNNER_TEMP/trusted/scripts/prompt_surface_diff.py" --self-test
       - name: Summarise the schema change
         env:
           BASE_REF: ${{ github.base_ref }}
           SUMMARY: ${{ runner.temp }}/prompt-surface.md
         run: |
           base=$(git merge-base "origin/$BASE_REF" HEAD)
-          python3 scripts/prompt_surface_diff.py --base "$base" --head HEAD --output "$SUMMARY"
+          python3 "$RUNNER_TEMP/trusted/scripts/prompt_surface_diff.py" --base "$base" --head HEAD --output "$SUMMARY"
           cat "$SUMMARY" >> "$GITHUB_STEP_SUMMARY"

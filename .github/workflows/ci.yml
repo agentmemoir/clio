@@ -468,3 +468,8 @@ jobs:
       - name: Malicious diff scan filter
         if: always()
         run: make scripts-check-diff-sentry-filter
+
+      # Whether a pull request policy check runs its checker and reads its allow-list from the base branch, and whether the coverage report job reads only the job result. Runs no build.
+      - name: Workflow trust check
+        if: always()
+        run: make scripts-check-workflow-trust
