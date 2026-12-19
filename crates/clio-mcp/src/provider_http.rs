@@ -63,3 +63,7 @@ fn is_retryable_error(err: &AmError) -> bool {
         || text.contains("timed out")
         || text.contains("connect failed")
 }
+
+#[cfg(test)]
+#[path = "provider_http_tests.rs"]
+mod provider_http_tests;
