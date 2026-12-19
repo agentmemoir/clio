@@ -138,11 +138,31 @@ pub(crate) fn tighten_permissions(path: &Path) -> Result<(), AmError> {
     crate::sqlite_path::set_owner_only(&file, path)
 }
 
-/// Permissions are already process-scoped on non-Unix hosts.
+/// Refuse a link at the store path on Windows.
+///
+/// Windows has no Unix mode to set. The file is opened as the entry at the path,
+/// not a link's target, and the handle is judged, so a symbolic link or junction
+/// standing there when the check runs is refused.
+///
+/// # Errors
+/// The path is a link or junction or not a regular file, or it cannot be opened.
+#[cfg(windows)]
+pub(crate) fn tighten_permissions(path: &Path) -> Result<(), AmError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(crate::sqlite_path::FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .am("open key store")?;
+    crate::sqlite_path::refuse_link(&file, path)
+}
+
+/// Permissions are already process-scoped on hosts that are neither Unix nor
+/// Windows.
 ///
 /// # Errors
 /// Never.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn tighten_permissions(_path: &Path) -> Result<(), AmError> {
     Ok(())
 }
