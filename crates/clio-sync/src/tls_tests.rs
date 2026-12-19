@@ -293,12 +293,12 @@ fn unusable_files_are_refused_with_the_file_named() {
 #[test]
 fn the_remote_form_selects_tls_and_names_the_host() {
     assert_eq!(
-        split_remote("https://relay.example:8788"),
-        ("relay.example:8788", true)
+        split_remote("https://relay.example.com:8788"),
+        ("relay.example.com:8788", true)
     );
     assert_eq!(split_remote("127.0.0.1:8788"), ("127.0.0.1:8788", false));
     for (addr, name) in [
-        ("relay.example:8788", "relay.example"),
+        ("relay.example.com:8788", "relay.example.com"),
         ("[::1]:8788", "::1"),
     ] {
         let parsed = server_name(addr).expect("a server name");
