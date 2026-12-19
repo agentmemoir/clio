@@ -39,6 +39,9 @@ use clio_types::{AmError, ErrorCode};
 
 use crate::erasure_journal::{ErasureJournal, JournalState, load_journal, record_denial};
 use crate::restore_guard::JournalHold;
+
+/// Serializes this process's probe writers before each takes the journal hold.
+static PROBE_WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 use crate::salt::{tombstone_salt_at, tombstone_salt_fingerprint_of};
 
 /// The erasure-denial seam over the owner-only erasure journal at one path.
@@ -190,6 +193,16 @@ impl ErasureDenial for JournalDenialProbe {
         let hash = self
             .subject_hash(subject_id)
             .ok_or_else(|| self.missing_salt())?;
+        // The journal write is a read, an append, and a rename, so a second
+        // writer between the read and the rename would drop this denial or its
+        // own. Local erasure and restore placement serialize on this hold; a
+        // denial recorded from a sync carrier takes the same one. The
+        // hold refuses a second taker in this process instead of waiting, so
+        // carriers applied on concurrent sync workers queue on the mutex first.
+        let _writer = PROBE_WRITER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _hold = JournalHold::acquire(&self.journal_path)?;
         record_denial(&self.journal_path, &hash, banks)
     }
 

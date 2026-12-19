@@ -11,8 +11,8 @@
 //! - The `create` views over its record's flags (`--label`, `--note`,
 //!   `--dry-run`, `--keep`, `--confirm`; the accepted set is the
 //!   `backup create` registry record's)
-//! - The dry-run plan and the wiring from the store half's snapshot and key
-//!   member into the archive half's `create_archive`
+//! - The dry-run plan, the backend dispatch, and the key member both create
+//!   halves carry (the SQLite half is `backup_create_sqlite`)
 //! - The keep count's refusals and the one call site that runs the prune after a
 //!   successful create, so a create never carries a second copy of the prune
 //!   rule
@@ -44,7 +44,7 @@ use crate::cli_error::{CliError, EXIT_OK};
 use crate::cli_help_usage;
 use crate::cli_output::{self, OutputMode};
 use crate::cli_read::{CliIo, emit, fail};
-use clio_backup::create::{CreateRequest, KeySource};
+use clio_backup::create::KeySource;
 use clio_backup::manifest::ManifestAuthority;
 use clio_compliance::{JournalState, load_journal};
 use clio_types::AmError;
@@ -263,7 +263,7 @@ impl SnapshotView {
     }
 
     /// The view of a SQLite snapshot.
-    fn of_sqlite(facts: &clio_store::SnapshotFacts, target: &ResolvedTarget) -> Self {
+    pub(crate) fn of_sqlite(facts: &clio_store::SnapshotFacts, target: &ResolvedTarget) -> Self {
         Self {
             backend: target.backend.clone(),
             schema: None,
@@ -297,74 +297,10 @@ pub(crate) fn take_snapshot(
         "postgres" => crate::backup_create_postgres::take_snapshot_postgres(
             target, backup_dir, label, note, authority,
         ),
-        _ => take_snapshot_sqlite(target, backup_dir, label, note, authority),
+        _ => crate::backup_create_sqlite::take_snapshot_sqlite(
+            target, backup_dir, label, note, authority,
+        ),
     }
-}
-
-/// The SQLite create path: one staged payload file, one key member.
-fn take_snapshot_sqlite(
-    target: &ResolvedTarget,
-    backup_dir: &Path,
-    label: Option<&str>,
-    note: Option<&str>,
-    authority: Option<ManifestAuthority>,
-) -> Result<Created, AmError> {
-    clio_backup::staging::ensure_backup_dir(backup_dir)?;
-    let staged = clio_backup::staging::reserve_path(backup_dir, "payload")?;
-    // The store half writes the payload and measures it in one pass. From here
-    // the staged file removes itself on every path out of this function, so a
-    // failure never leaves a staged payload behind.
-    let facts = clio_store::snapshot_sqlite_into(&target.path, &staged)?;
-    let payload = clio_backup::staging::adopt_staged(staged, facts.bytes, facts.sha256.clone());
-    // The request resolves the key member, so a key store this build cannot
-    // read fails the run here, before `create_archive` is reached: no archive is
-    // written, and the staged payload removes itself as the `?` returns. That
-    // ordering is the property that makes a refused run leave nothing behind.
-    let archive = clio_backup::create_archive(&request(
-        target, backup_dir, payload, &facts, label, note, authority,
-    )?)?;
-    Ok(Created {
-        archive,
-        facts: SnapshotView::of_sqlite(&facts, target),
-    })
-}
-
-/// The create request, from the resolved target and the measured snapshot.
-///
-/// # Errors
-/// The key store exists but cannot be read as a key-store database.
-fn request(
-    target: &ResolvedTarget,
-    backup_dir: &Path,
-    payload: clio_backup::StagedFile,
-    facts: &clio_store::SnapshotFacts,
-    label: Option<&str>,
-    note: Option<&str>,
-    authority: Option<ManifestAuthority>,
-) -> Result<CreateRequest, AmError> {
-    let slug = clio_config::backup_path::store_slug(target.url.as_str(), target.backend.as_str());
-    Ok(CreateRequest {
-        backup_dir: backup_dir.to_path_buf(),
-        slug,
-        backend: target.backend.clone(),
-        database: target.database.clone(),
-        store_schema: None,
-        schema_version: facts.schema_version.clone(),
-        payload,
-        payload_member: clio_store::PAYLOAD_MEMBER.to_owned(),
-        additional_members: Vec::new(),
-        method: clio_store::METHOD.to_owned(),
-        consistency: clio_store::CONSISTENCY.to_owned(),
-        started_at: facts.started_at.clone(),
-        duration_ms: facts.duration_ms,
-        // Every user table was counted, so the counted set is exhaustive.
-        counts_complete: true,
-        keys: key_member(target, backup_dir)?,
-        label: label.map(str::to_owned),
-        note: note.map(str::to_owned),
-        authority,
-        tool_version: clio::identity(),
-    })
 }
 
 /// The authority the journal records, or `None` for a missing or damaged one.

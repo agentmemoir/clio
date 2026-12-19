@@ -86,3 +86,47 @@ fn a_postgres_subject_table_becomes_a_reference_and_content_does_not() {
         classified.members
     );
 }
+
+/// Beliefs, task records, and failure records keep their subject link, so a
+/// dump table that declares a subject column names its subject even when the
+/// item and subject-key tables do not.
+#[test]
+fn a_postgres_table_with_a_subject_column_names_its_subject() {
+    let scratch = Scratch::new("postgres-subject-tables");
+    let salt = deployment_salt(&scratch);
+    let key = empty_key_store(&scratch);
+    let built = build_postgres_archive(
+        &scratch,
+        &[
+            (
+                "beliefs",
+                &["id", "subject_id"],
+                b"belief-1\tsubject-belief\n",
+            ),
+            (
+                "failure_records",
+                &["id", "subject_id"],
+                b"failure-1\tsubject-failure\n",
+            ),
+            (
+                "task_records",
+                &["id", "subject_id"],
+                b"task-1\tsubject-task\n",
+            ),
+        ],
+        Some(&key),
+        &salt,
+    );
+
+    let classified = classify_archive(&salt, &built.path, &built.manifest).expect("classify");
+
+    for subject in ["subject-belief", "subject-task", "subject-failure"] {
+        assert!(
+            classified.members.contains(&MemberFacts::Reference {
+                subject_hash: clio_store::sha256_hex(&salt, subject),
+            }),
+            "{subject}: {:?}",
+            classified.members
+        );
+    }
+}

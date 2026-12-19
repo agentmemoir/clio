@@ -70,8 +70,8 @@ pub use crate::dek_row::composite_row_id;
 /// Reserved key-store subject id for the store's lexical blind-index key.
 ///
 /// It names a key slot, not a data subject: no item content is ever sealed
-/// under it, and an erasure request never reaches it. It is deliberately not a
-/// valid-looking subject id so an operator can see it is infrastructure.
+/// under it, and an erasure request never reaches it: it starts with
+/// [`clio_types::RESERVED_SUBJECT_PREFIX`], which every subject id is refused.
 pub(crate) const BLIND_INDEX_KEY_SUBJECT: &str = "__clio_lexical_blind_index_v1";
 
 /// Versioned ciphertext envelope stored in `items.content_ciphertext`.
@@ -290,12 +290,10 @@ fn blind_index_key_missing() -> AmError {
 
 impl DekProvider for LocalDevKms {
     fn ensure_dek(&self, subject_id: &str) -> Result<String, AmError> {
-        if subject_id.is_empty() {
-            return Err(AmError::new(
-                ErrorCode::InvalidArgument,
-                "subject_id must be non-empty",
-            ));
-        }
+        // A reserved slot such as the blind-index key is never handed out as
+        // a subject's key, and a whitespace id is never given a key no erasure
+        // could later destroy.
+        clio_types::validate_subject_id(subject_id)?;
         let mut store = lock_store(&self.state);
         let (version, _) = store.ensure(subject_id)?;
         Ok(Self::dek_ref(subject_id, version))

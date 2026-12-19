@@ -10,6 +10,7 @@
 //! ## Owns
 //! - `snapshot_sqlite_into`: the read-only source read and the staged copy
 //! - `StagedCopy`: removal of a staged copy this run did not finish
+//! - `StoreHold`: the shared store hold a caller keeps across several copies
 //! - `SnapshotFacts` (payload size and digest, the copy's own duration and
 //!   start stamp, per-table counts, schema version)
 //! - The table enumeration and per-table counting the manifest's completeness
@@ -89,6 +90,29 @@ impl SnapshotFacts {
     #[must_use]
     pub fn table_count(&self) -> usize {
         self.table_counts.len()
+    }
+}
+
+/// A shared hold on a SQLite store, released on drop.
+///
+/// A backup that copies more than the store file holds it across every copy:
+/// a restore takes the store exclusively, so while this hold lives no restore
+/// can replace the store between two copies of one archive.
+#[derive(Debug)]
+pub struct StoreHold {
+    _hold: crate::store_lock::SharedHold,
+}
+
+impl StoreHold {
+    /// Take a shared hold on `store`, waiting a bounded time for a restore.
+    ///
+    /// # Errors
+    /// The lock file cannot be opened, or a restore held the store for the
+    /// whole bounded wait.
+    pub fn acquire(store: &Path) -> Result<Self, AmError> {
+        Ok(Self {
+            _hold: crate::store_lock::SharedHold::acquire(store)?,
+        })
     }
 }
 

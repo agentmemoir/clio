@@ -51,12 +51,14 @@ pub(super) fn table_named<'a>(
 
 /// Classify one Postgres dump table member from its `COPY` text.
 ///
-/// Only the three subject tables carry a subject reference; every other table
-/// is content and proves no content-free subject record. The item table is one
-/// of them: an item row keeps its subject link after the subject's key was
-/// destroyed, so the archive names the subject. A subject table whose subject
-/// column is absent cannot be classified, so the archive is refused rather than
-/// passing one whose membership is unknown.
+/// The tombstone table carries subject hashes. Every table with a subject
+/// column carries subject ids: the subject-key and item tables, and every
+/// other table that declares one (beliefs, task and failure records), because
+/// those rows keep their subject link after the subject's key was destroyed, so
+/// the archive names the subject. A table with neither proves no subject. The
+/// subject-key or item table whose subject column is absent cannot be
+/// classified, so the archive is refused rather than passing one whose
+/// membership is unknown.
 pub(super) fn classify_dump_table(
     salt: &[u8],
     table: &clio_backup::dump_meta::DumpTable,
@@ -67,6 +69,13 @@ pub(super) fn classify_dump_table(
     let column = match table.table.as_str() {
         TOMBSTONE_TABLE => Some((TOMBSTONE_HASH_COLUMN, false)),
         SUBJECT_KEYS_TABLE | ITEMS_TABLE => Some((SUBJECT_ID_COLUMN, true)),
+        _ if table
+            .columns
+            .iter()
+            .any(|entry| entry.name == SUBJECT_ID_COLUMN) =>
+        {
+            Some((SUBJECT_ID_COLUMN, true))
+        }
         _ => None,
     };
     let Some((column, hash_the_id)) = column else {

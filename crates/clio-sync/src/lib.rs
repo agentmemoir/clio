@@ -156,8 +156,9 @@ pub const SERVE_TTL_DEFAULT_SECS: u64 = 30 * 60;
 /// Default age bound for an applied envelope, in seconds: how far in the past a
 /// writer stamp may sit before this node refuses it.
 ///
-/// `0` disables the age and future distance bounds, and that is the shipped
-/// default on purpose; a writer stamp this build cannot place is still refused.
+/// `0` disables the age bound, and that is the shipped default on purpose; the
+/// future allowance and the refusal of a writer stamp this build cannot place
+/// still apply.
 /// A sync log is store-and-forward, so a legitimate backlog outlives any
 /// wall-clock window: a node offline for a day, a restored backup, and a new
 /// device replaying a whole journal all arrive older than five minutes. An age

@@ -24,8 +24,8 @@
 //! Keep this module focused on the SQLite side of one archive.
 
 use super::{
-    ClassifyRefusal, ITEMS_TABLE, KEY_COLUMN, KEY_SLOTS_TABLE, SUBJECT_ID_COLUMN,
-    SUBJECT_KEYS_TABLE, TOMBSTONE_HASH_COLUMN, TOMBSTONE_TABLE, facts_from_hashes,
+    ClassifyRefusal, KEY_COLUMN, KEY_SLOTS_TABLE, SUBJECT_ID_COLUMN, TOMBSTONE_HASH_COLUMN,
+    TOMBSTONE_TABLE, facts_from_hashes,
 };
 use clio_backup::ExtractedMember;
 use clio_compliance::MemberFacts;
@@ -34,10 +34,13 @@ use clio_types::{AmError, ErrorCode};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// Classify a SQLite payload: its tombstones, subject keys, and item subjects.
+/// Classify a SQLite payload: its tombstones and every table's subject ids.
 ///
 /// An item row keeps its subject link after the subject's key was destroyed,
-/// so the item's subject id is a presence the archive carries.
+/// so the item's subject id is a presence the archive carries. The same holds
+/// for every other table with a subject column (beliefs, task and failure
+/// records), so every table that carries one is read, not a named list: a
+/// table this classifier did not name would otherwise prove no subject at all.
 pub(super) fn classify_sqlite_payload(
     salt: &[u8],
     payload: &Path,
@@ -50,13 +53,35 @@ pub(super) fn classify_sqlite_payload(
             hashes.insert(hash);
         }
     }
-    for id in sqlite_column(payload, SUBJECT_KEYS_TABLE, SUBJECT_ID_COLUMN)? {
-        hashes.insert(sha256_hex(salt, &id));
-    }
-    for id in sqlite_column(payload, ITEMS_TABLE, SUBJECT_ID_COLUMN)? {
-        hashes.insert(sha256_hex(salt, &id));
+    for table in subject_tables(payload)? {
+        for id in sqlite_column(payload, &table, SUBJECT_ID_COLUMN)? {
+            hashes.insert(sha256_hex(salt, &id));
+        }
     }
     Ok(facts_from_hashes(hashes, live, keys_present))
+}
+
+/// Every table in the SQLite database at `path` that has a subject column.
+fn subject_tables(path: &Path) -> Result<Vec<String>, ClassifyRefusal> {
+    let connection = rusqlite::Connection::open(path)
+        .map_err(|error| sqlite_error(path, "sqlite_master", &error))?;
+    connection
+        .busy_timeout(STORE_BUSY_TIMEOUT)
+        .map_err(|error| sqlite_error(path, "sqlite_master", &error))?;
+    connection
+        .execute_batch("PRAGMA query_only = ON")
+        .map_err(|error| sqlite_error(path, "sqlite_master", &error))?;
+    let mut statement = connection
+        .prepare(
+            "SELECT m.name FROM sqlite_master AS m, pragma_table_info(m.name) AS c \
+             WHERE m.type = 'table' AND c.name = ?1 ORDER BY m.name",
+        )
+        .map_err(|error| sqlite_error(path, "sqlite_master", &error))?;
+    let rows = statement
+        .query_map([SUBJECT_ID_COLUMN], |row| row.get::<_, String>(0))
+        .map_err(|error| sqlite_error(path, "sqlite_master", &error))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| sqlite_error(path, "sqlite_master", &error))
 }
 
 /// The subjects whose key slot in the archive's key store still carries a
@@ -142,10 +167,13 @@ fn sqlite_column_where(
     {
         return Ok(Vec::new());
     }
+    // The table name can come from the archive itself, so it is quoted as an
+    // identifier and can never become SQL.
+    let quoted = format!("\"{}\"", table.replace('"', "\"\""));
     let sql = if predicate.is_empty() {
-        format!("SELECT {column} FROM {table}")
+        format!("SELECT {column} FROM {quoted}")
     } else {
-        format!("SELECT {column} FROM {table} WHERE {predicate}")
+        format!("SELECT {column} FROM {quoted} WHERE {predicate}")
     };
     let mut statement = connection
         .prepare(&sql)

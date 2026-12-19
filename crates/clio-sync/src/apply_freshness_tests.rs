@@ -117,11 +117,11 @@ fn the_bounds_decide_every_stamp_by_direction_and_distance() {
             expected: ApplyOutcome::Applied,
         },
         Case {
-            label: "a zero age bound accepts a far-future stamp",
+            label: "a zero age bound still refuses a stamp beyond the future allowance",
             stamp: STAMP,
             now: written - 10_000_000,
             skew: 0,
-            expected: ApplyOutcome::Applied,
+            expected: ApplyOutcome::Stale,
         },
         Case {
             label: "an unplaceable stamp is refused",
@@ -315,4 +315,21 @@ fn the_test_engine_seam_refuses_an_unplaceable_fixture_stamp() {
         Some(kms.as_ref()),
         UNREADABLE,
     );
+}
+
+/// The shipped zero age bound still applies the future allowance: a stamp at
+/// the allowance applies, and one second past it is refused, so a far-future
+/// stamp cannot win every later comparison.
+#[test]
+fn a_zero_age_bound_keeps_the_future_allowance() {
+    let written = parse_utc_epoch(STAMP).expect("the fixture stamp parses");
+    let ahead = i64::try_from(ENVELOPE_FUTURE_ALLOWANCE_SECS).expect("the allowance fits an i64");
+    for (now, expected) in [
+        (written - ahead, ApplyOutcome::Applied),
+        (written - ahead - 1, ApplyOutcome::Stale),
+    ] {
+        let (store, _kms) = fixture();
+        let m = upsert("m-zero", "b-zero", STAMP, "dev-a", "gist");
+        assert_eq!(apply_at(&store, &m, now, 0), expected, "now = {now}");
+    }
 }

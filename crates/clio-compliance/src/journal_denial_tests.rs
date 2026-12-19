@@ -353,3 +353,65 @@ fn the_seam_answers_through_a_trait_object() {
         scratch.root.join("erasure-journal.json")
     );
 }
+
+/// A denial recorded through the probe takes the journal hold that local
+/// erasure and restore placement take, so it cannot interleave with them: while
+/// the hold is taken, the probe refuses and the journal is unchanged.
+#[test]
+fn a_probe_denial_waits_for_the_journal_hold() {
+    let scratch = Scratch::new();
+    let probe = JournalDenialProbe::new(scratch.journal());
+    probe
+        .record_denial("subject-a", &["bank-a".to_owned()])
+        .expect("seed the journal");
+    let before = std::fs::read(scratch.journal()).expect("read the journal");
+    let hold = crate::restore_guard::JournalHold::acquire(&scratch.journal()).expect("hold");
+    assert!(
+        probe
+            .record_denial("subject-b", &["bank-a".to_owned()])
+            .is_err(),
+        "a denial cannot be written while another writer holds the journal"
+    );
+    assert_eq!(
+        std::fs::read(scratch.journal()).expect("read the journal"),
+        before,
+        "the refused write leaves the journal as it was"
+    );
+    drop(hold);
+    assert_eq!(
+        probe
+            .record_denial("subject-b", &["bank-a".to_owned()])
+            .expect("record once the hold is released"),
+        2
+    );
+    assert_eq!(probe.verdict("subject-a"), DenialVerdict::Denied);
+    assert_eq!(probe.verdict("subject-b"), DenialVerdict::Denied);
+}
+
+/// Denials recorded from concurrent threads all survive: none is dropped by a
+/// rename that raced another writer's read.
+#[test]
+fn concurrent_probe_denials_are_all_kept() {
+    let scratch = Scratch::new();
+    let journal = scratch.journal();
+    let subjects: Vec<String> = (0..8).map(|n| format!("subject-{n}")).collect();
+    // The deployment and its salt exist before the writers start, so the race
+    // under test is the journal write alone.
+    JournalDenialProbe::new(journal.clone())
+        .record_denial("subject-seed", &["bank-a".to_owned()])
+        .expect("seed the journal");
+    std::thread::scope(|scope| {
+        for subject in &subjects {
+            let journal = journal.clone();
+            scope.spawn(move || {
+                JournalDenialProbe::new(journal)
+                    .record_denial(subject, &["bank-a".to_owned()])
+                    .expect("record the denial");
+            });
+        }
+    });
+    let probe = JournalDenialProbe::new(journal);
+    for subject in &subjects {
+        assert_eq!(probe.verdict(subject), DenialVerdict::Denied, "{subject}");
+    }
+}

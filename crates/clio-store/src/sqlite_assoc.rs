@@ -90,11 +90,37 @@ fn require_pair(bank_id: &str, a: &str, b: &str, eta: f64) -> Result<(), AmError
     Ok(())
 }
 
-/// Transaction-scoped association-edge upsert (batch executor reuse).
+/// The refusal for an edge with an endpoint whose subject was crypto-shredded.
+///
+/// Erasure deletes a subject's edges and keeps its item rows as identity
+/// lineage, so an endpoint still resolves after erasure. A later edge from
+/// sync or import would put the erased relationship back; it is refused here,
+/// where every edge write lands. The message names no subject.
+pub(crate) fn erased_endpoint_err() -> AmError {
+    AmError::new(
+        ErrorCode::ErasedSubject,
+        "an assoc edge endpoint belongs to an erased subject; the edge is refused",
+    )
+}
+
+/// Transaction-scoped association-edge upsert (batch executor reuse). An edge
+/// with an endpoint whose subject was erased is refused.
 pub(crate) fn put_assoc_edge_tx(
     tx: &rusqlite::Transaction<'_>,
     edge: &AssocEdgeRecord,
 ) -> Result<(), AmError> {
+    let erased: bool = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM items i \
+             JOIN subject_keys k ON k.subject_id = i.subject_id \
+             WHERE i.bank_id = ?1 AND i.id IN (?2, ?3) AND k.status = 'shredded')",
+            params![edge.bank_id, edge.source_id, edge.target_id],
+            |r| r.get(0),
+        )
+        .am("assoc edge erased-endpoint probe")?;
+    if erased {
+        return Err(erased_endpoint_err());
+    }
     let ts = now_iso();
     tx.execute(
         "INSERT INTO assoc_edges (
@@ -340,3 +366,7 @@ impl SqliteStore {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "sqlite_assoc_tests.rs"]
+mod sqlite_assoc_tests;
