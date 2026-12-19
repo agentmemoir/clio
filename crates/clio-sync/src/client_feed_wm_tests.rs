@@ -157,6 +157,7 @@ fn missing_carrier_holds_task_cursor_but_not_other_kinds() {
         allow_plaintext: false,
         max_envelope_skew_secs: crate::ENVELOPE_SKEW_DEFAULT_SECS,
         trust_erasure_carriers: false,
+        tls_ca: None,
     };
 
     push(&cfg, &["bhold".to_owned()]).expect("push with missing carrier");

@@ -138,7 +138,13 @@ pub fn deliver_denial(
     // The shared exchange keeps the peer's status, so a peer's refusal (4xx)
     // stays distinct from a retryable answer (5xx) and from a transport
     // failure, exactly as the client's pull path reads its own answers.
-    match post_json_status(&remote, "/sync/push", cfg.token.as_deref(), &body) {
+    match post_json_status(
+        &remote,
+        cfg.tls_ca.as_deref(),
+        "/sync/push",
+        cfg.token.as_deref(),
+        &body,
+    ) {
         Ok((200, value)) => Ok(match serde_json::from_value::<PushAck>(value) {
             Ok(ack) => acknowledge(&mutation, &carrier, target, &ack),
             Err(err) => unreachable_answer(format!(
@@ -199,3 +205,7 @@ fn acknowledge(
 fn unreachable_answer(reason: String) -> DeliveryOutcome {
     DeliveryOutcome::Unreachable { reason }
 }
+
+#[cfg(test)]
+#[path = "delivery_tests.rs"]
+mod delivery_tests;

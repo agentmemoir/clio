@@ -38,9 +38,9 @@ use crate::protocol::{
 };
 use crate::server::{ServeOptions, bank_authorized};
 use crate::server_conn::{write_json, write_status_error};
+use crate::tls::Conn;
 use clio_store::{DekProvider, SyncJournalRow};
 use clio_types::{AmError, ErrorCode};
-use std::net::TcpStream;
 
 /// The status a pull refusal answers with: a bank a recorded denial covers is a
 /// `403`; an unreadable authority is the server's own failure (`500`).
@@ -54,7 +54,7 @@ fn pull_refusal_status(err: &AmError) -> u16 {
 
 pub(crate) fn handle_pull(
     options: &ServeOptions,
-    stream: TcpStream,
+    stream: Conn,
     body: &str,
     auth: &AuthOutcome,
 ) -> Result<(), AmError> {

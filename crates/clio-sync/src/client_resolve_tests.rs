@@ -281,6 +281,7 @@ fn a_row_whose_payload_lacks_its_identifier_is_refused() {
     let mutation = crate::envelope_fixtures::seal_content_for(mutation, &key, &plain);
     let ack: PushAck = post_json(
         &addr,
+        None,
         "/sync/push",
         Some(crate::client::client_tests::TOKEN),
         &serde_json::to_value(&SyncPayload {

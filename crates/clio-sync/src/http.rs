@@ -30,9 +30,11 @@
 //!
 //! Keep this module focused on HTTP wire framing and its read bounds.
 
+use crate::tls::{Conn, split_remote};
 use clio_types::{AmError, ErrorCode};
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// Largest request header block the transport will buffer: a client controls
@@ -161,7 +163,7 @@ use io_mappers::{send as io_send, timeout as io_timeout};
 /// # Errors
 /// [`ReadRequestError`] for every bound and I/O failure.
 pub(crate) fn read_request(
-    stream: &mut TcpStream,
+    stream: &mut Conn,
     deadline: Instant,
 ) -> Result<Request, ReadRequestError> {
     let mut buf = Vec::new();
@@ -319,11 +321,12 @@ pub(crate) fn content_length(head: &str) -> Option<usize> {
 /// Connect, transport, or decode failures; non-200 remote status.
 pub(crate) fn post_json<T: serde::de::DeserializeOwned>(
     remote: &str,
+    tls_ca: Option<&Path>,
     path: &str,
     token: Option<&str>,
     body: &serde_json::Value,
 ) -> Result<T, AmError> {
-    let (status, value) = post_json_status(remote, path, token, body)?;
+    let (status, value) = post_json_status(remote, tls_ca, path, token, body)?;
     if status != 200 {
         return Err(AmError::new(
             ErrorCode::Forbidden,
@@ -365,23 +368,33 @@ fn refusal_detail(value: &serde_json::Value) -> String {
 /// keep a 4xx refusal, a retryable non-4xx answer, and a transport failure
 /// distinguishable instead of collapsing them.
 ///
+/// A remote written `https://host:port` runs the exchange over TLS: the
+/// server's certificate must chain to a bundled public root or to a root in
+/// `tls_ca`, and name the host. A bare `host:port` remote is plain HTTP.
+///
 /// # Errors
-/// Connect, transport, or decode failures.
+/// Connect, TLS, transport, or decode failures.
 pub(crate) fn post_json_status(
     remote: &str,
+    tls_ca: Option<&Path>,
     path: &str,
     token: Option<&str>,
     body: &serde_json::Value,
 ) -> Result<(u16, serde_json::Value), AmError> {
     // Serializing a `serde_json::Value` cannot fail.
     let payload = serde_json::to_vec(body).expect("serialize request");
-    let mut stream = TcpStream::connect(remote).map_err(io_connect)?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
+    let (addr, tls) = split_remote(remote);
+    let sock = TcpStream::connect(addr).map_err(io_connect)?;
+    sock.set_read_timeout(Some(Duration::from_secs(10)))
         .map_err(io_timeout)?;
+    let mut stream: Box<dyn ReadWrite> = if tls {
+        Box::new(crate::tls::connect(addr, sock, tls_ca)?)
+    } else {
+        Box::new(sock)
+    };
     let auth = token.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n"));
     let head = format!(
-        "POST {path} HTTP/1.1\r\nHost: {remote}\r\n{auth}Content-Type: application/json\r\n\
+        "POST {path} HTTP/1.1\r\nHost: {addr}\r\n{auth}Content-Type: application/json\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n",
         payload.len()
     );
@@ -416,6 +429,11 @@ pub(crate) fn post_json_status(
         serde_json::from_str(text[body_start..].trim()).map_err(io_bad_response)?;
     Ok((status, value))
 }
+
+/// The client stream: a plain socket or TLS over one.
+trait ReadWrite: Read + Write {}
+
+impl<T: Read + Write> ReadWrite for T {}
 
 #[cfg(test)]
 #[path = "http_tests.rs"]

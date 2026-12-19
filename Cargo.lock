@@ -569,9 +569,11 @@ dependencies = [
  "clio-store",
  "clio-types",
  "rand",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "webpki-roots",
  "zeroize",
 ]
 

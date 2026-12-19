@@ -383,3 +383,16 @@ fn sync_allow_remotes_is_a_settable_list_of_host_ports() {
         assert_eq!(err.code, ErrorCode::InvalidType, "{bad}");
     }
 }
+
+#[test]
+fn sync_tls_paths_are_settable_non_empty_file_paths() {
+    for path in ["sync.tls_cert", "sync.tls_key", "sync.tls_ca"] {
+        validate_set_path(path).expect("allowlisted");
+        validate_set_value(path, &json!("/etc/clio/tls.pem")).expect("a file path");
+        let err = validate_set_value(path, &json!(true)).expect_err("not text");
+        assert_eq!(err.code, ErrorCode::InvalidType, "{path}");
+        assert_eq!(err.message, format!("{path} must be a string"));
+        let err = validate_set_value(path, &json!("")).expect_err("empty");
+        assert_eq!(err.code, ErrorCode::OutOfRange, "{path}");
+    }
+}
