@@ -33,7 +33,7 @@
 //! Keep this module focused on the thin request-verb sequencing.
 
 use crate::erase::EraseArgs;
-use crate::erasure_reconcile::{ErasureRetryEnv, reconcile_erasure_actions};
+use crate::erasure_reconcile::{ErasureRetryEnv, reconcile_request_actions};
 use crate::local_review::{LocalReviewPage, LocalReviewQuery, authorize, review_local_events};
 use crate::subject_peer::{derived_peer_states, record_disposition, snapshot_peers};
 use crate::subject_request::{
@@ -43,7 +43,7 @@ use crate::subject_request::{
 };
 use crate::subject_request_events::{ClosureBlock, accept_closure};
 use crate::subject_request_report::report_of;
-use crate::subject_request_scope_gate::require_scope_bank;
+use crate::subject_request_scope_gate::{require_request_bank, require_scope_bank};
 use crate::subject_request_store_wiring::{
     closure_inputs, copy_row_closure_facts, erase_from_durable_store, peer_row_closure_facts,
     record_copy_disposition, record_retention_exception, reload_ledger, row_to_record,
@@ -78,12 +78,13 @@ pub struct SubjectRequestEnv<'a> {
 /// Open a request, or replay its stored result, then report it.
 ///
 /// The operator's verification decision and optional deadline are recorded on
-/// a new request; a replayed id keeps its stored terms.
+/// a new request; a replayed id keeps its stored terms. A foreign-bank scope
+/// refuses; a replay still in `Received` (an interrupted open) applies `Begin`.
 // Ten inputs mirror the bound scope, peer set, and terms the caller holds.
 #[allow(clippy::too_many_arguments)]
 pub fn open(
     env: &SubjectRequestEnv<'_>,
-    _ctx: &OpContext,
+    ctx: &OpContext,
     request_id: &str,
     kind: RequestKind,
     scope: &RequestScope,
@@ -93,6 +94,7 @@ pub fn open(
     verification: Option<VerificationResult>,
     deadline: Option<String>,
 ) -> Result<RequestStatusReport, AmError> {
+    require_request_bank(env.audit, scope, request_id, ctx, "subject_request_start")?;
     let mut ledger = reload_ledger(env.durable)?;
     let outcome = ledger.register_with_terms(
         request_id,
@@ -109,7 +111,7 @@ pub fn open(
     }
     let record = load_record(env, request_id)?;
     snapshot_peers(env.peers, &record)?;
-    if matches!(outcome, RegisterOutcome::Opened) {
+    if record.state == RequestState::Received {
         ledger = SubjectRequestLedger::load(vec![record.clone()]);
         ledger.apply(request_id, &RequestCommand::Begin)?;
         save_record(env, &ledger, request_id, Some(&record))?;
@@ -117,20 +119,17 @@ pub fn open(
     report_of(env, &load_record(env, request_id)?)
 }
 
-/// Report the separated status of one stored request.
+/// Report the separated status of one stored request of the caller's bank.
 pub fn report(
     env: &SubjectRequestEnv<'_>,
-    _ctx: &OpContext,
+    ctx: &OpContext,
     request_id: &str,
 ) -> Result<RequestStatusReport, AmError> {
-    report_of(env, &load_record(env, request_id)?)
+    let record = scoped(env, ctx, request_id, "subject_request_status")?;
+    report_of(env, &record)
 }
 
-/// Apply one command to the stored request and report it.
-///
-/// Only a harness or system actor in the request's own bank may move a
-/// request; of the mutating verbs, only `complete_path`, `close`, and
-/// `apply_command` enforce that shared scope gate.
+/// Apply one command to a request of the caller's bank, as a privileged actor.
 pub fn apply_command(
     env: &SubjectRequestEnv<'_>,
     ctx: &OpContext,
@@ -193,11 +192,7 @@ pub fn complete_path(
     report_of(env, &record)
 }
 
-/// Close one request: accept the closure, move it to final, and report it.
-///
-/// Only a harness or system actor in the request's own bank may close it; of
-/// the mutating verbs, only `complete_path`, `close`, and `apply_command`
-/// enforce that shared scope gate.
+/// Close a request of the caller's bank, as a privileged actor: accept, finalize.
 pub fn close(
     env: &SubjectRequestEnv<'_>,
     ctx: &OpContext,
@@ -238,11 +233,13 @@ pub fn close(
 /// around the retry; `action_id` names the action while it was pending.
 pub fn retry_erasure(
     env: &SubjectRequestEnv<'_>,
-    _ctx: &OpContext,
+    ctx: &OpContext,
     request_id: &str,
     args: &EraseArgs<'_>,
     live_banks: &[String],
 ) -> Result<RetryReport, AmError> {
+    authorize(ctx.actor)?;
+    scoped(env, ctx, request_id, "subject_request_retry")?;
     let action = crate::erasure_retry::erasure_action_id(request_id);
     let pending = env.events.pending_actions()?;
     let action_id = pending.into_iter().find(|id| *id == action);
@@ -270,14 +267,16 @@ pub fn retry_erasure(
     })
 }
 
-/// Reconcile the pending peer actions a restart left, then report the request.
+/// Reconcile the pending actions a restart left for this request, then report it.
 pub fn peer_retry(
     env: &SubjectRequestEnv<'_>,
-    _ctx: &OpContext,
+    ctx: &OpContext,
     request_id: &str,
     retry: &ErasureRetryEnv<'_>,
 ) -> Result<RequestStatusReport, AmError> {
-    reconcile_erasure_actions(env.durable, env.events, retry, &|_| None)?;
+    authorize(ctx.actor)?;
+    scoped(env, ctx, request_id, "subject_request_peer_retry")?;
+    reconcile_request_actions(env.durable, env.events, retry, &|_| None, request_id)?;
     report_of(env, &load_record(env, request_id)?)
 }
 
@@ -287,6 +286,7 @@ pub fn record_copy(
     ctx: &OpContext,
     row: &CopyInventoryRow,
 ) -> Result<RequestStatusReport, AmError> {
+    scoped(env, ctx, &row.request_id, "subject_request_copy")?;
     record_copy_disposition(ctx, env.copies, row)?;
     report_of(env, &load_record(env, &row.request_id)?)
 }
@@ -298,6 +298,7 @@ pub fn record_exception(
     request_id: &str,
     reason: &str,
 ) -> Result<RequestStatusReport, AmError> {
+    scoped(env, ctx, request_id, "subject_request_exception")?;
     record_retention_exception(ctx, env.durable, request_id, reason)?;
     report_of(env, &load_record(env, request_id)?)
 }
@@ -310,7 +311,7 @@ pub fn review_events(
     limit: usize,
     cursor: Option<&str>,
 ) -> Result<LocalReviewPage, AmError> {
-    let _record = load_record(env, request_id)?;
+    scoped(env, ctx, request_id, "subject_request_events")?;
     let query = LocalReviewQuery {
         limit,
         cursor: cursor.map(str::to_owned),
@@ -322,10 +323,10 @@ pub fn review_events(
 /// The peer state slots derived from the durable rows of one request.
 pub fn peer_report(
     env: &SubjectRequestEnv<'_>,
-    _ctx: &OpContext,
+    ctx: &OpContext,
     request_id: &str,
 ) -> Result<BTreeMap<String, PeerState>, AmError> {
-    let record = load_record(env, request_id)?;
+    let record = scoped(env, ctx, request_id, "subject_request_peer_status")?;
     let rows = env.peers.load_for_request(request_id)?;
     Ok(derived_peer_states(&record, &rows))
 }
@@ -343,6 +344,7 @@ pub fn peer_disposition(
     proof_ref: Option<&str>,
 ) -> Result<RequestStatusReport, AmError> {
     authorize(ctx.actor)?;
+    scoped(env, ctx, request_id, "subject_request_peer_disposition")?;
     record_disposition(env.peers, request_id, peer_id, disposition, proof_ref)?;
     report_of(env, &load_record(env, request_id)?)
 }
@@ -390,6 +392,18 @@ fn load_record(
     row_to_record(&row)
 }
 
+/// Load one record and refuse it unless it belongs to the caller's bank.
+fn scoped(
+    env: &SubjectRequestEnv<'_>,
+    ctx: &OpContext,
+    request_id: &str,
+    operation: &str,
+) -> Result<SubjectRequestRecord, AmError> {
+    let record = load_record(env, request_id)?;
+    require_scope_bank(env.audit, &record, ctx, operation)?;
+    Ok(record)
+}
+
 fn save_record(
     env: &SubjectRequestEnv<'_>,
     ledger: &SubjectRequestLedger,
@@ -428,3 +442,7 @@ mod subject_request_service_facade_tests;
 #[cfg(test)]
 #[path = "subject_request_service_path_tests.rs"]
 mod subject_request_service_path_tests;
+
+#[cfg(test)]
+#[path = "subject_request_scope_verbs_tests.rs"]
+mod subject_request_scope_verbs_tests;

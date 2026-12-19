@@ -3,14 +3,14 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for the scope test the mutating request verbs
-//! `complete_path`, `close`, and `apply_command` run: a stored record whose
-//! frozen scope bank is not the caller's bank is refused, and the refused
-//! attempt is appended to the caller's own audit trail before the refusal
-//! returns.
+//! This module is responsible for the scope test every request verb runs: a
+//! stored record (or, on `open`, a requested scope) whose bank is not the
+//! caller's bank is refused, and the refused attempt is appended to the
+//! caller's own audit trail before the refusal returns.
 //!
 //! ## Owns
-//! - `require_scope_bank`: the scope-bank comparison and its refusal
+//! - `require_scope_bank` and `require_request_bank`: the scope-bank
+//!   comparison and its refusal
 //! - The refused-attempt audit row, its operation label, and its detail
 //!
 //! ## Does not own
@@ -21,9 +21,8 @@
 //!
 //! ## Boundary
 //!
-//! Changes to which bank may move a request through a mutating verb, or to
-//! what a refused attempt records, should normally require changes here. A
-//! request read does not pass through this gate. Changes to a request
+//! Changes to which bank may read or move a request, or to what a refused
+//! attempt records, should normally require changes here. Changes to a request
 //! verb's own sequencing should not.
 //!
 //! Keep this module focused on the cross-bank refusal and its evidence.
@@ -34,8 +33,7 @@ use clio_types::{AmError, ErrorCode, OpContext};
 use serde_json::json;
 
 /// Refuse a record whose frozen scope bank is not the caller's bank, so a
-/// caller in another bank cannot move the record through a mutating verb. The
-/// request read verbs do not call this gate.
+/// caller in another bank can neither read nor move the record.
 ///
 /// The refused attempt is appended to the caller's own bank audit trail, named
 /// by `operation`, so a cross-bank call is evidence instead of silence. The
@@ -52,7 +50,22 @@ pub(crate) fn require_scope_bank(
     ctx: &OpContext,
     operation: &str,
 ) -> Result<(), AmError> {
-    let scope_bank = match &record.scope {
+    require_request_bank(audit, &record.scope, &record.request_id, ctx, operation)
+}
+
+/// Refuse a request scope whose bank is not the caller's bank, with the same
+/// audit row and refusal as [`require_scope_bank`].
+///
+/// # Errors
+/// As [`require_scope_bank`].
+pub(crate) fn require_request_bank(
+    audit: &dyn Store,
+    scope: &RequestScope,
+    request_id: &str,
+    ctx: &OpContext,
+    operation: &str,
+) -> Result<(), AmError> {
+    let scope_bank = match scope {
         RequestScope::Bank { bank_id } | RequestScope::Subject { bank_id, .. } => bank_id,
     };
     if scope_bank == ctx.bank.as_str() {
@@ -61,7 +74,7 @@ pub(crate) fn require_scope_bank(
     audit.record_audit_event(
         ctx.bank.as_str(),
         operation,
-        Some(record.request_id.as_str()),
+        Some(request_id),
         ctx.actor.as_str(),
         &json!({
             "reason": "bank_mismatch",

@@ -255,8 +255,8 @@ fn peer_status(state: &McpState, args: &Value) -> Result<Value, AmError> {
     Ok(serde_json::to_value(&peers).expect("serialize peer states"))
 }
 
-/// `subject_request_peer_retry`: reconcile the pending erasure actions a
-/// restart left, then report the request. Its argument is the request id; the
+/// `subject_request_peer_retry`: reconcile the pending actions a restart left
+/// for this request, then report it. Its argument is the request id; the
 /// deployment facts the reconcile resumes with come from the runtime state.
 fn peer_retry(state: &McpState, args: &Value) -> Result<Value, AmError> {
     let ctx = state.resolve_ctx(args)?;
