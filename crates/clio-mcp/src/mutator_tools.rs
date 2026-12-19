@@ -194,19 +194,13 @@ fn correct(state: &McpState, args: &Value) -> Result<Value, AmError> {
     // Belief targets are not items: a resolvable belief routes to the
     // authorized context-only correction. Values and confidences stay
     // append-only via `belief_observe`.
-    let belief = state
-        .belief
-        .get_belief(ctx.bank.as_str(), &item_id)?
-        .or_else(|| {
-            state
-                .belief
-                .find_belief_by_proposition(
-                    ctx.bank.as_str(),
-                    &clio_types::proposition_key(&item_id),
-                )
-                .ok()
-                .flatten()
-        });
+    let belief = match state.belief.get_belief(ctx.bank.as_str(), &item_id)? {
+        Some(belief) => Some(belief),
+        None => state.belief.find_belief_by_proposition(
+            ctx.bank.as_str(),
+            &clio_types::proposition_key(&item_id),
+        )?,
+    };
     if let Some(belief) = belief {
         // A belief's value and confidence evolve only through `belief_observe`;
         // `correct` touches the item-level context only. A request that also

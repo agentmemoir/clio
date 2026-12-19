@@ -64,7 +64,7 @@ fn observe_belief(state: &McpState, bank: &str, proposition: &str) -> String {
         state,
         "belief_observe",
         json!({
-            "proposition": proposition,
+            "subject_id": "subj-belief", "proposition": proposition,
             "confidence": 0.4,
             "evidence_ref": "turn_1",
             "source_type": "agent_inferred",
@@ -359,4 +359,25 @@ fn unconfirmed_erase_rejects_and_writes_nothing(journal: &Path) {
         "an unconfirmed erase created {created:?}"
     );
     println!("{ERASE_GATE_CHILD_RAN}");
+}
+
+#[test]
+fn correct_reports_a_lost_belief_key_instead_of_item_not_found() {
+    let dir = TempDir::new("correct-lost-key");
+    let options = McpOpenOptions {
+        database_url: dir.key().with_file_name("clio.db").display().to_string(),
+        ..McpOpenOptions::default()
+    };
+    let open = || McpState::open_with_effective(&options, &json!({})).expect("state");
+    observe_belief(&open(), "bank-lost-key", "standups start at nine");
+    // A second state holds another in-memory key store.
+    let out = call(
+        &open(),
+        "correct",
+        json!({
+            "item_id": "standups start at nine", "context": "new",
+            "reason": "r", "confirm": true, "bank": "bank-lost-key"
+        }),
+    );
+    assert_eq!(out["code"], json!("config_corrupt"), "{out}");
 }

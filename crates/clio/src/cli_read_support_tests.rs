@@ -192,7 +192,7 @@ pub(crate) fn seed_belief(state: &McpState, bank: &str, proposition: &str, confi
         state,
         "belief_observe",
         json!({
-            "bank": bank, "proposition": proposition, "confidence": confidence,
+            "bank": bank, "subject_id": "subj-belief", "proposition": proposition, "confidence": confidence,
             "evidence_ref": "ev-1", "source_type": "user_stated", "timestamp": TS
         }),
     );
