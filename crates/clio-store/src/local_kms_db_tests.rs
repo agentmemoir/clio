@@ -365,3 +365,80 @@ fn concurrent_create_and_shred_stays_consistent() {
     }
     cleanup(&dir);
 }
+
+/// Regression for #916: the key store was opened, written and made owner-only
+/// through a link at its path, so the schema and the mode change landed in the
+/// link's target.
+#[cfg(unix)]
+#[test]
+fn a_link_at_the_key_store_path_is_refused_and_its_target_is_untouched() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir("link");
+    let victim = dir.join("victim");
+    // Empty, as a fresh file is: SQLite would write its schema into it.
+    fs::write(&victim, b"").unwrap();
+    fs::set_permissions(&victim, fs::Permissions::from_mode(0o644)).unwrap();
+    let path = dir.join("clio.db.kms.json");
+    std::os::unix::fs::symlink(&victim, &path).unwrap();
+
+    assert!(KmsDb::open(path.clone()).is_err(), "a link is refused");
+    assert_eq!(
+        fs::metadata(&victim).unwrap().len(),
+        0,
+        "nothing is written through it"
+    );
+    assert_eq!(
+        fs::metadata(&victim).unwrap().permissions().mode() & 0o777,
+        0o644,
+        "the target's mode is unchanged"
+    );
+    cleanup(&dir);
+}
+
+/// Regression for #980: on Windows the key store was opened through a link, so
+/// SQLite wrote its schema into the link's target.
+#[cfg(windows)]
+#[test]
+fn a_reparse_point_at_the_key_store_path_is_refused_and_its_target_is_untouched() {
+    let dir = temp_dir("reparse");
+    let victim = dir.join("victim");
+    // Empty, as a fresh file is: SQLite would write its schema into it.
+    fs::write(&victim, b"").unwrap();
+    let path = dir.join("clio.db.kms.json");
+    std::os::windows::fs::symlink_file(&victim, &path).unwrap();
+
+    assert!(KmsDb::open(path.clone()).is_err(), "a link is refused");
+    assert_eq!(
+        fs::metadata(&victim).unwrap().len(),
+        0,
+        "nothing is written through it"
+    );
+    cleanup(&dir);
+}
+
+/// Regression for #912, at the store's own entry point.
+#[test]
+fn a_file_uri_database_path_is_refused_by_the_store() {
+    let dir = temp_dir("uri-db");
+    let uri = PathBuf::from(format!("file:{}", dir.join("clio.db").display()));
+    let kms = std::sync::Arc::new(crate::dek::LocalDevKms::new());
+    let Err(err) = crate::sqlite::SqliteStore::open(&uri, kms) else {
+        panic!("a file: URI must be refused");
+    };
+    assert_eq!(err.code, clio_types::ErrorCode::InvalidArgument);
+    assert!(
+        !dir.join("clio.db").exists(),
+        "the URI target is not created"
+    );
+    cleanup(&dir);
+}
+
+/// Regression for #912: a `file:` key-store path is refused before anything is
+/// created, because SQLite would open the file the URI names.
+#[test]
+fn a_file_uri_key_store_path_is_refused() {
+    let Err(err) = KmsDb::open(PathBuf::from("file:clio.db.kms.json")) else {
+        panic!("a file: URI must be refused");
+    };
+    assert_eq!(err.code, clio_types::ErrorCode::InvalidArgument);
+}

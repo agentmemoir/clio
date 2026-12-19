@@ -46,7 +46,6 @@ pub(crate) fn store_and_kms() -> (Arc<SqliteStore>, Arc<dyn clio_store::DekProvi
     (store, kms)
 }
 
-/// A [`FaultyKms`] that reports `code` for `subject_id` and delegates the rest.
 struct FaultyKms {
     inner: clio_store::LocalDevKms,
     subject_id: String,
@@ -54,6 +53,10 @@ struct FaultyKms {
 }
 
 impl clio_store::DekProvider for FaultyKms {
+    fn dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError> {
+        self.inner.dek_destroyed(subject_id)
+    }
+
     fn ensure_dek(&self, subject_id: &str) -> Result<String, AmError> {
         self.inner.ensure_dek(subject_id)
     }
@@ -97,11 +100,7 @@ impl clio_store::DekProvider for FaultyKms {
     }
 }
 
-/// Store whose rows for `subject_id` fail to open with `code`.
-///
-/// Lets a reader test assert how it reacts to a code without editing the
-/// database. Writes still seal normally, so the row exists and is reachable; only
-/// opening its content fails.
+/// Rows for `subject_id` seal normally but fail to open with `code`.
 pub(crate) fn store_faulty_for(
     subject_id: &str,
     code: ErrorCode,

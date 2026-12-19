@@ -47,7 +47,7 @@
 //! recommended option behave the same.
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use clio_types::{AmError, ErrorCode};
@@ -62,6 +62,10 @@ pub(crate) const MARKER_NAME: &str = "key-source";
 /// from its own file. One marker answering two questions could not keep that
 /// derivation, and the two keys must never be able to answer for each other.
 pub(crate) const SYNC_MARKER_NAME: &str = "sync-key-source";
+
+/// The most bytes a marker is read for. The longest store name and a newline fit
+/// many times over; a longer file is not a marker Clio wrote.
+const MARKER_MAX_BYTES: u64 = 64;
 
 /// The two places Clio's encryption key can live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,6 +166,11 @@ fn marker_beside(key_file: Option<&Path>, name: &str) -> Option<PathBuf> {
 /// exists, so the operator made a choice, and guessing a different store than the
 /// one they chose is the one answer that cannot be walked back.
 ///
+/// The marker is opened without following a link and without waiting on a FIFO,
+/// only a regular file is read, and only its first bytes. A refusal names the
+/// path and never repeats what the file holds, because a planted link could make
+/// that any text this account can read.
+///
 /// # Errors
 /// The marker exists but cannot be read, or names a store Clio does not know. Both
 /// are refusals rather than a fall back to a default, because the operator did make
@@ -170,7 +179,7 @@ pub fn read(marker: Option<&Path>) -> Result<Option<KeySource>, AmError> {
     let Some(path) = marker else {
         return Ok(None);
     };
-    let raw = match fs::read_to_string(path) {
+    let raw = match read_marker(path) {
         Ok(raw) => raw,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => {
@@ -185,18 +194,75 @@ pub fn read(marker: Option<&Path>) -> Result<Option<KeySource>, AmError> {
             ));
         }
     };
-    let trimmed = raw.trim();
-    KeySource::parse(trimmed).map(Some).ok_or_else(|| {
+    KeySource::parse(&raw).map(Some).ok_or_else(|| {
         AmError::new(
             ErrorCode::ConfigCorrupt,
             format!(
-                "the Clio key-store record {} says `{trimmed}`, which is not a store Clio knows. The \
-                 accepted values are {}; Clio has not changed which store it reads",
+                "the Clio key-store record {} does not name a store Clio knows. The accepted \
+                 values are {}; Clio has not changed which store it reads",
                 path.display(),
                 KeySource::accepted()
             ),
         )
     })
+}
+
+/// The marker's text, read through one open that follows no link and waits on
+/// no FIFO, from a regular file, and at most [`MARKER_MAX_BYTES`] long.
+fn read_marker(path: &Path) -> std::io::Result<String> {
+    let file = open_marker(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("it is not a regular file"));
+    }
+    let mut raw = Vec::new();
+    file.take(MARKER_MAX_BYTES + 1).read_to_end(&mut raw)?;
+    if raw.len() as u64 > MARKER_MAX_BYTES {
+        return Err(std::io::Error::other(format!(
+            "it is longer than {MARKER_MAX_BYTES} bytes"
+        )));
+    }
+    String::from_utf8(raw)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "it is not UTF-8 text"))
+}
+
+#[cfg(unix)]
+fn open_marker(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+}
+
+/// Open the entry at the path, not a link's target, and refuse a symbolic link
+/// or junction, as `O_NOFOLLOW` does on Unix.
+///
+/// Other reparse points (a cloud placeholder, a deduplicated file) are ordinary
+/// files, so they are opened again the normal way, which lets their filter
+/// supply the content.
+#[cfg(windows)]
+fn open_marker(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let meta = file.metadata()?;
+    // `is_symlink` is true for name-surrogate tags only: links and junctions.
+    if meta.file_type().is_symlink() {
+        return Err(std::io::Error::other("it is a link or junction"));
+    }
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return fs::File::open(path);
+    }
+    Ok(file)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn open_marker(path: &Path) -> std::io::Result<fs::File> {
+    fs::File::open(path)
 }
 
 /// Record the choice, once.
