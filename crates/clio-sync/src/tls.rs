@@ -254,14 +254,19 @@ impl TlsConn {
         Ok(())
     }
 
-    /// One socket read, then the records it completed. Whatever rustls queues in
-    /// answer, an alert included, is sent before the result is reported.
-    fn receive(&mut self) -> io::Result<usize> {
+    /// One socket read, then the records it completed. Nothing is written.
+    fn ingest(&mut self) -> io::Result<usize> {
         let n = self.conn.read_tls(&mut self.sock)?;
-        let processed = self.conn.process_new_packets();
+        self.conn.process_new_packets().map_err(io::Error::other)?;
+        Ok(n)
+    }
+
+    /// [`Self::ingest`], then whatever rustls queued in answer, an alert
+    /// included, is sent before the result is reported.
+    fn receive(&mut self) -> io::Result<usize> {
+        let received = self.ingest();
         let flushed = self.flush_tls();
-        processed.map_err(io::Error::other)?;
-        flushed.map(|()| n)
+        received.and_then(|n| flushed.map(|()| n))
     }
 
     /// Plaintext already decrypted, or `None` when there is none yet.
@@ -315,18 +320,21 @@ pub(crate) fn accept(
     let conn = ServerConnection::new(Arc::clone(config))
         .map_err(|e| ReadRequestError::Io(io::Error::other(e)))?;
     let mut tls = TlsConn { conn, sock };
-    while tls.conn.is_handshaking() {
+    while tls.conn.is_handshaking() || tls.conn.wants_write() {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err(ReadRequestError::Deadline);
         }
+        let slice = Some(remaining.min(READ_SLICE));
         tls.sock
-            .set_read_timeout(Some(remaining.min(READ_SLICE)))
+            .set_read_timeout(slice)
+            .and_then(|()| tls.sock.set_write_timeout(slice))
             .map_err(ReadRequestError::Io)?;
+        // One socket call per step, so the deadline is checked between them.
         let step = if tls.conn.wants_write() {
-            tls.flush_tls().map(|()| 1)
+            tls.conn.write_tls(&mut tls.sock)
         } else {
-            tls.receive()
+            tls.ingest()
         };
         match step {
             Ok(0) => return Err(ReadRequestError::Io(io::ErrorKind::UnexpectedEof.into())),
@@ -334,9 +342,16 @@ pub(crate) fn accept(
             Err(e)
                 if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::TimedOut => {
             }
-            Err(e) => return Err(ReadRequestError::Io(e)),
+            Err(e) => {
+                // Best effort: the alert that names the refusal.
+                let _ = tls.conn.write_tls(&mut tls.sock);
+                return Err(ReadRequestError::Io(e));
+            }
         }
     }
+    tls.sock
+        .set_write_timeout(Some(READ_SLICE))
+        .map_err(ReadRequestError::Io)?;
     Ok(Conn::Tls(Box::new(tls)))
 }
 

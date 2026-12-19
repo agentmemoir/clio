@@ -79,7 +79,10 @@ fn a_tls_server_never_answers_a_plain_request() {
         !text.contains("srv-tls"),
         "no route answered in the clear: {text}"
     );
-    assert_ne!(status, 200, "{text}");
+    assert!(
+        !text.contains("HTTP/"),
+        "no cleartext response: {status} {text}"
+    );
     server.stop();
 }
 

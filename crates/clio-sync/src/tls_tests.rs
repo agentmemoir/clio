@@ -247,6 +247,42 @@ fn a_dripped_handshake_is_cut_off_at_the_request_deadline() {
     let _ = dripper.join();
 }
 
+/// A peer that sends its hello and never reads leaves the server's handshake
+/// writes stalled; the deadline ends them too.
+#[test]
+fn an_unread_handshake_is_cut_off_at_the_request_deadline() {
+    // A chain far larger than any socket buffer.
+    let leaf = std::fs::read_to_string(fixture("server.pem")).expect("certificate");
+    let chain = std::env::temp_dir().join(format!("clio-long-chain-{}.pem", std::process::id()));
+    std::fs::write(&chain, leaf.repeat(12_000_000 / leaf.len())).expect("chain");
+    let config = server_config(&ServerTls {
+        cert_file: chain.clone(),
+        ..localhost_tls()
+    })
+    .expect("server config");
+    std::fs::remove_file(&chain).expect("chain removed");
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let client = client_config(Some(&fixture("private_ca.pem"))).expect("client config");
+    let mut hello =
+        rustls::ClientConnection::new(client, server_name("localhost:0").expect("server name"))
+            .expect("client");
+    let mut sock = TcpStream::connect(addr).expect("connect");
+    hello.write_tls(&mut sock).expect("hello");
+    let (accepted, _) = listener.accept().expect("accept");
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let outcome = accept(&config, accepted, Instant::now() + Duration::from_secs(1));
+        let _ = tx.send(matches!(outcome, Err(ReadRequestError::Deadline)));
+    });
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(10)),
+        Ok(true),
+        "the deadline ends the stalled write"
+    );
+    drop(sock);
+}
+
 #[test]
 fn a_peer_that_closes_mid_handshake_ends_the_connection() {
     let config = server_config(&localhost_tls()).expect("server config");

@@ -73,6 +73,29 @@ fn half_a_pair_is_refused_rather_than_served_in_the_clear() {
     }
 }
 
+/// The settings reach the config the transfer tools build, and `sync_serve`
+/// itself, not only the readers.
+#[test]
+fn the_settings_reach_the_client_config_and_sync_serve() {
+    let st = state_with(&json!({ "tls_ca": "/etc/clio/ca.pem", "tls_cert": "/c.pem" }));
+    let cfg = crate::sync_tools::client_cfg(&st, None, None);
+    assert_eq!(cfg.tls_ca, Some(PathBuf::from("/etc/clio/ca.pem")));
+    let err = crate::sync_tools::sync_serve_with(
+        &st,
+        &json!({ "bind": "127.0.0.1:0", "dev": true, "ttl_secs": 1 }),
+        &|key| {
+            (key == "CLIO_ERASURE_JOURNAL_FILE").then(|| {
+                std::env::temp_dir()
+                    .join("clio-tls-wiring.journal")
+                    .display()
+                    .to_string()
+            })
+        },
+    )
+    .expect_err("half a pair refuses the serve call");
+    assert!(err.message.contains("sync.tls_key"), "{}", err.message);
+}
+
 #[test]
 fn the_client_ca_file_is_read() {
     let st = state_with(&json!({ "tls_ca": "/etc/clio/ca.pem" }));
