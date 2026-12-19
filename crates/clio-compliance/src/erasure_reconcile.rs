@@ -424,3 +424,11 @@ fn bank_id_of(scope: &RequestScope) -> &str {
         RequestScope::Bank { bank_id } | RequestScope::Subject { bank_id, .. } => bank_id,
     }
 }
+
+#[cfg(test)]
+#[path = "erasure_retry_reconcile_tests.rs"]
+pub(crate) mod erasure_retry_reconcile_tests;
+
+#[cfg(test)]
+#[path = "erasure_reconcile_guard_tests.rs"]
+mod erasure_reconcile_guard_tests;

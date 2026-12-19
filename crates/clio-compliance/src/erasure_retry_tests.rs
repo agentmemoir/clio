@@ -47,20 +47,20 @@ use std::path::PathBuf;
 const NOW: &str = "2026-01-01T00:00:00Z";
 
 /// One file-backed scenario: the scratch store, the request, the journal.
-pub(super) struct Attempt {
+pub(crate) struct Attempt {
     scratch: Scratch,
-    pub(super) request_id: String,
-    pub(super) scope: RequestScope,
-    pub(super) bank: String,
-    pub(super) subject: String,
-    pub(super) journal: PathBuf,
+    pub(crate) request_id: String,
+    pub(crate) scope: RequestScope,
+    pub(crate) bank: String,
+    pub(crate) subject: String,
+    pub(crate) journal: PathBuf,
     #[expect(dead_code, reason = "the per-test directory, held for its drop")]
     journal_dir: FixtureDir,
-    pub(super) salt: [u8; 16],
+    pub(crate) salt: [u8; 16],
 }
 
 impl Attempt {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let scope = subject_scope();
         let (bank, subject) = scope_parts(&scope);
         let journal_dir = FixtureDir::create(&unique("erase-journal"));
@@ -76,15 +76,15 @@ impl Attempt {
         }
     }
 
-    pub(super) fn store_path(&self) -> PathBuf {
+    pub(crate) fn store_path(&self) -> PathBuf {
         self.scratch.0.join("store.db")
     }
 
-    pub(super) fn ctx(&self) -> OpContext {
+    pub(crate) fn ctx(&self) -> OpContext {
         OpContext::new(Bank::new(self.bank.clone()), Actor::Harness)
     }
 
-    pub(super) fn args<'a>(
+    pub(crate) fn args<'a>(
         &'a self,
         store: &'a dyn ComplianceStore,
         ctx: &'a OpContext,
@@ -106,7 +106,7 @@ impl Attempt {
         }
     }
 
-    pub(super) fn env<'a>(
+    pub(crate) fn env<'a>(
         &'a self,
         store: &'a dyn ComplianceStore,
         peers: &'a dyn clio_store::PeerActionStore,
@@ -127,7 +127,7 @@ impl Attempt {
 }
 
 /// A persisted confirmation over an open file-backed store.
-pub(super) fn persisted() -> (Attempt, SqliteStore) {
+pub(crate) fn persisted() -> (Attempt, SqliteStore) {
     let attempt = Attempt::new();
     let store = open_sqlite(&attempt.store_path());
     persist(&store, &started_record(&attempt.request_id, &attempt.scope));
@@ -135,14 +135,14 @@ pub(super) fn persisted() -> (Attempt, SqliteStore) {
 }
 
 /// The live bank set one attempt's effect fans out to, read from its store.
-pub(super) fn live_set(attempt: &Attempt, store: &SqliteStore) -> Vec<String> {
+pub(crate) fn live_set(attempt: &Attempt, store: &SqliteStore) -> Vec<String> {
     store
         .erase_bank_set(&attempt.bank, &attempt.subject)
         .expect("live bank set")
 }
 
 /// Every event row one action id holds.
-pub(super) fn action_rows(store: &SqliteStore, action_id: &str) -> Vec<LocalEventView> {
+pub(crate) fn action_rows(store: &SqliteStore, action_id: &str) -> Vec<LocalEventView> {
     store
         .list_events()
         .expect("events")
@@ -152,17 +152,17 @@ pub(super) fn action_rows(store: &SqliteStore, action_id: &str) -> Vec<LocalEven
 }
 
 /// The durable action id one attempt's erasure is keyed by.
-pub(super) fn action_id(attempt: &Attempt) -> String {
+pub(crate) fn action_id(attempt: &Attempt) -> String {
     erasure_action_id(&attempt.request_id)
 }
 
 /// The durable row a request id currently holds.
-pub(super) fn load_row(store: &SqliteStore, request_id: &str) -> DurableRequestRow {
+pub(crate) fn load_row(store: &SqliteStore, request_id: &str) -> DurableRequestRow {
     store.load(request_id).expect("load").expect("row exists")
 }
 
 /// The committed tombstone count one request's erasure wrote.
-pub(super) fn tombstone_count(attempt: &Attempt, store: &SqliteStore) -> usize {
+pub(crate) fn tombstone_count(attempt: &Attempt, store: &SqliteStore) -> usize {
     store
         .read_tombstones(&attempt.bank, &attempt.request_id)
         .expect("tombstones")

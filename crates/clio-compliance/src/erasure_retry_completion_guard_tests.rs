@@ -31,12 +31,14 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::erasure_retry_reconcile_tests::{record_erasure_intent, resume_facts};
 use super::erasure_retry_tests::{action_id, action_rows, live_set, persisted, tombstone_count};
 use super::subject_request_store_wiring_tests::{
     Scratch, kms, persist, started_record, wiring_item,
 };
 use crate::erase::{EraseArgs, EraseVecSink, erase_request};
+use crate::erasure_reconcile::erasure_retry_reconcile_tests::{
+    record_erasure_intent, resume_facts,
+};
 use crate::erasure_reconcile::{ErasureResume, ErasureRetryEnv, reconcile_erasure_actions};
 use crate::erasure_retry::{
     OUTCOME_COMPLETED, OUTCOME_RECONCILED, erase_confirmed_request, erasure_action_id,

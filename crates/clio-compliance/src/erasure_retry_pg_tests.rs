@@ -28,12 +28,12 @@
 //! Test-only. Never compiled into production builds.
 
 use crate::erase::EraseVecSink;
+use crate::erasure_reconcile::erasure_retry_reconcile_tests::resume_facts;
 use crate::erasure_reconcile::reconcile_erasure_actions;
 use crate::erasure_retry::{OUTCOME_COMPLETED, erase_confirmed_request, erasure_action_id};
 use crate::export_subject_scenarios_tests::FaultEvents;
 use crate::restore_guard::RESTORE_EVENT_KIND;
 use crate::subject_request::SubjectRequestRecord;
-use crate::subject_request_store_wiring::erasure_retry_reconcile_tests::resume_facts;
 use crate::subject_request_store_wiring::erasure_retry_tests::Attempt;
 use crate::subject_request_store_wiring::subject_request_store_wiring_pg_tests::pg_fixture_or_skip;
 use crate::subject_request_store_wiring::subject_request_store_wiring_tests::{

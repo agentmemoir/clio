@@ -27,16 +27,16 @@
 //! Test-only. Never compiled into production builds.
 
 use super::erasure_retry_reconcile_tests::{record_erasure_intent, resume_facts};
-use super::erasure_retry_tests::{
-    Attempt, action_id, action_rows, live_set, load_row, persisted, tombstone_count,
-};
-use super::subject_request_store_wiring_tests::{
-    RetryStore, kms, persist, started_record, wiring_item,
-};
 use crate::erase::EraseVecSink;
 use crate::erasure_reconcile::{ErasureResume, reconcile_erasure_actions};
 use crate::erasure_retry::{OUTCOME_COMPLETED, OUTCOME_RECONCILED, erase_confirmed_request};
 use crate::subject_request::SubjectRequestRecord;
+use crate::subject_request_store_wiring::erasure_retry_tests::{
+    Attempt, action_id, action_rows, live_set, load_row, persisted, tombstone_count,
+};
+use crate::subject_request_store_wiring::subject_request_store_wiring_tests::{
+    RetryStore, kms, persist, started_record, wiring_item,
+};
 use crate::test_unique::unique;
 use clio_store::{ComplianceStore, LocalEventState, LocalEventStore, SqliteStore, Store};
 use clio_types::ErrorCode;
