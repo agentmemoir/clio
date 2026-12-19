@@ -40,6 +40,9 @@ jobs:
           # The history check asks for the merge base with the base branch, so the clone carries full history.
           fetch-depth: 0
           persist-credentials: false
+      - name: Clear the path of the base branch copy
+        # A tracked symlink at this path would send the checkout below into the pull request tree.
+        run: rm -rf .policy-base
       - name: Check out the base branch for the checker scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -113,6 +116,9 @@ jobs:
       # Known gap: a pattern split across an unchanged line and an added line is not seen.
       # The install and the scan match the v0.18.1 action: the same setup-uv pin,
       # diff-sentry==0.18.1 from PyPI, and --fail-on high.
+      - name: Clear the path of the base branch copy
+        # A tracked symlink at this path would send the checkout below into the pull request tree.
+        run: rm -rf .policy-base
       - name: Check out the base branch for the checker scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -171,6 +177,9 @@ jobs:
       # A new domain fails CI until someone adds it to .github/domain-allowlist.txt.
       # The SHAs arrive as environment values and are never interpolated into this body,
       # so neither value can become shell syntax.
+      - name: Clear the path of the base branch copy
+        # A tracked symlink at this path would send the checkout below into the pull request tree.
+        run: rm -rf .policy-base
       - name: Check out the base branch for the checker scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

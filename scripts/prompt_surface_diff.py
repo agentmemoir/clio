@@ -41,7 +41,8 @@ SUMMARY_TITLE = "## MCP tool schema surface"
 
 #: The repository this script runs in. The self-test points it at a temporary
 #: repository, so every git call goes through it.
-ROOT = Path.cwd()  # the checkout under check; a base-branch copy of this script checks the working directory
+# The checkout under check, from the working directory: a base-branch copy of this script runs from elsewhere.
+ROOT = next((d for d in (Path.cwd(), *Path.cwd().parents) if (d / ".git").exists()), Path.cwd())
 
 DEFAULT_SNAPSHOT = "crates/clio-mcp/tests/fixtures/schema_pack.json"
 DEFAULT_HEAD = "HEAD"

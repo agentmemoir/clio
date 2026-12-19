@@ -32,6 +32,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Clear the path of the base branch copy
+        # A tracked symlink at this path would send the checkout below into the pull request tree.
+        run: rm -rf .policy-base
       - name: Check out the base branch for the checker scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,9 +42,8 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           path: .policy-base
           persist-credentials: false
-      # `scripts-check-ci-parity` ties every `make scripts-check-*` suite to a
-      # step in `ci.yml`, so this check has no make target of its own; its
-      # self-test runs here instead.
+      # The pull request's own copy of this script is exercised by
+      # `make scripts-check-policy-checkers` in `ci.yml`.
       - name: Self-test the check
         run: python3 ".policy-base/scripts/golden_version_check.py" --self-test
       - name: Compare the fixture banner with Cargo.toml

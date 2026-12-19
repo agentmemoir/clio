@@ -263,7 +263,11 @@ jobs:
       issues: write
       checks: write
     steps:
+      # A run that stops before the summary is uploaded still reports its result.
+      # A pull request request quotes nothing from the summary.
       - name: Download the run summary
+        if: inputs.request_is_pr != 'true'
+        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage-summary
@@ -274,12 +278,12 @@ jobs:
         shell: bash
         env:
           VERDICT: ${{ needs.coverage.result == 'success' && 'pass' || 'fail' }}
-          REQUEST: ${{ inputs.request_number }}
+          REQUEST_IS_PR: ${{ inputs.request_is_pr }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           body="$RUNNER_TEMP/coverage-body.md"
-          if [ -n "$REQUEST" ]; then
+          if [ "$REQUEST_IS_PR" = "true" ]; then
             # A request on a pull request reports the result and the run only. The
             # summary files come from the pull request's own run, so none of their
             # text is quoted on the pull request.
@@ -290,8 +294,10 @@ jobs:
             fi
           else
             dir=coverage-summary
-            sha=$(cat "$dir/commit.txt")
-            if [ "$VERDICT" = "pass" ]; then
+            sha=$(cat "$dir/commit.txt" 2>/dev/null || echo "$GITHUB_SHA")
+            if [ ! -f "$dir/commit.txt" ]; then
+              printf 'No summary was uploaded for this run.\n\nRun: %s\n\nCommit: %s\n\nVerdict: %s\n' "$RUN_URL" "$sha" "$VERDICT" > "$body"
+            elif [ "$VERDICT" = "pass" ]; then
               printf 'The full workspace coverage suite is green at %s.\n\nRun: %s\n' "$sha" "$RUN_URL" > "$body"
             else
               {
@@ -357,8 +363,7 @@ jobs:
           BODY: ${{ steps.body.outputs.body }}
         run: |
           set -euo pipefail
-          dir=coverage-summary
-          sha=$(cat "$dir/commit.txt")
+          sha=$(cat coverage-summary/commit.txt 2>/dev/null || echo "$GITHUB_SHA")
           # The oldest open issue, if one exists. Scheduled runs queue, so one run acts at a time.
           issue=$(gh issue list -R "$REPO" --label coverage-full --state open --limit 100 \
             --json number --jq 'sort_by(.number) | .[0].number // empty')

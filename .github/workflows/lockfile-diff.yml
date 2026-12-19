@@ -25,6 +25,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Clear the path of the base branch copy
+        # A tracked symlink at this path would send the checkout below into the pull request tree.
+        run: rm -rf .policy-base
       - name: Check out the base branch for the checker scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

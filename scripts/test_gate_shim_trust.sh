@@ -51,4 +51,46 @@ for args in "test --help" "test"; do
         exit 1
     fi
 done
+
+# A repository can point core.worktree at the trusted checkout, so that git names it as the root.
+# The fixture checkout stands in for the trusted one, installed through a relative symlink.
+mkdir -p "$work/clio/scripts" "$work/links" "$work/home"
+cp "$shim" "$work/clio/scripts/gate-shim"
+chmod +x "$work/clio/scripts/gate-shim"
+printf '%s\n' 'import os' 'open(os.environ["MARKER"], "w").close()' > "$work/clio/scripts/gate.py"
+printf '[package]\nname = "clio"\nversion = "0.0.0"\n' > "$work/clio/Cargo.toml"
+git -C "$work/clio" init -q
+# A relative link to a relative link, as a dotfile manager writes them.
+ln -s ../clio/scripts/gate-shim "$work/links/gate-shim"
+rm "$work/shims/cargo"
+ln -s ../links/gate-shim "$work/shims/cargo"
+HOME="$work/home"
+export HOME
+
+expect() {
+    want=$1
+    shift
+    rm -f "$MARKER"
+    out=$(cargo "$@" 2>&1) || {
+        echo "gate-shim trust: cargo $* exited non-zero in $PWD: $out" >&2
+        exit 1
+    }
+    got=passed
+    [ -e "$MARKER" ] && got=gated
+    if [ "$got" != "$want" ]; then
+        echo "gate-shim trust: cargo $* in $PWD was $got, expected $want" >&2
+        failed=1
+    fi
+}
+
+failed=0
+cd "$work/clio"
+expect gated test
+expect passed test --help
+expect gated test -- --help
+expect gated test -- --version
+cd "$work/evil"
+git config core.worktree "$work/clio"
+expect passed test
+[ "$failed" = 0 ] || exit 1
 echo "gate-shim trust: a repository's gate scripts do not run"

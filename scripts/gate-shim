@@ -56,10 +56,23 @@ pass_through() {
 
 # The gate scripts are the ones of the checkout this shim was installed from.
 shim_path=$0
-[ -L "$shim_path" ] && shim_path=$(readlink "$shim_path")
-trusted=$(cd "$(dirname "$shim_path")/.." 2>/dev/null && pwd -P) || pass_through "$@"
+# A relative link target is read from the directory of the link that holds it.
+while [ -L "$shim_path" ]; do
+    target=$(readlink "$shim_path")
+    case "$target" in
+        /*) shim_path=$target ;;
+        *) shim_path=$(dirname "$shim_path")/$target ;;
+    esac
+done
+trusted=$(cd -P "$(dirname "$shim_path")/.." 2>/dev/null && pwd -P) || pass_through "$@"
 
-root=$(git rev-parse --show-toplevel 2>/dev/null) || pass_through "$@"
+# The checkout is the nearest directory above that holds .git. Git's own answer
+# is not used: a repository's config (core.worktree) can name any directory.
+root=$(pwd -P) || pass_through "$@"
+while [ ! -e "$root/.git" ]; do
+    [ "$root" = / ] && pass_through "$@"
+    root=$(dirname "$root")
+done
 if [ "$root" != "$trusted" ] || [ ! -f "$trusted/scripts/gate.py" ]; then
     # Outside clio, the hook runs the real tool and returns its exit code, or it is absent.
     [ -x "${HOME:-}/.config/clio/gate-hook" ] && exec "${HOME:-}/.config/clio/gate-hook" "$root" "$real" "$@"
@@ -68,6 +81,8 @@ fi
 [ -f "$root/Cargo.toml" ] || pass_through "$@"
 for arg in "$@"; do
     case "$arg" in
+        # Arguments after -- belong to the test or tool binary.
+        --) break ;;
         --help | -h | --version | -V) pass_through "$@" ;;
     esac
 done

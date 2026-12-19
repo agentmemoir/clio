@@ -18,7 +18,8 @@ scripts-check: scripts-check-gate scripts-check-scoped-runner \
 	scripts-check-env-mutation scripts-check-exec-tempdir \
 	scripts-check-lockfile-diff scripts-check-git-hygiene \
 	scripts-check-prompt-surface scripts-check-release-gate \
-	scripts-check-diff-sentry-filter scripts-check-workflow-trust
+	scripts-check-diff-sentry-filter scripts-check-workflow-trust \
+	scripts-check-policy-checkers
 
 scripts-check-gate:
 	python3 scripts/gate.py --self-test
@@ -141,3 +142,10 @@ scripts-check-diff-sentry-filter:
 scripts-check-workflow-trust:
 	python3 scripts/workflow_trust_check.py --self-test
 	python3 scripts/workflow_trust_check.py
+
+# The pull request checks run their scripts from the base branch, so this runs the pull request's own copies. Runs no build.
+.PHONY: scripts-check-policy-checkers
+scripts-check-policy-checkers:
+	python3 scripts/golden_version_check.py --self-test
+	python3 scripts/dco_check.py --self-test
+	python3 scripts/check_new_urls.py /dev/null .github/domain-allowlist.txt

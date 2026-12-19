@@ -473,3 +473,8 @@ jobs:
       - name: Workflow trust check
         if: always()
         run: make scripts-check-workflow-trust
+
+      # The policy checks run the base branch copy of their scripts, so a change to a script is exercised here, from the pull request's own copy.
+      - name: Policy checker self-tests
+        if: always()
+        run: make scripts-check-policy-checkers
