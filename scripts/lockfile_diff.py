@@ -33,7 +33,8 @@ EXIT_UNREADABLE = 3
 
 #: The repository this script runs in. The self-test points it at a temporary
 #: repository, so every git call goes through it.
-ROOT = Path(__file__).resolve().parent.parent
+# The checkout under check, from the working directory: a base-branch copy of this script runs from elsewhere.
+ROOT = next((d for d in (Path.cwd(), *Path.cwd().parents) if (d / ".git").exists()), Path.cwd())
 
 DEFAULT_PATH = "Cargo.lock"
 DEFAULT_HEAD = "HEAD"

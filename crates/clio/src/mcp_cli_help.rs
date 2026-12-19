@@ -87,7 +87,9 @@ where
              required everywhere, including loopback: name a --token-file store,
              or the start is refused. A --token-file store, when given, is still
              enforced. It does not permit a non-loopback bind: that needs
-             --insecure-bind-any as well.
+             --insecure-bind-any as well. The memory tools then serve, but the
+             administrative verbs and a declared harness or system actor still
+             need a credential.
 
 --insecure-bind-any
              Permit --insecure-no-auth to bind a non-loopback address. The start

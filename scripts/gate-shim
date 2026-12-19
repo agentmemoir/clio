@@ -3,6 +3,10 @@
 # scripts/gate.py, which runs each command at most once per working-tree
 # fingerprint and replays the stored verdict otherwise.
 #
+# The gate scripts come from the checkout this shim was installed from. A
+# command run in any other repository passes through without running that
+# repository's scripts, and --help or --version passes through at once.
+#
 # Install as symlinks named `cargo` and `make` in an early PATH directory:
 #   scripts/gate-install.sh
 #
@@ -50,13 +54,38 @@ pass_through() {
 [ "${GATE_RAW:-}" = "1" ] && pass_through "$@"
 [ "${GATE_ACTIVE:-}" = "1" ] && pass_through "$@"
 
-root=$(git rev-parse --show-toplevel 2>/dev/null) || pass_through "$@"
-if [ ! -f "$root/scripts/gate.py" ]; then
+# The gate scripts are the ones of the checkout this shim was installed from.
+shim_path=$0
+# A relative link target is read from the directory of the link that holds it.
+while [ -L "$shim_path" ]; do
+    target=$(readlink "$shim_path")
+    case "$target" in
+        /*) shim_path=$target ;;
+        *) shim_path=$(dirname "$shim_path")/$target ;;
+    esac
+done
+trusted=$(cd -P "$(dirname "$shim_path")/.." 2>/dev/null && pwd -P) || pass_through "$@"
+
+# The checkout is the nearest directory above that holds .git. Git's own answer
+# is not used: a repository's config (core.worktree) can name any directory.
+root=$(pwd -P) || pass_through "$@"
+while [ ! -e "$root/.git" ]; do
+    [ "$root" = / ] && pass_through "$@"
+    root=$(dirname "$root")
+done
+if [ "$root" != "$trusted" ] || [ ! -f "$trusted/scripts/gate.py" ]; then
     # Outside clio, the hook runs the real tool and returns its exit code, or it is absent.
     [ -x "${HOME:-}/.config/clio/gate-hook" ] && exec "${HOME:-}/.config/clio/gate-hook" "$root" "$real" "$@"
     pass_through "$@"
 fi
 [ -f "$root/Cargo.toml" ] || pass_through "$@"
+for arg in "$@"; do
+    case "$arg" in
+        # Arguments after -- belong to the test or tool binary.
+        --) break ;;
+        --help | -h | --version | -V) pass_through "$@" ;;
+    esac
+done
 
 heavy=0
 if [ "$self_name" = "cargo" ]; then
@@ -82,7 +111,7 @@ elif [ "$self_name" = "make" ]; then
     # make runs every goal, so a timed goal anywhere on the line keeps it uncached.
     [ "$timed" = 1 ] && heavy=0
     if [ "$heavy" = 1 ] || [ "$timed" = 1 ]; then
-        dry_run=$(python3 "$root/scripts/gate_classify.py" "$real" "$@") || pass_through "$@"
+        dry_run=$(python3 "$trusted/scripts/gate_classify.py" "$real" "$@") || pass_through "$@"
         [ "$dry_run" = 1 ] && pass_through "$@"
     fi
     [ "$timed" = 1 ] && [ -x "${HOME:-}/.config/clio/gate-hook" ] &&
@@ -91,9 +120,9 @@ fi
 [ "$heavy" = 1 ] || pass_through "$@"
 
 if [ -n "${CLIO_GATE_LOG_DIR:-}" ]; then
-    python3 "$root/scripts/gate.py" run --log-dir "$CLIO_GATE_LOG_DIR" -- "$real" "$@"
+    python3 "$trusted/scripts/gate.py" run --log-dir "$CLIO_GATE_LOG_DIR" -- "$real" "$@"
 else
-    python3 "$root/scripts/gate.py" run -- "$real" "$@"
+    python3 "$trusted/scripts/gate.py" run -- "$real" "$@"
 fi
 rc=$?
 if [ "$rc" = 70 ]; then

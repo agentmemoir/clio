@@ -181,3 +181,25 @@ fn a_failed_profile_apply_leaves_the_live_retriever_alone() {
         "a failed apply must not touch the retriever's live environment"
     );
 }
+
+/// Through the real dispatcher: an administrator may not allowlist a loopback
+/// provider host over MCP, and the refused value never reaches the config.
+#[test]
+fn config_set_refuses_a_loopback_provider_host() {
+    let state = retrieval_state();
+    let refused = call(
+        &state,
+        "config_set",
+        serde_json::json!({"path": "provider.allow_hosts", "value": ["127.0.0.1"]}),
+    );
+    assert!(!ok(&refused), "{refused}");
+    assert_eq!(code_of(&refused), "forbidden", "{refused}");
+    let hosts = crate::provider_destination::allow_hosts_from(&state);
+    assert!(!hosts.iter().any(|h| h == "127.0.0.1"), "{hosts:?}");
+    let public = call(
+        &state,
+        "config_set",
+        serde_json::json!({"path": "provider.allow_hosts", "value": ["api.example.com"]}),
+    );
+    assert!(ok(&public), "{public}");
+}

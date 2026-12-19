@@ -377,6 +377,13 @@ jobs:
             exit 1
           fi
           echo "signature verified against the pinned key $EXPECTED_KEY_SHA256"
+          # Installers refuse a key that agentmemoir.com does not list, so a
+          # release whose installer carries such a key would fail every install.
+          pins="$(curl --proto '=https' --tlsv1.2 -fsSL https://agentmemoir.com/s/clio/release-key.sha256)"
+          if ! printf '%s\n' "$pins" | sed 's/#.*//' | tr -d ' \t\r' | tr 'A-F' 'a-f' | grep -qxF "$actual"; then
+            echo "::error::https://agentmemoir.com/s/clio/release-key.sha256 does not list $actual. Publish the fingerprint on agentmemoir.com before tagging."
+            exit 1
+          fi
 
       # A set missing one target would leave the installer unable to serve a
       # supported platform, and the failure would surface on a user's machine

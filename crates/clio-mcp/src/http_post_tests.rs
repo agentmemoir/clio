@@ -128,7 +128,7 @@ fn scoped_state_carries_the_request_principal() {
     let mut handler = McpHandler::new(Arc::clone(&state));
     handler.set_network_trusted(true);
     let handler = Arc::new(handler);
-    let unbound = scoped_state(&handler, AuthOutcome::Unbound, false);
+    let unbound = scoped_state(&handler, AuthOutcome::Unbound);
     assert!(
         unbound.authorize_admin().is_ok(),
         "an unbound state is local"
@@ -140,7 +140,6 @@ fn scoped_state_carries_the_request_principal() {
             Actor::Agent,
             Vec::new(),
         )),
-        false,
     );
     assert!(
         bound.authorize_admin().is_err(),
@@ -157,7 +156,7 @@ fn scoped_state_marks_an_untrusted_handler() {
         AuthOutcome::Unbound,
         AuthOutcome::Bound(Principal::new("ops-key".into(), Actor::Harness, Vec::new())),
     ] {
-        let scoped = scoped_state(&handler, outcome, false);
+        let scoped = scoped_state(&handler, outcome);
         assert!(
             scoped.network_untrusted,
             "every copy of an untrusted handler carries the fact"
@@ -169,37 +168,22 @@ fn scoped_state_marks_an_untrusted_handler() {
     );
 }
 
-/// A trusted handler is copied unchanged for a local caller, and the same
-/// handler marks a remote one: the two branches of the request trust fact.
+/// A trusted handler, one whose listener has a credential source, is copied
+/// unchanged, so an unbound copy keeps the declaration a local transport
+/// honours.
 #[test]
-fn scoped_state_marks_only_a_remote_caller_of_a_trusted_handler() {
+fn scoped_state_leaves_a_trusted_handler_unmarked() {
     let mut handler = McpHandler::new(state());
     handler.set_network_trusted(true);
     let handler = Arc::new(handler);
-
-    let local = scoped_state(&handler, AuthOutcome::Unbound, false);
+    let local = scoped_state(&handler, AuthOutcome::Unbound);
     assert!(
         !local.network_untrusted,
-        "a trusted listener serving a local caller stays trusted"
+        "a trusted listener's copy stays trusted"
     );
     local
         .resolve_ctx(&json!({"actor": "harness"}))
         .expect("a trusted listener honours the declaration");
-
-    let remote = scoped_state(&handler, AuthOutcome::Unbound, true);
-    assert!(
-        remote.network_untrusted,
-        "a forwarded caller of the same handler is marked"
-    );
-    let err = remote
-        .resolve_ctx(&json!({"actor": "harness"}))
-        .expect_err("a forwarded request does not inherit the local privilege");
-    assert_eq!(
-        err.code,
-        clio_types::ErrorCode::Forbidden,
-        "{}",
-        err.message
-    );
 }
 
 #[test]

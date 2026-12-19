@@ -9,7 +9,11 @@
 //! header-read budget that is a slice of it.
 //!
 //! ## Owns
-//! - Byte-level request reading and header parsing for the HTTP transport
+//! - Byte-level request reading and header parsing for the HTTP transport,
+//!   split into the head and the body so the gates run between them
+//! - The one-way head parse: duplicate framing and identity headers, any
+//!   `Transfer-Encoding`, folded lines, control bytes, and malformed request
+//!   lines, names, or lengths are 400
 //! - Deadline-driven read timeouts (408) and oversize refusals (413)
 //!
 //! ## Does not own
@@ -69,24 +73,29 @@ impl HttpRequest {
     }
 }
 
-/// Read one request under the total deadline and the header budget.
+/// The bytes already read for one request and the body length its head
+/// declared, held between [`read_head`] and [`read_body`].
+pub(crate) struct PendingBody {
+    buf: Vec<u8>,
+    body_start: usize,
+    content_length: usize,
+}
+
+/// Read and parse one request head under the header budget.
 ///
-/// The head loop is charged to the header budget. Each body read is charged to
-/// the earlier of the total deadline and a fresh header-budget slice, so a body
-/// that makes no progress fails inside the header budget while a body that
-/// keeps making progress keeps the total deadline as its hard cap. The error
-/// carries the refusal status and a message naming the bound and its value; an
-/// empty message means a plain bad request (unchanged behavior). `Ok(None)` is
-/// a clean EOF before a request (no response).
+/// The body is not read here. The caller judges the head first (verb, Origin,
+/// Host, and credential) and reads the body with [`read_body`] only for a head
+/// it admits, so a peer with no credential never makes the server buffer a body.
+/// The returned request has an empty body. `Ok(None)` is a clean EOF before a
+/// request (no response).
 ///
 /// # Errors
-/// Deadline expiry (408), an oversize head or body (413), or an I/O failure
-/// on the read path (400).
-pub(crate) fn read_request(
+/// Deadline expiry (408), an oversize head or declared body (413), a head this
+/// parser refuses to read one way only (400), or an I/O failure (400).
+pub(crate) fn read_head(
     stream: &mut TcpStream,
-    total: &ReadBound,
     head_bound: &ReadBound,
-) -> Result<Option<HttpRequest>, (u16, String)> {
+) -> Result<Option<(HttpRequest, PendingBody)>, (u16, String)> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 8192];
     let header_end;
@@ -120,30 +129,68 @@ pub(crate) fn read_request(
         return Err((413, head_cap_message()));
     }
     let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+    // A bare CR or LF ends a line for some readers and not for others.
+    if head
+        .split("\r\n")
+        .any(|line| line.bytes().any(|b| b.is_ascii_control() && b != b'\t'))
+    {
+        return Err((400, "control byte in the request head".into()));
+    }
     let mut lines = head.split("\r\n");
     let request_line = lines.next().unwrap_or_default();
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or_default().to_uppercase();
-    let path = parts.next().unwrap_or_default().to_owned();
-    if method.is_empty() || path.is_empty() {
+    let parts: Vec<&str> = request_line.split(' ').collect();
+    let [method, path, version] = parts[..] else {
+        return Err((400, String::new()));
+    };
+    if method.is_empty() || path.is_empty() || !version.starts_with("HTTP/") {
         return Err((400, String::new()));
     }
-    let mut headers = HashMap::new();
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
-        }
-    }
-    let content_length: usize = headers
-        .get("content-length")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
+    let method = method.to_uppercase();
+    let path = path.to_owned();
+    let headers = parse_headers(lines)?;
+    let content_length = declared_length(&headers)?;
     // The declared body is refused as soon as the head is complete, before a
     // single body byte is read.
     if buf.len() > MAX_BODY || content_length > MAX_BODY {
         return Err((413, body_cap_message()));
     }
-    while buf.len() < header_end + 4 + content_length {
+    let request = HttpRequest {
+        method,
+        path,
+        headers,
+        body: String::new(),
+    };
+    let pending = PendingBody {
+        buf,
+        body_start: header_end + 4,
+        content_length,
+    };
+    Ok(Some((request, pending)))
+}
+
+/// Read the body an admitted head declared into `request`.
+///
+/// Each body read is charged to the earlier of the total deadline and a fresh
+/// header-budget slice, so a body that makes no progress fails inside the
+/// header budget while a body that keeps making progress keeps the total
+/// deadline as its hard cap.
+///
+/// # Errors
+/// Deadline expiry (408), a body past the cap (413), or an I/O failure (400).
+pub(crate) fn read_body(
+    stream: &mut TcpStream,
+    request: &mut HttpRequest,
+    pending: PendingBody,
+    total: &ReadBound,
+    head_bound: &ReadBound,
+) -> Result<(), (u16, String)> {
+    let PendingBody {
+        mut buf,
+        body_start,
+        content_length,
+    } = pending;
+    let mut chunk = [0u8; 8192];
+    while buf.len() < body_start + content_length {
         // Recompute per read, not once for the body: a body that keeps moving
         // restarts its slice, and the total deadline stays the hard ceiling.
         let progress = head_bound.body_progress(total, Instant::now());
@@ -156,16 +203,76 @@ pub(crate) fn read_request(
             return Err((413, body_cap_message()));
         }
     }
-    let body = String::from_utf8_lossy(
-        &buf[header_end + 4..(header_end + 4 + content_length).min(buf.len())],
-    )
-    .into_owned();
-    Ok(Some(HttpRequest {
-        method,
-        path,
-        headers,
-        body,
-    }))
+    let end = (body_start + content_length).min(buf.len());
+    request.body = String::from_utf8_lossy(&buf[body_start..end]).into_owned();
+    Ok(())
+}
+
+/// Header names that must appear at most once. Each one decides how the
+/// request is framed or who sent it, so two copies would let two readers of
+/// the same bytes see two different requests.
+const SINGLE_HEADERS: [&str; 6] = [
+    "authorization",
+    "content-length",
+    "content-type",
+    "host",
+    "origin",
+    "transfer-encoding",
+];
+
+/// Parse the header lines of one head, refusing every spelling that two HTTP
+/// readers could disagree about.
+///
+/// A folded continuation line (obs-fold), a line with no colon, a name with
+/// whitespace or other non-token bytes, and a second copy of a framing or
+/// identity header are all a 400, because reading any of them one way here
+/// and another way in a proxy is how a request is smuggled.
+fn parse_headers<'a>(
+    lines: impl Iterator<Item = &'a str>,
+) -> Result<HashMap<String, String>, (u16, String)> {
+    let mut headers = HashMap::new();
+    for line in lines {
+        if line.starts_with([' ', '\t']) {
+            return Err((400, "folded header lines are not accepted".into()));
+        }
+        let Some((name, value)) = line.split_once(':') else {
+            return Err((400, "header line without a colon".into()));
+        };
+        if name.is_empty() || !name.bytes().all(is_token_byte) {
+            return Err((400, "malformed header name".into()));
+        }
+        let name = name.to_ascii_lowercase();
+        if headers.contains_key(&name) && SINGLE_HEADERS.contains(&name.as_str()) {
+            return Err((400, format!("duplicate {name} header")));
+        }
+        headers.insert(name, value.trim().to_owned());
+    }
+    Ok(headers)
+}
+
+/// The body length a head declares, refusing any framing but one plain
+/// `Content-Length`.
+///
+/// `Transfer-Encoding` is refused outright: this server reads only a declared
+/// length, and a proxy that honours the encoding would frame the same bytes
+/// differently. An unparsable length is refused rather than read as zero.
+fn declared_length(headers: &HashMap<String, String>) -> Result<usize, (u16, String)> {
+    if headers.contains_key("transfer-encoding") {
+        return Err((400, "transfer-encoding is not accepted".into()));
+    }
+    let Some(raw) = headers.get("content-length") else {
+        return Ok(0);
+    };
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err((400, "malformed content-length".into()));
+    }
+    // A digit string too long for usize is far past the body cap.
+    Ok(raw.parse().unwrap_or(usize::MAX))
+}
+
+/// Whether a byte may appear in a header name (an RFC 9110 token).
+fn is_token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
 }
 
 /// One instant a read is bounded by, and the words that name it in a 408.
@@ -262,6 +369,10 @@ fn read_bounded(
 fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n")
 }
+
+#[cfg(test)]
+#[path = "http_read_framing_tests.rs"]
+mod http_read_framing_tests;
 
 #[cfg(test)]
 #[path = "http_read_tests.rs"]
