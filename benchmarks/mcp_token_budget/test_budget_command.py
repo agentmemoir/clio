@@ -30,7 +30,7 @@ import budget_targets
 REPO_ROOT = HERE.parents[1]
 PACK = REPO_ROOT / "crates" / "clio-mcp" / "tests" / "fixtures" / "schema_pack.json"
 
-FIXTURE_DIGEST = "475f00feb2c4f1606095c7685d502e261c45173b8228213f9778a296b9990128"
+FIXTURE_DIGEST = "a60374d4de2d19b8d06979f4ba0dba3ef431224b51d03e3b38d045df7f9c431f"
 
 ACTIVATED_ROW = "activated_skill_body/tokens"
 ACTIVATED_TOKENS = 602
@@ -63,8 +63,8 @@ class CommandTests(unittest.TestCase):
         return {
             preset: {
                 "sha256": "ab" * 32,
-                "bytes": 140819 if preset == "all" else 84505,
-                "tokens": 30189 if preset == "all" else 15183,
+                "bytes": 140806 if preset == "all" else 84505,
+                "tokens": 30188 if preset == "all" else 15183,
             }
             for preset in budget_targets.TARGET_PRESETS
         }
@@ -84,19 +84,19 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(report["format"], "clio_mcp_budget_check")
         self.assertEqual(report["verdict"], "pass")
         expected_allowance = {
-            "decision_id": "mcp-source-text-byte-bound-2026-12-20",
+            "decision_id": "mcp-belief-observe-subject-required-2026-12-20",
             "date": "2026-12-20",
-            "base_commit": "4174594645e134fa12a411da91476f478e547fb7",
-            "max_bytes": 140819,
-            "max_tokens": 30189,
+            "base_commit": "a172a7fa12f011e1cba2c2009b0afed949e79b2d",
+            "max_bytes": 140806,
+            "max_tokens": 30188,
         }
         self.assertEqual(report["allowance"], expected_allowance)
         self.assertEqual(report["failures"], [])
         self.assertEqual(
             report["candidate"],
-            {"sha256": FIXTURE_DIGEST, "bytes": 140819, "tokens": 30189},
+            {"sha256": FIXTURE_DIGEST, "bytes": 140806, "tokens": 30188},
         )
-        self.assertEqual([arm["delta"] for arm in report["arms"]], [35187, 8498])
+        self.assertEqual([arm["delta"] for arm in report["arms"]], [35174, 8497])
         for arm in report["arms"]:
             self.assertEqual(arm["verdict"], "pass")
             self.assertEqual(arm["allowance"], expected_allowance)
@@ -294,8 +294,8 @@ class ActivatedCommandTests(unittest.TestCase):
         measured = {
             preset: {
                 "sha256": "ab" * 32,
-                "bytes": 140819 if preset == "all" else 84505,
-                "tokens": 30189 if preset == "all" else 15183,
+                "bytes": 140806 if preset == "all" else 84505,
+                "tokens": 30188 if preset == "all" else 15183,
             }
             for preset in budget_targets.TARGET_PRESETS
         }
