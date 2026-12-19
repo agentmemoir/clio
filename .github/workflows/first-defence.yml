@@ -107,6 +107,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+      # The filter drops only the exact installer line the project ships on purpose (scripts/diff_sentry_filter.py).
       # Event data is read from `env:`, never interpolated into the script body.
       - name: Scan the added lines
         env:
@@ -132,7 +133,7 @@ jobs:
           fi
           echo "diffing ${base}...$(git rev-parse HEAD)"
 
-          git diff --unified=0 "${base}...HEAD" > "$RUNNER_TEMP/added.diff"
+          git diff --unified=0 "${base}...HEAD" | python3 scripts/diff_sentry_filter.py > "$RUNNER_TEMP/added.diff"
           echo "scanning $(wc -l < "$RUNNER_TEMP/added.diff") diff lines"
           uvx "diff-sentry==0.18.1" scan "$RUNNER_TEMP/added.diff" --fail-on high
 
