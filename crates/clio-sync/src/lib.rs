@@ -83,6 +83,7 @@ pub(crate) mod keyed_roles;
 pub mod protocol;
 pub mod server;
 mod server_conn;
+mod tls;
 
 /// The published plaintext-mode wire labels a caller outside the crate reads to
 /// recompute the unkeyed content digest and idempotency key.
@@ -125,6 +126,7 @@ pub mod prelude {
         SyncStatusReport, decode_cursor, encode_cursor, lww_compare, reason_code_for,
     };
     pub use crate::server::{SyncServer, SyncServerOptions, sync_serve, sync_serve_with_denial};
+    pub use crate::tls::ServerTls;
 }
 
 /// Default and maximum page size for pull batches (never unbounded result

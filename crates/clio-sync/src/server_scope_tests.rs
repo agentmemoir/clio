@@ -52,6 +52,7 @@ fn options(banks: &[&str], store_path: &Path, dev: bool) -> (SyncServerOptions, 
         max_envelope_skew_secs: None,
         device_id: "srv-1".into(),
         sync_key: None,
+        tls: None,
     };
     (options, store)
 }

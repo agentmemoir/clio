@@ -96,6 +96,7 @@ fn serve_refuses_a_public_bind_when_the_setting_is_off() {
         max_envelope_skew_secs: None,
         device_id: "srv-1".into(),
         sync_key: None,
+        tls: None,
     })
     .err()
     .expect("a public bind is refused with the setting off");

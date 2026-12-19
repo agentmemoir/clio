@@ -85,6 +85,7 @@ fn serve_scoped() -> Scoped {
             max_envelope_skew_secs: None,
             device_id: "srv-1".into(),
             sync_key: None,
+            tls: None,
         },
         Arc::clone(&denial) as Arc<dyn ErasureDenial>,
     )

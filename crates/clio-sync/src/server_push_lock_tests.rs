@@ -203,6 +203,7 @@ fn the_route_holds_the_lock_of_a_mutation_bank() {
         denial: None,
         sync_key: Some(Arc::new(key.clone())),
         bank_locks: crate::server::BankLocks::default(),
+        tls: None,
     };
     let held_handle = options.bank_locks.for_bank("b");
     let held = held_handle.lock().unwrap();
@@ -219,7 +220,7 @@ fn the_route_holds_the_lock_of_a_mutation_bank() {
     let (done_tx, done_rx) = channel();
     let worker = std::thread::spawn(move || {
         let _ = started_tx.send(());
-        let outcome = handle_push(&options, server_stream, &body, &AuthOutcome::Unbound)
+        let outcome = handle_push(&options, server_stream.into(), &body, &AuthOutcome::Unbound)
             .map_err(|err| err.message);
         let _ = done_tx.send(outcome);
     });

@@ -66,6 +66,7 @@ fn options(
         max_envelope_skew_secs: None,
         device_id: "srv-1".into(),
         sync_key: None,
+        tls: None,
     }
 }
 
