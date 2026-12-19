@@ -80,7 +80,7 @@ pub(crate) fn import_mem0(
 
     let base_url =
         crate::provider_destination::checked_base_url(state, options, DEFAULT_MEM0_BASE_URL)?;
-    let sanctioned = crate::provider_destination::allowlisted_host(state, base_url);
+    let (sanctioned, env) = crate::provider_destination::key_scope(state, base_url, env);
     let user_id = opt_str(options, "user_id");
     let agent_id = opt_str(options, "agent_id");
     let page_size = options
@@ -94,7 +94,7 @@ pub(crate) fn import_mem0(
         .unwrap_or(DEFAULT_MAX_ITEMS)
         .max(1);
 
-    let auth_header = crate::provider_credentials::authorization(args, env, sanctioned)?;
+    let auth_header = crate::provider_credentials::authorization(args, &env, sanctioned)?;
 
     let policy = admission_policy(state, ctx.bank.as_str());
     let signals = StoreSignals::new(Arc::clone(&state.store), Arc::clone(&state.index));
@@ -183,7 +183,7 @@ pub(crate) fn import_mem0(
     Ok(json!({
         "ok": true,
         "provider": "mem0",
-        "credentials_masked": crate::provider_credentials::masked_credentials(args, env, sanctioned),
+        "credentials_masked": crate::provider_credentials::masked_credentials(args, &env, sanctioned),
         "report": serde_json::to_value(&report).expect("import report serializes"),
         "writes_performed": if dry_run { 0 } else { would_create },
         "bank": ctx.bank.as_str()

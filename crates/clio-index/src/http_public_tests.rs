@@ -49,6 +49,29 @@ fn a_name_that_resolves_to_loopback_is_refused_before_any_connection() {
     }
 }
 
+/// A proxy resolves the target name itself, so the public-only agent takes
+/// none. The proxy variables are read per process, so a child runs the check.
+#[test]
+fn the_public_agent_ignores_an_environment_proxy() {
+    const CHILD: &str = "CLIO_TEST_PROXY_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let agent = super::public_agent(ureq::Agent::config_builder());
+        assert!(agent.config().proxy().is_none(), "no proxy is configured");
+        return;
+    }
+    let name =
+        "http::http_public::http_public_tests::the_public_agent_ignores_an_environment_proxy";
+    let out = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([name, "--exact"])
+        .env(CHILD, "1")
+        .env("HTTPS_PROXY", "http://127.0.0.1:9")
+        .env("HTTP_PROXY", "http://127.0.0.1:9")
+        .output()
+        .expect("the child runs");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && text.contains("1 passed"), "{text}");
+}
+
 #[test]
 fn the_plain_fetch_still_connects_to_the_same_address() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");

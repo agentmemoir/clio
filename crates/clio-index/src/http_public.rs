@@ -65,9 +65,12 @@ impl Resolver for PublicOnlyResolver {
 }
 
 /// A one-shot agent whose resolver refuses a non-public address.
+///
+/// It takes no proxy, from the environment or elsewhere: a proxy resolves the
+/// target name itself, so the address would never be judged.
 pub(super) fn public_agent(config: ConfigBuilder<AgentScope>) -> ureq::Agent {
     ureq::Agent::with_parts(
-        config.build(),
+        config.proxy(None).build(),
         DefaultConnector::default(),
         PublicOnlyResolver::default(),
     )

@@ -163,77 +163,46 @@ pub(crate) fn refuse_private_allow_hosts(path: &str, value: &Value) -> Result<()
     Ok(())
 }
 
-/// The `provider.allow_hosts` entries an MCP `config_set` of `value` adds:
-/// every entry the effective allowlist does not already name. Empty for any
-/// other path.
-///
-/// Read from `runtime` before the set, so an entry that the operator already
-/// allowlisted keeps its authority when an MCP caller sets the list again.
-pub(crate) fn added_allow_hosts(
-    path: &str,
-    value: &Value,
-    runtime: &clio_config::Runtime,
-) -> Vec<String> {
-    if path != "provider.allow_hosts" {
-        return Vec::new();
-    }
-    let effective = runtime.effective_raw();
-    let before: Vec<String> = effective
-        .pointer(ALLOW_HOSTS_POINTER)
-        .and_then(Value::as_array)
-        .map(|entries| {
-            entries
-                .iter()
-                .filter_map(Value::as_str)
-                .map(normalise_host)
-                .collect()
-        })
-        .unwrap_or_default();
-    value
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(Value::as_str)
-        .map(normalise_host)
-        .filter(|host| !host.is_empty() && !before.contains(host))
-        .collect()
-}
-
-/// Remember `added` as hosts an MCP caller allowlisted in this process.
-///
-/// A poisoned lock is recovered, not skipped: skipping would let the host keep
-/// the operator's authority, so the record is kept whatever happened to the
-/// lock.
-pub(crate) fn record_mcp_allow_hosts(state: &McpState, added: Vec<String>) {
-    if added.is_empty() {
-        return;
-    }
-    state
-        .mcp_allow_hosts
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .extend(added);
-}
-
-/// Whether `url`'s host is one an MCP `config_set` added to the allowlist.
+/// Whether `url`'s host is outside the allowlist the operator had when the
+/// process opened, so an MCP caller put it there.
 ///
 /// A fetch to such a host goes through `clio_index::get_json_public`, which
 /// resolves the name once and refuses a loopback, private, link-local,
-/// metadata or other non-public address. The allowlist entry gives an MCP
-/// caller a public name, never an address the operator did not name.
+/// metadata or other non-public address, and it never carries the server's own
+/// key. The judgement reads the snapshot and not a record of each write, so no
+/// write path, failed save or concurrent set can miss it.
 pub(crate) fn mcp_added_host(state: &McpState, url: &str) -> bool {
     // A URL that does not split has already been refused by the destination
-    // rule; answering true here keeps any later caller on the stricter fetch.
+    // rule; answering true here keeps any later caller on the stricter path.
     let Ok(target) = strict_http_target(url) else {
         return true;
     };
-    let host = normalise_host(&target.host);
-    state
-        .mcp_allow_hosts
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .contains(&host)
+    let refs: Vec<&str> = state
+        .operator_allow_hosts
+        .iter()
+        .map(String::as_str)
+        .collect();
+    !host_is_allowlisted(&normalise_host(&target.host), &refs)
+}
+
+/// Whether the allowlist names `url`'s host, and the [`server_env`] for it.
+pub(crate) fn key_scope<'e>(
+    state: &McpState,
+    url: &str,
+    env: &'e dyn Fn(&str) -> Option<String>,
+) -> (bool, impl Fn(&str) -> Option<String> + 'e) {
+    (allowlisted_host(state, url), server_env(state, url, env))
+}
+
+/// `env` for a provider request to `url`: empty for a host an MCP caller
+/// added, so the server's own key goes only to a host the operator named.
+pub(crate) fn server_env<'e>(
+    state: &McpState,
+    url: &str,
+    env: &'e dyn Fn(&str) -> Option<String>,
+) -> impl Fn(&str) -> Option<String> + 'e {
+    let operator_named = !mcp_added_host(state, url);
+    move |name| operator_named.then(|| env(name)).flatten()
 }
 
 /// Whether `host` is an ASCII DNS name that no resolver reads as a number.
@@ -262,6 +231,11 @@ pub(crate) fn allow_hosts_from(state: &McpState) -> Vec<String> {
     let Ok(runtime) = state.config.lock() else {
         return vec![BUILT_IN_PROVIDER_HOST.to_owned()];
     };
+    allow_hosts_in(&runtime)
+}
+
+/// [`allow_hosts_from`] for a runtime that is not yet behind a state.
+pub(crate) fn allow_hosts_in(runtime: &clio_config::Runtime) -> Vec<String> {
     let effective = runtime.effective_raw();
     let hosts: Vec<String> = effective
         .pointer(ALLOW_HOSTS_POINTER)
@@ -342,7 +316,7 @@ pub(crate) fn checked_base_url<'a>(
 fn host_is_allowlisted(host: &str, allow_hosts: &[&str]) -> bool {
     allow_hosts
         .iter()
-        .any(|allowed| allowed.trim().eq_ignore_ascii_case(host))
+        .any(|allowed| normalise_host(allowed).eq_ignore_ascii_case(host))
 }
 
 /// The host as a comparison key: lowercased, with exactly one trailing dot

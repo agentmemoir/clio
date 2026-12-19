@@ -61,13 +61,11 @@ pub(crate) fn dispatch_write(state: &McpState, name: &str, args: &Value) -> Resu
             let value = args.get("value").cloned().unwrap_or(Value::Null);
             let scope = ConfigScope::parse(scope_of(args))?;
             crate::provider_destination::refuse_private_allow_hosts(path, &value)?;
-            let added = crate::provider_destination::added_allow_hosts(path, &value, &rt);
             let outcome = tool_result_value(rt.config_set(path, value, scope));
             // The announce reads the same runtime, so the guard must be gone
             // before it runs. A failed set changes no tool view.
             drop(rt);
             if outcome.is_ok() {
-                crate::provider_destination::record_mcp_allow_hosts(state, added);
                 state.replace_tool_view();
             }
             outcome
