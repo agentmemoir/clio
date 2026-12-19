@@ -26,7 +26,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const ID: &str = "clio-test";
+pub(super) const ID: &str = "clio-test";
 
 fn begin_line() -> String {
     format!("<!-- clio:begin {ID} -->")
@@ -41,10 +41,10 @@ fn block(body: &str) -> String {
 }
 
 /// A directory unique per call, removed when the guard drops.
-struct TempDir(PathBuf);
+pub(super) struct TempDir(PathBuf);
 
 impl TempDir {
-    fn new(label: &str) -> Self {
+    pub(super) fn new(label: &str) -> Self {
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
@@ -56,7 +56,7 @@ impl TempDir {
         Self(path)
     }
 
-    fn file(&self, name: &str) -> PathBuf {
+    pub(super) fn file(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
 }
@@ -67,7 +67,7 @@ impl Drop for TempDir {
     }
 }
 
-fn write_fixture(path: &Path, text: &str) {
+pub(super) fn write_fixture(path: &Path, text: &str) {
     fs::write(path, text).expect("the fixture can be written");
 }
 
@@ -92,42 +92,6 @@ fn apply_with_same_body_twice_is_unchanged() {
     let first = read_file(&file);
     assert_eq!(apply(&file, ID, "rule").unwrap(), Outcome::Unchanged);
     assert_eq!(read_file(&file), first);
-}
-
-#[test]
-fn applied_len_matches_the_bytes_apply_writes_and_writes_nothing() {
-    let dir = TempDir::new("applied-len");
-    let cases = [
-        ("missing.md", None),
-        ("empty.md", Some("")),
-        ("text.md", Some("# notes\n")),
-        ("no-eol.md", Some("# notes")),
-        ("crlf.md", Some("# notes\r\n")),
-        (
-            "old-block.md",
-            Some("before\n\n<!-- clio:begin clio-test -->\nold\n<!-- clio:end clio-test -->\n"),
-        ),
-    ];
-    for (name, original) in cases {
-        let file = dir.file(name);
-        if let Some(text) = original {
-            write_fixture(&file, text);
-        }
-        let planned = applied_len(&file, ID, "rule").expect("the size can be planned");
-        assert_eq!(
-            fs::read(&file).ok(),
-            original.map(|text| text.as_bytes().to_vec()),
-            "{name}: nothing written"
-        );
-        apply(&file, ID, "rule").expect("apply works");
-        let written = fs::metadata(&file).expect("the file exists").len();
-        assert_eq!(planned, written, "{name}");
-        assert_eq!(
-            applied_len(&file, ID, "rule").expect("unchanged plan"),
-            written,
-            "{name}: unchanged"
-        );
-    }
 }
 
 #[test]
