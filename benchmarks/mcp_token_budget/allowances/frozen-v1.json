@@ -140,6 +140,15 @@
       "candidate_sha256": "5d5e18150d540118070f7b042650ceb95090a76ef9fcf654f1807a0f713b5eb1",
       "max_bytes": 140529,
       "max_tokens": 30104
+    },
+    {
+      "decision_id": "mcp-source-text-byte-bound-2026-12-20",
+      "date": "2026-12-20",
+      "reason": "The source_text property of the verifying write tools now publishes maxLength 65536 and states the UTF-8 byte maximum, as context does. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "4174594645e134fa12a411da91476f478e547fb7",
+      "candidate_sha256": "475f00feb2c4f1606095c7685d502e261c45173b8228213f9778a296b9990128",
+      "max_bytes": 140819,
+      "max_tokens": 30189
     }
   ]
 }
