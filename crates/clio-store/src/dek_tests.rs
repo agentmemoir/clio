@@ -446,3 +446,23 @@ fn concurrent_kms_instances_keep_every_key() {
     }
     cleanup(&dir);
 }
+
+/// Regression for #938: the erasure probe asked `ensure_dek`, which created and
+/// stored a key for a subject that had none.
+#[test]
+fn the_destroyed_probe_creates_no_key() {
+    let kms = LocalDevKms::new();
+    assert!(!kms.dek_destroyed("never-seen").unwrap());
+    assert!(
+        lock_store(&kms.state)
+            .lookup("never-seen")
+            .unwrap()
+            .is_none(),
+        "the probe must not create a slot"
+    );
+
+    kms.ensure_dek("live").unwrap();
+    assert!(!kms.dek_destroyed("live").unwrap());
+    kms.destroy_dek("live").unwrap();
+    assert!(kms.dek_destroyed("live").unwrap());
+}

@@ -120,6 +120,23 @@ pub trait DekProvider: Send + Sync {
     /// Provider failures.
     fn ensure_dek(&self, subject_id: &str) -> Result<String, AmError>;
 
+    /// True when the subject's DEK was crypto-shredded, without creating one.
+    ///
+    /// An erasure probe asks this, and a probe must not leave key material for
+    /// a subject that had none. The default asks [`Self::ensure_dek`] and reads
+    /// `ErasedSubject` as destroyed, which creates a key for an unknown subject;
+    /// a provider that can read its key state overrides it.
+    ///
+    /// # Errors
+    /// Provider failures.
+    fn dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError> {
+        match self.ensure_dek(subject_id) {
+            Ok(_) => Ok(false),
+            Err(e) if e.code == clio_types::ErrorCode::ErasedSubject => Ok(true),
+            Err(e) => Err(e),
+        }
+    }
+
     /// The store's 32-byte key for the lexical blind index, without creating it.
     ///
     /// The lexical index stores one HMAC-SHA256 digest per stemmed term under
@@ -299,6 +316,20 @@ impl DekProvider for LocalDevKms {
         let mut store = lock_store(&self.state);
         let (version, _) = store.ensure(subject_id)?;
         Ok(Self::dek_ref(subject_id, version))
+    }
+
+    fn dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError> {
+        if subject_id.is_empty() {
+            return Err(AmError::new(
+                ErrorCode::InvalidArgument,
+                "subject_id must be non-empty",
+            ));
+        }
+        let mut store = lock_store(&self.state);
+        Ok(matches!(
+            store.lookup(subject_id)?,
+            Some(KeySlot::Destroyed { .. })
+        ))
     }
 
     fn blind_index_key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>, AmError> {

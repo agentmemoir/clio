@@ -204,8 +204,7 @@ impl ComplianceStore for PostgresStore {
             // tolerated only when the subject was marked shredded by an earlier
             // attempt or by another bank's erasure, and the probe finds no key.
             let destroyed = self.kms.destroy_dek(spec.subject_id);
-            let probe = self.kms.ensure_dek(spec.subject_id);
-            let key_gone = matches!(&probe, Err(e) if e.code == ErrorCode::ErasedSubject);
+            let key_gone = matches!(self.kms.dek_destroyed(spec.subject_id), Ok(true));
             if let Err(err) = destroyed {
                 if !(already_shredded && key_gone) {
                     return Err(err);
@@ -289,11 +288,7 @@ impl ComplianceStore for PostgresStore {
     }
 
     fn subject_dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError> {
-        match self.kms.ensure_dek(subject_id) {
-            Ok(_) => Ok(false),
-            Err(e) if e.code == ErrorCode::ErasedSubject => Ok(true),
-            Err(e) => Err(e),
-        }
+        self.kms.dek_destroyed(subject_id)
     }
 
     fn read_tombstones(

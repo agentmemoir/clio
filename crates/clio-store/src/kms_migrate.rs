@@ -28,7 +28,8 @@
 //! # What v2 is
 //!
 //! One envelope, the same one `clio-config` uses for a config secret: a
-//! `sealed:v1:` string. A stored slot holds base64 sealed under the Clio
+//! `sealed:v2:` string (a `sealed:v1:` slot an older Clio wrote still opens).
+//! A stored slot holds base64 sealed under the Clio
 //! encryption key. The row shape does not change, so a half-written file is
 //! caught by the format gate, and a shredded slot is still `NULL` and is never
 //! wrapped or touched.
