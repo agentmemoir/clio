@@ -78,6 +78,13 @@ impl FailOpenKms {
 }
 
 impl DekProvider for FailOpenKms {
+    fn dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError> {
+        match self.ensure_dek(subject_id) {
+            Err(e) if e.code == ErrorCode::ErasedSubject => Ok(true),
+            other => other.map(|_| false),
+        }
+    }
+
     fn ensure_dek(&self, subject_id: &str) -> Result<String, AmError> {
         if subject_id.is_empty() {
             return Err(AmError::new(

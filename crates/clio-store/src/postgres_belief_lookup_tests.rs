@@ -4,9 +4,9 @@
 //! # Responsibility
 //!
 //! This module is responsible for the Postgres belief lookup by proposition: a
-//! stored belief is found by any spelling of its normalized proposition, an
-//! empty bank reports none without a key, and a bank that holds beliefs fails
-//! loudly when the key store has no key for them.
+//! stored belief is found by any spelling of its normalized proposition, and a
+//! store that holds beliefs fails loudly, in every bank, when the key store has
+//! no key for them.
 //!
 //! ## Boundary
 //!
@@ -41,10 +41,13 @@ fn postgres_a_belief_is_found_by_its_proposition_and_a_lost_key_fails() {
 
     // Another key store holds no blind-index key.
     let other = open(Arc::new(LocalDevKms::new()));
-    let empty_bank = other
-        .find_belief_by_proposition(&unique("pg-bank-empty"), &proposition_key("anything"))
-        .unwrap();
-    assert!(empty_bank.is_none(), "an empty bank needs no key");
+    // The key is store-wide: an empty bank must not mint a second one.
+    assert!(
+        other
+            .find_belief_by_proposition(&unique("pg-bank-empty"), &proposition_key("anything"))
+            .is_err(),
+        "an empty bank of that store fails too"
+    );
     assert!(
         other
             .find_belief_by_proposition(&bank, &proposition_key(&belief.proposition))

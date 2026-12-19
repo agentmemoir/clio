@@ -342,6 +342,81 @@ fn the_process_key_is_used_when_no_explicit_key_is_given() {
     test_key::clear_thread_key();
 }
 
+#[test]
+fn a_plaintext_that_carries_the_prefix_is_sealed_not_passed_through() {
+    // Regression for #923: a secret whose text begins with the prefix was
+    // written to disk as it was, and the next load refused the file.
+    for value in [
+        "sealed:v1:supersecret",
+        "sealed:v2:supersecret",
+        SEALED_PREFIX,
+    ] {
+        let sealed = seal_with(value);
+        assert_ne!(
+            sealed, value,
+            "{value} must not reach the file in plaintext"
+        );
+        assert!(sealed.starts_with(SEALED_PREFIX), "{value}");
+        assert!(!sealed.contains("supersecret"), "{value}");
+        assert_eq!(open_with(&sealed), Ok(value.to_owned()), "{value}");
+    }
+}
+
+#[test]
+fn an_envelope_from_another_key_is_sealed_again_under_this_one() {
+    let foreign = seal_under(&OTHER_KEY, "sk-foreign-key");
+    let sealed = seal_with(&foreign);
+    assert_ne!(
+        sealed, foreign,
+        "only an envelope that opens passes through"
+    );
+    assert_eq!(open_with(&sealed), Ok(foreign));
+}
+
+#[test]
+fn a_seal_uses_a_24_byte_nonce() {
+    // Regression for #951: a 12-byte random nonce under one long-lived key
+    // repeats after about 2^48 seals; the envelope carries a 24-byte one.
+    let value = "sk-nonce-length";
+    let sealed = seal_with(value);
+    let body = sealed
+        .strip_prefix(SEALED_PREFIX)
+        .expect("the current prefix");
+    let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, body)
+        .expect("base64 body");
+    assert_eq!(super::NONCE_LEN, 24);
+    // nonce, then the ciphertext, which is the plaintext plus a 16-byte tag.
+    assert_eq!(bytes.len(), 24 + value.len() + 16);
+}
+
+#[test]
+fn a_first_version_envelope_still_opens() {
+    use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+    let nonce = [7_u8; super::LEGACY_NONCE_LEN];
+    let ciphertext = chacha20poly1305::ChaCha20Poly1305::new((&*KEY).into())
+        .encrypt(
+            &chacha20poly1305::Nonce::from(nonce),
+            Payload {
+                msg: b"sk-written-by-v1",
+                aad: AAD,
+            },
+        )
+        .expect("encrypt");
+    let mut bytes = nonce.to_vec();
+    bytes.extend_from_slice(&ciphertext);
+    let stored = format!(
+        "sealed:v1:{}",
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
+    );
+    assert!(is_sealed(&stored));
+    assert_eq!(open_with(&stored), Ok("sk-written-by-v1".to_owned()));
+    assert_eq!(
+        seal_with(&stored),
+        stored,
+        "an envelope that opens under the key passes through"
+    );
+}
+
 fn seal_with(value: &str) -> String {
     super::seal_with_key(value, &KEY).expect("seal")
 }

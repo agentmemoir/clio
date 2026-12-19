@@ -126,6 +126,24 @@ impl SlotStore {
         active_key(stored, subject_id)
     }
 
+    /// True when the subject's key was crypto-shredded. Reads only: an unknown
+    /// subject is `false` and gets no key.
+    ///
+    /// # Errors
+    /// The subject id is empty, or the key store cannot be read.
+    pub(crate) fn destroyed(&mut self, subject_id: &str) -> Result<bool, AmError> {
+        if subject_id.is_empty() {
+            return Err(AmError::new(
+                ErrorCode::InvalidArgument,
+                "subject_id must be non-empty",
+            ));
+        }
+        Ok(matches!(
+            self.lookup(subject_id)?,
+            Some(KeySlot::Destroyed { .. })
+        ))
+    }
+
     /// Mark a subject as crypto-shredded. Irreversible.
     ///
     /// # Errors
@@ -162,6 +180,21 @@ fn require_stored_slot(slot: Option<KeySlot>, subject_id: &str) -> Result<KeySlo
             format!("DEK slot for subject `{subject_id}` vanished after the conflict-safe insert"),
         )
     })
+}
+
+/// The read-path error for a key store with no usable blind-index slot.
+///
+/// A missing slot is not "no results": the query cannot derive the digests it
+/// has to match, so the search must fail loudly instead of silently returning
+/// an empty page. The usual causes are a deleted or wrong key store, or index
+/// rows written before the keyed form that have not been reindexed yet.
+pub(crate) fn blind_index_key_missing() -> AmError {
+    AmError::new(
+        ErrorCode::ConfigCorrupt,
+        "the key store for this database holds no lexical blind-index key, so the \
+         lexical index cannot be searched; restore the correct key store, then run \
+         `clio ops reindex --target lexical` if the index rows are stale",
+    )
 }
 
 /// The shared crypto-shred error for a destroyed subject.

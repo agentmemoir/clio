@@ -177,10 +177,7 @@ impl PostgresStore {
         let any_belief = || {
             self.with_client(|client| {
                 client
-                    .query_one(
-                        "SELECT EXISTS(SELECT 1 FROM beliefs WHERE bank_id = $1)",
-                        &[&bank_id],
-                    )
+                    .query_one("SELECT EXISTS(SELECT 1 FROM beliefs)", &[])
                     .am("belief presence")
                     .map(|r| r.get(0))
             })

@@ -76,3 +76,37 @@ fn postgres_a_v0_2_3_text_key_is_rewritten_at_open_and_still_found() {
         "a second open changes nothing"
     );
 }
+
+#[test]
+fn postgres_a_text_row_beside_its_keyed_twin_does_not_refuse_the_open() {
+    let _guard = crate::lock_pg_test();
+    let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
+    let bank = unique("pg-bank-twin");
+    let first = mk_belief(&unique("pg-bel-twin"), &bank, &unique("pg-subj-twin"));
+    let mut second = mk_belief(&unique("pg-bel-twin"), &bank, &first.subject_id);
+    second.proposition = "another claim".into();
+    {
+        let store = open(&kms);
+        store.create_belief(&first, "agent").unwrap();
+        store.create_belief(&second, "agent").unwrap();
+        let text = proposition_key(&first.proposition);
+        store
+            .with_client(|c| {
+                c.execute(
+                    "UPDATE beliefs SET proposition_key = $1 WHERE id = $2",
+                    &[&text, &second.id],
+                )
+                .am("write the v0.2.3 form")
+            })
+            .unwrap();
+    }
+    let store = open(&kms);
+    assert!(stored_key(&store, &second.id) == proposition_key(&first.proposition));
+    // Leave no text row behind for later opens with another key store.
+    store
+        .with_client(|c| {
+            c.execute("DELETE FROM beliefs WHERE bank_id = $1", &[&bank])
+                .am("cleanup")
+        })
+        .unwrap();
+}

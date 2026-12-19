@@ -27,7 +27,7 @@
 use crate::dek::DekProvider;
 use crate::keyed_digest::keyed_digest_hex;
 use crate::migrate::IntoAmError;
-use clio_types::{AmError, proposition_key};
+use clio_types::{AmError, ErrorCode, proposition_key};
 
 /// Prefix of every keyed identity key. The normalization lowercases, so no
 /// key an earlier build stored as text can start with an uppercase `K`: the
@@ -45,6 +45,14 @@ const WIDTH: usize = 32;
 /// SQLite's `LIKE` would not.
 const TEXT_ROWS: &str =
     "SELECT id, proposition_key FROM beliefs WHERE substr(proposition_key, 1, 3) <> 'K1:'";
+
+const REWRITE_SQLITE: &str = "UPDATE beliefs SET proposition_key = ?1 WHERE id = ?2 \
+     AND NOT EXISTS (SELECT 1 FROM beliefs AS o \
+     WHERE o.bank_id = beliefs.bank_id AND o.proposition_key = ?1)";
+
+const REWRITE_POSTGRES: &str = "UPDATE beliefs SET proposition_key = $1 WHERE id = $2 \
+     AND NOT EXISTS (SELECT 1 FROM beliefs AS o \
+     WHERE o.bank_id = beliefs.bank_id AND o.proposition_key = $1)";
 
 fn keyed(key: &[u8; 32], proposition: &str) -> String {
     let normalized = proposition_key(proposition);
@@ -68,8 +76,9 @@ pub(crate) fn stored_key(kms: &dyn DekProvider, proposition: &str) -> Result<Str
 ///
 /// A lookup never creates key material. Without a blind-index key no belief
 /// can have been stored under one, unless the key store is wrong:
-/// `has_beliefs` (whether the bank holds any belief) tells the two apart, so a
-/// bank that holds beliefs fails loudly instead of reporting none.
+/// `has_beliefs` (whether the store holds any belief, in any bank: the key is
+/// store-wide) tells the two apart, so such a store fails loudly instead of
+/// reporting none and letting the next create mint a second key.
 ///
 /// # Errors
 /// The key cannot be resolved while beliefs exist, or `has_beliefs` fails.
@@ -87,6 +96,10 @@ pub(crate) fn lookup_key(
 
 /// Rewrite every identity key an earlier build stored as text into the keyed
 /// form, inside the caller's transaction. Returns the number of rows rewritten.
+///
+/// A text row whose keyed form is already taken is left as it is: a writer of
+/// the earlier build can add one beside a rewritten row, and failing on it
+/// would refuse every later open.
 ///
 /// A database with nothing to rewrite runs one filtered read and creates no
 /// key material.
@@ -108,14 +121,13 @@ pub(crate) fn rewrite_text_keys_sqlite(
         return Ok(0);
     }
     let key = kms.ensure_blind_index_key()?;
+    let mut rewritten = 0;
     for (id, text) in &rows {
-        tx.execute(
-            "UPDATE beliefs SET proposition_key = ?1 WHERE id = ?2",
-            rusqlite::params![keyed(&key, text), id],
-        )
-        .am("belief key rewrite")?;
+        rewritten += tx
+            .execute(REWRITE_SQLITE, rusqlite::params![keyed(&key, text), id])
+            .am("belief key rewrite")?;
     }
-    Ok(rows.len())
+    Ok(rewritten)
 }
 
 /// The Postgres twin of [`rewrite_text_keys_sqlite`], in one transaction.
@@ -132,17 +144,16 @@ pub(crate) fn rewrite_text_keys_postgres(
         return Ok(0);
     }
     let key = kms.ensure_blind_index_key()?;
+    let mut rewritten = 0;
     for row in &rows {
         let id: String = row.get(0);
         let text: String = row.get(1);
-        tx.execute(
-            "UPDATE beliefs SET proposition_key = $1 WHERE id = $2",
-            &[&keyed(&key, &text), &id],
-        )
-        .am("belief key rewrite")?;
+        rewritten += tx
+            .execute(REWRITE_POSTGRES, &[&keyed(&key, &text), &id])
+            .am("belief key rewrite")?;
     }
     tx.commit().am("belief key rewrite commit")?;
-    Ok(rows.len())
+    usize::try_from(rewritten).map_err(|e| AmError::new(ErrorCode::Internal, e.to_string()))
 }
 
 #[cfg(test)]

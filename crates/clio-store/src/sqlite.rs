@@ -83,6 +83,7 @@ impl SqliteStore {
     /// Migration or extension failures.
     pub fn open(path: &Path, kms: Arc<dyn DekProvider>) -> Result<Self, AmError> {
         ensure_registered()?;
+        crate::sqlite_path::refuse_uri(path)?;
         ensure_parent(path)?;
         // `:memory:` is a valid SQLite path that gives an in-memory database:
         // it has no file a restore could replace, so it takes no hold and
@@ -185,7 +186,11 @@ impl SqliteStore {
         // refused open must leave it unchanged. One transaction covers the whole
         // pass, so a failure partway through rolls back instead of leaving the
         // table half rewritten.
-        let tx = conn.transaction().am("timestamp backfill begin")?;
+        // Immediate: a concurrent open waits here instead of failing when it
+        // upgrades a read lock to write.
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .am("timestamp backfill begin")?;
         crate::migrate::ts_backfill::backfill_sqlite(&tx)?;
         // Identity keys an earlier build stored as proposition text are
         // rewritten into the keyed form the lookups compare against.

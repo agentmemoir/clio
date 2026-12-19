@@ -192,11 +192,7 @@ impl SqliteStore {
     ) -> Result<Option<BeliefObject>, AmError> {
         let any_belief = || {
             self.with_conn(|conn| {
-                conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM beliefs WHERE bank_id = ?1)",
-                    [bank_id],
-                    |r| r.get(0),
-                )
+                conn.query_row("SELECT EXISTS(SELECT 1 FROM beliefs)", [], |r| r.get(0))
                 .am("belief presence")
             })
         };
