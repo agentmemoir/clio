@@ -86,7 +86,8 @@ fn the_wizard_reader_reports_a_marker_it_cannot_read() {
 
     let err = recorded_source_for(&dir).expect_err("an unknown store is reported");
 
-    assert!(err.message.contains("smartcard"), "{}", err.message);
+    assert!(err.message.contains(SYNC_MARKER_NAME), "{}", err.message);
+    assert!(!err.message.contains("smartcard"), "{}", err.message);
 }
 
 #[test]
@@ -112,9 +113,9 @@ fn a_marker_naming_an_unknown_store_is_refused_rather_than_defaulted() {
     let get = env(vec![(SYNC_KEY_FILE_ENV, path)]);
 
     let err = load(&get).expect_err("an unknown store is refused, never defaulted");
-    assert!(err.message.contains("smartcard"), "{}", err.message);
+    assert!(err.message.contains(SYNC_MARKER_NAME), "{}", err.message);
     let err = report(&get).expect_err("the report follows the same rule");
-    assert!(err.message.contains("smartcard"), "{}", err.message);
+    assert!(err.message.contains(SYNC_MARKER_NAME), "{}", err.message);
 }
 
 #[test]

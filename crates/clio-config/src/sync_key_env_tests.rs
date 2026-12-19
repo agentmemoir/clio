@@ -192,3 +192,31 @@ fn a_refused_keystore_generation_leaves_the_key_file_and_the_record_alone() {
         "the refused run left no record to resolve the store from"
     );
 }
+
+/// Regression for #926: two generations at once both archived and both stored a
+/// key, and a keystore write replaces what is there. A generation now waits while
+/// another one holds the key-store record.
+#[test]
+fn a_generation_waits_while_another_holds_the_record() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let dir = TempDir::new("generate-hold");
+    let env = file_env(&dir);
+    let marker = marker_destination(&env).expect("the record has a place");
+    let hold = ExclusiveHold::acquire_for(&marker, Duration::from_secs(1), "test", "test")
+        .expect("the test takes the hold");
+    let (tx, rx) = mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        let _ = tx.send(generate(&env, Some(KeySource::File)).map(|key| key.base64()));
+    });
+    assert!(
+        rx.recv_timeout(Duration::from_millis(500)).is_err(),
+        "a generation must not run while another holds the record"
+    );
+    drop(hold);
+    let generated = rx
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the generation runs once the hold is released");
+    assert!(generated.is_ok(), "{generated:?}");
+    handle.join().expect("the generation thread");
+}

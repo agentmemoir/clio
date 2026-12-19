@@ -55,6 +55,7 @@
 //! command that never reads a secret never asks the OS for the key and never
 //! fails because a Keychain is locked. Callers load it at the point of use.
 
+use crate::auth_tokens_lock::ExclusiveHold;
 use crate::secret_key_file::{self as file_store, key_file_path};
 use crate::secret_key_source::{self, KeySource};
 use crate::secret_key_store::{
@@ -201,12 +202,11 @@ fn load_or_create_with(
     store: &dyn SecretStore,
     file: Option<PathBuf>,
 ) -> Result<LoadedKey, AmError> {
-    let source =
-        secret_key_source::read(secret_key_source::marker_path(file.as_deref()).as_deref())?
-            .unwrap_or_else(KeySource::recommended);
+    let marker = secret_key_source::marker_path(file.as_deref());
+    let source = secret_key_source::read(marker.as_deref())?.unwrap_or_else(KeySource::recommended);
     match source {
         KeySource::File => load_from_file(file),
-        KeySource::Keystore => load_from_keystore(store, file.as_deref()),
+        KeySource::Keystore => load_from_keystore(store, file.as_deref(), marker.as_deref()),
     }
 }
 
@@ -238,16 +238,17 @@ fn load_from_file(file: Option<PathBuf>) -> Result<LoadedKey, AmError> {
 /// A key file that exists is reported and then ignored, because the operator chose
 /// the keystore. Reporting rather than refusing is what lets an operator who has
 /// both copies find the one Clio is not using.
-fn load_from_keystore(store: &dyn SecretStore, file: Option<&Path>) -> Result<LoadedKey, AmError> {
+fn load_from_keystore(
+    store: &dyn SecretStore,
+    file: Option<&Path>,
+    marker: Option<&Path>,
+) -> Result<LoadedKey, AmError> {
     if let Some(path) = file.filter(|path| path.exists()) {
         report_shadowed_file(path);
     }
     match store.get() {
-        Ok(Some(raw)) => Ok(LoadedKey::new(
-            key_from_bytes(&raw, &KeyLocation::Keystore)?,
-            KeyLocation::Keystore,
-        )),
-        Ok(None) => generate_into_keystore(store),
+        Ok(Some(raw)) => keystore_key(&raw),
+        Ok(None) => generate_into_keystore(store, marker),
         Err(err) => Err(AmError::new(
             err.code,
             format!(
@@ -284,7 +285,30 @@ fn report_shadowed_file(path: &Path) {
 /// key file. The operator chose the keystore, and a key in a file they were not
 /// told about is a key in a store they did not choose; the refusal says which
 /// store failed instead.
-fn generate_into_keystore(store: &dyn SecretStore) -> Result<LoadedKey, AmError> {
+///
+/// Two first runs can both find the store empty, and a keystore write replaces
+/// what is there. So the read, the generation and the write happen under the
+/// exclusive hold on the key-store record, and a run that waited reads the key
+/// the first run stored instead of replacing it. The key returned is the one the
+/// store holds after the write, so a writer that takes no hold still cannot leave
+/// this run sealing under a key the store no longer has.
+fn generate_into_keystore(
+    store: &dyn SecretStore,
+    marker: Option<&Path>,
+) -> Result<LoadedKey, AmError> {
+    let _hold = marker
+        .map(|record| {
+            ExclusiveHold::acquire_for(
+                record,
+                KEY_CREATE_WAIT,
+                "Clio key-store record",
+                "Clio run that is creating the encryption key",
+            )
+        })
+        .transpose()?;
+    if let Some(raw) = store.get()? {
+        return keystore_key(&raw);
+    }
     let key = generate();
     store.set(key.as_slice()).map_err(|err| {
         AmError::new(
@@ -297,8 +321,30 @@ fn generate_into_keystore(store: &dyn SecretStore) -> Result<LoadedKey, AmError>
             ),
         )
     })?;
-    Ok(LoadedKey::new(key, KeyLocation::Keystore))
+    let held = store.get()?.ok_or_else(|| {
+        AmError::new(
+            ErrorCode::Internal,
+            format!(
+                "the Clio encryption key was stored in {}, and the store then held no key. Clio \
+                 did not use the new key, because nothing could read it again; run again",
+                display_name()
+            ),
+        )
+    })?;
+    keystore_key(&held)
 }
+
+/// A key the keystore holds, checked for length.
+fn keystore_key(raw: &Zeroizing<Vec<u8>>) -> Result<LoadedKey, AmError> {
+    Ok(LoadedKey::new(
+        key_from_bytes(raw, &KeyLocation::Keystore)?,
+        KeyLocation::Keystore,
+    ))
+}
+
+/// How long a first run waits for another run that is creating the key. Long
+/// enough for an operating system to ask for and get the login password.
+const KEY_CREATE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The only place a key is generated.
 ///

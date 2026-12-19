@@ -8,11 +8,14 @@
 //! encryption key, and opening it again.
 //!
 //! ## Owns
-//! - The `sealed:v1:` envelope, its nonce, and its authenticated context
+//! - The `sealed:v2:` envelope, its nonce, and its authenticated context, and
+//!   opening the older `sealed:v1:` envelope
 //! - Which config paths are sealed, as an explicit list
 //! - The rule that decides a stored value is sealed, from its path and its value
 //! - The strict read rule: only a sealed envelope opens, and a value with no
 //!   prefix is refused
+//! - The write rule: only an envelope that opens under the current key passes
+//!   through unsealed
 //!
 //! ## Does not own
 //! - The Clio encryption key's own lifecycle (see `secret_key`)
@@ -32,9 +35,28 @@
 //!
 //! # The envelope
 //!
-//! `sealed:v1:` followed by standard base64 of `nonce(12) || ciphertext`. One
-//! JSON string, so the deployment overlay stays a flat map and
-//! `deployment_field` still returns a string.
+//! `sealed:v2:` followed by standard base64 of `nonce(24) || ciphertext`, sealed
+//! with XChaCha20-Poly1305. One JSON string, so the deployment overlay stays a
+//! flat map and `deployment_field` still returns a string.
+//!
+//! # Why a 24-byte nonce
+//!
+//! One key seals every value for the life of the process and of the install, and
+//! each nonce is drawn at random. A 12-byte random nonce makes a repeat likely
+//! after about 2^48 seals, and one repeat breaks both confidentiality and
+//! integrity. A 24-byte nonce moves that bound far past any real use, and it is
+//! the nonce the sync and export seals already use.
+//!
+//! The first envelope, `sealed:v1:`, is ChaCha20-Poly1305 with a 12-byte nonce.
+//! It still opens, so a file a released Clio wrote stays readable, and the next
+//! save writes it again as `sealed:v2:`.
+//!
+//! # Why the prefix alone does not make a value sealed on save
+//!
+//! A secret can begin with the prefix text. A save that trusted the prefix would
+//! write that secret to disk in plaintext, and the next load would refuse the
+//! file because the text does not open. So a save passes a value through only
+//! when it opens under the current key, and seals any other value, prefix or not.
 //!
 //! # Why a constant authenticated context, not the config path
 //!
@@ -61,19 +83,25 @@
 
 use crate::secret_key::{KEY_LEN, load_or_create};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
-use chacha20poly1305::{ChaCha20Poly1305, Nonce};
+use chacha20poly1305::{ChaCha20Poly1305, Nonce, XChaCha20Poly1305, XNonce};
 use clio_types::{AmError, ErrorCode};
 use std::sync::{Mutex, OnceLock};
 use zeroize::Zeroizing;
 
-/// Marker every sealed value starts with, carrying the envelope version.
-pub const SEALED_PREFIX: &str = "sealed:v1:";
+/// Marker every value sealed now starts with, carrying the envelope version.
+pub const SEALED_PREFIX: &str = "sealed:v2:";
+
+/// Marker of the first envelope, which opens but is never written.
+const LEGACY_PREFIX: &str = "sealed:v1:";
 
 /// Authenticated context, constant so a value can move between config paths.
 const AAD: &[u8] = b"clio-secret-seal-v1";
 
-/// Nonce length in bytes, fixed by the cipher.
-const NONCE_LEN: usize = 12;
+/// Nonce length in bytes of the current envelope, fixed by XChaCha20-Poly1305.
+const NONCE_LEN: usize = 24;
+
+/// Nonce length in bytes of the first envelope, fixed by ChaCha20-Poly1305.
+const LEGACY_NONCE_LEN: usize = 12;
 
 /// Config paths whose values are sealed on disk, matched in full.
 const SEALED_PATHS: &[&str] = &["store.database_url"];
@@ -103,7 +131,7 @@ thread_local! {
 /// at, so an envelope moved to a path Clio does not seal there stays opaque.
 #[must_use]
 pub fn is_sealed(value: &str) -> bool {
-    value.starts_with(SEALED_PREFIX)
+    value.starts_with(SEALED_PREFIX) || value.starts_with(LEGACY_PREFIX)
 }
 
 /// True when a config path's value is sealed on disk.
@@ -140,15 +168,13 @@ pub(crate) fn must_seal(path: &str, value: &str) -> bool {
 
 /// Seal a plaintext value under the Clio encryption key.
 ///
-/// A value that is already sealed is returned unchanged, so saving the same
-/// overlay twice never seals it twice.
+/// An envelope that opens under the current key is returned unchanged, so
+/// saving the same overlay twice never seals it twice. Any other value is
+/// sealed, also one that only begins with the prefix text.
 ///
 /// # Errors
 /// The key cannot be loaded, or the cipher refuses the input.
 pub fn seal(plain: &str) -> Result<String, AmError> {
-    if is_sealed(plain) {
-        return Ok(plain.to_owned());
-    }
     let key = load_key()?;
     seal_with_key(plain, &key)
 }
@@ -175,17 +201,19 @@ pub fn open(stored: &str) -> Result<String, AmError> {
 
 /// Seal under an explicit key, bypassing the process cache.
 ///
+/// The pass-through rule is the one [`seal`] documents.
+///
 /// # Errors
 /// The cipher refuses the input, which for this cipher and key size it does not.
 pub fn seal_with_key(plain: &str, key: &[u8; KEY_LEN]) -> Result<String, AmError> {
-    if is_sealed(plain) {
+    if is_sealed(plain) && open_with_key(plain, key).is_ok() {
         return Ok(plain.to_owned());
     }
     let nonce: [u8; NONCE_LEN] = rand::random();
-    let cipher = ChaCha20Poly1305::new(key.into());
+    let cipher = XChaCha20Poly1305::new(key.into());
     let ciphertext = cipher
         .encrypt(
-            &Nonce::from(nonce),
+            &XNonce::from(nonce),
             Payload {
                 msg: plain.as_bytes(),
                 aad: AAD,
@@ -207,32 +235,37 @@ pub fn seal_with_key(plain: &str, key: &[u8; KEY_LEN]) -> Result<String, AmError
 /// The value is not sealed at all, the envelope is truncated, is not base64, or
 /// fails authentication. The message never repeats the stored text.
 pub fn open_with_key(stored: &str, key: &[u8; KEY_LEN]) -> Result<String, AmError> {
-    let body = stored
-        .strip_prefix(SEALED_PREFIX)
-        .ok_or_else(|| cipher_failure("open a value that is not sealed"))?;
+    let (body, nonce_len) = if let Some(body) = stored.strip_prefix(SEALED_PREFIX) {
+        (body, NONCE_LEN)
+    } else if let Some(body) = stored.strip_prefix(LEGACY_PREFIX) {
+        (body, LEGACY_NONCE_LEN)
+    } else {
+        return Err(cipher_failure("open a value that is not sealed"));
+    };
     let sealed = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, body)
         .map_err(|_| cipher_failure("open a value whose envelope is not base64"))?;
-    if sealed.len() <= NONCE_LEN {
+    if sealed.len() <= nonce_len {
         return Err(cipher_failure("open a value whose envelope is truncated"));
     }
-    let (nonce, ciphertext) = sealed.split_at(NONCE_LEN);
-    let nonce = Nonce::try_from(nonce)
-        .map_err(|_| cipher_failure("open a value whose envelope is truncated"))?;
-    let cipher = ChaCha20Poly1305::new(key.into());
-    let plain = cipher
-        .decrypt(
-            &nonce,
-            Payload {
-                msg: ciphertext,
-                aad: AAD,
-            },
-        )
-        .map_err(|_| {
-            cipher_failure(
-                "open a value that fails authentication: its envelope was altered, or it was \
+    let (nonce, ciphertext) = sealed.split_at(nonce_len);
+    let payload = Payload {
+        msg: ciphertext,
+        aad: AAD,
+    };
+    let truncated = |_| cipher_failure("open a value whose envelope is truncated");
+    let opened = if nonce_len == NONCE_LEN {
+        XChaCha20Poly1305::new(key.into())
+            .decrypt(&XNonce::try_from(nonce).map_err(truncated)?, payload)
+    } else {
+        ChaCha20Poly1305::new(key.into())
+            .decrypt(&Nonce::try_from(nonce).map_err(truncated)?, payload)
+    };
+    let plain = opened.map_err(|_| {
+        cipher_failure(
+            "open a value that fails authentication: its envelope was altered, or it was \
                  sealed under a different Clio encryption key",
-            )
-        })?;
+        )
+    })?;
     String::from_utf8(plain)
         .map_err(|_| cipher_failure("open a value whose plaintext is not valid UTF-8"))
 }
