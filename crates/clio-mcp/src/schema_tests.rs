@@ -429,37 +429,3 @@ fn catalog_hash_is_fnv1a64_over_concatenated_compact_tool_bytes() {
     let emitted: Vec<Value> = pack()["tools"].as_array().expect("tools array").clone();
     assert_eq!(pack()["catalog_hash"], Value::from(catalog_hash(&emitted)));
 }
-
-#[test]
-fn every_source_text_property_publishes_the_utf8_byte_bound() {
-    fn walk(value: &Value, found: &mut usize) {
-        match value {
-            Value::Object(map) => {
-                if let Some(Value::Object(props)) = map.get("properties")
-                    && let Some(prop) = props.get("source_text")
-                {
-                    assert_eq!(
-                        prop["maxLength"],
-                        serde_json::json!(crate::store_write::SOURCE_TEXT_MAX_BYTES),
-                        "{prop}"
-                    );
-                    let desc = prop["description"].as_str().unwrap_or_default();
-                    assert!(desc.contains("65536 UTF-8 bytes"), "{desc}");
-                    *found += 1;
-                }
-                for child in map.values() {
-                    walk(child, found);
-                }
-            }
-            Value::Array(items) => {
-                for item in items {
-                    walk(item, found);
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut found = 0;
-    walk(&pack(), &mut found);
-    assert!(found >= 3, "only {found} source_text properties found");
-}

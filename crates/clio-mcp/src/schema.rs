@@ -274,6 +274,9 @@ pub fn validate_tool_schema(tool: &Value) -> Vec<String> {
 mod catalog_lookup_tests;
 
 #[cfg(test)]
+#[path = "schema_source_text_tests.rs"]
+mod schema_source_text_tests;
+#[cfg(test)]
 #[path = "schema_tests.rs"]
 mod schema_tests;
 
