@@ -144,6 +144,7 @@ pub(crate) fn install(
     exe: &Path,
     env: &DelegateEnv,
 ) -> Result<String, DelegateError> {
+    check_roots(env)?;
     opencode::check_pointer(record, env)?;
     codex::check(record, server_name, env)?;
     let message = run_and_verify(record, server_name, Some(exe), env, Want::Present)?;
@@ -159,11 +160,24 @@ pub(crate) fn uninstall(
     server_name: &str,
     env: &DelegateEnv,
 ) -> Result<String, DelegateError> {
+    check_roots(env)?;
     codex::check(record, server_name, env)?;
     let message = run_and_verify(record, server_name, None, env, Want::Absent)?;
     opencode::uninstall_pointer(record, env)?;
     codex::uninstall_settings(record, env)?;
     Ok(message)
+}
+
+/// Refuse before any write when a config root is relative: a file under it would land under the working directory.
+fn check_roots(env: &DelegateEnv) -> Result<(), DelegateError> {
+    match env.relative_root() {
+        None => Ok(()),
+        Some(name) => Err(DelegateError::VerificationFailed {
+            detail: format!(
+                "{name} is not an absolute path, so Clio will not write a config file under the working directory"
+            ),
+        }),
+    }
 }
 
 fn run_and_verify(

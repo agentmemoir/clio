@@ -126,6 +126,30 @@ fn the_same_directory_is_not_refused_for_having_been_opened() {
 
 // ------------------------------------------------------- a mode without read
 
+/// The modes that lack the owner's read bit and are repaired on every platform
+/// that has a path-only open (Linux). macOS has none, so it also needs the owner
+/// search bit; see the macOS test below.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const NO_READ_MODES: [u32; 3] = [0o300, 0o100, 0o000];
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+const NO_READ_MODES: [u32; 2] = [0o300, 0o100];
+
+/// Without the owner search bit macOS cannot open the directory at all, so the
+/// gate refuses and leaves the mode alone. The refusal is the documented outcome.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[test]
+fn a_directory_with_no_owner_search_is_refused_and_left_alone() {
+    let holder = TempDir::new("dir-gate-no-search");
+    let keys = holder.join("keys");
+    seed_dir(&keys, 0o000);
+
+    assert!(
+        ensure_owner_only_dir(&keys).is_err(),
+        "a 0000 directory cannot be entered and is refused"
+    );
+    assert_eq!(mode_at(&keys), 0o000, "the refused mode is not changed");
+}
+
 #[test]
 fn a_directory_the_owner_cannot_read_is_opened_and_tightened() {
     // The regression pin for the one descriptor: `0300`, `0100`, and `0000` are
@@ -135,7 +159,7 @@ fn a_directory_the_owner_cannot_read_is_opened_and_tightened() {
     // becomes a refusal. `0000` additionally has no owner search bit, so it pins
     // the mode change landing on the held object through the descriptor's own
     // handle rather than through the path Clio was given.
-    for mode in [0o300, 0o100, 0o000] {
+    for mode in NO_READ_MODES {
         let holder = TempDir::new("dir-gate-no-read");
         let keys = holder.join("keys");
         seed_dir(&keys, mode);
@@ -151,6 +175,8 @@ fn a_directory_the_owner_cannot_read_is_opened_and_tightened() {
     }
 }
 
+// macOS refuses a directory without the owner search bit (see the macOS test above).
+#[cfg(any(target_os = "linux", target_os = "android"))]
 #[test]
 fn a_directory_that_grants_no_owner_search_is_still_tightened() {
     // `0600` is a directory with neither read nor search for anyone but the
