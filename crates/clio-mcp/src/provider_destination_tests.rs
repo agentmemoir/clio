@@ -334,3 +334,28 @@ fn a_host_added_over_mcp_is_fetched_public_only_and_an_operator_host_is_not() {
     assert!(crate::config_tools::dispatch_write(&state, "config_set", &refused).is_err());
     assert!(!super::mcp_added_host(&state, "http://10.0.0.5/v1"));
 }
+
+/// A resolver reads these as loopback or metadata addresses, though the
+/// standard address parser does not.
+#[test]
+fn a_numeric_host_spelling_is_not_allowlisted_by_a_caller() {
+    for host in [
+        "127.1",
+        "2130706433",
+        "2852039166",
+        "0x7f.0.0.1",
+        "0x7f000001",
+        "0177.0.0.1",
+        "127.0.0.1..",
+        "１２７.0.0.1",
+        "%31%32%37.0.0.1",
+    ] {
+        let value = serde_json::json!([host]);
+        assert!(
+            super::refuse_private_allow_hosts("provider.allow_hosts", &value).is_err(),
+            "must refuse {host}"
+        );
+    }
+    let value = serde_json::json!(["api.mem0.ai.", "8.8.8.8", "a-1.example_x.com"]);
+    assert!(super::refuse_private_allow_hosts("provider.allow_hosts", &value).is_ok());
+}

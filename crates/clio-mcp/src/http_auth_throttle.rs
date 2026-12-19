@@ -51,9 +51,18 @@ struct Failures {
 #[derive(Debug, Default)]
 pub(crate) struct AuthThrottle {
     peers: Mutex<HashMap<IpAddr, Failures>>,
+    turn: Mutex<()>,
 }
 
 impl AuthThrottle {
+    /// Held by one caller from [`Self::check`] until it has recorded the
+    /// outcome, so no other check runs between the two.
+    pub(crate) fn turn(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.turn
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// `Err(seconds)` while `ip` is locked out, naming how long it must wait.
     ///
     /// A locked-out address is refused before its secret is hashed or the

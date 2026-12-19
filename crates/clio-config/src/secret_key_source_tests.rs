@@ -92,8 +92,8 @@ fn a_record_naming_an_unknown_store_is_refused_rather_than_guessed() {
     fs::write(dir.marker(), "smartcard\n").expect("the record is written");
     let error = read(Some(&dir.marker())).expect_err("an unknown store is refused");
     assert!(
-        error.message.contains("smartcard"),
-        "the error names what it read: {}",
+        !error.message.contains("smartcard"),
+        "the error never repeats what the file holds: {}",
         error.message
     );
     assert!(
@@ -175,4 +175,62 @@ fn an_unknown_name_parses_to_nothing_rather_than_to_a_default() {
 #[test]
 fn the_accepted_names_list_every_store() {
     assert_eq!(KeySource::accepted(), "file|keystore");
+}
+
+/// Regression for #940: the marker was read through any link at its path, and an
+/// unknown value was repeated in the error, so a planted link printed the text
+/// of any file this account can read.
+#[cfg(unix)]
+#[test]
+fn a_link_at_the_marker_is_refused_and_its_target_is_never_repeated() {
+    let dir = TempDir::new("link");
+    let target = dir.0.join("victim.txt");
+    fs::write(&target, "TOPSECRET_MARKER_CONTENT\n").expect("the target is written");
+    std::os::unix::fs::symlink(&target, dir.marker()).expect("plant the link");
+    let error = read(Some(&dir.marker())).expect_err("a link is refused");
+    assert!(
+        !error.message.contains("TOPSECRET"),
+        "the error never repeats the target: {}",
+        error.message
+    );
+
+    // A link to a valid record is refused too: the record is the file at the path.
+    fs::write(&target, "keystore\n").expect("the target is rewritten");
+    assert!(read(Some(&dir.marker())).is_err(), "a link is not followed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_at_the_marker_is_refused_without_waiting() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let dir = TempDir::new("fifo");
+    let marker = dir.marker();
+    let created = std::process::Command::new("mkfifo")
+        .arg(&marker)
+        .status()
+        .is_ok_and(|status| status.success());
+    if !created {
+        eprintln!("skipping: mkfifo unavailable for {}", marker.display());
+        return;
+    }
+    let (tx, rx) = mpsc::channel();
+    let path = marker;
+    std::thread::spawn(move || {
+        let _ = tx.send(read(Some(&path)).is_err());
+    });
+    let refused = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the read returns instead of waiting on the FIFO");
+    assert!(refused, "a FIFO is not a record");
+}
+
+#[test]
+fn an_oversized_marker_is_refused() {
+    let dir = TempDir::new("oversized");
+    fs::write(dir.marker(), format!("keystore{}", " ".repeat(200))).expect("written");
+    assert!(
+        read(Some(&dir.marker())).is_err(),
+        "a long file is not a record"
+    );
 }

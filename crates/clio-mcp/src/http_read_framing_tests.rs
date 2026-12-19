@@ -132,3 +132,19 @@ fn an_overflowing_content_length_is_past_the_body_cap() {
     let outcome = read(&head("Content-Length: 99999999999999999999999\r\n"));
     assert_eq!(outcome.map_err(|e| e.0), Err(413));
 }
+
+#[test]
+fn a_control_byte_or_extra_request_line_token_is_refused() {
+    for request in [
+        head("X: y\nTransfer-Encoding: chunked\r\n"),
+        head("X: y\rTransfer-Encoding: chunked\r\n"),
+        head("X: y\0z\r\n"),
+        "POST /mcp HTTP/1.1\rTransfer-Encoding: chunked\r\nHost: localhost\r\n\r\n".into(),
+        "POST /mcp HTTP/1.1 extra\r\nHost: localhost\r\n\r\n".into(),
+        "POST /mcp\r\nHost: localhost\r\n\r\n".into(),
+    ] {
+        let outcome = read(&request);
+        assert_eq!(outcome.map_err(|e| e.0), Err(400), "{request:?}");
+    }
+    read(&head("X: a\tb\r\n")).expect("a tab is allowed in a value");
+}

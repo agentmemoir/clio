@@ -321,3 +321,34 @@ fn framing_helpers_parse_lines_and_headers() {
     assert_eq!(header_value(head, "missing"), None);
     assert_eq!(content_length("POST /x HTTP/1.1\r\n\r\n"), None);
 }
+
+#[test]
+fn read_request_refuses_a_head_two_readers_could_read_differently() {
+    for lines in [
+        "Content-Length: 0\r\nContent-Length: 4\r\n",
+        "Content-Length: abc\r\n",
+        "Content-Length: +0\r\n",
+        "Transfer-Encoding: chunked\r\n",
+        "Authorization: Bearer a\r\nAuthorization: Bearer b\r\n",
+        "X: y\r\n folded\r\n",
+        "X : y\r\n",
+        "X: y\nTransfer-Encoding: chunked\r\n",
+    ] {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        let mut client =
+            std::net::TcpStream::connect(listener.local_addr().expect("addr")).expect("connect");
+        let (mut stream, _) = listener.accept().expect("accept");
+        std::io::Write::write_all(
+            &mut client,
+            format!("POST /sync/push HTTP/1.1\r\n{lines}\r\n").as_bytes(),
+        )
+        .expect("write");
+        client
+            .shutdown(std::net::Shutdown::Write)
+            .expect("half close");
+        assert!(
+            read_request(&mut stream, far_deadline()).is_err(),
+            "must refuse {lines:?}"
+        );
+    }
+}

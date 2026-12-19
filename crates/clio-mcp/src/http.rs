@@ -56,7 +56,7 @@ use crate::http_read::{ReadBound, read_body, read_head};
 use crate::protocol::McpHandler;
 use crate::runtime::McpState;
 use std::fmt::Write as _;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -105,6 +105,9 @@ const WRITE_SLICE: Duration = Duration::from_secs(5);
 /// Write timeout for the above-cap connection refusal, kept short so a
 /// hostile non-reading peer cannot stall the accept loop.
 const REFUSAL_WRITE_SLICE: Duration = Duration::from_secs(2);
+
+/// Longest a connection thread keeps reading from a peer it has refused.
+const REFUSAL_LINGER: Duration = Duration::from_secs(1);
 
 /// The header block a streamed answer sends after the status and extra headers:
 /// the SSE content type, no caching, no proxy buffering, and a close. A stream
@@ -286,16 +289,20 @@ where
     let (mut req, pending) = match read_head(&mut stream, &head) {
         Ok(Some(read)) => read,
         Ok(None) => return Ok(()),
-        Err((status, message)) => return write_simple(&mut stream, status, &message),
+        Err((status, message)) => return refuse(&mut stream, status, &message),
     };
+    let mut refused = false;
     // Every gate is judged on the head, so a refused request is answered
     // before any of its body is read.
     let (status, body, extra) = match gate.admit(&req, peer.ip(), Instant::now()) {
-        Err(refusal) => refusal,
+        Err(refusal) => {
+            refused = true;
+            refusal
+        }
         Ok(principal) => {
             if let Err((status, message)) = read_body(&mut stream, &mut req, pending, &total, &head)
             {
-                return write_simple(&mut stream, status, &message);
+                return refuse(&mut stream, status, &message);
             }
             // The request-scoped state carries the credential's principal, so
             // dispatch runs through the bound entry point and the shared
@@ -333,7 +340,37 @@ where
         }
     }
     finish(&mut stream);
+    if refused {
+        linger(&mut stream);
+    }
     Ok(())
+}
+
+/// Refuse a request on its own connection thread, then [`linger`].
+fn refuse(stream: &mut TcpStream, status: u16, message: &str) -> std::io::Result<()> {
+    write_simple(stream, status, message)?;
+    linger(stream);
+    Ok(())
+}
+
+/// Read and discard what a refused peer is still sending, for at most
+/// `REFUSAL_LINGER` and `MAX_BODY` bytes. A close with unread bytes in the
+/// receive queue resets the connection, which breaks the peer's send and can
+/// drop the refusal before the peer reads it.
+fn linger(stream: &mut TcpStream) {
+    let until = Instant::now() + REFUSAL_LINGER;
+    let mut chunk = [0u8; 8192];
+    let mut left = MAX_BODY;
+    while left > 0 {
+        let wait = until.saturating_duration_since(Instant::now());
+        if wait.is_zero() || stream.set_read_timeout(Some(wait)).is_err() {
+            break;
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => left = left.saturating_sub(n),
+        }
+    }
 }
 
 fn write_simple(stream: &mut TcpStream, status: u16, message: &str) -> std::io::Result<()> {
@@ -361,15 +398,10 @@ fn write_simple(stream: &mut TcpStream, status: u16, message: &str) -> std::io::
 /// Half-close the write side, so dropping the socket queues a FIN behind the
 /// bytes the peer has already been promised.
 ///
-/// The head promised `Connection: close`, so the FIN belongs here. It is
-/// best-effort on the refusal paths, which answer without reading the whole
-/// request: a close with the peer's bytes still unread in its receive queue
-/// can still be abortive, and the kernel then sends a RST (RFC 9293 3.6.1,
-/// RFC 1122 4.2.2.13), which can discard a refusal the peer has not read.
-/// Draining would avoid that, but the cap refusal runs in the accept loop, so
-/// waiting for a client to stop sending would stall the accept loop. The
-/// refusal is best-effort, and the slot is released by `Drop` on every path,
-/// read or not.
+/// The head promised `Connection: close`, so the FIN belongs here. A refusal
+/// on a connection thread then runs [`linger`]. The cap refusal does not: it
+/// runs in the accept loop, so waiting for a client to stop sending would stall
+/// the loop, and it stays best-effort.
 fn finish(stream: &mut TcpStream) {
     let _ = stream.shutdown(std::net::Shutdown::Write);
 }
