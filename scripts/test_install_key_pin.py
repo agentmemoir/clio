@@ -11,7 +11,8 @@ cases run `main` against a fixture release with the stub downloader of
 test_install_manifest.py, which serves the fingerprint list by basename, so
 nothing reaches the network.
 
-The last case reads the tree: the fingerprint of the key in scripts/install.sh,
+One case runs the signing step of release.yml, which must stop on a key the
+list does not hold. The last case reads the tree: the fingerprint of the key in scripts/install.sh,
 the pin in release.yml, and the value in docs/release-signing.md must agree.
 
 Run:
@@ -21,9 +22,11 @@ Run:
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import subprocess
 import sys
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -33,6 +36,7 @@ from test_install_manifest import (  # noqa: E402
     INSTALLER,
     InstallerCase,
     build_release,
+    copy_installer,
     embedded_key,
     fingerprint,
     make_keypair,
@@ -107,6 +111,36 @@ class KeyPinTests(InstallerCase):
         release = self.release_with_pin(f"{fingerprint(self.key)}\n")
         done = self.install(release, {"CLIO_RELEASE_KEY_SHA256": "0" * 64})
         self.assert_refused_before_release(done, "CLIO_RELEASE_KEY_SHA256 does not list")
+
+    def run_signing_step(self, pins: str | None) -> subprocess.CompletedProcess[str]:
+        """Run release.yml's signing step on a throwaway key, with curl stubbed."""
+        workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        step = workflow.split("- name: Sign the checksum manifest\n", 1)[1]
+        script = textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      #", 1)[0])
+        script = re.sub(r"(?<=EXPECTED_KEY_SHA256=)[0-9a-f]{64}", fingerprint(self.key), script)
+        stub = f'curl() {{ [ "${{!#}}" = {PIN_URL} ] && cat pins; }}\n'
+        dist = self.base / "dist"
+        dist.mkdir(exist_ok=True)
+        (dist / "checksums.txt").write_text("fixture\n", encoding="utf-8")
+        copy_installer(dist / "install.sh", self.base / "signing-key.pub.pem")
+        (self.base / "pins").unlink(missing_ok=True)
+        if pins is not None:
+            (self.base / "pins").write_text(pins, encoding="utf-8")
+        return subprocess.run(
+            ["bash", "-e", "-c", stub + script],
+            cwd=self.base,
+            env={**os.environ, "SIGNING_KEY": self.key.read_text(encoding="utf-8")},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_the_release_step_requires_the_key_to_be_listed(self) -> None:
+        listed = self.run_signing_step(f"# comment\n{fingerprint(self.key).upper()}\r\n")
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+        for pins in (f"{'0' * 64}\n", None):
+            done = self.run_signing_step(pins)
+            self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_the_tree_states_one_fingerprint(self) -> None:
         key = self.base / "tree.pub.pem"
