@@ -27,7 +27,8 @@ import sys
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+# The checkout under check, from the working directory: a base-branch copy of this script runs from elsewhere.
+ROOT = next((d for d in (Path.cwd(), *Path.cwd().parents) if (d / ".git").exists()), Path.cwd())
 MANIFEST = ROOT / "Cargo.toml"
 FIXTURE = ROOT / "crates" / "clio" / "tests" / "fixtures" / "golden_cli_help.json"
 BANNER = "clio — clio "

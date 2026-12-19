@@ -4,7 +4,7 @@ on:
     types: [opened, synchronize, reopened, edited]
 
 # Read only: the check lists the pull request commits and writes no state.
-#   contents: read      checkout of this workflow's own script
+#   contents: read      checkout of the base branch, which holds the script
 #   pull-requests: read read the commits of the pull request under review
 permissions:
   contents: read
@@ -16,12 +16,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Only the base branch is checked out: no pull request code is checked out or run.
+      # The check reads commit metadata from the API and judges the message text.
+      - name: Check out the base branch for the checker script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .policy-base
           persist-credentials: false
-      # No pull request code is run: the check reads commit metadata from the
-      # API and judges the message text, never executing the change.
       - name: Check the Signed-off-by trailers
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 scripts/dco_check.py
+        run: python3 ".policy-base/scripts/dco_check.py"
