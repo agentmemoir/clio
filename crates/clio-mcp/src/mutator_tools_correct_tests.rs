@@ -64,7 +64,7 @@ fn observe_belief(state: &McpState, bank: &str, proposition: &str) -> String {
         state,
         "belief_observe",
         json!({
-            "proposition": proposition,
+            "subject_id": "subj-belief", "proposition": proposition,
             "confidence": 0.4,
             "evidence_ref": "turn_1",
             "source_type": "agent_inferred",

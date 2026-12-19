@@ -188,6 +188,9 @@ impl SqliteStore {
         // table half rewritten.
         let tx = conn.transaction().am("timestamp backfill begin")?;
         crate::migrate::ts_backfill::backfill_sqlite(&tx)?;
+        // Identity keys an earlier build stored as proposition text are
+        // rewritten into the keyed form the lookups compare against.
+        crate::belief_key::rewrite_text_keys_sqlite(&tx, kms.as_ref())?;
         tx.commit().am("timestamp backfill commit")?;
         Ok(Self {
             conn: Mutex::new(conn),

@@ -27,7 +27,7 @@ use crate::belief_store::{
 };
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
-use clio_types::{AmError, BeliefObject, ConfidenceEntry, ErrorCode, SourceType, proposition_key};
+use clio_types::{AmError, BeliefObject, ConfidenceEntry, ErrorCode, SourceType};
 
 impl PostgresStore {
     pub(crate) fn create_belief_impl(
@@ -49,7 +49,7 @@ impl PostgresStore {
             &belief.subject_id,
             belief.context.as_deref(),
         )?;
-        let key = proposition_key(&belief.proposition);
+        let key = crate::belief_key::stored_key(self.kms().as_ref(), &belief.proposition)?;
         self.with_client(|client| {
             let mut tx = client.transaction().am("belief create begin")?;
             crate::belief_tx::create_belief_postgres_tx(
@@ -174,12 +174,27 @@ impl PostgresStore {
         bank_id: &str,
         key: &str,
     ) -> Result<Option<BeliefObject>, AmError> {
+        let any_belief = || {
+            self.with_client(|client| {
+                client
+                    .query_one(
+                        "SELECT EXISTS(SELECT 1 FROM beliefs WHERE bank_id = $1)",
+                        &[&bank_id],
+                    )
+                    .am("belief presence")
+                    .map(|r| r.get(0))
+            })
+        };
+        let Some(stored) = crate::belief_key::lookup_key(self.kms().as_ref(), key, any_belief)?
+        else {
+            return Ok(None);
+        };
         let id: Option<String> = self
             .with_client(|client| {
                 client
                     .query_opt(
                         "SELECT id FROM beliefs WHERE bank_id = $1 AND proposition_key = $2",
-                        &[&bank_id, &key],
+                        &[&bank_id, &stored],
                     )
                     .am("belief by proposition")
             })?
@@ -329,3 +344,7 @@ impl BeliefStore for PostgresStore {
 #[cfg(test)]
 #[path = "postgres_belief_context_tests.rs"]
 pub(crate) mod postgres_belief_context_tests;
+
+#[cfg(test)]
+#[path = "postgres_belief_lookup_tests.rs"]
+mod postgres_belief_lookup_tests;

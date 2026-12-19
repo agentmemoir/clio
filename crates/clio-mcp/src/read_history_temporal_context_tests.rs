@@ -136,7 +136,7 @@ fn belief_temporal_history_surfaces_context_and_omits_when_absent() {
         &state,
         "belief_observe",
         json!({
-            "proposition": "The indexer keeps lexical-first ordering",
+            "subject_id": "subj-belief", "proposition": "The indexer keeps lexical-first ordering",
             "confidence": 0.8,
             "evidence_ref": "turn_7",
             "source_type": "agent_inferred",
@@ -162,7 +162,7 @@ fn belief_temporal_history_surfaces_context_and_omits_when_absent() {
         &state,
         "belief_observe",
         json!({
-            "proposition": "The scheduler prefers fairness",
+            "subject_id": "subj-belief", "proposition": "The scheduler prefers fairness",
             "confidence": 0.6,
             "evidence_ref": "turn_8",
             "source_type": "agent_inferred",

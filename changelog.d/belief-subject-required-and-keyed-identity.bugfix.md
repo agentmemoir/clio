@@ -1,0 +1,1 @@
+`belief_observe` and `clio belief observe` now require `subject_id`, so erasing that subject always erases the belief; calls that omit it are refused (breaking). The stored belief identity key is now a keyed digest instead of the normalized proposition text, and opening a store written by an earlier version rewrites existing keys once.

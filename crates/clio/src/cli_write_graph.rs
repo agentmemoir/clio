@@ -169,7 +169,7 @@ fn triple_end_call(verb: &str, parsed: &ParsedArgs) -> Result<WriteCall, CliErro
     })
 }
 
-/// `belief observe PROP --confidence C --evidence E --source S` →
+/// `belief observe PROP --confidence C --evidence E --source S --subject-id ID` →
 /// `belief_observe`: gated create for a new identity, validated append (no
 /// novelty re-score) for an existing one.
 fn belief_observe_call(verb: &str, parsed: &ParsedArgs) -> Result<WriteCall, CliError> {
@@ -187,9 +187,7 @@ fn belief_observe_call(verb: &str, parsed: &ParsedArgs) -> Result<WriteCall, Cli
     if let Some(as_of) = parsed.value("as-of") {
         args.insert("as_of".into(), Value::from(as_of));
     }
-    if let Some(subject) = parsed.value("subject-id") {
-        args.insert("subject_id".into(), Value::from(subject));
-    }
+    args.insert("subject_id".into(), Value::from(flag(parsed, "subject-id")));
     if let Some(context) = context_arg(parsed)? {
         args.insert("context".into(), Value::from(context));
     }

@@ -40,7 +40,7 @@ use crate::sqlite_memory::{active_item_id_by_subject_tx, create_memory_item_tx};
 use crate::sqlite_persona::{put_preference_state_tx_audited, put_stable_entry_tx_audited};
 use crate::sqlite_triple::commit_triple_add_tx;
 use crate::sqlite_triple_invalidate::invalidate_item_tx;
-use clio_types::{AmError, ErrorCode, proposition_key};
+use clio_types::{AmError, ErrorCode};
 
 impl SqliteStore {
     /// Validate + seal an admitted carrier item (batch prelude).
@@ -307,7 +307,7 @@ fn apply_one(
                 &belief.subject_id,
                 belief.context.as_deref(),
             )?;
-            let key = proposition_key(&belief.proposition);
+            let key = crate::belief_key::stored_key(store.kms().as_ref(), &belief.proposition)?;
             create_belief_sqlite_tx(
                 tx,
                 belief,

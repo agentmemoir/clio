@@ -204,7 +204,7 @@ fn triple_add_and_belief_observe_context_round_trips() {
         &state,
         "belief_observe",
         json!({
-            "proposition": "The indexer keeps lexical-first ordering",
+            "subject_id": "subj-belief", "proposition": "The indexer keeps lexical-first ordering",
             "confidence": 0.8,
             "evidence_ref": "turn_7",
             "source_type": "agent_inferred",

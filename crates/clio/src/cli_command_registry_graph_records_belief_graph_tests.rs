@@ -68,12 +68,12 @@ fn belief_observe_matches_the_registered_usage_and_parser() {
     let spec = record("belief observe");
     assert_eq!(
         spec.full_usage(),
-        "usage: clio belief observe PROP --confidence C --evidence E --source S [--as-of TS] [--subject-id ID] [--context TEXT] [--dry-run] [--bank BANK] [--output json|text]",
+        "usage: clio belief observe PROP --confidence C --evidence E --source S --subject-id ID [--as-of TS] [--context TEXT] [--dry-run] [--bank BANK] [--output json|text]",
         "belief observe full usage"
     );
     assert_eq!(
         spec.usage_line(),
-        "clio belief observe PROP --confidence C --evidence E --source S [--as-of TS] [--subject-id ID] [--context TEXT] [--dry-run] [--bank BANK] [--output json|text]",
+        "clio belief observe PROP --confidence C --evidence E --source S --subject-id ID [--as-of TS] [--context TEXT] [--dry-run] [--bank BANK] [--output json|text]",
         "belief observe usage line"
     );
     assert_eq!(
@@ -87,8 +87,8 @@ fn belief_observe_matches_the_registered_usage_and_parser() {
             "confidence",
             "evidence",
             "source",
-            "as-of",
             "subject-id",
+            "as-of",
             "context"
         ]
     );
@@ -104,7 +104,10 @@ fn belief_observe_matches_the_registered_usage_and_parser() {
         [("PROP", true)],
         "belief observe positionals"
     );
-    assert_eq!(spec.required_flags(), ["confidence", "evidence", "source"]);
+    assert_eq!(
+        spec.required_flags(),
+        ["confidence", "evidence", "source", "subject-id"]
+    );
 }
 
 /// `graph query` renders today's usage text and builds today's parser sets.
