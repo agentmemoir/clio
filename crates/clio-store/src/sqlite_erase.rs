@@ -69,11 +69,14 @@ impl SqliteStore {
         })
     }
 }
+use crate::erase_sync_copies::SyncErasure;
 use crate::model::ItemIdentity;
 use crate::sqlite_erase_purge::{
     bank_has_persona_context, purge_bank, purge_persona_context, select_items,
     select_subject_banks, write_persona_erase_tombstone,
 };
+use crate::sqlite_erase_records::select_belief_banks;
+use crate::sqlite_erase_triples::purge_sync_copies;
 use clio_types::{AmError, ErrorCode};
 use rusqlite::{Connection, OptionalExtension};
 
@@ -155,8 +158,8 @@ impl ComplianceStore for SqliteStore {
 
 impl SqliteStore {
     /// The bank set the erasure effect fans out to for one subject: the
-    /// requesting bank plus every bank holding the subject's items, sorted.
-    /// This is the same `SELECT DISTINCT` the erasure transaction reads, so
+    /// requesting bank plus every bank holding the subject's items or beliefs,
+    /// sorted. This is the same bank query the erasure transaction reads, so
     /// the coordination seam takes its live set from here and never from a
     /// separately configured list.
     ///
@@ -166,8 +169,9 @@ impl SqliteStore {
         self.with_conn(|conn| {
             let mut stmt = conn
                 .prepare(
-                    "SELECT DISTINCT bank_id FROM items
-                     WHERE subject_id = ?1 ORDER BY bank_id",
+                    "SELECT bank_id FROM items WHERE subject_id = ?1
+                     UNION SELECT bank_id FROM beliefs WHERE subject_id = ?1
+                     ORDER BY bank_id",
                 )
                 .am("erase bank set prepare")?;
             let rows = stmt
@@ -189,6 +193,20 @@ impl BankScopeStore for SqliteStore {
     fn erase_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError> {
         SqliteStore::erase_bank_set(self, bank_id, subject_id)
     }
+}
+
+/// The banks other than the requesting one that the derived-structure purge
+/// fans out to: every bank holding the subject's items or beliefs, once each.
+fn fan_out_banks(requested: &str, item_banks: &[String], belief_banks: &[String]) -> Vec<String> {
+    let mut banks: Vec<String> = item_banks
+        .iter()
+        .chain(belief_banks)
+        .filter(|bank| bank.as_str() != requested)
+        .cloned()
+        .collect();
+    banks.sort();
+    banks.dedup();
+    banks
 }
 
 /// Read the connection's current `secure_delete` setting.
@@ -220,6 +238,7 @@ fn erase_subject_tx(
     let tx = conn.transaction().am("erase begin")?;
     let items = select_items(&tx, spec.bank_id, spec.subject_id)?;
     let subject_banks = select_subject_banks(&tx, spec.subject_id)?;
+    let belief_banks = select_belief_banks(&tx, spec.subject_id)?;
     let key_row = tx
         .query_row(
             "SELECT shredded_at IS NOT NULL FROM subject_keys WHERE subject_id = ?1",
@@ -238,7 +257,12 @@ fn erase_subject_tx(
     // bank's persona context rows are still erasable content (fail
     // closed) so the verified erasure can purge them.
     let persona_context = bank_has_persona_context(&tx, spec.bank_id)?;
-    if items.is_empty() && subject_banks.is_empty() && !key_exists && !persona_context {
+    if items.is_empty()
+        && subject_banks.is_empty()
+        && belief_banks.is_empty()
+        && !key_exists
+        && !persona_context
+    {
         return Err(AmError::new(
             ErrorCode::NotFound,
             format!("no rows for subject `{}` in bank", spec.subject_id),
@@ -246,21 +270,25 @@ fn erase_subject_tx(
     }
 
     // The DEK is global: fan the derived-structure purge out to every
-    // other bank where the subject's items actually reside.
+    // other bank where the subject's items or beliefs actually reside.
+    let mut sync = SyncErasure::new(spec.subject_id);
     let mut all_rows = items;
-    let mut purge = purge_bank(&tx, spec.bank_id, &all_rows)?;
-    for bank in &subject_banks {
-        if bank == spec.bank_id {
-            continue;
-        }
-        let rows = select_items(&tx, bank, spec.subject_id)?;
-        purge.absorb(purge_bank(&tx, bank, &rows)?);
+    let mut purge = purge_bank(&tx, spec.bank_id, &all_rows, &mut sync)?;
+    for bank in fan_out_banks(spec.bank_id, &subject_banks, &belief_banks) {
+        let rows = select_items(&tx, &bank, spec.subject_id)?;
+        purge.absorb(purge_bank(&tx, &bank, &rows, &mut sync)?);
         all_rows.extend(rows);
     }
+    // The sync journal and the dead-letter quarantine hold their own copies of
+    // the purged records' payloads, some sealed under this node's journal DEK,
+    // which no data-subject erasure destroys. Blank them while the erased ids
+    // are still in hand.
+    purge_sync_copies(&tx, &sync)?;
 
     // Persona context is bank-scoped (persona rows carry no subject
-    // attribution): purge it in every bank this verified erasure
-    // touches — the requesting bank plus every fan-out bank. A bank
+    // attribution): purge it in the requesting bank plus every bank that
+    // holds the subject's items. A bank that holds only the subject's beliefs
+    // is not one: its persona context belongs to other subjects. A bank
     // whose purge destroyed persona content gets a bank-level persona
     // erase tombstone so later persona writes into it fail closed
     // instead of resurrecting the purged context (persona rows cannot
@@ -410,3 +438,7 @@ fn insert_tombstone(
     .am("tombstone insert")?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "sqlite_erase_fan_out_tests.rs"]
+mod sqlite_erase_fan_out_tests;

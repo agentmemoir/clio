@@ -14,6 +14,7 @@
 //! - `quarantine_stale`, the dead letter and status record of a freshness
 //!   refusal, under `stale_envelope` or `malformed_stamp`
 //! - The `stale_refused` counter and the `__status` last-refusal line
+//! - The content-free envelope kept for an erased-subject refusal
 //!
 //! ## Does not own
 //! - The apply matrix and LWW conflict resolution (`apply`)
@@ -33,7 +34,8 @@ use crate::apply::apply_freshness::writer_stamp_epoch;
 use crate::apply::{ApplyEngine, ApplyOutcome};
 use crate::clock::now_utc;
 use crate::protocol::{
-    REASON_MALFORMED_STAMP, REASON_STALE_ENVELOPE, SyncMutation, reason_code_for,
+    REASON_ERASED_SUBJECT, REASON_MALFORMED_STAMP, REASON_STALE_ENVELOPE, SyncMutation,
+    reason_code_for,
 };
 use clio_store::{DeadLetterStatus, SyncDeadLetterRow, SyncStore};
 use clio_types::AmError;
@@ -75,7 +77,7 @@ pub fn quarantine(
         bank_id: bank_id.to_owned(),
         reason_code: reason_code.to_owned(),
         detail: detail.to_owned(),
-        envelope_json: envelope_json.to_owned(),
+        envelope_json: kept_envelope(reason_code, envelope_json).to_owned(),
         status: DeadLetterStatus::Open,
         first_seen: crate::clock::now_utc(),
         last_error: None,
@@ -84,6 +86,23 @@ pub fn quarantine(
     Ok(ApplyOutcome::DeadLettered {
         reason_code: reason_code.to_owned(),
     })
+}
+
+/// Content-free envelope kept for a mutation refused because its subject is
+/// erased: the quarantine row and its ack bookkeeping stay, the erased content
+/// does not. The store's erasure purge writes the same marker, and a reopen of
+/// an existing row with it replaces the stored envelope.
+pub(crate) const ERASED_ENVELOPE: &str = clio_store::ERASED_SYNC_PAYLOAD;
+
+/// The envelope a dead-letter row may keep. A mutation refused because its
+/// subject is erased keeps none of its content, so a late sync copy cannot put
+/// erased content back on this node.
+fn kept_envelope<'a>(reason_code: &str, envelope_json: &'a str) -> &'a str {
+    if reason_code == REASON_ERASED_SUBJECT {
+        ERASED_ENVELOPE
+    } else {
+        envelope_json
+    }
 }
 
 /// Dead-letter one mutation with the mapped reason code (shared with the
@@ -100,7 +119,7 @@ pub(crate) fn dead_letter(
         bank_id: m.bank.clone(),
         reason_code: reason.to_owned(),
         detail: err.message.clone(),
-        envelope_json: envelope_json.to_owned(),
+        envelope_json: kept_envelope(reason, envelope_json).to_owned(),
         status: DeadLetterStatus::Open,
         first_seen: now_utc(),
         last_error: None,

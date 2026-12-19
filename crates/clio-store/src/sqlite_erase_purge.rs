@@ -32,8 +32,10 @@
 
 use crate::compliance_store::{BankPurge, EraseRow, PurgedTriples};
 use crate::distilled_unit::HUB_DISTILL_EDGE_RELATIONSHIP;
+use crate::erase_sync_copies::{KIND_ASSOC, KIND_BELIEF, KIND_ITEM, KIND_TRIPLE, SyncErasure};
 use crate::migrate::IntoAmError;
-use crate::sqlite_erase_triples::{purge_item_triples, purge_sync_copies};
+use crate::sqlite_erase_records::{delete_item_edges, purge_beliefs, purge_item_records};
+use crate::sqlite_erase_triples::purge_item_triples;
 use crate::vector_backend;
 use clio_types::AmError;
 use rusqlite::{OptionalExtension, params};
@@ -162,9 +164,8 @@ pub(crate) fn write_persona_erase_tombstone(
 
 /// Content-free replacement written over an erased persona-bearing dead-letter
 /// envelope: the quarantine row and its ack bookkeeping survive, the payload
-/// does not. The triple purge writes the same marker (see
-/// `sqlite_erase_triples`).
-pub(crate) const ERASED_SYNC_ENVELOPE: &str = r#"{"erased":true}"#;
+/// does not. Every sync-copy purge writes the same marker.
+pub(crate) use crate::erase_sync_copies::ERASED_SYNC_PAYLOAD as ERASED_SYNC_ENVELOPE;
 
 /// The `entity_kind` recorded inside a dead-letter envelope's mutation JSON.
 pub(crate) fn envelope_entity_kind(envelope_json: &str) -> Option<String> {
@@ -266,11 +267,13 @@ pub(crate) fn purge_persona_context(
 }
 
 /// Purge one bank's index rows for the subject's items and their distilled
-/// referrers, and blank the sync-derived copies of the purged triples.
+/// referrers, their task and failure records, and the subject's beliefs, and
+/// name every purged record in `sync` for the sync-copy purge.
 pub(crate) fn purge_bank(
     tx: &rusqlite::Transaction<'_>,
     bank_id: &str,
     items: &[EraseRow],
+    sync: &mut SyncErasure,
 ) -> Result<BankPurge, AmError> {
     let erased_ids: Vec<String> = items.iter().map(|r| r.item_id.clone()).collect();
     let derived = distilled_referrers(tx, bank_id, &erased_ids)?;
@@ -278,6 +281,14 @@ pub(crate) fn purge_bank(
         derived_items: derived.clone(),
         ..BankPurge::default()
     };
+    sync.add(
+        bank_id,
+        KIND_ITEM,
+        erased_ids.iter().chain(&derived).cloned(),
+    );
+    for item_id in &erased_ids {
+        purge_item_records(tx, bank_id, item_id, sync)?;
+    }
     for row in items {
         out.vectors +=
             vector_backend::erase_vector_rows(tx, &row.item_id, bank_id, "erase vector")?;
@@ -291,30 +302,25 @@ pub(crate) fn purge_bank(
             params![row.item_id],
         )
         .am("erase fts")?;
-        out.edges += tx
-            .execute(
-                "DELETE FROM assoc_edges WHERE bank_id = ?1 AND (source_id = ?2 OR target_id = ?2)",
-                params![bank_id, row.item_id],
-            )
-            .am("erase assoc")?;
+        let edges = delete_item_edges(tx, bank_id, &row.item_id)?;
+        out.edges += edges.len();
+        sync.add(bank_id, KIND_ASSOC, edges);
         out.memtree += purge_memtree(tx, bank_id, &row.item_id)?;
         let purged = purge_item_triples(tx, bank_id, &row.item_id)?;
         out.triples += purged.rows;
-        out.triple_ids.extend(purged.ids);
+        sync.add(bank_id, KIND_TRIPLE, purged.ids);
     }
     for item_id in &derived {
         let (v, e, m, t) = purge_derived_item(tx, bank_id, item_id)?;
         out.vectors += v;
-        out.edges += e;
+        out.edges += e.len();
+        sync.add(bank_id, KIND_ASSOC, e);
         out.memtree += m;
         out.triples += t.rows;
-        out.triple_ids.extend(t.ids);
+        sync.add(bank_id, KIND_TRIPLE, t.ids);
     }
-    // The sync journal and the dead-letter quarantine hold their own copies of
-    // a triple's payload, sealed under this node's journal DEK — which no
-    // data-subject erasure destroys. Blank them here, while the erased triple
-    // ids are still in hand.
-    purge_sync_copies(tx, bank_id, &out.triple_ids)?;
+    let beliefs = purge_beliefs(tx, bank_id, &sync.subject_id)?;
+    sync.add(bank_id, KIND_BELIEF, beliefs);
     Ok(out)
 }
 
@@ -408,7 +414,7 @@ fn purge_derived_item(
     tx: &rusqlite::Transaction<'_>,
     bank_id: &str,
     item_id: &str,
-) -> Result<(usize, usize, usize, PurgedTriples), AmError> {
+) -> Result<(usize, Vec<String>, usize, PurgedTriples), AmError> {
     let vectors = vector_backend::erase_vector_rows(tx, item_id, bank_id, "erase derived vector")?;
     tx.execute(
         "DELETE FROM index_pending WHERE item_id = ?1 AND bank_id = ?2",
@@ -417,12 +423,7 @@ fn purge_derived_item(
     .am("erase derived outbox")?;
     tx.execute("DELETE FROM items_fts WHERE item_id = ?1", params![item_id])
         .am("erase derived fts")?;
-    let edges = tx
-        .execute(
-            "DELETE FROM assoc_edges WHERE bank_id = ?1 AND (source_id = ?2 OR target_id = ?2)",
-            params![bank_id, item_id],
-        )
-        .am("erase derived assoc")?;
+    let edges = delete_item_edges(tx, bank_id, item_id)?;
     let memtree = purge_memtree(tx, bank_id, item_id)?;
     let triples = purge_item_triples(tx, bank_id, item_id)?;
     tx.execute(

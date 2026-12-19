@@ -9,7 +9,8 @@
 //! ## Owns
 //! - Deleting the `triples` rows carried by an erased (or content-cleared) item
 //! - Blanking the sync-journal payloads and dead-letter envelopes that still
-//!   hold a purged triple's plaintext `subject` / `predicate` / value
+//!   hold an erased record's content (triples, items, edges, tasks, failures,
+//!   beliefs)
 //!
 //! ## Does not own
 //! - The rest of the derived-row purge (`postgres_erase::derived_purge`)
@@ -23,12 +24,9 @@
 //! ordering should require `postgres_erase`.
 
 use crate::compliance_store::PurgedTriples;
+use crate::erase_sync_copies::{ERASED_SYNC_PAYLOAD, SyncErasure};
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
-
-/// Content-free replacement written over a purged sync payload, matching the
-/// marker the persona purge uses for the same reason.
-const ERASED_SYNC_ENVELOPE: &str = r#"{"erased":true}"#;
 
 /// Delete the SPO triple rows carried by one item (issue 20).
 ///
@@ -67,73 +65,45 @@ pub(crate) fn purge_item_triples(
     })
 }
 
-/// Blank the sync-derived copies of the purged triples' payloads.
+/// Blank the sync-derived copies of every record an erasure destroyed.
 ///
-/// A closed triple is journaled as an `invalidate` mutation carrying its
-/// plaintext `subject`, `predicate`, and value. The journal seals that payload
-/// under the node-local journal DEK rather than under the data subject's DEK
-/// (the triple payload has no top-level `subject_id`, so the extractor falls
-/// back to a fixed journal subject), which means no data-subject erasure ever
-/// destroys it. The dead-letter quarantine stores the whole mutation envelope
-/// verbatim on top of that.
-///
-/// Both rows keep their bookkeeping columns so sync's own replay and ack
-/// accounting stay sane; only the payload is replaced with a content-free
-/// marker. Returns the number of journal rows blanked; the dead-letter rows
-/// blanked are counted into the same total.
+/// See `crate::sqlite_erase_triples::purge_sync_copies` for why each copy
+/// outlives the subject DEK and why every bank's dead letters are read. Both
+/// rows keep their bookkeeping columns so sync's own replay and ack accounting
+/// stay sane; only the payload is replaced with [`ERASED_SYNC_PAYLOAD`], which
+/// a pull skips. Returns the number of journal and dead-letter rows blanked.
 pub(crate) fn purge_sync_copies(
     tx: &mut postgres::Transaction<'_>,
-    bank_id: &str,
-    triple_ids: &[String],
+    erasure: &SyncErasure,
 ) -> Result<usize, AmError> {
-    if triple_ids.is_empty() {
-        return Ok(0);
-    }
     let mut purged = 0usize;
-    for id in triple_ids {
+    for (bank_id, kind, id) in &erasure.entities {
         purged += tx
             .execute(
-                "UPDATE sync_mutations SET content_sealed = NULL, encrypted = 0
-                 WHERE bank_id = $1 AND entity_kind = 'triple' AND entity_id = $2",
-                &[&bank_id, &id],
+                "UPDATE sync_mutations SET content_sealed = $4, encrypted = 0
+                 WHERE bank_id = $1 AND entity_kind = $2 AND entity_id = $3",
+                &[bank_id, kind, id, &ERASED_SYNC_PAYLOAD],
             )
-            .am("erase sync journal triple")?
+            .am("erase sync journal")?
             .try_into()
             .unwrap_or(0usize);
     }
-    purged += purge_dead_letter_copies(tx, bank_id, triple_ids)?;
-    Ok(purged)
-}
-
-/// Blank the dead-letter envelopes of the purged triples' mutations.
-///
-/// `sync_dead_letter` has no `entity_kind` or `entity_id` column, so the match is
-/// the same Rust-side envelope parse the persona purge uses. Returns the number
-/// of envelopes blanked.
-fn purge_dead_letter_copies(
-    tx: &mut postgres::Transaction<'_>,
-    bank_id: &str,
-    triple_ids: &[String],
-) -> Result<usize, AmError> {
     let rows = tx
         .query(
-            "SELECT sync_mutation_id, envelope_json FROM sync_dead_letter WHERE bank_id = $1",
-            &[&bank_id],
+            "SELECT sync_mutation_id, bank_id, envelope_json FROM sync_dead_letter",
+            &[],
         )
-        .am("erase triple dead letter query")?;
-    let mut purged = 0usize;
+        .am("erase dead letter query")?;
     for row in &rows {
-        let mutation_id: String = row.get(0);
-        let envelope: String = row.get(1);
-        let is_purged_triple = envelope_entity_kind(&envelope).as_deref() == Some("triple")
-            && envelope_entity_id(&envelope).is_some_and(|id| triple_ids.contains(&id));
-        if is_purged_triple {
+        let (mutation_id, bank_id, envelope): (String, String, String) =
+            (row.get(0), row.get(1), row.get(2));
+        if erasure.names_envelope(&bank_id, &envelope) {
             purged += tx
                 .execute(
                     "UPDATE sync_dead_letter SET envelope_json = $2 WHERE sync_mutation_id = $1",
-                    &[&mutation_id, &ERASED_SYNC_ENVELOPE],
+                    &[&mutation_id, &ERASED_SYNC_PAYLOAD],
                 )
-                .am("erase triple dead letter blank")?
+                .am("erase dead letter blank")?
                 .try_into()
                 .unwrap_or(0usize);
         }
@@ -141,20 +111,6 @@ fn purge_dead_letter_copies(
     Ok(purged)
 }
 
-/// The `entity_kind` recorded inside a dead-letter envelope's mutation JSON.
-fn envelope_entity_kind(envelope_json: &str) -> Option<String> {
-    serde_json::from_str::<serde_json::Value>(envelope_json)
-        .ok()?
-        .get("entity_kind")?
-        .as_str()
-        .map(str::to_owned)
-}
-
-/// The `entity_id` recorded inside a dead-letter envelope's mutation JSON.
-fn envelope_entity_id(envelope_json: &str) -> Option<String> {
-    serde_json::from_str::<serde_json::Value>(envelope_json)
-        .ok()?
-        .get("entity_id")?
-        .as_str()
-        .map(str::to_owned)
-}
+#[cfg(test)]
+#[path = "postgres_triple_purge_tests.rs"]
+mod postgres_triple_purge_tests;

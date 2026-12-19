@@ -9,7 +9,8 @@
 //! ## Owns
 //! - Deleting the `triples` rows carried by an erased (or content-cleared) item
 //! - Blanking the sync-journal payloads and dead-letter envelopes that still
-//!   hold a purged triple's plaintext `subject` / `predicate` / value
+//!   hold an erased record's content (triples, items, edges, tasks, failures,
+//!   beliefs)
 //!
 //! ## Does not own
 //! - The rest of the derived-row purge (`sqlite_erase_purge`)
@@ -23,6 +24,7 @@
 //! ordering should require `sqlite_erase`.
 
 use crate::compliance_store::PurgedTriples;
+use crate::erase_sync_copies::{ERASED_SYNC_PAYLOAD, SyncErasure};
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
 use rusqlite::params;
@@ -67,90 +69,77 @@ pub(crate) fn purge_item_triples(
     })
 }
 
-/// Blank the sync-derived copies of the purged triples' payloads.
+/// Blank the sync-derived copies of every record an erasure destroyed.
 ///
-/// A closed triple is journaled as an `invalidate` mutation carrying its
-/// plaintext `subject`, `predicate`, and value. The journal seals that payload
-/// under the node-local journal DEK rather than under the data subject's DEK
-/// (the triple payload has no top-level `subject_id`, so the extractor falls
-/// back to a fixed journal subject), which means no data-subject erasure ever
-/// destroys it. The dead-letter quarantine stores the whole mutation envelope
-/// verbatim on top of that.
+/// The journal seals a payload under the subject DEK only when the payload
+/// names its subject; a triple or an edge payload falls back to the node-local
+/// journal DEK, which no data-subject erasure destroys, and a client-encrypted
+/// row carries client ciphertext that the sync key still opens. The
+/// dead-letter quarantine stores the whole mutation envelope verbatim on top of
+/// that. So every journal row that names an erased record, and every
+/// dead-letter envelope in any bank that names one or whose content the erased
+/// subject owns, is blanked here (see [`SyncErasure`]).
 ///
 /// Both rows keep their bookkeeping columns so sync's own replay and ack
-/// accounting stay sane; only the payload is replaced with a content-free
-/// marker. Returns the number of journal rows blanked; the dead-letter rows
-/// blanked are counted into the same total.
+/// accounting stay sane; only the payload is replaced with
+/// [`ERASED_SYNC_PAYLOAD`], which a pull skips. Returns the number of journal
+/// and dead-letter rows blanked.
 pub(crate) fn purge_sync_copies(
     tx: &rusqlite::Transaction<'_>,
-    bank_id: &str,
-    triple_ids: &[String],
+    erasure: &SyncErasure,
 ) -> Result<usize, AmError> {
-    if triple_ids.is_empty() {
-        return Ok(0);
-    }
     let mut purged = 0usize;
-    for id in triple_ids {
+    for (bank_id, kind, id) in &erasure.entities {
         purged += tx
             .execute(
-                "UPDATE sync_mutations SET content_sealed = NULL, encrypted = 0
-                 WHERE bank_id = ?1 AND entity_kind = 'triple' AND entity_id = ?2",
-                params![bank_id, id],
+                "UPDATE sync_mutations SET content_sealed = ?4, encrypted = 0
+                 WHERE bank_id = ?1 AND entity_kind = ?2 AND entity_id = ?3",
+                params![bank_id, kind, id, ERASED_SYNC_PAYLOAD],
             )
-            .am("erase sync journal triple")?;
+            .am("erase sync journal")?;
     }
-    purged += purge_dead_letter_copies(tx, bank_id, triple_ids)?;
+    purged += purge_dead_letter_copies(tx, erasure)?;
     Ok(purged)
 }
 
-/// Blank the dead-letter envelopes of the purged triples' mutations.
+/// Blank the dead-letter envelopes, in every bank, that hold erased content.
 ///
-/// `sync_dead_letter` has no `entity_kind` or `entity_id` column, so the match is
-/// the same Rust-side envelope parse the persona purge uses. Returns the number
-/// of envelopes blanked.
+/// A quarantined copy can sit in a bank that holds no live row of the subject
+/// (a refused mutation never wrote one), so every bank is read.
+/// `sync_dead_letter` has no `entity_kind` or `entity_id` column, so the match
+/// is a Rust-side envelope parse. Returns the number of envelopes blanked.
 fn purge_dead_letter_copies(
     tx: &rusqlite::Transaction<'_>,
-    bank_id: &str,
-    triple_ids: &[String],
+    erasure: &SyncErasure,
 ) -> Result<usize, AmError> {
     let rows = {
         let mut stmt = tx
-            .prepare(
-                "SELECT sync_mutation_id, envelope_json FROM sync_dead_letter WHERE bank_id = ?1",
-            )
-            .am("erase triple dead letter prepare")?;
+            .prepare("SELECT sync_mutation_id, bank_id, envelope_json FROM sync_dead_letter")
+            .am("erase dead letter prepare")?;
         let rows = stmt
-            .query_map(params![bank_id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
             })
-            .am("erase triple dead letter query")?;
+            .am("erase dead letter query")?;
         rows.collect::<Result<Vec<_>, _>>()
-            .am("erase triple dead letter rows")?
+            .am("erase dead letter rows")?
     };
     let mut purged = 0usize;
-    for (mutation_id, envelope) in rows {
-        let is_purged_triple =
-            crate::sqlite_erase_purge::envelope_entity_kind(&envelope).as_deref() == Some("triple")
-                && envelope_entity_id(&envelope).is_some_and(|id| triple_ids.contains(&id));
-        if is_purged_triple {
+    for (mutation_id, bank_id, envelope) in rows {
+        if erasure.names_envelope(&bank_id, &envelope) {
             purged += tx
                 .execute(
                     "UPDATE sync_dead_letter SET envelope_json = ?2 WHERE sync_mutation_id = ?1",
-                    params![mutation_id, crate::sqlite_erase_purge::ERASED_SYNC_ENVELOPE],
+                    params![mutation_id, ERASED_SYNC_PAYLOAD],
                 )
-                .am("erase triple dead letter blank")?;
+                .am("erase dead letter blank")?;
         }
     }
     Ok(purged)
-}
-
-/// The `entity_id` recorded inside a dead-letter envelope's mutation JSON.
-pub(crate) fn envelope_entity_id(envelope_json: &str) -> Option<String> {
-    serde_json::from_str::<serde_json::Value>(envelope_json)
-        .ok()?
-        .get("entity_id")?
-        .as_str()
-        .map(str::to_owned)
 }
 
 #[cfg(test)]

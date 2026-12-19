@@ -245,6 +245,33 @@ fn dead_letter_reopen_keeps_the_first_seen_stamp() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].first_seen, "2026-01-01T00:00:00Z");
     assert_eq!(rows[0].detail, "second failure");
+    assert_eq!(
+        rows[0].envelope_json, r#"{"sync_mutation_id":"mut-poison"}"#,
+        "a reopen keeps the first envelope"
+    );
+}
+
+#[test]
+fn dead_letter_reopen_with_the_erased_marker_replaces_the_envelope() {
+    let store = store();
+    let mut reopened = dlq("mut-erased", "2026-01-01T00:00:00Z");
+    reopened.envelope_json = r#"{"content":"erased-subject-secret"}"#.into();
+    store.dead_letter_open(&reopened).expect("open");
+    reopened.envelope_json = crate::ERASED_SYNC_PAYLOAD.into();
+    store.dead_letter_open(&reopened).expect("reopen erased");
+    let envelope = |s: &crate::sqlite::SqliteStore| {
+        s.dead_letter_list("b1", DeadLetterStatus::Open, 10)
+            .expect("list")
+            .remove(0)
+            .envelope_json
+    };
+    assert_eq!(envelope(&store), crate::ERASED_SYNC_PAYLOAD);
+    // A later reopen with content never puts content back over the marker.
+    reopened.envelope_json = r#"{"content":"erased-subject-secret"}"#.into();
+    store
+        .dead_letter_open(&reopened)
+        .expect("reopen with content");
+    assert_eq!(envelope(&store), crate::ERASED_SYNC_PAYLOAD);
 }
 
 #[test]

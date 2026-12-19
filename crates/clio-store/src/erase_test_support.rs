@@ -349,3 +349,21 @@ pub(crate) fn seed_ghost(store: &dyn Store, bank: &str, subject: &str) -> String
         .unwrap();
     item
 }
+
+/// A persona stable entry carrying a sealed context, for the erasure scope
+/// tests (persona context is bank-scoped, so these tests probe which banks the
+/// erasure purges).
+pub(crate) fn persona_with_context(bank: &str) -> clio_types::PersonaStableEntry {
+    clio_types::PersonaStableEntry {
+        bank_id: bank.into(),
+        key: "stable-key".into(),
+        value: "stable value".into(),
+        confidence: Some(0.9),
+        source: "explicit".into(),
+        source_ref: Some("turn_1".into()),
+        context: Some("another subject's persona context".into()),
+        admission_score: 0.5,
+        as_of: "2026-06-01T00:00:00Z".into(),
+        valid_until: None,
+    }
+}

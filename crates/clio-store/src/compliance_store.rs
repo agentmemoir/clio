@@ -53,8 +53,7 @@ pub(crate) struct PurgedTriples {
 /// What one bank's derived-row purge removed, shared by the backend drivers.
 ///
 /// A named tally rather than a tuple, because the erasure transaction has to
-/// fold several banks together and has to carry the deleted triple ids forward
-/// to blank the sync-journal and dead-letter copies of the same content.
+/// fold several banks together.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct BankPurge {
     /// Dense vector rows deleted.
@@ -65,9 +64,6 @@ pub(crate) struct BankPurge {
     pub(crate) memtree: usize,
     /// SPO triple rows deleted.
     pub(crate) triples: usize,
-    /// Ids of the deleted triple rows, so their sync-derived payload copies can
-    /// be blanked in the same transaction.
-    pub(crate) triple_ids: Vec<String>,
     /// Derived (hub-distilled) items purged because they referenced an erased
     /// item.
     pub(crate) derived_items: Vec<String>,
@@ -80,7 +76,6 @@ impl BankPurge {
         self.edges += other.edges;
         self.memtree += other.memtree;
         self.triples += other.triples;
-        self.triple_ids.extend(other.triple_ids);
         self.derived_items.extend(other.derived_items);
     }
 }

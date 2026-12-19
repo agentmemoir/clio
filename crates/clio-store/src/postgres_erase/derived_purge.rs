@@ -30,8 +30,11 @@
 
 use crate::compliance_store::{BankPurge, EraseRow, PurgedTriples};
 use crate::distilled_unit::HUB_DISTILL_EDGE_RELATIONSHIP;
+use crate::erase_sync_copies::{
+    KIND_ASSOC, KIND_BELIEF, KIND_FAILURE, KIND_ITEM, KIND_TASK, KIND_TRIPLE, SyncErasure,
+};
 use crate::migrate::IntoAmError;
-use crate::postgres_erase::triple_purge::{purge_item_triples, purge_sync_copies};
+use crate::postgres_erase::triple_purge::purge_item_triples;
 use clio_types::AmError;
 
 /// Item rows (metadata only) for one subject in one bank.
@@ -70,12 +73,28 @@ pub(crate) fn select_subject_banks(
     Ok(rows.iter().map(|r| r.get(0)).collect())
 }
 
+/// Every bank holding beliefs of the subject.
+pub(crate) fn select_belief_banks(
+    tx: &mut postgres::Transaction<'_>,
+    subject_id: &str,
+) -> Result<Vec<String>, AmError> {
+    let rows = tx
+        .query(
+            "SELECT DISTINCT bank_id FROM beliefs WHERE subject_id = $1 ORDER BY bank_id",
+            &[&subject_id],
+        )
+        .am("erase belief banks")?;
+    Ok(rows.iter().map(|r| r.get(0)).collect())
+}
+
 /// Purge one bank's index rows for the subject's items and their distilled
-/// referrers, and blank the sync-derived copies of the purged triples.
+/// referrers, their task and failure records, and the subject's beliefs, and
+/// name every purged record in `sync` for the sync-copy purge.
 pub(crate) fn purge_bank(
     tx: &mut postgres::Transaction<'_>,
     bank_id: &str,
     items: &[EraseRow],
+    sync: &mut SyncErasure,
 ) -> Result<BankPurge, AmError> {
     let erased_ids: Vec<String> = items.iter().map(|r| r.item_id.clone()).collect();
     let derived = distilled_referrers(tx, bank_id, &erased_ids)?;
@@ -83,6 +102,14 @@ pub(crate) fn purge_bank(
         derived_items: derived.clone(),
         ..BankPurge::default()
     };
+    sync.add(
+        bank_id,
+        KIND_ITEM,
+        erased_ids.iter().chain(&derived).cloned(),
+    );
+    for item_id in &erased_ids {
+        purge_item_records(tx, bank_id, item_id, sync)?;
+    }
     for row in items {
         out.vectors += tx
             .execute(
@@ -102,33 +129,116 @@ pub(crate) fn purge_bank(
             &[&row.item_id, &bank_id],
         )
         .am("erase tsv")?;
-        out.edges += tx
-            .execute(
-                "DELETE FROM assoc_edges WHERE bank_id = $1 AND (source_id = $2 OR target_id = $2)",
-                &[&bank_id, &row.item_id],
-            )
-            .am("erase assoc")?
-            .try_into()
-            .unwrap_or(0usize);
+        let edges = delete_item_edges(tx, bank_id, &row.item_id)?;
+        out.edges += edges.len();
+        sync.add(bank_id, KIND_ASSOC, edges);
         out.memtree += purge_memtree(tx, bank_id, &row.item_id)?;
         let purged = purge_item_triples(tx, bank_id, &row.item_id)?;
         out.triples += purged.rows;
-        out.triple_ids.extend(purged.ids);
+        sync.add(bank_id, KIND_TRIPLE, purged.ids);
     }
     for item_id in &derived {
         let (v, e, m, t) = purge_derived_item(tx, bank_id, item_id)?;
         out.vectors += v;
-        out.edges += e;
+        out.edges += e.len();
+        sync.add(bank_id, KIND_ASSOC, e);
         out.memtree += m;
         out.triples += t.rows;
-        out.triple_ids.extend(t.ids);
+        sync.add(bank_id, KIND_TRIPLE, t.ids);
     }
-    // The sync journal and the dead-letter quarantine hold their own copies of
-    // a triple's payload, sealed under this node's journal DEK — which no
-    // data-subject erasure destroys. Blank them here, while the erased triple
-    // ids are still in hand.
-    purge_sync_copies(tx, bank_id, &out.triple_ids)?;
+    let subject_id = sync.subject_id.clone();
+    let beliefs = purge_beliefs(tx, bank_id, &subject_id)?;
+    sync.add(bank_id, KIND_BELIEF, beliefs);
     Ok(out)
+}
+
+/// Delete the task and failure records an erased item carries, and name them
+/// with the item for the sync purge. See
+/// `crate::sqlite_erase_records::purge_item_records` for why a task id another
+/// subject shares is not used as a name.
+fn purge_item_records(
+    tx: &mut postgres::Transaction<'_>,
+    bank_id: &str,
+    item_id: &str,
+    sync: &mut SyncErasure,
+) -> Result<(), AmError> {
+    let tasks = string_column(
+        tx,
+        "SELECT DISTINCT task_id FROM task_records t
+         WHERE bank_id = $1 AND item_id = $2
+           AND NOT EXISTS (SELECT 1 FROM task_records o
+                           WHERE o.bank_id = t.bank_id AND o.task_id = t.task_id
+                             AND o.subject_id <> t.subject_id)",
+        bank_id,
+        item_id,
+    )?;
+    sync.add(bank_id, KIND_TASK, tasks);
+    let failures = string_column(
+        tx,
+        "DELETE FROM failure_records WHERE bank_id = $1 AND item_id = $2 RETURNING id",
+        bank_id,
+        item_id,
+    )?;
+    sync.add(bank_id, KIND_FAILURE, failures);
+    tx.execute(
+        "DELETE FROM task_records WHERE bank_id = $1 AND item_id = $2",
+        &[&bank_id, &item_id],
+    )
+    .am("erase task records")?;
+    Ok(())
+}
+
+/// One text column of the rows `sql` selects for `($1, $2)`.
+fn string_column(
+    tx: &mut postgres::Transaction<'_>,
+    sql: &str,
+    first: &str,
+    second: &str,
+) -> Result<Vec<String>, AmError> {
+    let rows = tx.query(sql, &[&first, &second]).am("erase ids")?;
+    Ok(rows.iter().map(|r| r.get(0)).collect())
+}
+
+/// Delete the association edges touching one item; returns their ids.
+fn delete_item_edges(
+    tx: &mut postgres::Transaction<'_>,
+    bank_id: &str,
+    item_id: &str,
+) -> Result<Vec<String>, AmError> {
+    string_column(
+        tx,
+        "DELETE FROM assoc_edges WHERE bank_id = $1 AND (source_id = $2 OR target_id = $2)
+         RETURNING id",
+        bank_id,
+        item_id,
+    )
+}
+
+/// Delete the subject's beliefs in one bank and their confidence history;
+/// returns the deleted belief ids. The `proposition_key` and the confidence
+/// history are plaintext, so shredding the DEK alone leaves them readable.
+fn purge_beliefs(
+    tx: &mut postgres::Transaction<'_>,
+    bank_id: &str,
+    subject_id: &str,
+) -> Result<Vec<String>, AmError> {
+    let ids = string_column(
+        tx,
+        "SELECT id FROM beliefs WHERE bank_id = $1 AND subject_id = $2 ORDER BY id FOR UPDATE",
+        bank_id,
+        subject_id,
+    )?;
+    tx.execute(
+        "DELETE FROM belief_confidence_entries WHERE belief_id = ANY($1)",
+        &[&ids],
+    )
+    .am("erase belief history")?;
+    tx.execute(
+        "DELETE FROM beliefs WHERE bank_id = $1 AND subject_id = $2",
+        &[&bank_id, &subject_id],
+    )
+    .am("erase beliefs")?;
+    Ok(ids)
 }
 
 /// Delete the subject's MemTree leaf nodes and dirty their ancestor chain.
@@ -212,7 +322,7 @@ fn purge_derived_item(
     tx: &mut postgres::Transaction<'_>,
     bank_id: &str,
     item_id: &str,
-) -> Result<(usize, usize, usize, PurgedTriples), AmError> {
+) -> Result<(usize, Vec<String>, usize, PurgedTriples), AmError> {
     let vectors: usize = tx
         .execute(
             "DELETE FROM item_embeddings WHERE item_id = $1 AND bank_id = $2",
@@ -231,14 +341,7 @@ fn purge_derived_item(
         &[&item_id, &bank_id],
     )
     .am("erase derived tsv")?;
-    let edges: usize = tx
-        .execute(
-            "DELETE FROM assoc_edges WHERE bank_id = $1 AND (source_id = $2 OR target_id = $2)",
-            &[&bank_id, &item_id],
-        )
-        .am("erase derived assoc")?
-        .try_into()
-        .unwrap_or(0usize);
+    let edges = delete_item_edges(tx, bank_id, item_id)?;
     let memtree = purge_memtree(tx, bank_id, item_id)?;
     let triples = purge_item_triples(tx, bank_id, item_id)?;
     tx.execute(
@@ -248,3 +351,7 @@ fn purge_derived_item(
     .am("erase derived content")?;
     Ok((vectors, edges, memtree, triples))
 }
+
+#[cfg(test)]
+#[path = "postgres_erase_records_tests.rs"]
+mod postgres_erase_records_tests;

@@ -36,15 +36,19 @@ use crate::compliance_store::{
     SubjectEraseSpec, validate_spec,
 };
 use crate::erase_hash::sha256_hex;
+use crate::erase_sync_copies::SyncErasure;
 use crate::migrate::IntoAmError;
 use crate::model::ItemIdentity;
 use crate::postgres::PostgresStore;
-use crate::postgres_erase::derived_purge::{purge_bank, select_items, select_subject_banks};
+use crate::postgres_erase::derived_purge::{
+    purge_bank, select_belief_banks, select_items, select_subject_banks,
+};
 use crate::postgres_erase::persona_purge::{
     bank_has_persona_context, lock_persona_erase, purge_persona_context,
     write_persona_erase_tombstone,
 };
 use crate::postgres_erase::tombstone::insert_tombstone;
+use crate::postgres_erase::triple_purge::purge_sync_copies;
 use clio_types::{AmError, ErrorCode};
 
 mod derived_purge;
@@ -103,12 +107,18 @@ impl ComplianceStore for PostgresStore {
             let already_shredded = key_row.is_some_and(|row| row.get::<_, bool>(0));
             let items = select_items(&mut tx, spec.bank_id, spec.subject_id)?;
             let subject_banks = select_subject_banks(&mut tx, spec.subject_id)?;
+            let belief_banks = select_belief_banks(&mut tx, spec.subject_id)?;
             // Persona context is bank-scoped and carries no subject
             // attribution: when the subject has neither items nor a key, its
             // bank's persona context rows are still erasable content (fail
             // closed) so the verified erasure can purge them.
             let persona_context = bank_has_persona_context(&mut tx, spec.bank_id)?;
-            if items.is_empty() && subject_banks.is_empty() && !key_exists && !persona_context {
+            if items.is_empty()
+                && subject_banks.is_empty()
+                && belief_banks.is_empty()
+                && !key_exists
+                && !persona_context
+            {
                 return Err(AmError::new(
                     ErrorCode::NotFound,
                     format!("no rows for subject `{}` in bank", spec.subject_id),
@@ -116,21 +126,34 @@ impl ComplianceStore for PostgresStore {
             }
 
             // The DEK is global: fan the derived-structure purge out to every
-            // other bank where the subject's items actually reside.
+            // other bank where the subject's items or beliefs actually reside.
+            let mut sync = SyncErasure::new(spec.subject_id);
             let mut all_rows = items;
-            let mut purge = purge_bank(&mut tx, spec.bank_id, &all_rows)?;
-            for bank in &subject_banks {
-                if bank == spec.bank_id {
-                    continue;
-                }
+            let mut purge = purge_bank(&mut tx, spec.bank_id, &all_rows, &mut sync)?;
+            let mut fan_out: Vec<String> = subject_banks
+                .iter()
+                .chain(&belief_banks)
+                .filter(|bank| bank.as_str() != spec.bank_id)
+                .cloned()
+                .collect();
+            fan_out.sort();
+            fan_out.dedup();
+            for bank in &fan_out {
                 let rows = select_items(&mut tx, bank, spec.subject_id)?;
-                purge.absorb(purge_bank(&mut tx, bank, &rows)?);
+                purge.absorb(purge_bank(&mut tx, bank, &rows, &mut sync)?);
                 all_rows.extend(rows);
             }
+            // The sync journal and the dead-letter quarantine hold their own
+            // copies of the purged records' payloads, some sealed under this
+            // node's journal DEK, which no data-subject erasure destroys. Blank
+            // them while the erased ids are still in hand.
+            purge_sync_copies(&mut tx, &sync)?;
 
             // Persona context is bank-scoped (persona rows carry no subject
-            // attribution): purge it in every bank this verified erasure
-            // touches — the requesting bank plus every fan-out bank. Each bank
+            // attribution): purge it in the requesting bank plus every bank
+            // that holds the subject's items. A bank that holds only the
+            // subject's beliefs is not one: its persona context belongs to
+            // other subjects. Each bank
             // is serialized under its `persona-erase` advisory lock first, so
             // a concurrent persona write transaction for that bank commits
             // (or fails closed on the tombstone) before this erase purges it;
@@ -292,8 +315,8 @@ impl ComplianceStore for PostgresStore {
 
 impl PostgresStore {
     /// The bank set the erasure effect fans out to for one subject: the
-    /// requesting bank plus every bank holding the subject's items, sorted.
-    /// This is the same `SELECT DISTINCT` the erasure transaction reads, so
+    /// requesting bank plus every bank holding the subject's items or beliefs,
+    /// sorted. This is the same bank query the erasure transaction reads, so
     /// the coordination seam takes its live set from here and never from a
     /// separately configured list.
     ///
@@ -303,7 +326,9 @@ impl PostgresStore {
         self.with_client(|client| {
             let rows = client
                 .query(
-                    "SELECT DISTINCT bank_id FROM items WHERE subject_id = $1 ORDER BY bank_id",
+                    "SELECT bank_id FROM items WHERE subject_id = $1
+                     UNION SELECT bank_id FROM beliefs WHERE subject_id = $1
+                     ORDER BY bank_id",
                     &[&subject_id],
                 )
                 .am("erase bank set")?;

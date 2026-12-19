@@ -11,8 +11,9 @@
 //! - The table of write routes and the shared erased-subject assertion
 //!
 //! ## Does not own
-//! - The per-route erasure guards (`item_update`, `belief_tx`,
-//!   `opaque_item_persist`)
+//! - The per-route erasure guards (`item_update`, `opaque_item_persist`).
+//!   A confidence append has no route here: the erasure deletes the subject's
+//!   beliefs, so the append names no belief (`belief_tx_tests`).
 //! - The erasure fixtures (`erase_test_support`)
 //!
 //! ## Boundary
@@ -23,8 +24,6 @@
 //! Test-only. Never compiled into production builds.
 
 use crate::batch_model::BatchStore;
-use crate::belief_store::BeliefStore;
-use crate::belief_store::belief_store_belief_tests::mk_belief;
 use crate::compliance_store::ComplianceStore;
 use crate::db_url::postgres_url_from_env;
 use crate::erase_test_support::{local_kms, memory_item, opaque_write, spec, unique};
@@ -32,7 +31,7 @@ use crate::pg_lock::lock_pg_test;
 use crate::postgres::PostgresStore;
 use crate::sqlite::SqliteStore;
 use crate::store::Store;
-use clio_types::{AmError, ConfidenceEntry, ErrorCode, MemoryItem, SourceType};
+use clio_types::{AmError, ErrorCode, MemoryItem};
 use std::sync::Arc;
 
 /// Same-subject revision of `seeded` that would rewrite content if allowed.
@@ -43,10 +42,6 @@ fn revised(seeded: &MemoryItem) -> MemoryItem {
     revised
 }
 
-fn append_entry() -> ConfidenceEntry {
-    ConfidenceEntry::new("2026-07-14", 0.65, "turn_340", SourceType::AgentInferred).expect("entry")
-}
-
 #[test]
 fn sqlite_every_non_key_creating_write_route_refuses_an_erased_subject() {
     let kms = local_kms();
@@ -54,12 +49,8 @@ fn sqlite_every_non_key_creating_write_route_refuses_an_erased_subject() {
     let bank = unique("route-matrix-bank");
     let subject = unique("route-matrix-subject");
     let item_id = unique("route-matrix-item");
-    let belief_id = unique("route-matrix-belief");
     store
         .create_memory_item(&memory_item(&bank, &item_id, &subject), "tester")
-        .unwrap();
-    store
-        .create_belief(&mk_belief(&belief_id, &bank, &subject), "agent")
         .unwrap();
     let cipher = store
         .inspect_content_ciphertext(&bank, &item_id)
@@ -71,7 +62,6 @@ fn sqlite_every_non_key_creating_write_route_refuses_an_erased_subject() {
 
     let seeded = memory_item(&bank, &item_id, &subject);
     let opaque_id = unique("route-matrix-opaque");
-    let entry = append_entry();
     // One line per route, so adding a route is one entry.
     let routes: Vec<(&str, Box<dyn Fn() -> Result<(), AmError>>)> = vec![
         (
@@ -81,10 +71,6 @@ fn sqlite_every_non_key_creating_write_route_refuses_an_erased_subject() {
         (
             "item_update",
             Box::new(|| store.update_memory_item(&revised(&seeded), "tester")),
-        ),
-        (
-            "confidence_append",
-            Box::new(|| store.append_confidence(&bank, &belief_id, &entry, "agent")),
         ),
     ];
     for (route, run) in routes {
@@ -108,12 +94,8 @@ fn postgres_every_non_key_creating_write_route_refuses_an_erased_subject() {
     let bank = unique("pg-route-matrix-bank");
     let subject = unique("pg-route-matrix-subject");
     let item_id = unique("pg-route-matrix-item");
-    let belief_id = unique("pg-route-matrix-belief");
     store
         .create_memory_item(&memory_item(&bank, &item_id, &subject), "tester")
-        .unwrap();
-    store
-        .create_belief(&mk_belief(&belief_id, &bank, &subject), "agent")
         .unwrap();
     let cipher = store
         .inspect_content_ciphertext(&bank, &item_id)
@@ -125,7 +107,6 @@ fn postgres_every_non_key_creating_write_route_refuses_an_erased_subject() {
 
     let seeded = memory_item(&bank, &item_id, &subject);
     let opaque_id = unique("pg-route-matrix-opaque");
-    let entry = append_entry();
     // One line per route, so adding a route is one entry.
     let routes: Vec<(&str, Box<dyn Fn() -> Result<(), AmError>>)> = vec![
         (
@@ -136,10 +117,6 @@ fn postgres_every_non_key_creating_write_route_refuses_an_erased_subject() {
             "item_update",
             Box::new(|| store.update_memory_item(&revised(&seeded), "tester")),
         ),
-        (
-            "confidence_append",
-            Box::new(|| store.append_confidence(&bank, &belief_id, &entry, "agent")),
-        ),
     ];
     for (route, run) in routes {
         let err = run().unwrap_err();
@@ -148,9 +125,7 @@ fn postgres_every_non_key_creating_write_route_refuses_an_erased_subject() {
 
     store
         .test_execute(&format!(
-            "DELETE FROM belief_confidence_entries WHERE belief_id = '{belief_id}'; \
-             DELETE FROM beliefs WHERE bank_id = '{bank}'; \
-             DELETE FROM index_pending WHERE bank_id = '{bank}'; \
+            "DELETE FROM index_pending WHERE bank_id = '{bank}'; \
              DELETE FROM items WHERE bank_id = '{bank}'; \
              DELETE FROM subject_keys WHERE subject_id = '{subject}'; \
              DELETE FROM compliance_tombstones WHERE bank_id = '{bank}';"

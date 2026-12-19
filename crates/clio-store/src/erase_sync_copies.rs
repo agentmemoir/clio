@@ -1,0 +1,122 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for deciding which sync-derived copies a
+//! compliance erasure must blank: the sync journal rows and dead-letter
+//! envelopes that name a record the erasure destroyed, or whose plaintext
+//! content belongs to the erased subject.
+//!
+//! ## Owns
+//! - [`SyncErasure`], the erased records as the sync copies name them
+//!   (`bank_id`, `entity_kind`, `entity_id`), plus the erased subject id
+//! - The dead-letter envelope match shared by the SQLite and Postgres purges
+//! - [`ERASED_SYNC_PAYLOAD`], the content-free marker written over a purged copy
+//!
+//! ## Does not own
+//! - The purge SQL (`sqlite_erase_triples`, `postgres_erase::triple_purge`)
+//! - The persona-context purge, which is bank-scoped (`sqlite_erase_purge`)
+//!
+//! ## Boundary
+//!
+//! Changes to which sync copies an erasure reaches should normally require
+//! changes here. Changes to the purge SQL should not.
+
+use serde_json::Value;
+
+/// Content-free marker written over a purged sync journal payload or
+/// dead-letter envelope. The row and its bookkeeping stay; the payload does
+/// not. A pull skips a journal row that carries it, and a dead-letter reopen
+/// never puts content back over it.
+pub const ERASED_SYNC_PAYLOAD: &str = r#"{"erased":true}"#;
+
+/// Sync entity kinds an erasure can name, as `sync_mutations.entity_kind`
+/// stores them.
+pub(crate) const KIND_ITEM: &str = "item";
+pub(crate) const KIND_TRIPLE: &str = "triple";
+pub(crate) const KIND_ASSOC: &str = "assoc_edge";
+pub(crate) const KIND_TASK: &str = "task";
+pub(crate) const KIND_FAILURE: &str = "failure";
+pub(crate) const KIND_BELIEF: &str = "belief";
+
+/// The records one erasure destroyed, named the way the sync journal and
+/// dead-letter rows name them.
+#[derive(Debug, Default)]
+pub(crate) struct SyncErasure {
+    /// The erased data subject.
+    pub(crate) subject_id: String,
+    /// `(bank_id, entity_kind, entity_id)` of every erased record.
+    pub(crate) entities: Vec<(String, &'static str, String)>,
+}
+
+impl SyncErasure {
+    pub(crate) fn new(subject_id: &str) -> Self {
+        Self {
+            subject_id: subject_id.to_owned(),
+            entities: Vec::new(),
+        }
+    }
+
+    /// Record erased records of one kind in one bank.
+    pub(crate) fn add(
+        &mut self,
+        bank_id: &str,
+        kind: &'static str,
+        ids: impl IntoIterator<Item = String>,
+    ) {
+        self.entities
+            .extend(ids.into_iter().map(|id| (bank_id.to_owned(), kind, id)));
+    }
+
+    fn names(&self, bank_id: &str, kind: &str, id: &str) -> bool {
+        self.entities
+            .iter()
+            .any(|(b, k, i)| b == bank_id && *k == kind && i == id)
+    }
+
+    /// Whether a dead-letter envelope (the whole mutation JSON) in `bank_id`
+    /// holds erased content: it names an erased record of that bank, or its
+    /// plaintext content is owned by the erased subject. Ownership is read
+    /// only where each kind records it: an item's or belief's own
+    /// `subject_id`, a task's or failure's carrier `item.subject_id`, and an
+    /// edge's endpoints. A nested value elsewhere (an item snapshot, say) is
+    /// another record's data and never matches. Client ciphertext content
+    /// matches only through the record it names.
+    pub(crate) fn names_envelope(&self, bank_id: &str, envelope_json: &str) -> bool {
+        let Ok(envelope) = serde_json::from_str::<Value>(envelope_json) else {
+            return false;
+        };
+        let Some(kind) = envelope.get("entity_kind").and_then(Value::as_str) else {
+            return false;
+        };
+        if let Some(id) = envelope.get("entity_id").and_then(Value::as_str)
+            && self.names(bank_id, kind, id)
+        {
+            return true;
+        }
+        let Some(data) = envelope
+            .get("content")
+            .filter(|c| c.get("mode").and_then(Value::as_str) == Some("plain"))
+            .and_then(|c| c.get("data"))
+        else {
+            return false;
+        };
+        let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
+        let subject = Some(self.subject_id.clone());
+        match kind {
+            KIND_ITEM | KIND_BELIEF => text(data, "subject_id") == subject,
+            KIND_TASK | KIND_FAILURE => {
+                data.get("item").and_then(|item| text(item, "subject_id")) == subject
+            }
+            KIND_ASSOC => ["source_id", "target_id"]
+                .iter()
+                .any(|end| text(data, end).is_some_and(|id| self.names(bank_id, KIND_ITEM, &id))),
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "erase_sync_copies_tests.rs"]
+mod erase_sync_copies_tests;

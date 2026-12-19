@@ -221,7 +221,10 @@ pub(crate) fn conflict_count_sqlite(store: &SqliteStore, bank_id: &str) -> Resul
     })
 }
 
-/// SQLite body of `SyncStore::dead_letter_open`: open/reopen a DLQ row.
+/// SQLite body of `SyncStore::dead_letter_open`: open/reopen a DLQ row. A
+/// reopen keeps the first envelope, except that the erased marker
+/// ([`crate::ERASED_SYNC_PAYLOAD`]) always replaces it: a mutation refused
+/// for an erased subject must not keep the content an earlier refusal stored.
 pub(crate) fn dead_letter_open_sqlite(
     store: &SqliteStore,
     row: &SyncDeadLetterRow,
@@ -245,6 +248,8 @@ pub(crate) fn dead_letter_open_sqlite(
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
              ON CONFLICT (sync_mutation_id) DO UPDATE SET \
              reason_code = excluded.reason_code, detail = excluded.detail, \
+             envelope_json = CASE WHEN excluded.envelope_json = ?10 \
+               THEN excluded.envelope_json ELSE sync_dead_letter.envelope_json END, \
              status = excluded.status, last_error = excluded.last_error, \
              updated_at = excluded.updated_at",
             params![
@@ -257,6 +262,7 @@ pub(crate) fn dead_letter_open_sqlite(
                 first_seen,
                 row.last_error,
                 now,
+                crate::ERASED_SYNC_PAYLOAD,
             ],
         )
         .am("sync dlq upsert")?;
