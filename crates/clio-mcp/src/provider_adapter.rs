@@ -17,7 +17,7 @@
 //!
 //! ## Does not own
 //! - MCP argument decoding or routing (`portability_tools.rs`)
-//! - Underlying HTTP transport (`clio-index::get_json`)
+//! - Which fetch a page takes and its retries (`provider_http`)
 //! - Gated admission decision logic (`clio-admission`)
 //! - Durable storage SQL (`clio-store`)
 //!
@@ -31,7 +31,6 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration;
 
 use clio_admission::AdmissionPolicy;
 use clio_admission::gated::{GateRequest, gated_create_raw};
@@ -44,13 +43,13 @@ use clio_types::{
 };
 use serde_json::{Value, json};
 
+use crate::provider_http::fetch_with_retry;
 use crate::runtime::{McpState, StderrSinks, StoreSignals};
 use crate::write_tools::{admission_policy, opt_bool, opt_str};
 
 const DEFAULT_MEM0_BASE_URL: &str = "https://api.mem0.ai/v1";
 const DEFAULT_PAGE_SIZE: u64 = 50;
 const DEFAULT_MAX_ITEMS: u64 = 500;
-const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The environment the credential fallback reads, as a seam a test can supply.
 pub(crate) type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -354,41 +353,6 @@ fn percent_encode(value: &str) -> String {
         }
     }
     out
-}
-
-/// GET one provider page, retrying a transient failure. A host an MCP caller
-/// allowlisted is fetched with `get_json_public`, which refuses a non-public
-/// resolved address.
-fn fetch_with_retry(
-    state: &McpState,
-    url: &str,
-    auth_header: Option<&str>,
-) -> Result<Value, AmError> {
-    let get = if crate::provider_destination::mcp_added_host(state, url) {
-        clio_index::get_json_public
-    } else {
-        clio_index::get_json
-    };
-    let mut attempts = 0u64;
-    loop {
-        attempts += 1;
-        match get(url, HTTP_TIMEOUT, auth_header) {
-            Ok(val) => return Ok(val),
-            Err(err) if attempts < 3 && is_retryable_error(&err) => {
-                std::thread::sleep(Duration::from_millis(50 * attempts));
-            }
-            Err(err) => return Err(err),
-        }
-    }
-}
-
-fn is_retryable_error(err: &AmError) -> bool {
-    let text = err.to_string();
-    text.contains("HTTP 429")
-        || text.contains("HTTP 503")
-        || text.contains("sidecar unreachable")
-        || text.contains("timed out")
-        || text.contains("connect failed")
 }
 
 fn parse_mem0_items(resp: &Value) -> Result<Vec<Value>, AmError> {
