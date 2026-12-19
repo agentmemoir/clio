@@ -126,7 +126,7 @@ fn a_not_full_page_advances_past_every_returned_row() {
     seed(&a, BANK, "i-a", "2026-01-01T00:00:01Z");
     seed(&a, BANK, "i-b", "2026-01-01T00:00:02Z");
     seed(&a, BANK, "i-prior", "2026-01-01T00:00:09Z");
-    close_prior(&a, BANK, "i-prior", "i-new", "2026-01-01T00:00:00Z");
+    close_prior(&a, BANK, "i-prior", "i-new", "2026-01-01T00:00:09Z");
 
     push(&cfg_a, &[BANK.to_owned()]).expect("push the page");
     let cursor = kind_watermark(&cfg_a, BANK, "item").expect("item cursor");

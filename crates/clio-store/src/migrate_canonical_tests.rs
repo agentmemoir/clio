@@ -258,3 +258,12 @@ fn a_close_over_an_unplaceable_start_keeps_the_requested_stamp() {
     assert_eq!(close_stamp("2025-01-01", "2025-01-01"), "2025-01-01");
     assert_eq!(close_stamp("not a stamp", "not a stamp"), "not a stamp");
 }
+
+/// A released row may start on a bare date; a close before it is still refused.
+#[test]
+fn a_bare_date_start_still_bounds_the_close() {
+    let refused = super::refuse_close_before_start;
+    assert!(refused("r", "2024-01-01", "2023-06-01T00:00:00Z").is_err());
+    assert!(refused("r", "2024-01-01T00:00:00Z", "2023-06-01").is_err());
+    assert!(refused("r", "2024-01-01", "2024-01-01T00:00:00Z").is_ok());
+}

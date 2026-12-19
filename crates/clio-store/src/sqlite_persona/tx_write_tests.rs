@@ -120,3 +120,28 @@ fn erased_bank_refuses_a_persona_write() {
         .unwrap_err();
     assert_eq!(pref_err.code, ErrorCode::ErasedSubject);
 }
+
+#[test]
+fn a_backdated_stable_write_is_refused_and_keeps_the_current_value() {
+    let store = store();
+    let bank = unique("sqlite-persona-backdated");
+    let current = stable(&bank, "style", "terse", 0.9, "2026-09-10T00:00:00Z");
+    store.put_stable_entry(&current, "agent").unwrap();
+    let backdated = stable(&bank, "style", "detailed", 0.7, "2020-01-01T00:00:00Z");
+    let err = store
+        .put_stable_entry(&backdated, "agent")
+        .expect_err("a value cannot end the current one before it began");
+    assert_eq!(err.code, ErrorCode::InvalidArgument, "{err:?}");
+    let open: i64 = store
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM persona_stable_entries \
+                 WHERE bank_id = ?1 AND attr_key = 'style' AND valid_until IS NULL",
+                rusqlite::params![bank],
+                |r| r.get(0),
+            )
+            .am("test read")
+        })
+        .unwrap();
+    assert_eq!(open, 1, "the current value is still open");
+}

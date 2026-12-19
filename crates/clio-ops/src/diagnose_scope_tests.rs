@@ -32,6 +32,12 @@ use clio_store::{
 };
 use clio_types::AmError;
 
+#[test]
+fn driver_error_text_is_redacted_before_it_becomes_a_finding() {
+    let shown = crate::diagnose::sanitize("connect postgres://u:pa@ss@db/x failed\nretry");
+    assert_eq!(shown, "connect postgres://***@db/x failed retry");
+}
+
 /// Seed one store with two banks: one item in `bank-a`, two in `bank-b`.
 fn two_banks() -> clio_store::SqliteStore {
     let store = sqlite();

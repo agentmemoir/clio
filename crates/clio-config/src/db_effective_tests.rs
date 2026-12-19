@@ -108,8 +108,12 @@ fn a_home_less_environment_falls_back_to_the_relative_file() {
 
 #[test]
 fn a_mysql_address_is_refused_with_the_reason() {
-    let document = seeded("mysql://configured/db");
+    let document = seeded("mysql://user:topsecret@configured/db");
     let error = resolve(&document).expect_err("a mysql server cannot be opened");
+    assert!(
+        !error.contains("topsecret"),
+        "the password is not echoed: {error}"
+    );
     assert!(
         error.contains("mysql://"),
         "names what was configured: {error}"

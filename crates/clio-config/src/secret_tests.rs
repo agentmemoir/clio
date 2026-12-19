@@ -111,6 +111,50 @@ fn mask_arrays_and_non_string_secrets() {
 }
 
 #[test]
+fn scalar_array_elements_under_a_secret_name_are_masked() {
+    let masked = masked_clone(&json!({
+        "credentials": {"api_key": ["sk-live-SECRETVALUE", 4821, true]},
+        "password": [["nested-secret"]],
+        "tags": ["plain", "words"],
+        "lesson_max_tokens": [32000]
+    }));
+    assert_eq!(
+        masked["credentials"]["api_key"],
+        json!(["[REDACTED]", "[REDACTED]", "[REDACTED]"]),
+        "leaked: {masked}"
+    );
+    assert_eq!(
+        masked["password"],
+        json!([["[REDACTED]"]]),
+        "leaked: {masked}"
+    );
+    // Lists under ordinary names keep their values.
+    assert_eq!(masked["tags"], json!(["plain", "words"]));
+    assert_eq!(masked["lesson_max_tokens"], json!([32000]));
+    // A path read that lands on the array is masked the same way.
+    let at_path = masked_at_path("credentials.api_key", &json!(["sk-live-SECRETVALUE"]));
+    assert_eq!(at_path, json!(["[REDACTED]"]));
+}
+
+#[test]
+fn scrubbed_clone_scrubs_inline_secrets_in_every_string_leaf() {
+    let scrubbed = scrubbed_clone(&json!({
+        "entity": "api_key: sk-live-SECRET",
+        "notes": ["token=abc123 then more", {"deep": "password: hunter2"}],
+        "password": "named-secret",
+        "count": 3,
+        "plain": "nothing to hide"
+    }));
+    let text = scrubbed.to_string();
+    for leaked in ["sk-live-SECRET", "abc123", "hunter2", "named-secret"] {
+        assert!(!text.contains(leaked), "{leaked} leaked: {text}");
+    }
+    assert_eq!(scrubbed["entity"], json!("api_key: [REDACTED]"));
+    assert_eq!(scrubbed["count"], json!(3));
+    assert_eq!(scrubbed["plain"], json!("nothing to hide"));
+}
+
+#[test]
 fn non_string_leaves_are_masked_under_strong_secret_names() {
     let mut v = json!({
         "password": 123_456,

@@ -27,7 +27,8 @@
 //! require changes here.
 
 use crate::net::{
-    http_target, is_denied_destination, is_loopback_host, parse_scheme_host, strict_http_target,
+    http_target, is_denied_destination, is_loopback_host, parse_scheme_host,
+    redact_url_credentials, strict_http_target,
 };
 use std::net::IpAddr;
 
@@ -153,6 +154,28 @@ fn a_split_refusal_masks_the_password_in_the_url() {
         error.contains("***@[::1/x"),
         "the address is still named: {error}"
     );
+}
+
+#[test]
+fn every_address_password_is_redacted_whole() {
+    // An `@` inside the password ends the userinfo only at the last `@`.
+    assert_eq!(
+        redact_url_credentials("postgres://user:pa@ss@host/db"),
+        "postgres://***@host/db"
+    );
+    // Every address in one message is redacted, not just the first.
+    assert_eq!(
+        redact_url_credentials("from `mysql://a:one@h1/x` to postgres://b:two@h2:5432/y?s=1"),
+        "from `mysql://***@h1/x` to postgres://***@h2:5432/y?s=1"
+    );
+    // A user name alone and text with no address pass through.
+    for plain in [
+        "postgres://clio@host/db",
+        "no address here",
+        "https://h/p@x:y",
+    ] {
+        assert_eq!(redact_url_credentials(plain), plain);
+    }
 }
 
 #[test]
@@ -346,4 +369,32 @@ fn a_public_address_is_not_a_denied_destination() {
         let ip = text.parse::<IpAddr>().expect("address");
         assert!(!is_denied_destination(ip), "{text} must not be denied");
     }
+}
+
+/// A password may hold a delimiter a parser would stop at; none of it may show.
+#[test]
+fn a_password_holding_a_delimiter_is_redacted() {
+    for password in [
+        "pa?ss",
+        "p/ssword",
+        "pa#ss",
+        "p@ss/word",
+        "pa'ss",
+        "pa\"ss",
+        "pa ss",
+        "pa<ss",
+    ] {
+        let url = format!("postgres://ops:{password}@db/am");
+        assert_eq!(
+            redact_url_credentials(&url),
+            "postgres://***@db/am",
+            "{url}"
+        );
+    }
+    assert_eq!(
+        redact_url_credentials("https://a.example,postgres://ops:secret@db/am"),
+        "https://a.example,postgres://***@db/am"
+    );
+    let plain = "cannot reach http://db:5432 for admin@a.example";
+    assert_eq!(redact_url_credentials(plain), plain);
 }

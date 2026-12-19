@@ -198,8 +198,9 @@ fn check_address(url: &str) -> Result<(), String> {
     }
     Err(format!(
         "store.database_url must be a postgres:// or postgresql:// address, or a path to a SQLite \
-         file, got `{url}` ({scheme}://). This build keeps memories in PostgreSQL with pgvector or \
-         in a SQLite file; a {scheme}:// server cannot be opened"
+         file, got `{}` ({scheme}://). This build keeps memories in PostgreSQL with pgvector or \
+         in a SQLite file; a {scheme}:// server cannot be opened",
+        clio_types::net::redact_url_credentials(url)
     ))
 }
 
