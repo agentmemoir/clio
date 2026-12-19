@@ -9,8 +9,8 @@
 //! caller's own audit trail before the refusal returns.
 //!
 //! ## Owns
-//! - `require_scope_bank` and `require_request_bank`: the scope-bank
-//!   comparison and its refusal
+//! - `require_scope_bank`, `require_request_bank`, and `require_open_bank`:
+//!   the scope-bank comparison and its refusal
 //! - The refused-attempt audit row, its operation label, and its detail
 //!
 //! ## Does not own
@@ -28,7 +28,8 @@
 //! Keep this module focused on the cross-bank refusal and its evidence.
 
 use crate::subject_request::{RequestScope, SubjectRequestRecord};
-use clio_store::Store;
+use crate::subject_request_store_wiring::row_to_record;
+use clio_store::{DurableRequestStore, Store};
 use clio_types::{AmError, ErrorCode, OpContext};
 use serde_json::json;
 
@@ -51,6 +52,28 @@ pub(crate) fn require_scope_bank(
     operation: &str,
 ) -> Result<(), AmError> {
     require_request_bank(audit, &record.scope, &record.request_id, ctx, operation)
+}
+
+/// Refuse an `open` whose requested scope, or whose already stored record, is
+/// not in the caller's bank. The stored record is checked before the replay
+/// compares terms, so a foreign id gets the shared refusal and its audit row,
+/// never a term mismatch.
+///
+/// # Errors
+/// As [`require_scope_bank`], or the durable load's own error.
+pub(crate) fn require_open_bank(
+    audit: &dyn Store,
+    durable: &dyn DurableRequestStore,
+    scope: &RequestScope,
+    request_id: &str,
+    ctx: &OpContext,
+) -> Result<(), AmError> {
+    const OPERATION: &str = "subject_request_start";
+    require_request_bank(audit, scope, request_id, ctx, OPERATION)?;
+    match durable.load(request_id)? {
+        Some(row) => require_scope_bank(audit, &row_to_record(&row)?, ctx, OPERATION),
+        None => Ok(()),
+    }
 }
 
 /// Refuse a request scope whose bank is not the caller's bank, with the same

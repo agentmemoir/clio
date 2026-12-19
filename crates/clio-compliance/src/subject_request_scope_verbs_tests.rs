@@ -13,6 +13,8 @@
 //!   refused write changed nothing
 //! - The one-request reach and the privileged-actor gate of `peer_retry`
 //! - The replay of an open that stopped in `Received`
+//! - The order of the gates: a foreign stored id refuses `open` with an audit
+//!   row, and an unprivileged actor is refused before the bank gate runs
 //!
 //! ## Does not own
 //! - The gate itself (`subject_request_scope_gate_tests.rs`)
@@ -28,20 +30,20 @@
 use crate::erase::{EraseSink, EraseVecSink};
 use crate::erasure_reconcile::ErasureRetryEnv;
 use crate::erasure_retry::erasure_action_id;
-use crate::subject_request::{PeerEnablement, RequestKind, RequestState};
+use crate::subject_request::{PeerEnablement, RequestKind, RequestScope, RequestState};
 use crate::subject_request_events::ProtectedAction;
 use crate::subject_request_service::{
     open, peer_disposition, peer_report, peer_retry, record_copy, record_exception, report,
     retry_erasure, review_events,
 };
 use crate::subject_request_service_fixtures::{
-    NOW, copy_row, ctx, env, persist, record, retry_args, scope, store,
+    NOW, copy_row, ctx, env, item, persist, record, retry_args, scope, store,
 };
 use crate::subject_request_store_wiring::row_to_record;
 use crate::test_unique::unique;
 use clio_store::{
     CopyInventoryStore, DurableRequestStore, LocalEventIntent, LocalEventStore,
-    PeerActionDisposition, SqliteStore,
+    PeerActionDisposition, SqliteStore, Store,
 };
 use clio_types::{Actor, AmError, Bank, ErrorCode, OpContext};
 use std::path::Path;
@@ -240,4 +242,82 @@ fn a_replayed_open_left_in_received_begins_the_request() {
         row_to_record(&row).expect("decode").state,
         RequestState::InProgress
     );
+}
+
+/// Seed an item in `bank` whose id is `request_id`, so the audit trail read
+/// can return the gate rows that bank's refusals write under the request id.
+fn anchor_gate_rows(store: &SqliteStore, bank: &str, request_id: &str) {
+    let mut anchor = item(bank, "subject-anchor");
+    anchor.id = request_id.to_owned();
+    store
+        .create_memory_item(&anchor, "tester")
+        .expect("seed the audit anchor");
+}
+
+/// The subject-request gate rows `bank` holds for `request_id`.
+fn gate_rows(store: &SqliteStore, bank: &str, request_id: &str) -> Vec<String> {
+    store
+        .audit_trail(bank, request_id)
+        .expect("audit trail")
+        .events
+        .into_iter()
+        .map(|event| event.operation)
+        .filter(|operation| operation.starts_with("subject_request_"))
+        .collect()
+}
+
+/// A foreign bank opening a stored id with its own scope gets the shared
+/// refusal and an audit row, never the replay's term-mismatch answer.
+#[test]
+fn a_foreign_open_of_a_stored_id_refuses_with_an_audit_row() {
+    let store = store();
+    let id = stored(&store, RequestState::InProgress);
+    anchor_gate_rows(&store, "bank-b", &id);
+    let own_scope = RequestScope::Subject {
+        bank_id: "bank-b".to_owned(),
+        subject_id: "subject-1".to_owned(),
+    };
+    let result = open(
+        &env(&store),
+        &ctx("bank-b"),
+        &id,
+        RequestKind::Erasure,
+        &own_scope,
+        PeerEnablement::NotApplicable,
+        &[],
+        &[],
+        None,
+        None,
+    );
+    assert_foreign("open", result);
+    assert_eq!(gate_rows(&store, "bank-b", &id), ["subject_request_start"]);
+}
+
+/// An unprivileged actor is refused before the bank gate: it never sees the
+/// cross-bank refusal, and no gate row is written.
+#[test]
+fn an_unprivileged_actor_is_refused_before_the_bank_gate() {
+    let store = store();
+    let env = env(&store);
+    let id = stored(&store, RequestState::InProgress);
+    anchor_gate_rows(&store, "bank-b", &id);
+    let agent = OpContext::new(Bank::new("bank-b".to_owned()), Actor::Agent);
+    let row = copy_row("copy-agent", &id, "done", None);
+    let refusals = [
+        ("record_copy", record_copy(&env, &agent, &row).map(|_| ())),
+        (
+            "record_exception",
+            record_exception(&env, &agent, &id, "hold").map(|_| ()),
+        ),
+        (
+            "review_events",
+            review_events(&env, &agent, &id, 10, None).map(|_| ()),
+        ),
+    ];
+    for (verb, result) in refusals {
+        let err = result.expect_err(verb);
+        assert_eq!(err.code, ErrorCode::Forbidden, "{verb}: {err:?}");
+        assert_ne!(err.message, REFUSAL, "{verb} ran the bank gate first");
+    }
+    assert!(gate_rows(&store, "bank-b", &id).is_empty(), "no gate row");
 }

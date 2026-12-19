@@ -43,7 +43,7 @@ use crate::subject_request::{
 };
 use crate::subject_request_events::{ClosureBlock, accept_closure};
 use crate::subject_request_report::report_of;
-use crate::subject_request_scope_gate::{require_request_bank, require_scope_bank};
+use crate::subject_request_scope_gate::{require_open_bank, require_scope_bank};
 use crate::subject_request_store_wiring::{
     closure_inputs, copy_row_closure_facts, erase_from_durable_store, peer_row_closure_facts,
     record_copy_disposition, record_retention_exception, reload_ledger, row_to_record,
@@ -94,7 +94,7 @@ pub fn open(
     verification: Option<VerificationResult>,
     deadline: Option<String>,
 ) -> Result<RequestStatusReport, AmError> {
-    require_request_bank(env.audit, scope, request_id, ctx, "subject_request_start")?;
+    require_open_bank(env.audit, env.durable, scope, request_id, ctx)?;
     let mut ledger = reload_ledger(env.durable)?;
     let outcome = ledger.register_with_terms(
         request_id,
@@ -286,6 +286,7 @@ pub fn record_copy(
     ctx: &OpContext,
     row: &CopyInventoryRow,
 ) -> Result<RequestStatusReport, AmError> {
+    authorize(ctx.actor)?;
     scoped(env, ctx, &row.request_id, "subject_request_copy")?;
     record_copy_disposition(ctx, env.copies, row)?;
     report_of(env, &load_record(env, &row.request_id)?)
@@ -298,6 +299,7 @@ pub fn record_exception(
     request_id: &str,
     reason: &str,
 ) -> Result<RequestStatusReport, AmError> {
+    authorize(ctx.actor)?;
     scoped(env, ctx, request_id, "subject_request_exception")?;
     record_retention_exception(ctx, env.durable, request_id, reason)?;
     report_of(env, &load_record(env, request_id)?)
@@ -311,6 +313,7 @@ pub fn review_events(
     limit: usize,
     cursor: Option<&str>,
 ) -> Result<LocalReviewPage, AmError> {
+    authorize(ctx.actor)?;
     scoped(env, ctx, request_id, "subject_request_events")?;
     let query = LocalReviewQuery {
         limit,
@@ -331,10 +334,7 @@ pub fn peer_report(
     Ok(derived_peer_states(&record, &rows))
 }
 
-/// Record one peer disposition and report the request it names.
-///
-/// Only a harness or system actor may record a peer disposition, the same
-/// privileged-actor gate the copy-disposition path enforces.
+/// Record one peer disposition, as a privileged actor, and report the request.
 pub fn peer_disposition(
     env: &SubjectRequestEnv<'_>,
     ctx: &OpContext,
