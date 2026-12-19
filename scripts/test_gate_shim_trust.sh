@@ -9,7 +9,9 @@ unset GATE_RAW GATE_ACTIVE
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd -P)
 shim="$repo_root/scripts/gate-shim"
-work=$(mktemp -d "${TMPDIR:-/tmp}/gate-shim-trust.XXXXXX")
+# Under target/, not the temporary directory: Linux temporary storage is noexec, and the fake tool must run.
+mkdir -p "$repo_root/target"
+work=$(mktemp -d "$repo_root/target/gate-shim-trust.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/bin" "$work/shims" "$work/evil/scripts"

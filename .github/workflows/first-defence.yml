@@ -53,8 +53,11 @@ jobs:
       - name: Git hygiene check
         env:
           BASE_REF: ${{ github.base_ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [ -n "$BASE_REF" ]; then
+          if [ -n "$PR_BASE_SHA" ]; then
+            base="$PR_BASE_SHA"
+          elif [ -n "$BASE_REF" ]; then
             base="origin/$BASE_REF"
           else
             base="HEAD~1"
