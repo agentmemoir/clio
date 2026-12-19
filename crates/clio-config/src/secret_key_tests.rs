@@ -234,3 +234,41 @@ fn an_existing_key_file_is_never_clobbered() {
     assert_eq!(err.code, ErrorCode::Internal);
     assert_eq!(fs::read(&file).expect("read"), wanted);
 }
+
+/// Regression for #926: two first runs both found the keystore empty, and the
+/// later write replaced the key the earlier run had already used. A run that
+/// waits on the record's hold now reads the key the other run stored.
+#[test]
+fn a_first_run_that_waited_uses_the_key_another_run_stored() {
+    use crate::auth_tokens_lock::ExclusiveHold;
+    use crate::secret_key_store::ACCOUNT;
+    use std::time::{Duration, Instant};
+    let file = key_file("create-race");
+    let marker = secret_key_source::marker_path(Some(&file)).expect("a marker path");
+    secret_key_source::write(Some(&marker), KeySource::Keystore).expect("the keystore is chosen");
+    let store = FakeStore::empty();
+    let theirs = [9_u8; KEY_LEN];
+    // The other run is configured with another key directory: only the keystore
+    // entry is common to the two.
+    let hold = ExclusiveHold::for_keystore_entry(ACCOUNT)
+        .expect("the other run takes the hold")
+        .expect("a place for the lock");
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| load_or_create_with(&store, Some(file.clone())));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while store.get_calls() == 0 {
+            assert!(Instant::now() < deadline, "the run never read the store");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The other run stores its key while this one waits, then lets go.
+        store.set(&theirs).expect("the other run stores its key");
+        drop(hold);
+        let loaded = run.join().expect("the run").expect("the key loads");
+        assert_eq!(
+            loaded.expose(),
+            &theirs,
+            "the waiting run uses the stored key"
+        );
+        assert_eq!(store.entry(), Some(theirs.to_vec()), "nothing replaced it");
+    });
+}

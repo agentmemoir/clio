@@ -48,9 +48,13 @@ static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 /// # Errors
 /// The store cannot be built, linked, or renamed into place.
 pub(crate) fn install_empty_store(path: &Path) -> Result<(), AmError> {
+    crate::sqlite_path::refuse_uri(path)?;
     let tmp = temp_path(path, "create");
     let _ = std::fs::remove_file(&tmp);
     let built = (|| {
+        // The temp file is created here, exclusively and owner-only, so a link
+        // planted at its name is refused rather than followed by SQLite.
+        create_new_owner_only(&tmp)?;
         let conn = Connection::open(&tmp).am("create key store")?;
         init_schema(&conn)?;
         seed_format_version(&conn)
@@ -83,7 +87,17 @@ pub(crate) fn temp_path(path: &Path, kind: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Create the store's parent directory when it is missing.
+/// Create an empty file that did not exist, owner-only, without following a
+/// link at its name.
+fn create_new_owner_only(path: &Path) -> Result<(), AmError> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path).map(drop).am("create key store")
+}
+
+/// Create the store's parent directory owner-only when it is missing.
 ///
 /// # Errors
 /// The directory cannot be created.
@@ -91,20 +105,28 @@ pub(crate) fn create_parent_dir(path: &Path) -> Result<(), AmError> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(parent).am("create key-store directory")?;
+        crate::sqlite_path::create_private_dir_all(parent).am("create key-store directory")?;
     }
     Ok(())
 }
 
 /// Tighten the store to owner-only permissions on Unix.
 ///
+/// The file is opened without following a link and its mode is set through the
+/// descriptor, so a link at the path cannot move the change to another file.
+///
 /// # Errors
-/// The permissions cannot be changed.
+/// The path is a link or not a regular file, or the permissions cannot be
+/// changed.
 #[cfg(unix)]
 pub(crate) fn tighten_permissions(path: &Path) -> Result<(), AmError> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-        .am("set key-store permissions")
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(crate::sqlite_path::no_follow_flags())
+        .open(path)
+        .am("set key-store permissions")?;
+    crate::sqlite_path::set_owner_only(&file, path)
 }
 
 /// Permissions are already process-scoped on non-Unix hosts.

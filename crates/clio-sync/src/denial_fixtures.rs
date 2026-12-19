@@ -346,6 +346,10 @@ impl CountingKms {
 }
 
 impl DekProvider for CountingKms {
+    fn dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError> {
+        self.inner.dek_destroyed(subject_id)
+    }
+
     fn ensure_dek(&self, subject_id: &str) -> Result<String, AmError> {
         self.minted
             .lock()

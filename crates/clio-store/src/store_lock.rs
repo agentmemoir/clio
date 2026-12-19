@@ -394,7 +394,7 @@ fn open_lock_file(lock_path: &Path, require_writable: bool) -> Result<File, AmEr
     // does not exist yet. Create it, as a store open does for its own file,
     // so the hold does not fail closed on a missing directory.
     if let Some(parent) = lock_path.parent().filter(|dir| !dir.as_os_str().is_empty())
-        && let Err(error) = std::fs::create_dir_all(parent)
+        && let Err(error) = crate::sqlite_path::create_private_dir_all(parent)
     {
         return Err(map_db_err(&context, error));
     }
