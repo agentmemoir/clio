@@ -344,3 +344,7 @@ impl BeliefStore for PostgresStore {
 #[cfg(test)]
 #[path = "postgres_belief_context_tests.rs"]
 pub(crate) mod postgres_belief_context_tests;
+
+#[cfg(test)]
+#[path = "postgres_belief_lookup_tests.rs"]
+mod postgres_belief_lookup_tests;
