@@ -390,7 +390,6 @@ fn a_key_member_that_is_not_a_key_store_database_is_refused() {
     let scratch = Scratch::new("verify-bad-keys");
     let payload = staged_payload(scratch.path(), 22);
     let mut req = request(scratch.path(), payload);
-    // A file that is not a SQLite key store must not pass as one.
     let key_path = key_store_file(scratch.path());
     std::fs::write(&key_path, b"{\"not\":\"a database\"}").expect("write a bad key store");
     req.keys = Some(staged_key_source(&key_path, scratch.path(), 1));

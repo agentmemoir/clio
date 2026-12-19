@@ -174,3 +174,7 @@ fn view_of_postgres(
         schema_version: facts.schema_version.clone(),
     }
 }
+
+#[cfg(test)]
+#[path = "backup_create_postgres_tests.rs"]
+mod tests;

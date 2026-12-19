@@ -75,3 +75,7 @@ pub(crate) fn integrity_failure(path: &Path) -> Option<String> {
         Err(error) => Some(format!("the integrity check could not run: {error}")),
     }
 }
+
+#[cfg(test)]
+#[path = "sqlite_integrity_tests.rs"]
+mod tests;

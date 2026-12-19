@@ -433,6 +433,11 @@ fn replace_key(key: Option<&KeyPlacement>) -> (bool, Option<String>) {
 #[path = "restore_swap_tests.rs"]
 pub(crate) mod tests;
 
+/// The swap's staged-key refusals.
+#[cfg(test)]
+#[path = "restore_swap_key_refusal_tests.rs"]
+mod key_refusal_tests;
+
 /// The key-only swap's own tests.
 /// The swap's failure arms, each reached deliberately.
 #[cfg(test)]
