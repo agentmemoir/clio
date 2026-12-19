@@ -432,3 +432,17 @@ fn an_unparseable_portable_write_names_the_path_and_the_snippet() {
         "could not install the portable clio skill assets: /skills/clio-mcp/SKILL.md line 4: broken"
     );
 }
+
+#[test]
+fn a_skill_root_reached_through_a_symbolic_link_is_refused_and_its_target_stays_empty() {
+    let scratch = Scratch::new("symlink-root");
+    let victim = scratch.root.join("victim");
+    fs::create_dir_all(&victim).expect("the victim directory can be created");
+    fs::create_dir_all(scratch.root.join(".agents")).expect("the agents directory can be created");
+    std::os::unix::fs::symlink(&victim, scratch.root.join(".agents/skills"))
+        .expect("the link can be created");
+    let result = install_portable(&env(&scratch.root), false);
+    assert!(result.is_err(), "a skill root is refused");
+    let entries = fs::read_dir(&victim).expect("readable").count();
+    assert_eq!(entries, 0, "no asset is written through the link");
+}

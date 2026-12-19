@@ -18,7 +18,9 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::additive_tools_test_support_tests::{call, call_read, shared_state, state, store_args};
+use crate::additive_tools::additive_tools_test_support_tests::{
+    call, call_read, shared_state, state, store_args,
+};
 use clio_types::ErrorCode;
 use serde_json::json;
 
@@ -41,7 +43,23 @@ fn shared_surface_disabled_by_default() {
 
 #[test]
 fn shared_store_routes_and_requires_actor_attribution() {
-    let s = shared_state();
+    // The default preset does not advertise `store`, so the wrapper runs under the
+    // `all` preset, which does. The refusal for a hidden target is tested above.
+    use crate::runtime::{McpOpenOptions, McpState};
+    let s = McpState::open_with_effective(
+        &McpOpenOptions {
+            shared_bank_enabled: true,
+            ..McpOpenOptions::default()
+        },
+        &json!({ "mcp": { "tool_profile": "all" } }),
+    )
+    .expect("a shared state under the all preset");
+    assert!(
+        crate::tools_page::visible_view(&s)
+            .expect("the active view")
+            .advertises("store"),
+        "the all preset advertises store"
+    );
     // bank override rejected: shared routes exclusively to `shared`.
     let out = call(
         &s,
@@ -225,4 +243,57 @@ fn stats_counts_stay_bank_scoped() {
     let other = call_read(&s, "stats", json!({"actor": "agent"})).unwrap();
     assert_eq!(other["bank"], s.default_bank);
     assert_eq!(other["items_total"], 0);
+}
+
+#[test]
+fn a_shared_wrapper_refuses_a_target_the_profile_hides() {
+    use crate::runtime::{McpOpenOptions, McpState};
+    let state = McpState::open_with_effective(
+        &McpOpenOptions {
+            shared_bank_enabled: true,
+            ..McpOpenOptions::default()
+        },
+        &json!({ "mcp": { "tool_profile": "minimal" } }),
+    )
+    .expect("a shared state under the minimal profile");
+    let view = crate::tools_page::visible_view(&state).expect("the active view");
+    assert!(
+        !view.advertises("discard"),
+        "the minimal profile hides discard"
+    );
+
+    let args = json!({
+        "item_id": "itm-hidden-target",
+        "reason": "test",
+        "confirm": true,
+        "actor": "tester"
+    });
+    let text = call(&state, "shared_discard", args).to_string();
+    assert!(text.contains("unknown tool `discard`"), "{text}");
+}
+
+#[test]
+fn shared_retrieve_keeps_the_callers_scope() {
+    use crate::runtime::{McpOpenOptions, McpState};
+    // The `ops` preset hides `retrieve`. A CLI call is bound to no view, so it
+    // still runs, while an advertised MCP call is refused.
+    let state = McpState::open_with_effective(
+        &McpOpenOptions {
+            shared_bank_enabled: true,
+            ..McpOpenOptions::default()
+        },
+        &json!({ "mcp": { "tool_profile": "ops" } }),
+    )
+    .expect("a shared state under the ops preset");
+    let args = json!({ "query": "anything", "actor": "agent" });
+    let call = |scope| {
+        crate::write_tools::dispatch_in_scope(&state, "shared_retrieve", &args, scope).to_string()
+    };
+    let bound = call(crate::tools_page::ToolScope::Bound);
+    assert!(!bound.contains("unknown tool"), "{bound}");
+    let advertised = call(crate::tools_page::ToolScope::Advertised);
+    assert!(
+        advertised.contains("unknown tool `retrieve`"),
+        "{advertised}"
+    );
 }

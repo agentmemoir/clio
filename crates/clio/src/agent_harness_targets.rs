@@ -85,13 +85,15 @@ impl DirectWriteEnv {
             } else {
                 OsLayout::Linux
             },
-            home: std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .map(PathBuf::from)
-                .unwrap_or_default(),
-            xdg_config_home: std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
-            appdata: std::env::var_os("APPDATA").map(PathBuf::from),
-            copilot_home: std::env::var_os("COPILOT_HOME").map(PathBuf::from),
+            home: absolute_env_value(
+                std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")),
+            )
+            .unwrap_or_default(),
+            xdg_config_home: absolute_env_value(std::env::var_os("XDG_CONFIG_HOME")),
+            appdata: absolute_env_value(std::env::var_os("APPDATA")),
+            copilot_home: std::env::var_os("COPILOT_HOME")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
             claude_config_dir: std::env::var_os("CLAUDE_CONFIG_DIR")
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),
@@ -148,25 +150,50 @@ impl DirectWriteEnv {
 
     /// The Claude config directory: `CLAUDE_CONFIG_DIR` when set, else `.claude`
     /// under the home. `None` when neither is known.
+    /// A relative `CLAUDE_CONFIG_DIR` is refused: it names no root, so the result
+    /// is `None` and not the home default.
     pub(crate) fn claude_root(&self) -> Option<PathBuf> {
-        self.claude_config_dir
-            .clone()
-            .or_else(|| self.under_home(".claude"))
+        match &self.claude_config_dir {
+            Some(dir) => dir.is_absolute().then(|| dir.clone()),
+            None => self.under_home(".claude"),
+        }
     }
 
     /// The Copilot fallback directory: `COPILOT_HOME` when set, else the
     /// `.copilot` directory under the home.
+    /// A relative `COPILOT_HOME` is refused, as `claude_root` refuses one.
     fn copilot_fallback_dir(&self) -> Option<PathBuf> {
-        self.copilot_home
-            .clone()
-            .or_else(|| self.under_home(".copilot"))
+        match &self.copilot_home {
+            Some(dir) => dir.is_absolute().then(|| dir.clone()),
+            None => self.under_home(".copilot"),
+        }
+    }
+
+    /// Refuse a delegate config root that is set to a relative path.
+    ///
+    /// # Errors
+    /// The message names the variable.
+    pub(crate) fn refuse_relative_overrides(&self) -> Result<(), String> {
+        for (name, dir) in [
+            ("CLAUDE_CONFIG_DIR", &self.claude_config_dir),
+            ("CODEX_HOME", &self.codex_home),
+        ] {
+            if dir.as_ref().is_some_and(|d| !d.is_absolute()) {
+                return Err(format!(
+                    "{name} is not an absolute path, so Clio will not write a config file under the working directory"
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// The Codex home: `CODEX_HOME` when set, else `.codex` under the home.
+    /// A relative `CODEX_HOME` is refused, as `claude_root` refuses one.
     pub(crate) fn codex_root(&self) -> Option<PathBuf> {
-        self.codex_home
-            .clone()
-            .or_else(|| self.under_home(".codex"))
+        match &self.codex_home {
+            Some(dir) => dir.is_absolute().then(|| dir.clone()),
+            None => self.under_home(".codex"),
+        }
     }
 
     /// The `OpenCode` config directory: `opencode` under `XDG_CONFIG_HOME` when
@@ -188,6 +215,11 @@ impl DirectWriteEnv {
 /// The skill root a record names, joined to the home directory, or the Claude
 /// skills folder under the Claude config directory. `None` when that base is
 /// unknown, so the caller refuses rather than writing to a relative path.
+/// An environment value kept only when it is an absolute path. A relative value is ignored, as the XDG base-directory spec requires for `XDG_CONFIG_HOME`.
+pub(crate) fn absolute_env_value(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    value.map(PathBuf::from).filter(|path| path.is_absolute())
+}
+
 pub(crate) fn resolve_skill_root(root: SkillRoot, env: &DirectWriteEnv) -> Option<PathBuf> {
     match root {
         SkillRoot::Native(relative) => env.under_home(relative),

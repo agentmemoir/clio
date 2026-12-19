@@ -234,3 +234,62 @@ fn claude_skills_root_is_unknown_without_a_home_or_a_config_dir() {
     let env = DirectWriteEnv::with(OsLayout::Linux, PathBuf::new(), None, None, None);
     assert_eq!(resolve_skill_root(SkillRoot::ClaudeSkills, &env), None);
 }
+
+#[test]
+fn a_relative_environment_value_is_ignored() {
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+    assert_eq!(
+        super::absolute_env_value(Some(OsString::from("relative/xdg"))),
+        None
+    );
+    assert_eq!(
+        super::absolute_env_value(Some(OsString::from("/abs/xdg"))),
+        Some(PathBuf::from("/abs/xdg"))
+    );
+    assert_eq!(super::absolute_env_value(None), None);
+}
+
+#[test]
+fn a_relative_claude_or_codex_home_names_no_root() {
+    use std::path::PathBuf;
+    let base = || {
+        super::DirectWriteEnv::with(
+            super::OsLayout::Linux,
+            PathBuf::from("/home/u"),
+            None,
+            None,
+            None,
+        )
+    };
+    assert_eq!(
+        base()
+            .with_claude_config_dir(PathBuf::from("relative/cfg"))
+            .claude_root(),
+        None
+    );
+    assert_eq!(
+        base()
+            .with_codex_home(PathBuf::from("relative/codex"))
+            .codex_root(),
+        None
+    );
+    assert_eq!(
+        base()
+            .with_claude_config_dir(PathBuf::from("/abs/cfg"))
+            .claude_root(),
+        Some(PathBuf::from("/abs/cfg"))
+    );
+}
+
+#[test]
+fn a_relative_copilot_home_names_no_config_file() {
+    let env = super::DirectWriteEnv::with(
+        super::OsLayout::Linux,
+        std::path::PathBuf::new(),
+        None,
+        None,
+        Some(std::path::PathBuf::from("relative/copilot")),
+    );
+    assert!(super::direct_write_config("github copilot", &env).is_none());
+}
