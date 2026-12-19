@@ -2,6 +2,25 @@
 
 Run date: 2026-12-10. Clio build: version 0.2.3 from origin/master at commit abf2a2a6. Runner: `scripts/harness-live/run.py`, see its README.
 
+## Re-check 2026-12-19
+
+Clio build: origin/master at commit 7b071781. No model call was made.
+
+| Check | Command | Result |
+|---|---|---|
+| Runner plan | `python3 scripts/harness-live/run.py --dry-run` | exit 0; prints the plan, makes no call |
+| API key variables in the shell | `test -n "${NAME:-}"` for ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CODEX_API_KEY, OPENAI_API_KEY, OPENCODE_API_KEY, DEEPSEEK_API_KEY | all six unset |
+| Harness CLIs installed | `claude --version`, `codex --version`, `opencode --version` | 2.1.353, codex-cli 0.167.0, opencode v2.2.5; none run live |
+
+Result: all 12 cells are still "not run: no auth in isolation". Counts per cell: 0 runs, 0 retrieve calls, 0 store calls.
+
+Blockers:
+
+- No API key variable is set in the shell. The runner calls a model only when one is set, and it does not copy or read any harness login.
+- The runner has no run path for Codex or OpenCode. `cell_status` returns "not run: no run path in this runner" for both, even when a key is set. Only the Claude Code path exists.
+
+Issue 898 stays open: its acceptance (no "not run" cell for any harness) is not met.
+
 ## Result
 
 No live cell ran. All 12 cells (3 harnesses x 4 prompts) are "not run". The job made 0 model calls.
