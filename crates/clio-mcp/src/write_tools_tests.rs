@@ -336,17 +336,26 @@ fn triple_end_with_object_filter_and_graph_link_invalid_args() {
 }
 
 #[test]
-fn triple_add_belief_requires_source_type() {
+fn triple_add_belief_records_the_server_set_source_type() {
+    // An agent's belief edge records agent_inferred, even when it claims more.
     let s = state();
     let out = call(
         &s,
         "triple_add",
         json!({
             "subject": "s", "predicate": "p", "object": "o",
-            "epistemic_kind": "belief", "bank": "bank-a"
+            "epistemic_kind": "belief", "source_type": "user_stated", "bank": "bank-a"
         }),
     );
-    assert_eq!(out["ok"], json!(false), "{out}");
+    assert_eq!(out["ok"], json!(true), "{out}");
+    let edge_id = out["new_edge_id"].as_str().expect("edge id");
+    let edge = clio_store::Store::get_triple(s.store.as_ref(), "bank-a", edge_id)
+        .expect("read back")
+        .expect("stored");
+    assert_eq!(
+        edge.source_type,
+        Some(clio_types::SourceType::AgentInferred)
+    );
 }
 
 #[test]
@@ -372,4 +381,23 @@ fn store_defaults_ids_when_the_item_has_no_id() {
     assert!(id.starts_with("itm-mcp-"), "generated id: {id}");
     // Leaf published for the generated id (no caller subject_id either).
     assert!(s.leaves.get("bank-a", id).is_some());
+}
+
+#[test]
+fn strict_string_arguments_name_the_argument_on_failure() {
+    assert_eq!(strict_opt_str(&json!({}), "k").unwrap(), None);
+    assert_eq!(strict_opt_str(&json!({"k": null}), "k").unwrap(), None);
+    assert_eq!(strict_opt_str(&json!({"k": "v"}), "k").unwrap(), Some("v"));
+    let wrong_type = strict_opt_str(&json!({"k": 1}), "k").unwrap_err();
+    assert_eq!(wrong_type.code, ErrorCode::InvalidType);
+    let blank = strict_string(&json!(" "), "k").unwrap_err();
+    assert_eq!(blank.code, ErrorCode::InvalidArgument);
+}
+
+#[test]
+fn an_unknown_source_type_is_refused_before_the_server_sets_one() {
+    let ctx = clio_types::OpContext::new(clio_types::Bank::new("b"), clio_types::Actor::Agent);
+    let args = json!({"source_type": "oracle"});
+    let err = recorded_source(&ctx, EpistemicKind::Belief, &args).unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
 }

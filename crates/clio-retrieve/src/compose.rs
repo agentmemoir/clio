@@ -36,11 +36,13 @@ use crate::dedup::DedupReport;
 use crate::floors::MinScores;
 use crate::hybrid::HybridRetriever;
 use crate::intent::GateDecision;
-use crate::pack_forms::{FormTally, HitForm, hit_form_text};
+use crate::pack_fence::fenced_hit;
+use crate::pack_forms::{FormTally, HitForm};
 use crate::token::estimate_tokens;
 use crate::types::{RetrieveRequest, ScoredHit};
 use clio_config::retention::{DuplicateTolerance, RecallScope};
 use clio_config::retention_levels::{PackFidelityDefault, ProvenanceFloorDefault};
+use clio_types::fence::persona_line;
 use clio_types::{AmError, ErrorCode, TimeAxis};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -364,14 +366,16 @@ fn pack_persona(entries: &[PersonaEntry], budget: usize) -> PackedSection {
     let mut parts = Vec::new();
     let mut used = 0_usize;
     for entry in sorted {
-        let tokens = estimate_tokens(&entry.key) + estimate_tokens(&entry.text);
+        // Stored text is data: the budget is charged for the fenced line.
+        let line = persona_line(&entry.key, &entry.text);
+        let tokens = estimate_tokens(&line);
         if used + tokens > budget {
             truncated.push(entry.key);
             continue;
         }
         used += tokens;
-        ids.push(entry.key.clone());
-        parts.push(format!("{}: {}", entry.key, entry.text));
+        ids.push(entry.key);
+        parts.push(line);
     }
     PackedSection {
         section: PackSection {
@@ -396,16 +400,9 @@ fn pack_memory(hits: &[ScoredHit], budget: usize, channel: PackFidelityDefault) 
     for hit in hits {
         // The total selector picks the form and the text, and it also owns the
         // budget fallback, so the form recorded here is the form of the text
-        // emitted here. Every text, a rendering included, is charged through
-        // the same estimator.
-        let (form, text) = hit_form_text(
-            channel,
-            budget.saturating_sub(used),
-            hit.hit.gist.as_deref(),
-            hit.hit.exact_render.as_deref(),
-            hit.snapshot_ref.as_deref(),
-            &hit.hit.item_id,
-        );
+        // emitted here. Stored text is data: the hit is one fenced line, and
+        // the budget is charged for that line through the same estimator.
+        let (form, text) = fenced_hit(channel, budget.saturating_sub(used), hit);
         let tokens = estimate_tokens(&text);
         if used + tokens > budget {
             truncated.push(hit.hit.item_id.clone());
@@ -441,3 +438,7 @@ mod compose_tests;
 #[cfg(test)]
 #[path = "compose_hit_entities_tests.rs"]
 mod compose_hit_entities_tests;
+
+#[cfg(test)]
+#[path = "compose_fence_tests.rs"]
+mod compose_fence_tests;

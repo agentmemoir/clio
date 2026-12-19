@@ -13,6 +13,7 @@
 //!
 //! ## Does not own
 //! - The token estimator (`clio-types::estimate_tokens`, shared with compose)
+//!   and the fenced persona line (`clio-types::fence::persona_line`)
 //! - Persona persistence or admission scoring
 //!
 //! ## Boundary
@@ -59,10 +60,10 @@ pub fn render_preference(pref: &PersonaPreference) -> String {
     format!("{:.4} (trend {:.4})", pref.value, pref.trend)
 }
 
-/// Token cost of one persona entry, identical to compose's accounting:
-/// `estimate_tokens(key) + estimate_tokens(text)`.
+/// Token cost of one persona entry, identical to compose's accounting: the
+/// estimate of the fenced line compose emits for it.
 fn entry_tokens(key: &str, text: &str) -> usize {
-    estimate_tokens(key) + estimate_tokens(text)
+    estimate_tokens(&clio_types::fence::persona_line(key, text))
 }
 
 /// Rank rule: stored `admission_score` descending, tie-break `key`

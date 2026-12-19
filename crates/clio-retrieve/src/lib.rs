@@ -59,6 +59,7 @@ mod hybrid_rank;
 mod hybrid_util;
 mod intent;
 mod live_ranking;
+mod pack_fence;
 mod pack_forms;
 mod render;
 mod rerank;

@@ -229,7 +229,8 @@ pub fn belief_observe(
     if let Some(context) = args.context {
         validate_context(context)?;
     }
-    let source_type = SourceType::parse(args.source_type)?;
+    let source_type =
+        SourceType::for_actor(args.ctx.actor, Some(SourceType::parse(args.source_type)?));
     check_confidence(args.confidence)?;
     let as_of = args.as_of.unwrap_or(args.timestamp);
     let key = proposition_key(args.proposition);

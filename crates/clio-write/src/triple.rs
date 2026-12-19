@@ -198,7 +198,7 @@ pub fn triple_add(
         predicate: args.predicate.into(),
         object: args.object.into(),
         epistemic_kind: args.epistemic_kind,
-        source_type: args.source_type,
+        source_type: recorded_source(args),
         confidence: args.confidence,
         valid_from,
         valid_until,
@@ -277,6 +277,11 @@ fn stamped_axes(args: &TripleAddArgs<'_>) -> Result<(String, String, Option<Stri
 }
 
 /// Build the episodic carrier item that holds the triple's snapshot/gist halves.
+/// The source type the server records for this triple's edge and carrier.
+fn recorded_source(args: &TripleAddArgs<'_>) -> Option<SourceType> {
+    SourceType::recorded(args.epistemic_kind, args.ctx.actor, args.source_type)
+}
+
 fn triple_carrier(
     args: &TripleAddArgs<'_>,
     item_id: String,
@@ -292,7 +297,7 @@ fn triple_carrier(
         category: None,
         episodic_type: Some(EpisodicType::Triple),
         epistemic_kind: args.epistemic_kind,
-        source_type: args.source_type,
+        source_type: recorded_source(args),
         confidence: args.confidence,
         admission_score: None,
         source_ref: None,
