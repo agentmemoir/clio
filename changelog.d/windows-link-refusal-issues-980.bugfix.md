@@ -1,0 +1,1 @@
+On Windows the key-store record, the database file and the local key store are opened as the entry at their path, and a symbolic link or junction there is refused, as a link is refused on macOS and Linux.

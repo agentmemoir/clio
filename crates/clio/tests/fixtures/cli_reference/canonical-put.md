@@ -28,7 +28,7 @@ clio canonical put KEY VALUE --category C --epistemic-kind K [--source-type T] [
 | `--epistemic-kind K` | enum: fact, belief |  | `canonical_put_call` requires and validates `fact` or `belief`. |
 | `--source-type T` | enum: user_stated, agent_inferred, third_party |  | `source_type_arg` requires it with `belief`: `user_stated\|agent_inferred\|third_party`. |
 | `--confidence N` | float |  | `parse_unit_f64` bounds it to `0.0..=1.0`. |
-| `--source-text TEXT` | text |  | `canonical_put_call` sets the `source_text`. Max 65536 UTF-8 bytes; a longer value is refused with `out_of_range`. |
+| `--source-text TEXT` | text |  | `canonical_put_call` sets the `source_text`. At most 65536 UTF-8 bytes; a longer value is refused. |
 | `--evidence-ref E` | text |  | Sets the entry's `evidence_ref`. |
 | `--context C` | text |  | `context_arg` bounds the context to 4096 bytes. |
 | `--dry-run` |  |  | Previews with no durable change. |

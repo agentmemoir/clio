@@ -42,8 +42,20 @@ mod persona;
 
 mod read_item_lifecycle;
 
-/// Route one bound read tool to its in-process handler.
+/// Route one bound read tool through the advertised view for in-crate tests,
+/// which drive a tool body without naming the caller context they serve.
+#[cfg(test)]
 pub(crate) fn dispatch(state: &McpState, name: &str, args: &Value) -> Result<Value, AmError> {
+    dispatch_in_scope(state, name, args, crate::tools_page::ToolScope::Advertised)
+}
+
+/// Route one bound read tool to its in-process handler.
+pub(crate) fn dispatch_in_scope(
+    state: &McpState,
+    name: &str,
+    args: &Value,
+    scope: crate::tools_page::ToolScope,
+) -> Result<Value, AmError> {
     // Config reads and caller-supplied previews do not imply a stored bank.
     if !matches!(
         name,
@@ -70,6 +82,7 @@ pub(crate) fn dispatch(state: &McpState, name: &str, args: &Value) -> Result<Val
         }
         "admit_preview_batch" => crate::retention_tools::preview_batch(state, args),
         "retention_profile_get" => crate::retention_tools::profile_get(state, args),
+        "shared_retrieve" => crate::additive_shared_tools::shared_retrieve(state, args, scope),
         other => {
             if let Some(result) = crate::additive_tools::dispatch_read(state, other, args) {
                 result
