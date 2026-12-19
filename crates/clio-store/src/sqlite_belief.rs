@@ -193,7 +193,7 @@ impl SqliteStore {
         let any_belief = || {
             self.with_conn(|conn| {
                 conn.query_row("SELECT EXISTS(SELECT 1 FROM beliefs)", [], |r| r.get(0))
-                .am("belief presence")
+                    .am("belief presence")
             })
         };
         let Some(stored) = crate::belief_key::lookup_key(self.kms().as_ref(), key, any_belief)?

@@ -101,7 +101,10 @@ fn postgres_a_text_row_beside_its_keyed_twin_does_not_refuse_the_open() {
             .unwrap();
     }
     let store = open(&kms);
-    assert!(stored_key(&store, &second.id) == proposition_key(&first.proposition));
+    assert_eq!(
+        stored_key(&store, &second.id),
+        proposition_key(&first.proposition)
+    );
     // Leave no text row behind for later opens with another key store.
     store
         .with_client(|c| {

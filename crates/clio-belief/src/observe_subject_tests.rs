@@ -28,7 +28,11 @@ fn another_subject_cannot_append_to_a_held_proposition() {
     let err = observe("bob").expect_err("a second subject is refused");
     assert_eq!(err.code, ErrorCode::InvalidArgument);
     let beliefs = setup.store.list_beliefs(setup.ctx.bank.as_str()).unwrap();
-    assert_eq!(beliefs[0].confidence_history.len(), 1, "nothing was written");
+    assert_eq!(
+        beliefs[0].confidence_history.len(),
+        1,
+        "nothing was written"
+    );
 }
 
 #[test]
@@ -47,7 +51,7 @@ fn a_blank_subject_is_refused_before_any_write() {
     let err = belief_observe(&setup.store, &EmptySignals, &a).expect_err("blank subject");
     assert_eq!(err.code, ErrorCode::InvalidArgument);
     let beliefs = setup.store.list_beliefs(setup.ctx.bank.as_str()).unwrap();
-    assert!(beliefs.is_empty());
+    assert_eq!(beliefs.len(), 0);
 }
 
 #[test]

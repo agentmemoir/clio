@@ -40,8 +40,7 @@ use crate::apply::{ApplyEngine, ApplyOutcome, dead_letter, lww_loser};
 use crate::apply_history::{journal_conflict, reject};
 use crate::protocol::{SyncContent, SyncMutation};
 use clio_types::{
-    AmError, BeliefObject, ErrorCode, PersonaPreference, PersonaStableEntry,
-    proposition_key,
+    AmError, BeliefObject, ErrorCode, PersonaPreference, PersonaStableEntry, proposition_key,
 };
 
 /// Persona payload discriminator: `stable` = discrete attribute version,

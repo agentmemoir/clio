@@ -147,7 +147,11 @@ fn an_open_waits_for_a_concurrent_writer_before_it_rewrites() {
     let dir = scratch_dir("bkey-busy");
     let path = dir.join("clio.db");
     let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
-    let belief = mk_belief(&unique("bel-busy"), &unique("bank-busy"), &unique("subj-busy"));
+    let belief = mk_belief(
+        &unique("bel-busy"),
+        &unique("bank-busy"),
+        &unique("subj-busy"),
+    );
     {
         let store = SqliteStore::open(&path, Arc::clone(&kms)).unwrap();
         store.create_belief(&belief, "agent").unwrap();
