@@ -60,6 +60,14 @@ mod triple_purge;
 #[path = "postgres_erase_tests.rs"]
 mod postgres_erase_tests;
 
+#[cfg(test)]
+#[path = "postgres_erase_retry_tests.rs"]
+mod postgres_erase_retry_tests;
+
+#[cfg(test)]
+#[path = "postgres_erase_crash_window_tests.rs"]
+mod postgres_erase_crash_window_tests;
+
 impl ComplianceStore for PostgresStore {
     fn list_subject_items(
         &self,

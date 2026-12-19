@@ -435,5 +435,9 @@ fn insert_tombstone(
 }
 
 #[cfg(test)]
+#[path = "sqlite_erase_tests.rs"]
+mod sqlite_erase_tests;
+
+#[cfg(test)]
 #[path = "sqlite_erase_fan_out_tests.rs"]
 mod sqlite_erase_fan_out_tests;
