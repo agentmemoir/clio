@@ -303,6 +303,7 @@ impl McpState {
             export_root_trusted: resolved_export_root.tier
                 != clio_config::ExportRootTier::RelativeFallback,
             config: Arc::new(std::sync::Mutex::new(config)),
+            mcp_allow_hosts: Arc::default(),
             id_counter: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             calls: Arc::new(DirectCallAccounting::default()),
             // Unbound at construction: only a credential-bearing transport ever

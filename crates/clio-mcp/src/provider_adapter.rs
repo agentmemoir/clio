@@ -111,7 +111,7 @@ pub(crate) fn import_mem0(
 
     loop {
         let url = build_mem0_url(base_url, page, page_size, user_id, agent_id);
-        let resp = fetch_with_retry(&url, auth_header.as_deref())?;
+        let resp = fetch_with_retry(state, &url, auth_header.as_deref())?;
         let items = parse_mem0_items(&resp)?;
         if items.is_empty() {
             break;
@@ -334,11 +334,23 @@ fn build_mem0_url(
     url
 }
 
-fn fetch_with_retry(url: &str, auth_header: Option<&str>) -> Result<Value, AmError> {
+/// GET one provider page, retrying a transient failure. A host an MCP caller
+/// allowlisted is fetched with `get_json_public`, which refuses a non-public
+/// resolved address.
+fn fetch_with_retry(
+    state: &McpState,
+    url: &str,
+    auth_header: Option<&str>,
+) -> Result<Value, AmError> {
+    let get = if crate::provider_destination::mcp_added_host(state, url) {
+        clio_index::get_json_public
+    } else {
+        clio_index::get_json
+    };
     let mut attempts = 0u64;
     loop {
         attempts += 1;
-        match clio_index::get_json(url, HTTP_TIMEOUT, auth_header) {
+        match get(url, HTTP_TIMEOUT, auth_header) {
             Ok(val) => return Ok(val),
             Err(err) if attempts < 3 && is_retryable_error(&err) => {
                 std::thread::sleep(Duration::from_millis(50 * attempts));

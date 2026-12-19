@@ -64,7 +64,7 @@ mod embed_test_support;
 pub use clio_store::{EMBEDDING_DIMS, IndexCoverage, IndexJob, KnnHit, SearchHit};
 pub use clio_types::SearchDomain;
 pub use embed::{Embedder, TeiEmbedder, embed_text, lexical_text, scrub_embed_text};
-pub use http::{HttpEndpoint, get_json, post_json};
+pub use http::{HttpEndpoint, get_json, get_json_public, post_json};
 pub use openai::OpenAiEmbedder;
 pub use probe::{PROBE_TIMEOUT, endpoint as probe_endpoint};
 pub use provider::{EMBED_PROVIDERS, build_embedder};
