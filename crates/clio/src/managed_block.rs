@@ -443,5 +443,8 @@ fn io_error(path: &Path, source: io::Error) -> ManagedBlockError {
 #[path = "managed_block_len_tests.rs"]
 mod len_tests;
 #[cfg(test)]
+#[path = "managed_block_temp_tests.rs"]
+mod temp_tests;
+#[cfg(test)]
 #[path = "managed_block_tests.rs"]
 mod tests;

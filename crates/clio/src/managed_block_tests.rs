@@ -439,31 +439,3 @@ fn directory_as_target_is_refused_with_an_io_error() {
     let err = remove(&target, ID).expect_err("a directory target must be refused");
     assert!(matches!(err, ManagedBlockError::Io { .. }), "{err:?}");
 }
-
-#[test]
-fn an_entry_already_at_the_temp_name_is_left_in_place() {
-    // The temp name is `.{name}.clio-{pid}-{seq}.tmp` and `seq` is process-wide, so
-    // the next few names are taken here by entries this test made. A write must
-    // not delete one of them: this call did not create it.
-    let dir = TempDir::new("temp-name-taken");
-    let file = dir.file("AGENTS.md");
-    write_fixture(&file, "keep\n");
-    let first = next_seq();
-    let decoys: Vec<PathBuf> = (first + 1..first + 65)
-        .map(|seq| dir.file(&format!(".AGENTS.md.clio-{}-{seq}.tmp", std::process::id())))
-        .collect();
-    for decoy in &decoys {
-        write_fixture(decoy, "not ours\n");
-    }
-
-    let _ = apply(&file, ID, "rule");
-
-    for decoy in &decoys {
-        assert_eq!(
-            read_file(decoy),
-            "not ours\n",
-            "{} is not Clio's temp file and must survive",
-            decoy.display()
-        );
-    }
-}

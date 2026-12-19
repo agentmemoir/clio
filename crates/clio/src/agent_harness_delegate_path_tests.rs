@@ -275,3 +275,13 @@ fn open_refuses_a_binary_in_a_world_writable_directory() {
         .expect("a binary in a directory other users can write is refused");
     assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_sticky_root_directory_is_safe_and_a_world_writable_user_directory_is_not() {
+    assert!(dir_is_safe(0, 0o1777, 1000), "/tmp shape is safe");
+    assert!(
+        !dir_is_safe(1000, 0o777, 1000),
+        "a user's world-writable directory is not"
+    );
+}

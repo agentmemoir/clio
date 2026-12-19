@@ -198,7 +198,12 @@ impl Held {
 /// own it, or root may own it with no group write; other write is never safe.
 #[cfg(unix)]
 fn dir_is_safe(uid: u32, mode: u32, euid: u32) -> bool {
-    (uid == euid || (uid == 0 && (mode & 0o020) == 0)) && (mode & 0o002) == 0
+    // A sticky directory owned by root, such as /tmp, keeps each user from renaming
+    // or removing entries it does not own, so its group and other write bits are fine.
+    let sticky_root = uid == 0 && (mode & 0o1000) != 0;
+    let group_ok = (mode & 0o020) == 0 || sticky_root;
+    let other_ok = (mode & 0o002) == 0 || sticky_root;
+    (uid == euid || (uid == 0 && group_ok)) && other_ok
 }
 
 /// Whether a file owned by `uid` with `mode` keeps another user from rewriting

@@ -139,11 +139,8 @@ pub(crate) fn ensure_owner_only_dir(parent: &Path) -> Result<(), AmError> {
     }
 }
 
-/// Open the key directory for the held descriptor, without following a link.
-///
-/// `PATH` asks for no access at all, so a directory at `0300`, `0100` or `0000`
-/// opens and can be repaired; a read open reports `EACCES` for them. Linux has no
-/// other path-only open to use.
+/// Open the key directory without following a link. `PATH` needs no access, so a
+/// directory at `0300`, `0100` or `0000` opens and can be repaired.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn open_held(parent: &Path) -> rustix::io::Result<OwnedFd> {
     use rustix::fs::{Mode, OFlags, open};
@@ -151,35 +148,21 @@ fn open_held(parent: &Path) -> rustix::io::Result<OwnedFd> {
     open(parent, flags, Mode::empty())
 }
 
-/// macOS has no path-only open. A read open is tried first, as the gate always
-/// has. A directory without the owner's read bit (`0300`, `0100`) is opened for
-/// search instead: `O_EXEC` on a directory is `O_SEARCH` and needs only search
-/// permission. `0000` has neither, so it is refused.
-#[cfg(target_os = "macos")]
+/// Without a path-only open, a read open is tried first. On macOS a directory
+/// without the owner's read bit is opened with `O_EXEC`, which is `O_SEARCH` there.
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
 fn open_held(parent: &Path) -> rustix::io::Result<OwnedFd> {
     use rustix::fs::{Mode, OFlags, open};
+    const MACOS_O_EXEC: u32 = 0x4000_0000;
     let common = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    open(parent, OFlags::RDONLY | common, Mode::empty()).or_else(|err| {
-        if err == rustix::io::Errno::ACCESS {
-            open(
-                parent,
-                OFlags::from_bits_retain(0x4000_0000) | common,
-                Mode::empty(),
-            )
-        } else {
-            Err(err)
-        }
-    })
-}
-
-#[cfg(all(
-    unix,
-    not(any(target_os = "linux", target_os = "android", target_os = "macos"))
-))]
-fn open_held(parent: &Path) -> rustix::io::Result<OwnedFd> {
-    use rustix::fs::{Mode, OFlags, open};
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    open(parent, flags, Mode::empty())
+    match open(parent, OFlags::RDONLY | common, Mode::empty()) {
+        Err(rustix::io::Errno::ACCESS) if cfg!(target_os = "macos") => open(
+            parent,
+            OFlags::from_bits_retain(MACOS_O_EXEC) | common,
+            Mode::empty(),
+        ),
+        other => other,
+    }
 }
 
 /// Open the directory that holds key material, once, without following a link.
