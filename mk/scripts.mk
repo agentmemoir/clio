@@ -17,7 +17,9 @@ scripts-check: scripts-check-gate scripts-check-scoped-runner \
 	scripts-check-changelog scripts-check-prose \
 	scripts-check-env-mutation scripts-check-exec-tempdir \
 	scripts-check-lockfile-diff scripts-check-git-hygiene \
-	scripts-check-prompt-surface scripts-check-release-gate
+	scripts-check-prompt-surface scripts-check-release-gate \
+	scripts-check-diff-sentry-filter scripts-check-workflow-trust \
+	scripts-check-policy-checkers
 
 scripts-check-gate:
 	python3 scripts/gate.py --self-test
@@ -66,11 +68,13 @@ scripts-check-coverage-policy:
 	python3 scripts/coverage_policy_check.py --self-test
 	python3 scripts/coverage_policy_check.py
 
-# Whether the gate installer tells the truth about a shim it just linked. A symlink that comes after the real tool on PATH never runs, and the installer used to print a success line for it. This pins the NOT ACTIVE message and the non-zero exit, with a controlled PATH so the answer is the same on any host. The third command covers the release installer with a generated keypair swapped into a copy of the script: it drives `main` end to end against a fixture release, installs only when the signature verifies, and refuses a signature over other bytes or a missing, empty, or non-regular signature file. That key is not the tree key; the release job is what compares the signing secret with the key built into `scripts/install.sh`. It also covers the step that writes the binary: an entry planted where the install stages the file is left untouched, a directory group or other can write to is refused before anything is downloaded, and both the GNU and the BSD `stat` output are read as the octal mode. A keypair is generated for every case, so this runs with no network and no host key material.
+# Whether the gate installer tells the truth about a shim it just linked. A symlink that comes after the real tool on PATH never runs, and the installer used to print a success line for it. This pins the NOT ACTIVE message and the non-zero exit, with a controlled PATH so the answer is the same on any host. The third command covers the release installer with a generated keypair swapped into a copy of the script: it drives `main` end to end against a fixture release, installs only when the signature verifies, and refuses a signature over other bytes or a missing, empty, or non-regular signature file. That key is not the tree key; the release job is what compares the signing secret with the key built into `scripts/install.sh`. It also covers the step that writes the binary: an entry planted where the install stages the file is left untouched, a directory group or other can write to is refused before anything is downloaded, and both the GNU and the BSD `stat` output are read as the octal mode. The fourth command covers the key pin: the installer installs only when the fingerprint list from agentmemoir.com, or CLIO_RELEASE_KEY_SHA256, holds its key, refuses an unlisted key and an unreachable list before it downloads anything from the release, and the tree states one fingerprint in the installer, the release workflow, and the signing doc. A keypair is generated for every case, so this runs with no network and no host key material.
 scripts-check-gate-install:
 	python3 scripts/test_gate_install.py
 	python3 scripts/test_gate_install_profiles.py
 	python3 scripts/test_install_manifest.py
+	sh scripts/test_gate_shim_trust.sh
+	python3 scripts/test_install_key_pin.py
 
 # Whether CI runs every suite `scripts-check` runs, and nothing else. A suite added here with no step in the workflow runs on a developer's machine and nowhere else, which is how the gate installer check and the Quick check went unrun. It also names the suites that run in more than one job, so a second runner is added on purpose. Reads this file and the workflow; runs no build.
 .PHONY: scripts-check-ci-parity
@@ -130,3 +134,19 @@ scripts-check-prompt-surface:
 scripts-check-release-gate:
 	python3 scripts/release_gate_check.py --self-test
 	python3 scripts/release_gate_check.py
+
+# The malicious-diff scan reads its input through this filter, so the filter and the one installer line it drops have a test of their own.
+scripts-check-diff-sentry-filter:
+	python3 scripts/test_diff_sentry_filter.py
+
+# Whether a pull request policy check runs its checker and reads its allow-list from the base branch, and whether the coverage report job takes its verdict from the job result. A pull request can edit the files it is checked by, so a policy read from its checkout passes itself. Reads the workflows; runs no build.
+scripts-check-workflow-trust:
+	python3 scripts/workflow_trust_check.py --self-test
+	python3 scripts/workflow_trust_check.py
+
+# The pull request checks run their scripts from the base branch, so this runs the pull request's own copies. Runs no build.
+.PHONY: scripts-check-policy-checkers
+scripts-check-policy-checkers:
+	python3 scripts/golden_version_check.py --self-test
+	python3 scripts/dco_check.py --self-test
+	python3 scripts/check_new_urls.py /dev/null .github/domain-allowlist.txt

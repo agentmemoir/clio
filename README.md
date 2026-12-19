@@ -17,7 +17,7 @@ You need macOS on Apple Silicon or Linux on x86_64 or arm64. Docker is optional.
 ### 1. Install Clio
 
 ```bash
-curl -fsSL https://github.com/agentmemoir/clio/releases/latest/download/install.sh | sh
+curl -fsSL https://agentmemoir.com/s/clio/install.sh | sh
 ```
 
 The installer puts `clio` in `~/.local/bin`. Set `CLIO_INSTALL_DIR` to install somewhere else.

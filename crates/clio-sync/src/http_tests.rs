@@ -143,6 +143,51 @@ fn post_json_rejects_a_non_200_status() {
     assert!(err.message.contains("403"));
 }
 
+/// A peer that is not a sync server is not repeated: the remote is whatever
+/// host the caller named, so its body would hand back an internal service's
+/// answer.
+#[test]
+fn post_json_does_not_repeat_a_foreign_refusal_body() {
+    let addr = respond_once("HTTP/1.1 400 Bad Request\r\n\r\n{\"leak\":\"INTERNAL_JSON_BODY\"}");
+    let err = post_json::<PushAck>(&addr, "/sync/pull", None, &body()).expect_err("400");
+    assert_eq!(err.message, "remote rejected (400)", "{err:?}");
+}
+
+/// A sync server's own refusal keeps its code and its message, cut short.
+#[test]
+fn post_json_repeats_a_sync_refusal_code_and_a_short_message() {
+    let addr = respond_once(
+        "HTTP/1.1 403 Forbidden\r\n\r\n{\"ok\":false,\"code\":\"forbidden\",\"message\":\"unauthorized\"}",
+    );
+    let err = post_json::<PushAck>(&addr, "/sync/push", None, &body()).expect_err("403");
+    assert_eq!(
+        err.message,
+        "remote rejected (403): forbidden: unauthorized"
+    );
+    let long = Box::leak(
+        format!(
+            "HTTP/1.1 403 Forbidden\r\n\r\n{{\"ok\":false,\"code\":\"forbidden\",\"message\":\"{}\"}}",
+            "x".repeat(500)
+        )
+        .into_boxed_str(),
+    );
+    let err =
+        post_json::<PushAck>(&respond_once(long), "/sync/push", None, &body()).expect_err("403");
+    let expected = format!("remote rejected (403): forbidden: {}", "x".repeat(200));
+    assert_eq!(
+        err.message, expected,
+        "the message is cut to 200 characters"
+    );
+    let addr = respond_once(
+        "HTTP/1.1 403 Forbidden\r\n\r\n{\"ok\":false,\"code\":\"Not Snake\",\"message\":\"m\"}",
+    );
+    let err = post_json::<PushAck>(&addr, "/sync/push", None, &body()).expect_err("403");
+    assert_eq!(
+        err.message, "remote rejected (403)",
+        "a code that is not a sync code"
+    );
+}
+
 #[test]
 fn read_request_parses_route_auth_and_body() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
@@ -275,4 +320,35 @@ fn framing_helpers_parse_lines_and_headers() {
     );
     assert_eq!(header_value(head, "missing"), None);
     assert_eq!(content_length("POST /x HTTP/1.1\r\n\r\n"), None);
+}
+
+#[test]
+fn read_request_refuses_a_head_two_readers_could_read_differently() {
+    for lines in [
+        "Content-Length: 0\r\nContent-Length: 4\r\n",
+        "Content-Length: abc\r\n",
+        "Content-Length: +0\r\n",
+        "Transfer-Encoding: chunked\r\n",
+        "Authorization: Bearer a\r\nAuthorization: Bearer b\r\n",
+        "X: y\r\n folded\r\n",
+        "X : y\r\n",
+        "X: y\nTransfer-Encoding: chunked\r\n",
+    ] {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        let mut client =
+            std::net::TcpStream::connect(listener.local_addr().expect("addr")).expect("connect");
+        let (mut stream, _) = listener.accept().expect("accept");
+        std::io::Write::write_all(
+            &mut client,
+            format!("POST /sync/push HTTP/1.1\r\n{lines}\r\n").as_bytes(),
+        )
+        .expect("write");
+        client
+            .shutdown(std::net::Shutdown::Write)
+            .expect("half close");
+        assert!(
+            read_request(&mut stream, far_deadline()).is_err(),
+            "must refuse {lines:?}"
+        );
+    }
 }

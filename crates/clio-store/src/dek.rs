@@ -25,7 +25,7 @@
 //!
 //! Keep this module focused on the DEK provider and its crypto.
 
-use crate::dek_slots::{KeySlot, SlotStore, lock_store};
+use crate::dek_slots::{KeySlot, SlotStore, blind_index_key_missing, lock_store};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use clio_types::{AmError, ErrorCode};
@@ -118,6 +118,14 @@ pub trait DekProvider: Send + Sync {
     /// # Errors
     /// Provider failures.
     fn ensure_dek(&self, subject_id: &str) -> Result<String, AmError>;
+
+    /// True when the subject's DEK was crypto-shredded, without creating one.
+    /// There is no default, because one built on [`Self::ensure_dek`] would
+    /// create a key for an unknown subject.
+    ///
+    /// # Errors
+    /// Provider failures.
+    fn dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError>;
 
     /// The store's 32-byte key for the lexical blind index, without creating it.
     ///
@@ -272,21 +280,6 @@ impl LocalDevKms {
     }
 }
 
-/// The read-path error for a key store with no usable blind-index slot.
-///
-/// A missing slot is not "no results": the query cannot derive the digests it
-/// has to match, so the search must fail loudly instead of silently returning
-/// an empty page. The usual causes are a deleted or wrong key store, or index
-/// rows written before the keyed form that have not been reindexed yet.
-fn blind_index_key_missing() -> AmError {
-    AmError::new(
-        ErrorCode::ConfigCorrupt,
-        "the key store for this database holds no lexical blind-index key, so the \
-         lexical index cannot be searched; restore the correct key store, then run \
-         `clio ops reindex --target lexical` if the index rows are stale",
-    )
-}
-
 impl DekProvider for LocalDevKms {
     fn ensure_dek(&self, subject_id: &str) -> Result<String, AmError> {
         // A reserved slot such as the blind-index key is never handed out as
@@ -296,6 +289,10 @@ impl DekProvider for LocalDevKms {
         let mut store = lock_store(&self.state);
         let (version, _) = store.ensure(subject_id)?;
         Ok(Self::dek_ref(subject_id, version))
+    }
+
+    fn dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError> {
+        lock_store(&self.state).destroyed(subject_id)
     }
 
     fn blind_index_key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>, AmError> {

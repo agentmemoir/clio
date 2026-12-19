@@ -40,19 +40,32 @@ jobs:
           # The history check asks for the merge base with the base branch, so the clone carries full history.
           fetch-depth: 0
           persist-credentials: false
+      - name: Clear the path of the base branch copy
+        # A tracked symlink at this path would send the checkout below into the pull request tree.
+        run: rm -rf .policy-base
+      - name: Check out the base branch for the checker scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The checker scripts and allow-lists come from the base branch, which the pull request cannot edit.
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: .policy-base
+          persist-credentials: false
       - name: Git hygiene self-test
-        run: python3 scripts/git_hygiene_check.py --self-test
+        run: python3 ".policy-base/scripts/git_hygiene_check.py" --self-test
       # The base is read from the environment and never interpolated into this body, so a branch name cannot become shell syntax.
       - name: Git hygiene check
         env:
           BASE_REF: ${{ github.base_ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [ -n "$BASE_REF" ]; then
+          if [ -n "$PR_BASE_SHA" ]; then
+            base="$PR_BASE_SHA"
+          elif [ -n "$BASE_REF" ]; then
             base="origin/$BASE_REF"
           else
             base="HEAD~1"
           fi
-          python3 scripts/git_hygiene_check.py --base "$base"
+          python3 ".policy-base/scripts/git_hygiene_check.py" --base "$base"
 
   secrets:
     name: TruffleHog credentials
@@ -103,10 +116,21 @@ jobs:
       # Known gap: a pattern split across an unchanged line and an added line is not seen.
       # The install and the scan match the v0.18.1 action: the same setup-uv pin,
       # diff-sentry==0.18.1 from PyPI, and --fail-on high.
+      - name: Clear the path of the base branch copy
+        # A tracked symlink at this path would send the checkout below into the pull request tree.
+        run: rm -rf .policy-base
+      - name: Check out the base branch for the checker scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The checker scripts and allow-lists come from the base branch, which the pull request cannot edit.
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: .policy-base
+          persist-credentials: false
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+      # The filter drops only the exact installer line the project ships on purpose (scripts/diff_sentry_filter.py).
       # Event data is read from `env:`, never interpolated into the script body.
       - name: Scan the added lines
         env:
@@ -132,7 +156,7 @@ jobs:
           fi
           echo "diffing ${base}...$(git rev-parse HEAD)"
 
-          git diff --unified=0 "${base}...HEAD" > "$RUNNER_TEMP/added.diff"
+          git diff --unified=0 "${base}...HEAD" | python3 ".policy-base/scripts/diff_sentry_filter.py" > "$RUNNER_TEMP/added.diff"
           echo "scanning $(wc -l < "$RUNNER_TEMP/added.diff") diff lines"
           uvx "diff-sentry==0.18.1" scan "$RUNNER_TEMP/added.diff" --fail-on high
 
@@ -153,6 +177,16 @@ jobs:
       # A new domain fails CI until someone adds it to .github/domain-allowlist.txt.
       # The SHAs arrive as environment values and are never interpolated into this body,
       # so neither value can become shell syntax.
+      - name: Clear the path of the base branch copy
+        # A tracked symlink at this path would send the checkout below into the pull request tree.
+        run: rm -rf .policy-base
+      - name: Check out the base branch for the checker scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The checker scripts and allow-lists come from the base branch, which the pull request cannot edit.
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: .policy-base
+          persist-credentials: false
       - name: Compare URL domains against the allow-list
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -177,4 +211,4 @@ jobs:
             | sed 's/[.,;:)]*$//' | sort -u > "$RUNNER_TEMP/urls.txt" || true
           # The reducer and the allow-list match live in scripts/check_new_urls.py,
           # so the rule is a real file rather than a here-document in this workflow.
-          python3 scripts/check_new_urls.py "$RUNNER_TEMP/urls.txt" .github/domain-allowlist.txt
+          python3 ".policy-base/scripts/check_new_urls.py" "$RUNNER_TEMP/urls.txt" ".policy-base/.github/domain-allowlist.txt"

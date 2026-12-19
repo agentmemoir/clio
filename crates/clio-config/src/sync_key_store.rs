@@ -129,6 +129,17 @@ pub fn generate_with(
         KeySource::Keystore => {
             let key = generate_bytes();
             store.set(key.as_slice())?;
+            // A writer that takes no hold can still replace the entry, and a key
+            // shown to the operator that the store no longer holds would open
+            // nothing, so the write is read back before it is reported.
+            if store.get()?.as_deref().map(Vec::as_slice) != Some(key.as_slice()) {
+                return Err(AmError::new(
+                    ErrorCode::Internal,
+                    "the new sync key was written to the OS secret store, and the store then held \
+                     a different key or none. Another run wrote at the same moment; run \
+                     `clio sync key export` to read the key the store holds",
+                ));
+            }
             // Not every platform keeps this attribute: macOS reports the write as
             // unsupported, and the Windows Credential Manager keeps only its own
             // four names — `target_name`, which is read-only, plus `target_alias`,
