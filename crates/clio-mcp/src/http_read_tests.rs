@@ -21,7 +21,7 @@
 //! normally require changes here. Changes to routing, response writing, or
 //! connection accounting should not require changes here.
 
-use super::{HttpRequest, ReadBound, read_body, read_head};
+use super::{HttpRequest, ReadBound, json_value_bound, read_body, read_head};
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
@@ -180,4 +180,61 @@ fn starved_body_fails_at_the_body_progress_deadline_with_408() {
         elapsed < HEAD_EXPIRY_CEILING,
         "the 1 s body-progress budget must end the read long before the 5 s total: {elapsed:?}"
     );
+}
+
+/// Write one complete POST with `body` and read it back as the transport does.
+fn post(body: &str) -> Result<Option<HttpRequest>, (u16, String)> {
+    let (mut client, mut server) = socket_pair();
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    // The body can be larger than the socket buffer, so it is written from its
+    // own thread while this one reads.
+    let writer = std::thread::spawn(move || {
+        let _ = client.write_all(request.as_bytes());
+        client
+    });
+    let (total, head) = bounds(Instant::now());
+    let outcome = read_request(&mut server, &total, &head);
+    drop(writer.join());
+    outcome
+}
+
+/// Regression for #974: a body of many small values was read and handed to the
+/// JSON parse, whose value tree is many times the body size.
+#[test]
+fn a_body_of_more_values_than_the_cap_is_refused_with_413() {
+    let values = crate::http::MAX_BODY_VALUES + 1;
+    let body = format!("[{}]", vec!["0"; values].join(","));
+    let Err((status, message)) = post(&body) else {
+        panic!("a body over the value cap must be refused");
+    };
+    assert_eq!(status, 413, "{message}");
+    assert!(
+        message.contains("65536 JSON values"),
+        "the refusal must name the cap and its value: {message}"
+    );
+}
+
+#[test]
+fn a_body_at_the_value_cap_is_read() {
+    let body = format!(
+        "[{}]",
+        vec!["0"; crate::http::MAX_BODY_VALUES - 1].join(",")
+    );
+    let request = post(&body)
+        .expect("a body at the cap is read")
+        .expect("a request");
+    assert_eq!(request.body, body);
+}
+
+#[test]
+fn the_value_bound_never_counts_bytes_inside_a_string() {
+    // One string value whose text holds every counted byte and an escaped quote.
+    assert_eq!(json_value_bound(br#""[,:\"[,:""#), 1);
+    // Four values (the object, `1`, the array, `2`); the comma before the
+    // second key adds one more, so the bound is five.
+    assert_eq!(json_value_bound(br#"{"a":1,"b":[2]}"#), 5);
+    assert!(json_value_bound(b"[1,2,3]") >= 4);
 }

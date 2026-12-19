@@ -188,10 +188,7 @@ pub(crate) fn gate(url: &str) -> Result<HttpEndpoint, AmError> {
 /// them ourselves), redirects never followed. Configures custom root CA if
 /// provided; otherwise defaults to WebPKI roots.
 fn agent(timeout: Duration, ca_pem: Option<&[u8]>) -> Result<ureq::Agent, AmError> {
-    let mut builder = ureq::Agent::config_builder()
-        .timeout_global(Some(timeout))
-        .http_status_as_error(false)
-        .max_redirects(0);
+    let mut builder = agent_config(timeout);
     if let Some(pem) = ca_pem {
         let cert =
             ureq::tls::Certificate::from_pem(pem).map_err(|e| transport_error("tls config", e))?;
@@ -203,6 +200,15 @@ fn agent(timeout: Duration, ca_pem: Option<&[u8]>) -> Result<ureq::Agent, AmErro
         builder = builder.tls_config(tls);
     }
     Ok(builder.build().into())
+}
+
+/// The one-shot agent settings every call shares: global deadline, statuses
+/// returned as responses, and no redirects.
+fn agent_config(timeout: Duration) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .http_status_as_error(false)
+        .max_redirects(0)
 }
 
 /// Map a `ureq::Error` onto the transport-error contract.
@@ -218,6 +224,9 @@ fn agent(timeout: Duration, ca_pem: Option<&[u8]>) -> Result<ureq::Agent, AmErro
 /// (ureq surfaces TLS verification errors as `Io` with `certificate` in the
 /// message text).
 fn transport_error(context: &str, err: ureq::Error) -> AmError {
+    if let Some(refused) = http_public::denied_address(&err) {
+        return refused;
+    }
     let (transient, reason) = match err {
         ureq::Error::StatusCode(code) => {
             return AmError::new(
@@ -348,7 +357,25 @@ pub fn get_ok(url: &str, timeout: Duration, bearer: Option<&str>) -> Result<(), 
 /// DNS/connect/IO/TLS failures, non-2xx status, oversize bodies, non-JSON 2xx.
 pub fn get_json(url: &str, timeout: Duration, auth: Option<&str>) -> Result<Value, AmError> {
     gate(url)?;
-    let agent = agent(timeout, None)?;
+    get_json_with(&agent(timeout, None)?, url, auth)
+}
+
+/// GET a URL whose host must resolve to public addresses only, and parse the
+/// JSON response.
+///
+/// The host is resolved once, and the connection goes only to the addresses
+/// that were judged, so a name cannot pass the check and then connect to a
+/// loopback, private, link-local, metadata or other non-public address.
+///
+/// # Errors
+/// As [`get_json`], and [`ErrorCode::Forbidden`] when any resolved address is
+/// non-public.
+pub fn get_json_public(url: &str, timeout: Duration, auth: Option<&str>) -> Result<Value, AmError> {
+    gate(url)?;
+    get_json_with(&http_public::public_agent(agent_config(timeout)), url, auth)
+}
+
+fn get_json_with(agent: &ureq::Agent, url: &str, auth: Option<&str>) -> Result<Value, AmError> {
     let mut request = agent.get(url).header("accept", "application/json");
     if let Some(token) = auth {
         let val = if token.starts_with("Token ") || token.starts_with("Bearer ") {
@@ -382,6 +409,9 @@ fn parse_response_json(code: u16, body: &[u8]) -> Result<Value, AmError> {
         )
     })
 }
+
+#[path = "http_public.rs"]
+mod http_public;
 
 #[cfg(test)]
 mod http_unit_tests;
