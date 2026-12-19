@@ -247,6 +247,13 @@ fn route_unregistered(args: &UpdateArgs<'_>) -> Result<UpdateOutcome, AmError> {
     }
 }
 
+fn already_superseded(target: &str) -> AmError {
+    AmError::new(
+        ErrorCode::InvalidArgument,
+        format!("item `{target}` is already superseded; update the active revision"),
+    )
+}
+
 /// Supersede the target and store `new_value` on the replacement item.
 ///
 /// One `Store::correct_item` transaction closes the prior revision and inserts
@@ -284,6 +291,11 @@ fn supersede(args: &UpdateArgs<'_>) -> Result<DiscreteOutcome, AmError> {
              item-addressed records",
         ));
     }
+    // Named before admission, which would otherwise refuse the repeated value
+    // as a duplicate of the revision that superseded this one.
+    if prior.tx_until.is_some() {
+        return Err(already_superseded(args.target));
+    }
     let timestamp = clio_store::canonical_write_stamp(args.timestamp)?;
     let replacement = replacement_item(&prior, args.new_value, args.new_item_id, &timestamp);
     let mut written = None;
@@ -303,13 +315,7 @@ fn supersede(args: &UpdateArgs<'_>) -> Result<DiscreteOutcome, AmError> {
                 timestamp: timestamp.clone(),
             })?;
             if outcome.already_superseded {
-                return Err(AmError::new(
-                    ErrorCode::InvalidArgument,
-                    format!(
-                        "item `{}` is already superseded; update the active revision",
-                        args.target
-                    ),
-                ));
+                return Err(already_superseded(args.target));
             }
             written = Some(outcome.new_item_id);
             Ok(())
