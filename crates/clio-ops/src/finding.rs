@@ -179,20 +179,12 @@ pub fn scope_label(bank: Option<&str>) -> String {
 /// passwordless managed database looks like everywhere it is printed. The colon
 /// is what separates the password from the user name, so its absence is the test.
 ///
-/// Text without a `scheme://user:password@` prefix passes through unchanged.
+/// Every address in the message is redacted, and a password that holds an `@`
+/// is redacted whole. Text without a `scheme://user:password@` address passes
+/// through unchanged.
 #[must_use]
 pub fn redact_credentials(message: &str) -> String {
-    let Some(sep) = message.find("://") else {
-        return message.to_owned();
-    };
-    let userinfo = &message[sep + 3..];
-    let Some(at) = userinfo.find('@') else {
-        return message.to_owned();
-    };
-    if !userinfo[..at].contains(':') {
-        return message.to_owned();
-    }
-    format!("{}***{}", &message[..sep + 3], &userinfo[at..])
+    clio_types::net::redact_url_credentials(message)
 }
 
 #[cfg(test)]

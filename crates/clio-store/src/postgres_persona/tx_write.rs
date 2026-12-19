@@ -31,7 +31,7 @@
 //! Keep this module focused on Postgres persona write transaction bodies.
 
 use crate::dek::DekProvider;
-use crate::migrate::{IntoAmError, now_iso};
+use crate::migrate::{IntoAmError, now_iso, refuse_close_before_start};
 use crate::persona_store::{
     map_persona_insert, open_persona_context, persona_audit_detail, persona_context_action,
     preference_row_id, seal_persona_context, stable_row_id, unique_persona_id,
@@ -145,6 +145,16 @@ fn close_open_stable(
     valid_until: &str,
     tx_until: &str,
 ) -> Result<(), AmError> {
+    let open = tx
+        .query(
+            "SELECT id, valid_from FROM persona_stable_entries
+             WHERE bank_id = $1 AND attr_key = $2 AND valid_until IS NULL",
+            &[&bank_id, &key],
+        )
+        .am("persona stable open lookup")?;
+    for row in &open {
+        refuse_close_before_start(row.get(0), row.get(1), valid_until)?;
+    }
     tx.execute(
         "UPDATE persona_stable_entries
          SET valid_until = $3, tx_until = $4, updated_at = $4

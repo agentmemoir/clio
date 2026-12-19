@@ -19,7 +19,7 @@
 use crate::item_persist::{
     kind_columns, map_item_insert, require_actor, seal_dual, source_type_sql,
 };
-use crate::migrate::{IntoAmError, close_stamp, now_iso};
+use crate::migrate::{IntoAmError, close_stamp, now_iso, refuse_close_before_start};
 use crate::sqlite::SqliteStore;
 use crate::triple_cipher::TripleSeal;
 use crate::triple_map::wrong_update_rule_attr;
@@ -80,18 +80,27 @@ pub(crate) fn commit_triple_add_tx(
         // tx_until is still the system's current belief and must supersede.
         let mut stmt = tx
             .prepare(
-                "SELECT id, tx_from FROM triples
+                "SELECT id, tx_from, valid_from, valid_until FROM triples
                  WHERE bank_id = ?1 AND subject = ?2 AND predicate = ?3
                    AND tx_until IS NULL",
             )
             .am("open triples prepare")?;
         let rows = stmt
             .query_map(params![edge.bank_id, edge.subject, edge.predicate], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
             })
             .am("open triples query")?;
         for row in rows {
-            prior_edges.push(row.am("open triple row")?);
+            let (id, tx_from, valid_from, valid_until) = row.am("open triple row")?;
+            if supersede && valid_until.is_none() {
+                refuse_close_before_start(&id, &valid_from, &edge.valid_from)?;
+            }
+            prior_edges.push((id, tx_from));
         }
     }
     if supersede {

@@ -196,3 +196,13 @@ fn single_string_input_and_missing_inputs_shapes() {
         crate::http::post_json(&server.url, &json!({}), Duration::from_secs(5), None).unwrap();
     assert_eq!(value.as_array().expect("empty list").len(), 0);
 }
+
+/// A secret under a quoted JSON key must not reach the embedder.
+#[test]
+fn a_snapshot_secret_field_is_masked_before_it_is_embedded() {
+    let it = item(None, Some(json!({"password": "hunter2", "entity": "db"})));
+    for text in [embed_text(&it).unwrap(), lexical_text(&it).unwrap()] {
+        assert!(!text.contains("hunter2"), "{text}");
+        assert!(text.contains("db"), "{text}");
+    }
+}

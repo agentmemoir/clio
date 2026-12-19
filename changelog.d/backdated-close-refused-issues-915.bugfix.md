@@ -1,0 +1,1 @@
+A supersession, end, invalidation, correction or persona write whose valid time is before the start of the open row it closes is refused, so a backdated write can no longer hide a prior fact from every valid-time read.
