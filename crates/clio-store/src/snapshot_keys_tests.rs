@@ -353,3 +353,84 @@ fn a_snapshot_refuses_a_staged_path_that_holds_bytes() {
         b"someone else's file"
     );
 }
+
+/// Open `path` as a rollback-journal database whose open transaction has
+/// spilled into the file, so a reader waits until the writer rolls back.
+fn spilled_writer_keys(path: &Path) -> rusqlite::Connection {
+    let writer = rusqlite::Connection::open(path).expect("open the database");
+    writer
+        .execute_batch(
+            "PRAGMA journal_mode = DELETE;
+             PRAGMA cache_size = 2;
+             CREATE TABLE IF NOT EXISTS pad (body BLOB NOT NULL);
+             BEGIN IMMEDIATE;
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4000)
+             INSERT INTO pad (body) SELECT randomblob(200) FROM n;",
+        )
+        .expect("hold a spilled write transaction");
+    writer
+}
+
+/// Run `snapshot` while a writer holds `source`, and return the staged
+/// path's mode as seen while the copy waits, or `None` when nothing is there.
+#[cfg(unix)]
+fn staged_mode_while_waiting_keys(
+    source: &Path,
+    staged: &Path,
+    snapshot: fn(&Path, &Path) -> bool,
+) -> Option<u32> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let writer = spilled_writer_keys(source);
+    let (source_path, staged_path) = (source.to_path_buf(), staged.to_path_buf());
+    let copy = std::thread::spawn(move || snapshot(&source_path, &staged_path));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let mode = std::fs::metadata(staged)
+        .ok()
+        .map(|meta| meta.permissions().mode() & 0o777);
+    writer.execute_batch("ROLLBACK;").expect("roll back");
+    assert!(
+        copy.join().expect("the copy thread finished"),
+        "the copy succeeded"
+    );
+    mode
+}
+
+/// The staged copy is owner-only from its creation: it exists at mode 0600
+/// before `VACUUM INTO` writes any key-store page into it.
+#[cfg(unix)]
+#[test]
+fn the_staged_key_store_is_owner_only_while_the_copy_runs() {
+    let scratch = Scratch::new("snapshot-mode-window");
+    let source = scratch.join("clio.db.kms.json");
+    key_store_with_subjects(&source, &["subject-a"]);
+    let staged = scratch.join("staged-keys.tmp");
+
+    let mode = staged_mode_while_waiting_keys(&source, &staged, |source, staged| {
+        snapshot_key_store_into(source, staged).is_ok()
+    });
+
+    assert_eq!(mode, Some(0o600), "the staged path while the copy waits");
+}
+
+/// A symlink planted at the staged path is refused, and nothing is written
+/// where it points.
+#[cfg(unix)]
+#[test]
+fn a_symlink_at_the_staged_key_path_is_refused() {
+    let scratch = Scratch::new("snapshot-symlink");
+    let source = scratch.join("clio.db.kms.json");
+    key_store_with_subjects(&source, &["subject-a"]);
+    let elsewhere = scratch.join("elsewhere.db");
+    let staged = scratch.join("staged-keys.tmp");
+    std::os::unix::fs::symlink(&elsewhere, &staged).expect("plant a symlink");
+
+    snapshot_key_store_into(&source, &staged).expect_err("a symlink is refused");
+
+    assert!(!elsewhere.exists(), "nothing was written through the link");
+    assert!(
+        std::fs::symlink_metadata(&staged)
+            .expect("the link survived")
+            .is_symlink(),
+        "the planted link is left as it was"
+    );
+}

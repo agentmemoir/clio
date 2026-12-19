@@ -101,25 +101,24 @@ pub fn key_member_source(kms_path: Option<&Path>) -> Result<Option<KeyMemberSour
 /// for the store's bounded time, so the copy holds one committed state. The
 /// source is opened read-only and is never written.
 ///
-/// `staged` must be absent or empty. The copy is owner-only, and every failure
-/// removes it.
+/// `staged` must be absent. It is created owner-only before the copy starts,
+/// and every failure removes it.
 ///
 /// # Errors
-/// The key store cannot be opened or read in time, `staged` already holds
-/// bytes, or the copy or its digest fails.
+/// The key store cannot be opened or read in time, `staged` already exists,
+/// or the copy or its digest fails.
 pub fn snapshot_key_store_into(source: &Path, staged: &Path) -> Result<(u64, String), AmError> {
     let conn = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .am("open the key store read-only for a snapshot")?;
     conn.busy_timeout(crate::sqlite::STORE_BUSY_TIMEOUT)
         .am("key store snapshot busy timeout")?;
-    crate::sqlite_snapshot::refuse_existing_target(staged)?;
+    crate::sqlite_snapshot::create_staged_target(staged)?;
     let mut staged_copy = crate::sqlite_snapshot::StagedCopy::new(staged);
     // The target is bound, not interpolated, so a quote in the path cannot
     // become SQL.
     conn.execute("VACUUM INTO ?1", [staged.to_string_lossy().as_ref()])
         .am("copy the key store into the staged snapshot")?;
     drop(conn);
-    crate::local_kms_migrate::tighten_permissions(staged)?;
     let digest = crate::sqlite_snapshot::digest_file(staged)?;
     staged_copy.release();
     Ok(digest)

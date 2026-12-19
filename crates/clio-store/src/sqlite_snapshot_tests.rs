@@ -15,6 +15,7 @@
 //! - The key-store member (see `snapshot_keys_tests`)
 //! - Archive assembly or verify (see `clio-backup`)
 //! - The paths that fail after the copy (see `sqlite_snapshot_fault_tests`)
+//! - The staged file's creation (see `sqlite_snapshot_tests_staged_tests`)
 //!
 //! ## Boundary
 //!
@@ -441,3 +442,8 @@ fn the_start_stamp_is_taken_before_the_copy_runs() {
 #[cfg(test)]
 #[path = "sqlite_snapshot_tests_fault_tests.rs"]
 mod fault;
+
+/// The staged file's creation: owner-only, and never through a planted entry.
+#[cfg(test)]
+#[path = "sqlite_snapshot_tests_staged_tests.rs"]
+mod staged_tests;
