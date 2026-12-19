@@ -98,6 +98,10 @@ fn an_edge_to_an_erased_subject_is_refused(store: &dyn Store, bank: &str, erased
     store
         .put_assoc_edge(&edge("e-live", bank, &a, &b))
         .expect("an edge between live endpoints lands");
+    let err = store
+        .reinforce_assoc_edge(bank, &a, &gone, 1_000, 0.5)
+        .expect_err("a reinforce with an erased endpoint is refused");
+    assert_eq!(err.code, ErrorCode::ErasedSubject, "{}", err.message);
 }
 
 #[test]

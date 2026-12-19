@@ -42,6 +42,22 @@ fn a_whitespace_subject_is_refused_at_write() {
     );
 }
 
+/// A released store may hold a subject that shares the reserved slot's prefix;
+/// it is still written and erased.
+#[test]
+fn a_subject_sharing_the_reserved_prefix_is_still_erasable() {
+    let store = SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).expect("store");
+    store
+        .create_memory_item(
+            &memory_item("b-subject", "i-old", "__clio_employee_42"),
+            "actor",
+        )
+        .expect("written");
+    store
+        .erase_subject(&spec("b-subject", "__clio_employee_42", "req-old"))
+        .expect("erased");
+}
+
 /// An erasure naming the blind-index key slot is refused before any key is
 /// destroyed, and lexical search keeps its key.
 #[test]

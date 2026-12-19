@@ -62,7 +62,15 @@ pub(crate) fn confine_import_source(
     } else {
         root.join(requested)
     };
-    if !normalize_lexically(&candidate).starts_with(normalize_lexically(root)) {
+    // The root's canonical form counts too: an export root reached through a
+    // symlink has files a caller may name by their real path.
+    let lexical = normalize_lexically(&candidate);
+    let root_canonical = root.canonicalize();
+    let under_root = lexical.starts_with(normalize_lexically(root))
+        || root_canonical
+            .as_ref()
+            .is_ok_and(|real| lexical.starts_with(real));
+    if !under_root {
         return Err(AmError::new(ErrorCode::InvalidArgument, OUTSIDE));
     }
     if !root_trusted {
@@ -74,7 +82,7 @@ pub(crate) fn confine_import_source(
             ),
         ));
     }
-    let root_canonical = root.canonicalize().map_err(|err| {
+    let root_canonical = root_canonical.map_err(|err| {
         AmError::new(
             ErrorCode::Internal,
             format!("canonicalize the export root `{}`: {err}", root.display()),

@@ -72,7 +72,7 @@ pub(super) fn classify_dump_table(
         _ if table
             .columns
             .iter()
-            .any(|entry| entry.name == SUBJECT_ID_COLUMN) =>
+            .any(|entry| entry.name.eq_ignore_ascii_case(SUBJECT_ID_COLUMN)) =>
         {
             Some((SUBJECT_ID_COLUMN, true))
         }
@@ -81,7 +81,11 @@ pub(super) fn classify_dump_table(
     let Some((column, hash_the_id)) = column else {
         return Ok(vec![MemberFacts::None]);
     };
-    let Some(index) = table.columns.iter().position(|entry| entry.name == column) else {
+    let Some(index) = table
+        .columns
+        .iter()
+        .position(|entry| entry.name.eq_ignore_ascii_case(column))
+    else {
         return Err(ClassifyRefusal::UnknownMember(table.member.clone()));
     };
     let Some(member) = extracted

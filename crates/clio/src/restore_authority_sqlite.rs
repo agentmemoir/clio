@@ -63,6 +63,9 @@ pub(super) fn classify_sqlite_payload(
 
 /// Every table in the SQLite database at `path` that has a subject column.
 fn subject_tables(path: &Path) -> Result<Vec<String>, ClassifyRefusal> {
+    // Reading every table's columns connects the store's vector virtual table,
+    // and a restore runs this before any store open has registered its module.
+    clio_store::register_vector_backend()?;
     let connection = rusqlite::Connection::open(path)
         .map_err(|error| sqlite_error(path, "sqlite_master", &error))?;
     connection
@@ -74,7 +77,7 @@ fn subject_tables(path: &Path) -> Result<Vec<String>, ClassifyRefusal> {
     let mut statement = connection
         .prepare(
             "SELECT m.name FROM sqlite_master AS m, pragma_table_info(m.name) AS c \
-             WHERE m.type = 'table' AND c.name = ?1 ORDER BY m.name",
+             WHERE m.type = 'table' AND c.name = ?1 COLLATE NOCASE ORDER BY m.name",
         )
         .map_err(|error| sqlite_error(path, "sqlite_master", &error))?;
     let rows = statement
@@ -210,7 +213,7 @@ fn column_exists(
     column: &str,
 ) -> Result<bool, rusqlite::Error> {
     let count: i64 = connection.query_row(
-        "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
+        "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2 COLLATE NOCASE",
         rusqlite::params![table, column],
         |row| row.get(0),
     )?;

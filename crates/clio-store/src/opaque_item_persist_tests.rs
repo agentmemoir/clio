@@ -140,3 +140,16 @@ fn opaque_write_after_erasure_is_accepted_once_the_subject_keys_row_is_deleted()
         .unwrap();
     assert_eq!(rows, 1, "the accepted opaque write stored a row");
 }
+
+/// An opaque row skips item validation, so the writer applies the subject-id
+/// rule itself: a row no erasure could address is refused.
+#[test]
+fn an_opaque_write_under_an_unerasable_subject_is_refused() {
+    let store = SqliteStore::open_in_memory(local_kms()).unwrap();
+    for subject in ["   ", clio_types::BLIND_INDEX_KEY_SUBJECT] {
+        let err = store
+            .apply_batch(&[opaque_write("b-opaque", "i-opaque", subject, "cipher")])
+            .expect_err("refused");
+        assert_eq!(err.code, ErrorCode::InvalidArgument, "{}", err.message);
+    }
+}

@@ -257,6 +257,25 @@ pub(crate) fn place_postgres(
             })
             .collect(),
     };
+    // Held exclusively across the load and the key swap, so a `backup create`
+    // cannot copy rows from one side of this restore and keys from the other.
+    let keys_hold = plan
+        .key
+        .as_ref()
+        // With no directory, the swap below fails and reports it.
+        .filter(|key| crate::backup_create_postgres::has_directory(&key.destination))
+        .map(|key| clio_store::ExclusiveHold::acquire(&key.destination))
+        .transpose();
+    let _keys = match keys_hold {
+        Ok(hold) => hold,
+        Err(error) => {
+            placement.refuse(guard);
+            return Err(backup_restore_exit::from_am_error(
+                backup_restore_exit::postgres_load_failure(&error),
+                &error,
+            ));
+        }
+    };
     let restored = match clio_store::restore_postgres(&request) {
         Ok(restored) => restored,
         Err(error) => {

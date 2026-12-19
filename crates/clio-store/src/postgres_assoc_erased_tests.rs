@@ -16,6 +16,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
+use crate::batch_model::{BatchStore, BatchWrite};
 use crate::dek::{DekProvider, LocalDevKms};
 use crate::erase_test_support::unique;
 use crate::model::{AssocEdgeRecord, AssocKind};
@@ -99,6 +100,13 @@ fn an_edge_to_an_erased_subject_is_refused(store: &dyn Store, bank: &str, erased
     store
         .put_assoc_edge(&edge("e-live", bank, &a, &b))
         .expect("an edge between live endpoints lands");
+    let err = store
+        .reinforce_assoc_edge(bank, &a, &gone, 1_000, 0.5)
+        .expect_err("a reinforce with an erased endpoint is refused");
+    assert_eq!(err.code, ErrorCode::ErasedSubject, "{}", err.message);
+    store
+        .reinforce_assoc_edge(bank, &a, &b, 1_000, 0.5)
+        .expect("a live pair is reinforced");
 }
 
 #[test]
@@ -114,4 +122,65 @@ fn postgres_refuses_an_edge_to_an_erased_subject() {
         }
     };
     an_edge_to_an_erased_subject_is_refused(&store, &unique("b-erased-edge"), &unique("s-erased"));
+}
+
+/// An edge write that meets an erasure still in flight waits for it on the
+/// subject lock, then sees the shredded key and is refused. Both a direct write
+/// and a batched one take that lock.
+#[test]
+fn postgres_edge_writes_wait_for_an_erasure_in_flight() {
+    let _guard = crate::lock_pg_test();
+    let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
+    let url = crate::db_url::postgres_url_from_env();
+    let store = match PostgresStore::open(url.as_str(), kms) {
+        Ok(store) => store,
+        Err(err) => {
+            crate::pg_skip::unreachable_pg_or_skip("assoc erasure race", &err);
+            return;
+        }
+    };
+    for batched in [false, true] {
+        let bank = unique("b-edge-race");
+        let subject = unique("s-edge-race");
+        let (a, gone) = (format!("{bank}-a"), format!("{bank}-gone"));
+        for (id, owner) in [(&a, "live"), (&gone, subject.as_str())] {
+            store
+                .create_memory_item(&item(id, &bank, owner), "actor")
+                .expect("seed an endpoint");
+        }
+        let mut eraser = crate::pg_tls::connect(&url).expect("connect");
+        let mut erase = eraser.transaction().expect("begin");
+        crate::postgres_memory::lock_subject_write_tx(&mut erase, &subject).expect("lock");
+        erase
+            .execute(
+                "UPDATE subject_keys SET status = 'shredded' WHERE subject_id = $1",
+                &[&subject],
+            )
+            .expect("shred, uncommitted");
+        let link = edge(&format!("{bank}-e"), &bank, &a, &gone);
+        let result = std::thread::scope(|scope| {
+            let writer = scope.spawn(|| {
+                if batched {
+                    store.apply_batch(&[BatchWrite::PutAssocEdge {
+                        edge: link.clone(),
+                        actor: "actor".into(),
+                    }])
+                } else {
+                    store.put_assoc_edge(&link)
+                }
+            });
+            // Long enough for the writer to reach the lock; a writer that does
+            // not wait has finished, and passed its probe, by then.
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            erase.commit().expect("commit the erasure");
+            writer.join().expect("writer")
+        });
+        let err = result.expect_err("refused");
+        assert_eq!(
+            err.code,
+            ErrorCode::ErasedSubject,
+            "{batched}: {}",
+            err.message
+        );
+    }
 }

@@ -66,7 +66,22 @@ impl BatchStore for PostgresStore {
         }
         self.with_client(|client| {
             let mut tx = client.transaction().am("batch begin")?;
-            for subject_id in batch_subject_ids(writes) {
+            // Edge endpoints name their subjects only through stored rows;
+            // they join the up-front, sorted lock set.
+            let edge_ends: Vec<&str> = writes
+                .iter()
+                .filter_map(|write| match write {
+                    BatchWrite::PutAssocEdge { edge, .. } => Some(edge),
+                    _ => None,
+                })
+                .flat_map(|edge| [edge.source_id.as_str(), edge.target_id.as_str()])
+                .collect();
+            let edge_subjects = crate::postgres_assoc::endpoint_subjects(&mut tx, &edge_ends)?;
+            let mut subject_ids = batch_subject_ids(writes);
+            subject_ids.extend(edge_subjects.iter().map(String::as_str));
+            subject_ids.sort_unstable();
+            subject_ids.dedup();
+            for subject_id in subject_ids {
                 lock_subject_write_tx(&mut tx, subject_id)?;
             }
             for write in writes {

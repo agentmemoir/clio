@@ -94,6 +94,7 @@ pub(crate) fn opened_with_identifier(
 ) -> Result<crate::protocol::SyncMutation, String> {
     let mut opened = m.clone();
     resolve_entity_id(&mut opened, &plain).map_err(|e| e.reason(&m.entity_kind, &m.bank))?;
+    crate::client::client_decrypt::restore_admission_receipt(&mut opened, &plain);
     opened.content = crate::protocol::SyncContent::Plain(plain);
     Ok(opened)
 }

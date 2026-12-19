@@ -108,6 +108,21 @@ fn a_symlink_out_of_the_root_is_refused() {
     refused_outside(&root, "link.json");
 }
 
+/// An export root reached through a symlink accepts its files by their real path.
+#[cfg(unix)]
+#[test]
+fn a_real_path_under_a_symlinked_root_is_accepted() {
+    let scratch = Scratch::new("symlinked-root");
+    let inside = scratch.file("root/bundle.json");
+    let expected = inside.canonicalize().expect("canonical");
+    let link = scratch.dir.join("link");
+    std::os::unix::fs::symlink(scratch.root(), &link).expect("symlink");
+    assert_eq!(
+        confine_import_source(&link, true, &expected.to_string_lossy()).expect("real path"),
+        expected
+    );
+}
+
 #[test]
 fn an_untrusted_root_and_an_empty_source_are_refused() {
     let scratch = Scratch::new("untrusted");

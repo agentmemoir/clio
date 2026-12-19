@@ -20,9 +20,11 @@
 
 use super::extract_members;
 use crate::container::ArchiveReader;
-use crate::create::create_archive;
+use crate::create::{KeySource, create_archive};
 use crate::fixtures::{Scratch, dir_entries, pad, request, staged_payload};
 use crate::inventory::read_manifest;
+use crate::postgres_archive_fixtures::{dump_meta, postgres_request};
+use crate::staging::stage_bytes;
 use crate::tar_header::{HEADER_SIZE, build_header};
 use clio_types::{AmError, ErrorCode};
 use flate2::write::GzEncoder;
@@ -110,4 +112,51 @@ fn a_declared_total_the_filesystem_cannot_hold_is_refused_first() {
         "staged files were left: {:?}",
         dir_entries(&dir)
     );
+}
+
+/// The key member follows the table members, so the check made before the
+/// tables are staged also asks for the key member's room.
+#[test]
+fn the_table_room_check_reserves_the_key_member_still_to_come() {
+    let scratch = Scratch::new("extract-owed-key");
+    let (meta, members) = dump_meta(&scratch, &[("items", b"row-1\n")]);
+    let mut request = postgres_request(&scratch, &meta, members);
+    let key = b"SQLite format 3\0 key store";
+    request.keys = Some(KeySource {
+        file: stage_bytes(key, scratch.path(), "keys").expect("stage the key"),
+        subjects: 1,
+    });
+    let report = crate::create_archive(&request).expect("assemble the archive");
+    let manifest = read_manifest(&report.path).expect("manifest");
+    let dir = scratch.join("restored");
+    crate::staging::ensure_backup_dir(&dir).expect("create the staging directory");
+    let asked = std::cell::RefCell::new(Vec::new());
+
+    super::extract_members_with(&report.path, &manifest, &dir, &|_, bytes| {
+        asked.borrow_mut().push(bytes);
+        Ok(())
+    })
+    .expect("extract");
+
+    assert_eq!(
+        *asked.borrow(),
+        [
+            manifest.declared_member_bytes(),
+            meta.table_member_bytes() + key.len() as u64
+        ]
+    );
+}
+
+/// A key member size the container could never hold is refused like the
+/// payload's, so it cannot raise a reader's inflation cap.
+#[test]
+fn a_keys_bytes_over_the_member_cap_is_refused() {
+    let scratch = Scratch::new("extract-keys-cap");
+    let archive = archive_with_undeclared(&scratch, 0);
+    let mut manifest = read_manifest(&archive).expect("manifest");
+    manifest.keys.included = true;
+    manifest.keys.member = Some(crate::KEY_MEMBER.to_owned());
+    manifest.keys.bytes = Some(crate::container::MAX_PAYLOAD_BYTES + 1);
+    let err = manifest.validate().expect_err("refused");
+    assert!(err.message.contains("keys.bytes"), "{}", err.message);
 }

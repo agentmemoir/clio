@@ -311,7 +311,7 @@ pub use sync_store::{
     SyncJournalRow, SyncStore,
 };
 pub use triple_assertion::TripleAssertion;
-pub use vector_backend::sqlite_vector_ddl;
+pub use vector_backend::{ensure_registered as register_vector_backend, sqlite_vector_ddl};
 pub use vector_ddl::{HALFVEC_MIN_VERSION, pgvector_supports_halfvec, postgres_vector_ddl};
 
 pub use clio_types::{

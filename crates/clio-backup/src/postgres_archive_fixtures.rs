@@ -78,9 +78,19 @@ pub(crate) fn postgres_archive(
     meta: &DumpMeta,
     members: Vec<StagedMember>,
 ) -> crate::create::CreateReport {
+    let request = postgres_request(scratch, meta, members);
+    crate::create_archive(&request).expect("assemble the archive")
+}
+
+/// The keyless create request [`postgres_archive`] assembles from.
+pub(crate) fn postgres_request(
+    scratch: &Scratch,
+    meta: &DumpMeta,
+    members: Vec<StagedMember>,
+) -> CreateRequest {
     let payload = staging::stage_bytes(&meta.to_json_bytes(), scratch.path(), "dump-meta")
         .expect("stage the dump meta");
-    let request = CreateRequest {
+    CreateRequest {
         backup_dir: scratch.path().to_path_buf(),
         slug: "clio".to_owned(),
         backend: "postgres".to_owned(),
@@ -100,8 +110,7 @@ pub(crate) fn postgres_archive(
         note: None,
         tool_version: "test".to_owned(),
         authority: None,
-    };
-    crate::create_archive(&request).expect("assemble the archive")
+    }
 }
 
 /// Read every member name out of one archive, in order.

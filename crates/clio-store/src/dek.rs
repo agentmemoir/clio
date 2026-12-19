@@ -70,9 +70,8 @@ pub use crate::dek_row::composite_row_id;
 /// Reserved key-store subject id for the store's lexical blind-index key.
 ///
 /// It names a key slot, not a data subject: no item content is ever sealed
-/// under it, and an erasure request never reaches it: it starts with
-/// [`clio_types::RESERVED_SUBJECT_PREFIX`], which every subject id is refused.
-pub(crate) const BLIND_INDEX_KEY_SUBJECT: &str = "__clio_lexical_blind_index_v1";
+/// under it, and every write and erasure refuses it as a subject id.
+pub(crate) use clio_types::BLIND_INDEX_KEY_SUBJECT;
 
 /// Versioned ciphertext envelope stored in `items.content_ciphertext`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -406,3 +406,19 @@ fn a_sealed_handled_row_without_its_identifier_is_refused() {
     );
     s.server.stop();
 }
+
+/// A sealed row carries its admission receipt inside the ciphertext. The push
+/// route restores it before apply, as the pull path does, so both compare the
+/// same score on a conflict tie.
+#[test]
+fn a_sealed_push_row_keeps_its_admission_receipt() {
+    let receipt = json!({"score": 0.9});
+    let payload = json!({
+        "record": "stable",
+        "entry": {"key": "style"},
+        crate::client_feed::package::ADMISSION_RECEIPT_KEY: receipt,
+    });
+    let row = sealed_persona("m-receipt", "3f2a9c8b7d6e5f40", &payload, &paired_key());
+    let opened = crate::handle_resolution::opened_with_identifier(&row, payload).expect("opened");
+    assert_eq!(opened.admission_receipt, Some(receipt));
+}

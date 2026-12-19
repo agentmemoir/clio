@@ -130,3 +130,31 @@ fn a_postgres_table_with_a_subject_column_names_its_subject() {
         );
     }
 }
+
+/// A dump's column names are matched without case, as SQL resolves them.
+#[test]
+fn a_postgres_subject_column_in_another_case_names_its_subject() {
+    let scratch = Scratch::new("postgres-column-case");
+    let salt = deployment_salt(&scratch);
+    let key = empty_key_store(&scratch);
+    let built = build_postgres_archive(
+        &scratch,
+        &[(
+            "beliefs",
+            &["id", "Subject_ID"],
+            b"belief-1\tsubject-cased\n",
+        )],
+        Some(&key),
+        &salt,
+    );
+
+    let classified = classify_archive(&salt, &built.path, &built.manifest).expect("classify");
+
+    assert!(
+        classified.members.contains(&MemberFacts::Reference {
+            subject_hash: clio_store::sha256_hex(&salt, "subject-cased"),
+        }),
+        "{:?}",
+        classified.members
+    );
+}

@@ -7,7 +7,7 @@
 //! before anything is written or erased under it.
 //!
 //! ## Owns
-//! - `validate_subject_id` and the reserved key-slot prefix it refuses
+//! - `validate_subject_id` and the reserved key-slot id it refuses
 //!
 //! ## Does not own
 //! - Which records carry a subject id (`item`, `history`, `belief`)
@@ -22,10 +22,12 @@
 
 use crate::{AmError, ErrorCode};
 
-/// The prefix the key store keeps for its own key slots, such as the lexical
-/// blind-index key. A subject id never starts with it, so creating or erasing
-/// a subject can never reach one of those slots.
-pub const RESERVED_SUBJECT_PREFIX: &str = "__clio_";
+/// The key-store slot that holds the lexical blind-index key. It is not a
+/// subject, so creating or erasing a subject can never reach it.
+///
+/// Only this exact id is reserved: released stores may hold subjects that
+/// merely share its prefix, and those stay writable and erasable.
+pub const BLIND_INDEX_KEY_SUBJECT: &str = "__clio_lexical_blind_index_v1";
 
 /// Refuse a subject id that no erasure could later address, or that names a
 /// reserved key slot.
@@ -36,7 +38,7 @@ pub const RESERVED_SUBJECT_PREFIX: &str = "__clio_";
 ///
 /// # Errors
 /// [`ErrorCode::InvalidArgument`] when the id is empty, only whitespace, or
-/// starts with [`RESERVED_SUBJECT_PREFIX`].
+/// is [`BLIND_INDEX_KEY_SUBJECT`].
 pub fn validate_subject_id(subject_id: &str) -> Result<(), AmError> {
     if subject_id.trim().is_empty() {
         return Err(AmError::new(
@@ -44,12 +46,10 @@ pub fn validate_subject_id(subject_id: &str) -> Result<(), AmError> {
             "subject_id is required",
         ));
     }
-    if subject_id.starts_with(RESERVED_SUBJECT_PREFIX) {
+    if subject_id == BLIND_INDEX_KEY_SUBJECT {
         return Err(AmError::new(
             ErrorCode::InvalidArgument,
-            format!(
-                "subject_id must not start with the reserved prefix `{RESERVED_SUBJECT_PREFIX}`"
-            ),
+            "subject_id names a reserved key slot",
         ));
     }
     Ok(())

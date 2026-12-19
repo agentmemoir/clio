@@ -124,6 +124,17 @@ pub fn extract_members(
     manifest: &BackupManifest,
     dir: &Path,
 ) -> Result<ExtractedArchive, AmError> {
+    extract_members_with(archive, manifest, dir, &crate::free_space::require_room)
+}
+
+/// [`extract_members`] with the free-space check passed in, so a test can read
+/// what each check asks for.
+fn extract_members_with(
+    archive: &Path,
+    manifest: &BackupManifest,
+    dir: &Path,
+    require_room: &dyn Fn(&Path, u64) -> Result<(), AmError>,
+) -> Result<ExtractedArchive, AmError> {
     sweep_staging_journals(dir);
     let mut journal: Option<StagingJournal> = None;
     let file = match std::fs::File::open(archive) {
@@ -135,7 +146,7 @@ pub fn extract_members(
     };
     // The declared members must fit before any is staged, and the reader
     // inflates no more than they declare.
-    crate::free_space::require_room(dir, manifest.declared_member_bytes())?;
+    require_room(dir, manifest.declared_member_bytes())?;
     let bounds = ReaderBounds::for_declared(manifest.declared_member_bytes());
     let mut reader = ArchiveReader::with_bounds(file, bounds)?;
     let mut payload: Option<ExtractedMember> = None;
@@ -154,7 +165,9 @@ pub fn extract_members(
             let taken = take_payload(&mut reader, manifest, &header, dir, &mut journal)?;
             if postgres {
                 let read = read_dump_meta(&taken, manifest)?;
-                crate::free_space::require_room(dir, read.table_member_bytes())?;
+                // The key member follows the tables, so its room is still owed.
+                let owed_key = manifest.declared_member_bytes() - manifest.payload.bytes;
+                require_room(dir, read.table_member_bytes().saturating_add(owed_key))?;
                 reader.allow_more(read.table_member_bytes());
                 meta = Some(read);
             }

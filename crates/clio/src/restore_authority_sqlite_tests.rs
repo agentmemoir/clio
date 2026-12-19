@@ -264,3 +264,34 @@ fn a_hostile_table_name_is_read_as_a_name() {
         classified.members
     );
 }
+
+/// SQLite matches column names without case, so a subject column declared in
+/// another case still names its subject.
+#[test]
+fn a_subject_column_in_another_case_names_its_subject() {
+    let scratch = Scratch::new("subject-column-case");
+    let salt = deployment_salt(&scratch);
+    let payload = scratch.join("store.db");
+    sqlite_file(
+        &payload,
+        &[
+            "CREATE TABLE beliefs (Subject_ID TEXT)",
+            "INSERT INTO beliefs (Subject_ID) VALUES ('subject-cased')",
+        ],
+    );
+    let key = empty_key_store(&scratch);
+    let built = build_sqlite_archive(&scratch, &payload, Some(&key), Some(authority(&salt)), None);
+
+    let classified = classify_archive(&salt, &built.path, &built.manifest).expect("classify");
+
+    let subject_hash = clio_store::sha256_hex(&salt, "subject-cased");
+    assert!(
+        classified.members.iter().any(|member| matches!(
+            member,
+            MemberFacts::Reference { subject_hash: found }
+            | MemberFacts::UnprovenKey { subject_hash: found } if *found == subject_hash
+        )),
+        "{:?}",
+        classified.members
+    );
+}
