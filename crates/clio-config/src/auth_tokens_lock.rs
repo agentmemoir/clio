@@ -123,6 +123,22 @@ impl ExclusiveHold {
     /// # Errors
     /// As [`Self::acquire`].
     pub(crate) fn for_key_record(record: &Path) -> Result<Self, AmError> {
+        // A first run has no key directory yet, and the lock file needs one.
+        if let Some(dir) = record.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+            let mut builder = std::fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder.create(dir).map_err(|error| {
+                AmError::new(
+                    ErrorCode::Internal,
+                    format!(
+                        "failed to create the key directory {}: {error}",
+                        dir.display()
+                    ),
+                )
+            })?;
+        }
         Self::acquire_for(
             record,
             Duration::from_secs(30),
@@ -131,11 +147,43 @@ impl ExclusiveHold {
         )
     }
 
+    /// The hold on one OS keystore entry. The entry is shared by every run of
+    /// the account, whatever key directory a run is configured with, so the
+    /// lock sits at a place no Clio setting moves. `None` when the account has
+    /// no home directory to put it in.
+    ///
+    /// # Errors
+    /// As [`Self::acquire`].
+    pub(crate) fn for_keystore_entry(account: &str) -> Result<Option<Self>, AmError> {
+        keystore_record(lock_home(), account)
+            .map(|record| Self::for_key_record(&record))
+            .transpose()
+    }
+
     /// The lock file this hold is on, for a refusal that names it.
     #[must_use]
     pub fn lock_path(&self) -> &Path {
         &self.lock_path
     }
+}
+
+/// What the lock for one keystore entry is named after: a file in the default
+/// data directory under `home`.
+pub(crate) fn keystore_record(home: Option<PathBuf>, account: &str) -> Option<PathBuf> {
+    let home = home?.into_os_string().into_string().ok()?;
+    let data =
+        crate::db_path::default_sqlite_path(&|key: &str| (key == "HOME").then(|| home.clone()));
+    let dir = data.parent().filter(|dir| dir.is_absolute())?;
+    Some(dir.join(format!("keystore-{account}")))
+}
+
+/// The home directory the keystore-entry lock sits under. Unit tests use a
+/// scratch one, so they never write into the home of whoever runs them.
+fn lock_home() -> Option<PathBuf> {
+    if cfg!(test) {
+        return Some(std::env::temp_dir().join("clio-test-home"));
+    }
+    std::env::home_dir()
 }
 
 impl Drop for ExclusiveHold {

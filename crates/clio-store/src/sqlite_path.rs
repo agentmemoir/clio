@@ -212,6 +212,23 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_new_parent_directory_is_owner_only() {
+        // A restrictive umask would give 0700 without the explicit mode, so the
+        // assertion runs in a child process with a known umask.
+        const CHILD: &str = "CLIO_TEST_UMASK_SET";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new("sh")
+                .args(["-c", "umask 022 && exec \"$0\" \"$@\""])
+                .arg(std::env::current_exe().expect("this test binary"))
+                .args([
+                    "--exact",
+                    "sqlite_path::tests::a_new_parent_directory_is_owner_only",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .expect("run the child");
+            assert!(status.success(), "the check under umask 022 failed");
+            return;
+        }
         let dir = scratch("parent");
         let parent = dir.0.join("data").join("clio");
         ensure_parent(&parent.join("clio.db")).expect("create the parent");

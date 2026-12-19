@@ -168,6 +168,16 @@ fn the_destroyed_probe_creates_no_key() {
     assert!(slots.destroyed("live").unwrap());
 
     assert!(!kms.dek_destroyed("never-seen").unwrap());
+    let dir = temp_dir("probe");
+    let path = dir.join("clio.kms.json");
+    let persistent = crate::dek::LocalDevKms::open_persistent(&path).unwrap();
+    assert!(!persistent.dek_destroyed("never-seen").unwrap());
+    let mut stored = SlotStore::open(path).unwrap();
+    assert!(
+        stored.lookup("never-seen").unwrap().is_none(),
+        "the provider's probe stores no key"
+    );
+    cleanup(&dir);
     kms.destroy_dek("never-seen").unwrap();
     assert!(kms.dek_destroyed("never-seen").unwrap());
 }

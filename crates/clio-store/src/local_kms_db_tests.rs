@@ -395,6 +395,23 @@ fn a_link_at_the_key_store_path_is_refused_and_its_target_is_untouched() {
     cleanup(&dir);
 }
 
+/// Regression for #912, at the store's own entry point.
+#[test]
+fn a_file_uri_database_path_is_refused_by_the_store() {
+    let dir = temp_dir("uri-db");
+    let uri = PathBuf::from(format!("file:{}", dir.join("clio.db").display()));
+    let kms = std::sync::Arc::new(crate::dek::LocalDevKms::new());
+    let Err(err) = crate::sqlite::SqliteStore::open(&uri, kms) else {
+        panic!("a file: URI must be refused");
+    };
+    assert_eq!(err.code, clio_types::ErrorCode::InvalidArgument);
+    assert!(
+        !dir.join("clio.db").exists(),
+        "the URI target is not created"
+    );
+    cleanup(&dir);
+}
+
 /// Regression for #912: a `file:` key-store path is refused before anything is
 /// created, because SQLite would open the file the URI names.
 #[test]

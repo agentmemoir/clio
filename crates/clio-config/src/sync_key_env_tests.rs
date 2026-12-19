@@ -193,6 +193,57 @@ fn a_refused_keystore_generation_leaves_the_key_file_and_the_record_alone() {
     );
 }
 
+/// A first run has no key directory yet, and the hold's lock file needs one.
+#[test]
+fn a_first_generation_creates_the_missing_key_directory() {
+    let dir = TempDir::new("generate-fresh");
+    let path = dir.key().with_file_name("new").join("clio-sync.key");
+    let value = path.to_str().expect("utf-8 path").to_owned();
+    let env = move |name: &str| (name == SYNC_KEY_FILE_ENV).then(|| value.clone());
+
+    generate(&env, Some(KeySource::File)).expect("the first generation succeeds");
+    assert!(path.exists(), "the key is in the new directory");
+}
+
+/// A run that waited honours the choice the other run recorded meanwhile.
+#[test]
+fn a_generation_that_waited_honours_the_choice_recorded_meanwhile() {
+    use std::time::Duration;
+    let dir = TempDir::new("generate-recheck");
+    let env = file_env(&dir);
+    let marker = marker_destination(&env).expect("the record has a place");
+    let hold = ExclusiveHold::for_key_record(&marker).expect("the test takes the hold");
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| generate(&env, Some(KeySource::File)).map(|_| ()));
+        std::thread::sleep(Duration::from_millis(500));
+        crate::secret_key_source::write(Some(&marker), KeySource::Keystore).expect("they record");
+        drop(hold);
+        let err = run
+            .join()
+            .expect("the run")
+            .expect_err("the choices disagree");
+        assert!(err.message.contains("already recorded"), "{}", err.message);
+    });
+    assert!(!dir.key().exists(), "no key went to the other store");
+}
+
+/// The keystore entry is shared by every key directory, so its hold is too.
+#[test]
+fn a_keystore_generation_holds_the_entry() {
+    use crate::auth_tokens_lock::keystore_record;
+    use std::time::Duration;
+    let record = keystore_record(Some("/home/u".into()), SYNC_ACCOUNT).expect("a lock place");
+    assert!(record.starts_with("/home/u") && record.ends_with("keystore-sync-key"));
+    assert!(keystore_record(None, SYNC_ACCOUNT).is_none());
+
+    assert!(entry_hold(KeySource::File).expect("no hold").is_none());
+    let held = entry_hold(KeySource::Keystore)
+        .expect("the hold")
+        .expect("a place");
+    let path = held.lock_path().with_extension("");
+    assert!(ExclusiveHold::acquire_for(&path, Duration::from_millis(50), "test", "test").is_err());
+}
+
 /// Regression for #926: two generations at once both archived and both stored a
 /// key, and a keystore write replaces what is there. A generation now waits while
 /// another one holds the key-store record.

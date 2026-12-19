@@ -241,14 +241,18 @@ fn an_existing_key_file_is_never_clobbered() {
 #[test]
 fn a_first_run_that_waited_uses_the_key_another_run_stored() {
     use crate::auth_tokens_lock::ExclusiveHold;
+    use crate::secret_key_store::ACCOUNT;
     use std::time::{Duration, Instant};
     let file = key_file("create-race");
     let marker = secret_key_source::marker_path(Some(&file)).expect("a marker path");
     secret_key_source::write(Some(&marker), KeySource::Keystore).expect("the keystore is chosen");
     let store = FakeStore::empty();
     let theirs = [9_u8; KEY_LEN];
-    let hold = ExclusiveHold::acquire_for(&marker, Duration::from_secs(1), "test", "test")
-        .expect("the other run takes the hold");
+    // The other run is configured with another key directory: only the keystore
+    // entry is common to the two.
+    let hold = ExclusiveHold::for_keystore_entry(ACCOUNT)
+        .expect("the other run takes the hold")
+        .expect("a place for the lock");
     std::thread::scope(|scope| {
         let run = scope.spawn(|| load_or_create_with(&store, Some(file.clone())));
         let deadline = Instant::now() + Duration::from_secs(10);

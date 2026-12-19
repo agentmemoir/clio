@@ -231,6 +231,11 @@ fn postgres_crypto_and_dim_errors() {
 struct FailEncryptKms;
 
 impl DekProvider for FailEncryptKms {
+    fn dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError> {
+        let _ = subject_id;
+        Ok(false)
+    }
+
     fn ensure_dek(&self, subject_id: &str) -> Result<String, AmError> {
         Ok(format!("local:{subject_id}:v1"))
     }

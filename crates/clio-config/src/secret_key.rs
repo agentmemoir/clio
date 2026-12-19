@@ -279,18 +279,18 @@ fn report_shadowed_file(path: &Path) {
 
 /// A new key for the keystore: the one path that stores one in the OS store.
 ///
-/// A store that can be read but not written is refused rather than redirected to a
-/// key file. The operator chose the keystore, and a key in a file they were not
-/// told about is a key in a store they did not choose; the refusal says which
-/// store failed instead.
+/// A store that cannot be written is refused, never swapped for a key file.
 ///
-/// Read, generation and write run under the key-store record's hold, so a run
-/// that waited reads the first run's key; the key returned is what the store holds.
+/// Read, generation and write run under the hold on the keystore entry, so a run
+/// that waited reads the first run's key, whatever its key directory.
 fn generate_into_keystore(
     store: &dyn SecretStore,
     marker: Option<&Path>,
 ) -> Result<LoadedKey, AmError> {
-    let _hold = marker.map(ExclusiveHold::for_key_record).transpose()?;
+    let _hold = match ExclusiveHold::for_keystore_entry(ACCOUNT)? {
+        Some(hold) => Some(hold),
+        None => marker.map(ExclusiveHold::for_key_record).transpose()?,
+    };
     if let Some(raw) = store.get()? {
         return keystore_key(&raw);
     }

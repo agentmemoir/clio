@@ -121,17 +121,12 @@ pub trait DekProvider: Send + Sync {
     fn ensure_dek(&self, subject_id: &str) -> Result<String, AmError>;
 
     /// True when the subject's DEK was crypto-shredded, without creating one.
-    /// The default asks [`Self::ensure_dek`], which creates a key for an unknown
-    /// subject; a provider that can read its key state overrides it.
+    /// There is no default, because one built on [`Self::ensure_dek`] would
+    /// create a key for an unknown subject.
     ///
     /// # Errors
     /// Provider failures.
-    fn dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError> {
-        match self.ensure_dek(subject_id) {
-            Err(e) if e.code == ErrorCode::ErasedSubject => Ok(true),
-            other => other.map(|_| false),
-        }
-    }
+    fn dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError>;
 
     /// The store's 32-byte key for the lexical blind index, without creating it.
     ///
