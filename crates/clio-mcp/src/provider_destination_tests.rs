@@ -279,14 +279,20 @@ fn the_state_allowlist_drives_the_base_url_and_the_host_compare() {
         vec![clio_types::BUILT_IN_PROVIDER_HOST.to_owned()]
     );
     let set = state_with(
-        &serde_json::json!({ "allow_hosts": [" Internal.Example ", "", "api.example.com", "b.example.com"] }),
+        &serde_json::json!({ "allow_hosts": [" Internal.Example.com ", "", "api.example.com", "b.example.com"] }),
     );
     assert_eq!(
         super::allow_hosts_from(&set),
-        ["Internal.Example", "api.example.com", "b.example.com"]
+        ["Internal.Example.com", "api.example.com", "b.example.com"]
     );
-    assert!(super::allowlisted_host(&set, "https://internal.example/v1"));
-    assert!(!super::allowlisted_host(&set, "https://other.example/v1"));
+    assert!(super::allowlisted_host(
+        &set,
+        "https://internal.example.com/v1"
+    ));
+    assert!(!super::allowlisted_host(
+        &set,
+        "https://other.example.com/v1"
+    ));
     let default = "https://api.example.com";
     let pick = |options: serde_json::Value| {
         super::checked_base_url(&set, &options, default).map(str::to_owned)
