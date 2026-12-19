@@ -27,6 +27,7 @@
 
 use crate::http::HttpConfig;
 use crate::http_read::HttpRequest;
+use clio_types::is_loopback_host;
 
 /// Origin refusal (`403`) or `None` when the request may proceed.
 ///
@@ -53,10 +54,19 @@ pub(crate) fn check_host(cfg: &HttpConfig, req: &HttpRequest, loopback: bool) ->
     let Some(host) = req.get("host") else {
         return Some(400);
     };
-    if !loopback || origin_host_allowed(host, &cfg.allowed_origins) {
+    if !loopback || origin_host_allowed(host, &cfg.allowed_origins) || names_loopback(host) {
         return None;
     }
     Some(403)
+}
+
+/// Whether a `Host` value names a loopback address in any spelling: the whole
+/// `127.0.0.0/8` range, any form of `::1`, and `localhost` in any case or with
+/// a trailing dot. A zone id is refused.
+fn names_loopback(value: &str) -> bool {
+    origin_host(value).is_some_and(|host| {
+        !host.contains('%') && is_loopback_host(host.strip_suffix('.').unwrap_or(host))
+    })
 }
 
 /// Origin host must be loopback or explicitly allowlisted.

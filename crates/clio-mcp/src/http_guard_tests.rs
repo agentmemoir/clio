@@ -196,3 +196,30 @@ fn check_host_off_loopback_does_not_judge_the_name() {
     let req = request_with("POST", &[("host", "clio.internal.example:8080")]);
     assert_eq!(check_host(&HttpConfig::default(), &req, false), None);
 }
+
+/// Every spelling of a loopback address passes, as the bind check that made the
+/// listener a loopback one accepts the whole `127.0.0.0/8` range.
+#[test]
+fn check_host_on_loopback_allows_every_loopback_spelling() {
+    for host in [
+        "127.0.0.2:34300",
+        "LOCALHOST:34300",
+        "localhost.:34300",
+        "[0:0:0:0:0:0:0:1]:34300",
+    ] {
+        let req = request_with("POST", &[("host", host)]);
+        assert_eq!(
+            check_host(&HttpConfig::default(), &req, true),
+            None,
+            "must allow {host}"
+        );
+    }
+    for host in ["127.0.0.1%evil.example.com", "127.0.0.1.evil.example.com"] {
+        let req = request_with("POST", &[("host", host)]);
+        assert_eq!(
+            check_host(&HttpConfig::default(), &req, true),
+            Some(403),
+            "must refuse {host}"
+        );
+    }
+}

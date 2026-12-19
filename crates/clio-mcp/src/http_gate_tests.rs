@@ -20,15 +20,16 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::accepts_json;
+use super::{Gate, accepts_json};
 use crate::http::HttpConfig;
-use crate::http::http_test_support_tests::{Response, parse_response, request, spawn_server};
+use crate::http::http_test_support_tests::{parse_response, request, spawn_server};
 use crate::http_auth::CredentialStore;
-use crate::http_auth_throttle::MAX_FAILURES;
+use crate::http_auth_throttle::{AuthThrottle, MAX_FAILURES};
+use crate::http_read::HttpRequest;
 use clio_config::auth_tokens::{AuthTokenRecord, digest_hex};
 use clio_types::Actor;
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{IpAddr, Ipv4Addr, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -46,11 +47,6 @@ fn bound() -> HttpConfig {
         ]))),
         ..HttpConfig::default()
     }
-}
-
-/// A POST head to `/mcp` with `extra` header lines and an empty body.
-fn head(extra: &str) -> String {
-    format!("POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n{extra}\r\n")
 }
 
 /// A head that declares a 1 MiB body and sends none of it. Before the gates
@@ -101,40 +97,118 @@ fn a_loopback_listener_refuses_a_foreign_host_and_a_missing_one() {
     );
 }
 
-/// Sends one request with `Authorization: Bearer <secret>`.
-fn with_secret(port: u16, secret: &str) -> Response {
-    request(port, &head(&format!("Authorization: Bearer {secret}\r\n")))
+/// An address off this machine, so the lockout applies to it.
+const REMOTE: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10));
+
+/// The status `gate.admit` answers a request bearing `secret` from `peer`,
+/// with 200 for an admitted head.
+fn admit_status(cfg: &HttpConfig, throttle: &AuthThrottle, peer: IpAddr, secret: &str) -> u16 {
+    let gate = Gate {
+        cfg,
+        loopback: true,
+        throttle,
+    };
+    let req = HttpRequest {
+        method: "POST".into(),
+        path: "/mcp".into(),
+        headers: [
+            ("host".to_owned(), "localhost".to_owned()),
+            ("authorization".to_owned(), format!("Bearer {secret}")),
+        ]
+        .into(),
+        body: String::new(),
+    };
+    gate.admit(&req, peer, Instant::now())
+        .err()
+        .map_or(200, |refusal| refusal.0)
 }
 
 #[test]
-fn repeated_wrong_credentials_lock_the_peer_out_with_429() {
-    let (port, _) = spawn_server(bound());
+fn repeated_wrong_credentials_lock_a_remote_peer_out_with_429() {
+    let (cfg, throttle) = (bound(), AuthThrottle::default());
     for n in 0..MAX_FAILURES {
-        assert_eq!(with_secret(port, "wrong").status, 401, "attempt {n}");
+        assert_eq!(
+            admit_status(&cfg, &throttle, REMOTE, "wrong"),
+            401,
+            "attempt {n}"
+        );
     }
-    let locked = with_secret(port, "secret-token");
     assert_eq!(
-        locked.status, 429,
+        admit_status(&cfg, &throttle, REMOTE, "secret-token"),
+        429,
         "the locked-out peer waits, right secret or not"
     );
-    let wait: u64 = locked
-        .headers
-        .get("retry-after")
-        .and_then(|v| v.parse().ok())
-        .expect("a Retry-After in seconds");
-    assert!((1..=60).contains(&wait), "{wait}");
 }
 
 #[test]
 fn a_valid_credential_resets_the_failure_count() {
+    let (cfg, throttle) = (bound(), AuthThrottle::default());
+    for _ in 0..2 {
+        for _ in 0..MAX_FAILURES - 1 {
+            assert_eq!(admit_status(&cfg, &throttle, REMOTE, "wrong"), 401);
+        }
+        assert_eq!(admit_status(&cfg, &throttle, REMOTE, "secret-token"), 200);
+    }
+}
+
+/// Every client of a reverse proxy or port forward on this machine shares one
+/// loopback peer address, so a lockout of it would lock all of them out.
+#[test]
+fn a_loopback_peer_is_never_locked_out() {
+    let (cfg, throttle) = (bound(), AuthThrottle::default());
+    for peer in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+        let peer: IpAddr = peer.parse().expect("an address");
+        for _ in 0..MAX_FAILURES * 2 {
+            assert_eq!(admit_status(&cfg, &throttle, peer, "wrong"), 401);
+        }
+        assert_eq!(admit_status(&cfg, &throttle, peer, "secret-token"), 200);
+    }
+}
+
+#[test]
+fn concurrent_wrong_credentials_get_no_more_than_the_limit() {
+    let cfg = bound();
+    for _ in 0..200 {
+        let throttle = AuthThrottle::default();
+        let start = std::sync::Barrier::new(32);
+        let guessed = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..32)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        admit_status(&cfg, &throttle, REMOTE, "wrong")
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|worker| worker.join().expect("worker"))
+                .filter(|status| *status == 401)
+                .count()
+        });
+        assert_eq!(guessed, MAX_FAILURES as usize);
+    }
+}
+
+/// A refusal that leaves body bytes unread must still reach the client: an
+/// abortive close would break the client's send and can drop the answer.
+#[test]
+fn a_refusal_reaches_a_client_that_sent_its_whole_body() {
     let (port, _) = spawn_server(bound());
-    for _ in 0..MAX_FAILURES - 1 {
-        assert_eq!(with_secret(port, "wrong").status, 401);
-    }
-    assert_ne!(with_secret(port, "secret-token").status, 401, "admitted");
-    for _ in 0..MAX_FAILURES - 1 {
-        assert_eq!(with_secret(port, "wrong").status, 401, "a new count");
-    }
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    let body = vec![b'a'; 4 * 1024 * 1024];
+    let head = format!(
+        "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).expect("write the head");
+    stream.write_all(&body).expect("write the body");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .expect("receive timeout");
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).expect("no reset");
+    assert_eq!(parse_response(&buf).status, 401);
 }
 
 /// Wildcard and SSE-only accepts pass; other media types fail.

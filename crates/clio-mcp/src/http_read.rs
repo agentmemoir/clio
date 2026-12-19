@@ -12,7 +12,8 @@
 //! - Byte-level request reading and header parsing for the HTTP transport,
 //!   split into the head and the body so the gates run between them
 //! - The one-way head parse: duplicate framing and identity headers, any
-//!   `Transfer-Encoding`, folded lines, and malformed names or lengths are 400
+//!   `Transfer-Encoding`, folded lines, control bytes, and malformed request
+//!   lines, names, or lengths are 400
 //! - Deadline-driven read timeouts (408) and oversize refusals (413)
 //!
 //! ## Does not own
@@ -128,14 +129,24 @@ pub(crate) fn read_head(
         return Err((413, head_cap_message()));
     }
     let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+    // A bare CR or LF ends a line for some readers and not for others.
+    if head
+        .split("\r\n")
+        .any(|line| line.bytes().any(|b| b.is_ascii_control() && b != b'\t'))
+    {
+        return Err((400, "control byte in the request head".into()));
+    }
     let mut lines = head.split("\r\n");
     let request_line = lines.next().unwrap_or_default();
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or_default().to_uppercase();
-    let path = parts.next().unwrap_or_default().to_owned();
-    if method.is_empty() || path.is_empty() {
+    let parts: Vec<&str> = request_line.split(' ').collect();
+    let [method, path, version] = parts[..] else {
+        return Err((400, String::new()));
+    };
+    if method.is_empty() || path.is_empty() || !version.starts_with("HTTP/") {
         return Err((400, String::new()));
     }
+    let method = method.to_uppercase();
+    let path = path.to_owned();
     let headers = parse_headers(lines)?;
     let content_length = declared_length(&headers)?;
     // The declared body is refused as soon as the head is complete, before a

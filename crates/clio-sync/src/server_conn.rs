@@ -228,6 +228,13 @@ fn handle_connection(options: &ServeOptions, mut stream: TcpStream) -> Result<()
                 &refusal_body("payload_too_large", &body_cap_message()),
             );
         }
+        Err(ReadRequestError::Malformed) => {
+            return write_json(
+                stream,
+                400,
+                &refusal_body("bad_request", "malformed request head"),
+            );
+        }
         Err(ReadRequestError::Deadline) => {
             return write_json(
                 stream,

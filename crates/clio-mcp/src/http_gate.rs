@@ -103,7 +103,8 @@ impl Gate<'_> {
     }
 
     /// The credential gate under the failed-attempt lockout. A listener with no
-    /// credential store has nothing to guess, so it counts nothing.
+    /// credential store has nothing to guess, so it counts nothing, and neither
+    /// does a loopback peer.
     fn authorize(
         &self,
         req: &HttpRequest,
@@ -111,9 +112,17 @@ impl Gate<'_> {
         now: Instant,
     ) -> Result<AuthOutcome, PostResponse> {
         let store = self.cfg.credentials.as_deref();
-        if store.is_some()
-            && let Err(wait) = self.throttle.check(peer, now)
-        {
+        // Every client of a reverse proxy or port forward on this machine
+        // shares one loopback address, so ten bad tokens from one of them
+        // would lock all of them out. Tokens are high-entropy, so a loopback
+        // peer is not counted.
+        if store.is_none() || peer.to_canonical().is_loopback() {
+            return authorize_request(store, req.get("authorization")).map_err(empty);
+        }
+        // One check at a time, from the lockout test to the count, so
+        // concurrent guesses cannot all pass the test before one is counted.
+        let _turn = self.throttle.turn();
+        if let Err(wait) = self.throttle.check(peer, now) {
             return Err((
                 429,
                 PostBody::Buffered(String::new()),

@@ -77,6 +77,8 @@ pub(crate) enum ReadRequestError {
     OversizeHead,
     /// The declared `Content-Length` exceeded `BODY_CAP_BYTES`.
     OversizeBody,
+    /// Two HTTP readers could read the head differently.
+    Malformed,
     /// The total request deadline expired before the request was complete.
     Deadline,
     /// Other I/O failure; the connection closes without a response.
@@ -214,6 +216,9 @@ pub(crate) fn read_request(
                     return Err(ReadRequestError::OversizeHead);
                 }
                 let head = String::from_utf8_lossy(&buf[..pos]);
+                if !is_one_way_head(&head) {
+                    return Err(ReadRequestError::Malformed);
+                }
                 let declared = content_length(&head);
                 // The declared length is checked before any further body byte
                 // is read, so an over-cap declaration costs nothing. With a
@@ -242,6 +247,45 @@ pub(crate) fn read_request(
 
 fn find_head_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n")
+}
+
+/// Whether every HTTP reader reads `head` the same way, so a proxy in front of
+/// this server cannot frame or authorize a request differently: CRLF line ends
+/// only, a three-part request line, named header lines, no
+/// `Transfer-Encoding`, and at most one `Authorization` and one numeric
+/// `Content-Length`.
+fn is_one_way_head(head: &str) -> bool {
+    let mut lines = head.split("\r\n");
+    if head
+        .split("\r\n")
+        .any(|line| line.bytes().any(|b| b.is_ascii_control() && b != b'\t'))
+        || lines.next().is_none_or(|line| line.split(' ').count() != 3)
+    {
+        return false;
+    }
+    let (mut lengths, mut credentials) = (0, 0);
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            return false;
+        };
+        if name.is_empty() || name.contains([' ', '\t']) {
+            return false;
+        }
+        if name.eq_ignore_ascii_case("transfer-encoding") {
+            return false;
+        }
+        if name.eq_ignore_ascii_case("authorization") {
+            credentials += 1;
+        }
+        if name.eq_ignore_ascii_case("content-length") {
+            lengths += 1;
+            let value = value.trim();
+            if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                return false;
+            }
+        }
+    }
+    lengths <= 1 && credentials <= 1
 }
 
 pub(crate) fn parse_route(head: &str) -> Option<Route> {

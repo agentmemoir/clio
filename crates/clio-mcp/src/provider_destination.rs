@@ -134,8 +134,18 @@ pub(crate) fn refuse_private_allow_hosts(path: &str, value: &Value) -> Result<()
             .strip_prefix('[')
             .and_then(|inner| inner.strip_suffix(']'))
             .unwrap_or(&host);
-        let private =
-            is_loopback_host(&host) || bare.parse::<IpAddr>().is_ok_and(is_denied_destination);
+        let address = bare.parse::<IpAddr>().ok();
+        let private = is_loopback_host(&host) || address.is_some_and(is_denied_destination);
+        if !private && address.is_none() && !host.is_empty() && !is_plain_name(&host) {
+            return Err(AmError::new(
+                ErrorCode::Forbidden,
+                format!(
+                    "provider.allow_hosts entry `{host}` is not a plain host name or a standard IP \
+                     address, so the address it reaches cannot be stated; an MCP caller may not \
+                     allowlist it"
+                ),
+            ));
+        }
         if private {
             return Err(AmError::new(
                 ErrorCode::Forbidden,
@@ -149,6 +159,20 @@ pub(crate) fn refuse_private_allow_hosts(path: &str, value: &Value) -> Result<()
         }
     }
     Ok(())
+}
+
+/// Whether `host` is an ASCII DNS name that no resolver reads as a number.
+///
+/// Resolvers and URL parsers read `127.1`, `2130706433`, `0x7f.0.0.1`,
+/// full-width digits and percent escapes as addresses that [`IpAddr`] does not
+/// parse. A name whose last label is a number is such a form.
+fn is_plain_name(host: &str) -> bool {
+    let last = host.rsplit('.').next().unwrap_or_default();
+    host.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
+        && !last.is_empty()
+        && !last.starts_with("0x")
+        && !last.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// The operator allowlist for this deployment.
