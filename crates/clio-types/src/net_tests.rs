@@ -392,9 +392,9 @@ fn a_password_holding_a_delimiter_is_redacted() {
         );
     }
     assert_eq!(
-        redact_url_credentials("https://a.example,postgres://ops:secret@db/am"),
-        "https://a.example,postgres://***@db/am"
+        redact_url_credentials("postgres://a.example,postgres://ops:secret@db/am"),
+        "postgres://a.example,postgres://***@db/am"
     );
-    let plain = "cannot reach http://db:5432 for admin@a.example";
+    let plain = "cannot reach postgres://db:5432 for admin@a.example";
     assert_eq!(redact_url_credentials(plain), plain);
 }

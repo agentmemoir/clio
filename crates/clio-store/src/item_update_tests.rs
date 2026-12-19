@@ -127,3 +127,59 @@ fn sqlite_update_cannot_close_a_row_before_it_began() {
     let row = store.get_memory_item(&bank, &id).unwrap().unwrap();
     assert_eq!(row.valid_until, None);
 }
+
+/// The whole update path on one backend: a plain update is kept, a close
+/// before the row began is refused, and a missing or moved row is refused.
+fn check_update_path(store: &dyn Store, bank: &str) {
+    let id = unique("upd-path-item");
+    let mut seeded = memory_item(bank, &id, &unique("upd-path-subject"));
+    seeded.valid_from = "2026-06-01T00:00:00Z".into();
+    store.create_memory_item(&seeded, "tester").unwrap();
+    let mut closed = revised(&seeded);
+    closed.valid_until = Some("2026-07-01T00:00:00Z".into());
+    store.update_memory_item(&closed, "tester").unwrap();
+    // An unchanged stored close does not block a later update.
+    store.update_memory_item(&closed, "tester").unwrap();
+
+    closed.valid_until = Some("2020-01-01T00:00:00Z".into());
+    let err = store.update_memory_item(&closed, "tester").unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidArgument, "{err:?}");
+    let row = store.get_memory_item(bank, &id).unwrap().unwrap();
+    assert_eq!(row.valid_until.as_deref(), Some("2026-07-01T00:00:00Z"));
+
+    let mut moved = revised(&seeded);
+    moved.subject_id = unique("upd-path-other");
+    let err = store.update_memory_item(&moved, "tester").unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidArgument, "{err:?}");
+    let mut missing = revised(&seeded);
+    missing.id = unique("upd-path-missing");
+    let err = store.update_memory_item(&missing, "tester").unwrap_err();
+    assert_eq!(err.code, ErrorCode::ItemNotFound, "{err:?}");
+}
+
+#[test]
+fn sqlite_update_path_keeps_and_refuses() {
+    let store = SqliteStore::open_in_memory(local_kms()).unwrap();
+    check_update_path(&store, &unique("upd-path-bank"));
+}
+
+#[test]
+fn postgres_update_path_keeps_and_refuses() {
+    let _guard = lock_pg_test();
+    let url = postgres_url_from_env();
+    let store = match PostgresStore::open(url.as_str(), local_kms()) {
+        Ok(store) => store,
+        Err(err) => {
+            crate::pg_skip::unreachable_pg_or_skip("item update path", &err);
+            return;
+        }
+    };
+    let bank = unique("pg-upd-path-bank");
+    check_update_path(&store, &bank);
+    store
+        .test_execute(&format!(
+            "DELETE FROM index_pending WHERE bank_id = '{bank}'; \
+             DELETE FROM items WHERE bank_id = '{bank}';"
+        ))
+        .unwrap();
+}
