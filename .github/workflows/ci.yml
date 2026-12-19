@@ -463,3 +463,8 @@ jobs:
       - name: Prompt surface diff summary
         if: always()
         run: make scripts-check-prompt-surface
+
+      # Whether the malicious-diff scan's input filter drops only the exact installer line. The filter runs in the First Defence workflow, so this step is the only place its test runs on every change. Runs no build.
+      - name: Malicious diff scan filter
+        if: always()
+        run: make scripts-check-diff-sentry-filter

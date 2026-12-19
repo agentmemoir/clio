@@ -17,7 +17,8 @@ scripts-check: scripts-check-gate scripts-check-scoped-runner \
 	scripts-check-changelog scripts-check-prose \
 	scripts-check-env-mutation scripts-check-exec-tempdir \
 	scripts-check-lockfile-diff scripts-check-git-hygiene \
-	scripts-check-prompt-surface scripts-check-release-gate
+	scripts-check-prompt-surface scripts-check-release-gate \
+	scripts-check-diff-sentry-filter
 
 scripts-check-gate:
 	python3 scripts/gate.py --self-test
@@ -130,3 +131,7 @@ scripts-check-prompt-surface:
 scripts-check-release-gate:
 	python3 scripts/release_gate_check.py --self-test
 	python3 scripts/release_gate_check.py
+
+# The malicious-diff scan reads its input through this filter, so the filter and the one installer line it drops have a test of their own.
+scripts-check-diff-sentry-filter:
+	python3 scripts/test_diff_sentry_filter.py
