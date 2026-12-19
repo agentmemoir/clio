@@ -25,10 +25,20 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Clear the path of the base branch copy
+        # A tracked symlink at this path would send the checkout below into the pull request tree.
+        run: rm -rf .policy-base
+      - name: Check out the base branch for the checker scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The checker scripts and allow-lists come from the base branch, which the pull request cannot edit.
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: .policy-base
+          persist-credentials: false
       # The script's own fixtures run before it reads a real lockfile, so a
       # change to the summary rules fails here rather than in the job summary.
       - name: Self-test the summary script
-        run: python3 scripts/lockfile_diff.py --self-test
+        run: python3 ".policy-base/scripts/lockfile_diff.py" --self-test
       # The base is resolved through a merge base rather than taken as the base
       # branch tip, because the branch tip has moved on since this pull request
       # forked and the diff must describe the change rather than the drift.
@@ -40,5 +50,5 @@ jobs:
           SUMMARY: ${{ runner.temp }}/lockfile-diff.md
         run: |
           base=$(git merge-base "origin/$BASE_REF" HEAD)
-          python3 scripts/lockfile_diff.py --base "$base" --head HEAD --output "$SUMMARY"
+          python3 ".policy-base/scripts/lockfile_diff.py" --base "$base" --head HEAD --output "$SUMMARY"
           cat "$SUMMARY" >> "$GITHUB_STEP_SUMMARY"

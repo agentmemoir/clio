@@ -225,7 +225,7 @@ fn the_serve_help_names_each_documented_field_on_the_side_it_sits_on() {
         );
     }
     assert!(
-        entry.contains("reverse proxy"),
+        entry.contains("encrypted tunnel"),
         "serve help names the deployment control: {entry}"
     );
 }

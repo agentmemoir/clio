@@ -21,7 +21,7 @@
 //! normally require changes here. Changes to routing, response writing, or
 //! connection accounting should not require changes here.
 
-use super::{ReadBound, read_request};
+use super::{HttpRequest, ReadBound, read_body, read_head};
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
@@ -60,6 +60,20 @@ fn socket_pair() -> (TcpStream, TcpStream) {
         .set_read_timeout(Some(HEAD_EXPIRY_CEILING))
         .expect("receive timeout");
     (client, server)
+}
+
+/// The head and then the body, the order the transport reads an admitted
+/// request in.
+fn read_request(
+    stream: &mut TcpStream,
+    total: &ReadBound,
+    head: &ReadBound,
+) -> Result<Option<HttpRequest>, (u16, String)> {
+    let Some((mut request, pending)) = read_head(stream, head)? else {
+        return Ok(None);
+    };
+    read_body(stream, &mut request, pending, total, head)?;
+    Ok(Some(request))
 }
 
 /// The bounds a served request is read under: a 30 s total and the 1 s header

@@ -108,12 +108,34 @@ fn the_warning_carries_the_reason_for_each_clause() {
 fn the_warning_carries_no_secret_and_no_cleartext_field_in_the_sealed_clause() {
     let warning = public_bind_warning(addr("0.0.0.0:34311"));
     assert!(
-        !warning.contains("token") && !warning.contains("Bearer"),
-        "the warning never names auth material: {warning}"
+        !warning.contains("Bearer "),
+        "the warning never carries auth material: {warning}"
     );
     let sealed = &warning[warning.find(SEALED_CLAUSE_START).expect("a sealed clause")..];
     assert!(
         !sealed.contains("record identifier") && !sealed.contains("content digest"),
         "the sealed clause names only the content and the score: {sealed}"
+    );
+}
+
+/// The bearer token crosses a public bind in the clear, so the warning names
+/// it and its replay, and names a control the plain-HTTP client can use.
+#[test]
+fn the_warning_names_the_bearer_token_and_a_usable_control() {
+    let warning = public_bind_warning(addr("0.0.0.0:34311"));
+    for phrase in [
+        "bearer token",
+        "replay",
+        "plain HTTP only",
+        "encrypted tunnel",
+    ] {
+        assert!(
+            warning.contains(phrase),
+            "the warning must name `{phrase}`: {warning}"
+        );
+    }
+    assert!(
+        !warning.contains("reverse proxy"),
+        "a TLS proxy is a control the client cannot use: {warning}"
     );
 }
