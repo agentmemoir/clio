@@ -20,7 +20,7 @@ Three rules, all refusals rather than fallbacks:
 
 The start fails closed: a path that is absent, unreadable, malformed, readable by anyone but its owner, or holding no record refuses the start rather than serving a 401 for every request. Missing and unknown secrets both answer `401` with the same body, so a refusal discloses nothing about which credentials exist.
 
-`--auth-token TOKEN` remains accepted and now acts as actor `agent` with access to every bank. Reads and writes keep working. `export` and `erase_request` through it now fail closed, because only `harness` or `system` carry that privilege; add a scoped credential with `clio auth token add --actor harness` and pass `--token-file` if you need them.
+The `--auth-token` flag and the `CLIO_MCP_TOKEN` variable are removed: naming either is a usage error. Pass `--token-file` instead. `export` and `erase_request` need a credential whose actor is `harness` or `system`; add one with `clio auth token add --actor harness`.
 
 `bank`/`actor` in the request arguments are still accepted over HTTP, but on a credential-bound server they are checked against the credential rather than trusted. The local paths (`stdio`, the CLI) have no credential edge and keep the unbound contract: the process owner already holds the store.
 
@@ -30,7 +30,7 @@ What a credential proves after authentication: the actor and the bank list its r
 
 Two exposures an operator should know about:
 
-- A secret supplied as a command-line flag is visible in the process list (`ps`) on many hosts. Prefer the `CLIO_MCP_TOKEN` environment variable or a `--token-file` store; the flag stays accepted. An environment value is not in the process list, but it is still readable by other processes of the same user, so a token file remains the strongest of the three sources.
+- The token file is the only credential source. No secret is passed on the command line or in the environment, so no secret appears in the process list (`ps`).
 - Neither this transport nor the sync transport terminates TLS. They speak cleartext HTTP and authenticate per request. Publish a port only behind a trusted network boundary, and prefer a reverse proxy that terminates TLS if the port must be reachable off-host.
 
 The Clio-managed PostgreSQL setup is unchanged by any of this: loopback-only, no password (`trust`), by design for local development and the Compose flow.

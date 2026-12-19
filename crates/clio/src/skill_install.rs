@@ -40,6 +40,8 @@ use crate::skill_install_text::{
 };
 use crate::skill_marker::{self, SKILL_MARKER_FILE, SkillMarker};
 use crate::skill_packages::PACKAGES;
+use crate::skill_uninstall_guard::ancestor_symlink;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -194,6 +196,7 @@ fn resolve_packages(
         })?;
         for (name, assets) in PACKAGES {
             let package = path.join(name);
+            refuse_symlinked_path(env, &package)?;
             if !packages.iter().any(|(seen, _)| *seen == package) {
                 packages.push((package, *assets));
             }
@@ -347,10 +350,42 @@ fn report(text: String, outcome: &SkillOutcome) -> Result<(), String> {
     Ok(())
 }
 
+/// Refuse a package path that is a symbolic link, or sits under one below the home directory, as uninstall does. Install writes through the path, so a link there would send the assets to another directory.
+fn refuse_symlinked_path(env: &DirectWriteEnv, package: &Path) -> Result<(), WriteError> {
+    let Some(home) = env.home() else {
+        return Ok(());
+    };
+    match ancestor_symlink(home, package) {
+        Ok(None) => Ok(()),
+        Ok(Some(link)) => Err(WriteError::Io {
+            detail: format!(
+                "refusing to install through the symbolic link {}",
+                link.display()
+            ),
+        }),
+        Err(_) => Err(WriteError::Io {
+            detail: format!("failed to inspect {}", package.display()),
+        }),
+    }
+}
+
 /// Replace `path` with `bytes` through a same-directory temp sibling and a rename. No backup is made: the assets are generated from the binary and a re-run restores them. A file whose bytes already match is never rewritten, which is what keeps a repeated install free of timestamp changes.
 pub(crate) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), WriteError> {
     let tmp = temp_sibling(path);
-    std::fs::write(&tmp, bytes).map_err(|error| io_error("write", &tmp, &error))?;
+    // `create_new` refuses any entry already at the temp name, a symbolic link
+    // included, so the write never follows one. Only an entry this call created
+    // is removed on failure.
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(|error| io_error("write", &tmp, &error))?;
+    let written = file.write_all(bytes);
+    drop(file);
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(io_error("write", &tmp, &error));
+    }
     if let Err(error) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(io_error("replace", path, &error));

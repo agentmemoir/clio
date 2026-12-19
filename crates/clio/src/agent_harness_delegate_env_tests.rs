@@ -80,3 +80,32 @@ fn production_reads_the_home_directory_from_the_environment() {
         .unwrap_or_default();
     assert_eq!(DelegateEnv::production().home, expected);
 }
+
+#[test]
+fn a_relative_home_claude_dir_or_codex_home_is_refused_before_any_write() {
+    let refusing = |env: DelegateEnv| env.relative_root();
+    let absolute = || {
+        DelegateEnv::with(
+            |_| Vec::new(),
+            PathBuf::from("/home/u"),
+            PathBuf::from("/home/u/.config/clio"),
+        )
+    };
+    assert_eq!(refusing(absolute()), None);
+    assert_eq!(
+        refusing(absolute().with_claude_config_dir(PathBuf::from("relative/cfg"))),
+        Some("CLAUDE_CONFIG_DIR")
+    );
+    assert_eq!(
+        refusing(DelegateEnv::with(
+            |_| Vec::new(),
+            PathBuf::from("home/u"),
+            PathBuf::from("/x")
+        )),
+        Some("HOME")
+    );
+    assert_eq!(
+        refusing(absolute().with_codex_home(PathBuf::from("relative/codex"))),
+        Some("CODEX_HOME")
+    );
+}
