@@ -126,11 +126,74 @@ pub(crate) fn no_follow_flags() -> i32 {
     (OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32
 }
 
-/// Permissions are already process-scoped on non-Unix hosts.
+/// Create the database file when it is missing, and refuse a link at the path.
+///
+/// Windows has no Unix mode to set, so this keeps the link rule only. The open
+/// names a reparse point itself instead of what it points at, and the handle it
+/// returned is then judged, so a symbolic link or junction planted at the path
+/// is refused and nothing is created or opened through it.
+///
+/// # Errors
+/// The path is a reparse point or not a regular file, or the file cannot be
+/// created.
+#[cfg(windows)]
+pub(crate) fn ensure_owner_only(path: &Path) -> Result<(), AmError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|e| {
+            AmError::new(
+                ErrorCode::Internal,
+                format!("create sqlite file `{}`: {e}", path.display()),
+            )
+        })?;
+    refuse_reparse_point(&file, path)
+}
+
+/// `FILE_FLAG_OPEN_REPARSE_POINT`: the open names a symbolic link or junction
+/// itself, not its target.
+#[cfg(windows)]
+pub(crate) const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+/// Refuse an opened file that is a reparse point or not a regular file.
+///
+/// The file must have been opened with [`FILE_FLAG_OPEN_REPARSE_POINT`], so the
+/// handle describes the entry at the path and not a link's target.
+///
+/// # Errors
+/// The handle is a reparse point or not a regular file, or it cannot be read.
+#[cfg(windows)]
+pub(crate) fn refuse_reparse_point(file: &std::fs::File, path: &Path) -> Result<(), AmError> {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    let refused = |what: String| {
+        AmError::new(
+            ErrorCode::Internal,
+            format!("open `{}`: {what}", path.display()),
+        )
+    };
+    let meta = file.metadata().map_err(|e| refused(e.to_string()))?;
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(refused(
+            "refused because it is a link or junction; replace it with a regular file".to_owned(),
+        ));
+    }
+    if !meta.is_file() {
+        return Err(refused("it is not a regular file".to_owned()));
+    }
+    Ok(())
+}
+
+/// Permissions are already process-scoped on hosts that are neither Unix nor
+/// Windows.
 ///
 /// # Errors
 /// Never.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn ensure_owner_only(_path: &Path) -> Result<(), AmError> {
     Ok(())
 }
@@ -206,6 +269,30 @@ mod tests {
         assert!(ensure_owner_only(&path).is_err(), "a link is refused");
         assert_eq!(mode_of(&victim), 0o644, "the target's mode is unchanged");
         assert_eq!(std::fs::read(&victim).expect("read victim"), b"keep");
+    }
+
+    /// Regression for #980: on Windows the database path was opened through a
+    /// link, so a link at the path moved the create and the open to its target.
+    #[cfg(windows)]
+    #[test]
+    fn ensure_owner_only_refuses_a_reparse_point_and_leaves_its_target_alone() {
+        let dir = scratch("reparse");
+        let victim = dir.0.join("victim");
+        std::fs::write(&victim, b"keep").expect("write the victim");
+        let path = dir.0.join("clio.db");
+        std::os::windows::fs::symlink_file(&victim, &path).expect("plant the link");
+        assert!(ensure_owner_only(&path).is_err(), "a link is refused");
+        assert_eq!(std::fs::read(&victim).expect("read victim"), b"keep");
+
+        // A dangling link is refused too, and nothing is created at its target.
+        let absent = dir.0.join("absent");
+        let dangling = dir.0.join("dangling.db");
+        std::os::windows::fs::symlink_file(&absent, &dangling).expect("plant the link");
+        assert!(
+            ensure_owner_only(&dangling).is_err(),
+            "a dangling link is refused"
+        );
+        assert!(!absent.exists(), "nothing is created through the link");
     }
 
     /// Regression for #916: a new store directory took the umask's 0755.

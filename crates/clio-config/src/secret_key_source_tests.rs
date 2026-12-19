@@ -21,7 +21,10 @@
 //!
 //! Keep this module focused on the record of the choice.
 
-use super::{KeySource, MARKER_NAME, marker_path, read, write};
+use super::{
+    KeySource, MARKER_NAME, SYNC_MARKER_NAME, marker_path, read, record, recorded,
+    sync_marker_path, write,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -199,6 +202,22 @@ fn a_link_at_the_marker_is_refused_and_its_target_is_never_repeated() {
     assert!(read(Some(&dir.marker())).is_err(), "a link is not followed");
 }
 
+/// Regression for #980: on Windows the marker was opened through a link.
+#[cfg(windows)]
+#[test]
+fn a_reparse_point_at_the_marker_is_refused_and_its_target_is_never_repeated() {
+    let dir = TempDir::new("reparse");
+    let target = dir.0.join("victim.txt");
+    fs::write(&target, "keystore\n").expect("the target is written");
+    std::os::windows::fs::symlink_file(&target, dir.marker()).expect("plant the link");
+    let error = read(Some(&dir.marker())).expect_err("a link is not followed");
+    assert!(
+        !error.message.contains("keystore\n"),
+        "the error never repeats the target: {}",
+        error.message
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_fifo_at_the_marker_is_refused_without_waiting() {
@@ -233,4 +252,45 @@ fn an_oversized_marker_is_refused() {
         read(Some(&dir.marker())).is_err(),
         "a long file is not a record"
     );
+}
+
+#[test]
+fn a_store_displays_as_the_word_its_record_holds() {
+    for source in KeySource::ALL {
+        assert_eq!(source.to_string(), source.as_str());
+    }
+}
+
+#[test]
+fn the_sync_record_sits_beside_the_sync_key_file() {
+    let file = Path::new("/keys/sync.key");
+    assert_eq!(
+        sync_marker_path(Some(file)),
+        Some(PathBuf::from("/keys").join(SYNC_MARKER_NAME))
+    );
+    assert_eq!(sync_marker_path(None), None);
+}
+
+#[test]
+fn a_write_with_no_key_directory_is_refused() {
+    let error = write(None, KeySource::File).expect_err("there is nowhere to write");
+    assert_eq!(error.code, clio_types::ErrorCode::ConfigCorrupt);
+}
+
+#[test]
+fn the_first_record_wins_and_is_read_back() {
+    let dir = TempDir::new("record");
+    let key_file = dir.0.join("clio.key").display().to_string();
+    let get = |name: &str| (name == "CLIO_KEY_FILE").then(|| key_file.clone());
+    assert_eq!(recorded(&get), None, "nothing is recorded yet");
+    assert_eq!(
+        record(&get, KeySource::Keystore).expect("recorded"),
+        KeySource::Keystore
+    );
+    assert_eq!(
+        record(&get, KeySource::File).expect("read back"),
+        KeySource::Keystore,
+        "a second choice does not replace the first"
+    );
+    assert_eq!(recorded(&get), Some(KeySource::Keystore));
 }
