@@ -259,3 +259,45 @@ fn an_mcp_allowlist_entry_may_not_name_a_non_public_host() {
     refuse_private_allow_hosts("embed.url", &serde_json::json!("http://127.0.0.1:1"))
         .expect("another path is not this rule's");
 }
+
+/// A state whose effective config carries `provider`.
+fn state_with(provider: &serde_json::Value) -> std::sync::Arc<crate::runtime::McpState> {
+    crate::runtime::McpState::open_with_effective(
+        &crate::runtime::McpOpenOptions::default(),
+        &serde_json::json!({ "provider": provider }),
+    )
+    .expect("state")
+}
+
+/// The allowlist falls back to the built-in host when none is set, and the
+/// base URL and the allowlist compare read the operator list from the state.
+#[test]
+fn the_state_allowlist_drives_the_base_url_and_the_host_compare() {
+    let unset = state_with(&serde_json::json!({}));
+    assert_eq!(
+        super::allow_hosts_from(&unset),
+        vec![clio_types::BUILT_IN_PROVIDER_HOST.to_owned()]
+    );
+    let set = state_with(
+        &serde_json::json!({ "allow_hosts": [" Internal.Example ", "", "api.example.com", "b.example.com"] }),
+    );
+    assert_eq!(
+        super::allow_hosts_from(&set),
+        ["Internal.Example", "api.example.com", "b.example.com"]
+    );
+    assert!(super::allowlisted_host(&set, "https://internal.example/v1"));
+    assert!(!super::allowlisted_host(&set, "https://other.example/v1"));
+    let default = "https://api.example.com";
+    let pick = |options: serde_json::Value| {
+        super::checked_base_url(&set, &options, default).map(str::to_owned)
+    };
+    assert_eq!(pick(serde_json::json!({})).as_deref(), Ok(default));
+    assert_eq!(
+        pick(serde_json::json!({ "api_base_url": "", "base_url": "https://b.example.com" }))
+            .as_deref(),
+        Ok("https://b.example.com")
+    );
+    let err = pick(serde_json::json!({ "api_base_url": "http://127.0.0.1:1" }))
+        .expect_err("a loopback base URL is refused");
+    assert_eq!(err.code, ErrorCode::Forbidden, "{err:?}");
+}
