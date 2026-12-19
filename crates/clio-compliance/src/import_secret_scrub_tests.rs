@@ -253,3 +253,52 @@ fn a_handcrafted_task_context_is_scrubbed_on_staging() {
     );
     assert_eq!(context, SECRET_MASKED);
 }
+
+/// A task's carrier row is inserted by its own executor; it is masked too.
+#[test]
+fn a_handcrafted_task_carrier_snapshot_is_scrubbed() {
+    let h = Harness::new();
+    let item_id = unique("f06-carrier-item");
+    let task_id = unique("f06-carrier");
+    let mut carrier = task_carrier(&item_id, None);
+    carrier.snapshot = Some(json!({"password": "hunter2"}));
+    let record = TaskRecord {
+        id: format!("{task_id}-v1"),
+        bank_id: "exported-bank".into(),
+        item_id,
+        task_id: task_id.clone(),
+        subject_id: "sub-f06".into(),
+        version: 1,
+        definition: "run the smoke checklist".into(),
+        steps: vec![],
+        status: "open".into(),
+        evidence_ref: None,
+        context: None,
+        admission_score: 0.8,
+        created_at: "2026-01-01T00:00:00Z".into(),
+    };
+    let bundle = write_bundle(
+        &ExportEntities {
+            items: vec![carrier],
+            tasks: vec![record],
+            ..ExportEntities::default()
+        },
+        ExportContentMode::DsarPlaintext,
+    );
+
+    import(&h.args(&h.ctx(), h.policy(), bundle.path(), false, false, None))
+        .expect("import succeeds");
+
+    let restored = h
+        .store
+        .get_task(&h.bank, &task_id)
+        .expect("read restored task")
+        .expect("restored task exists");
+    let item = h
+        .store
+        .get_memory_item(&h.bank, &restored.item_id)
+        .expect("read carrier")
+        .expect("carrier restored");
+    let snapshot = format!("{:?}", item.snapshot);
+    assert!(!snapshot.contains("hunter2"), "{snapshot}");
+}

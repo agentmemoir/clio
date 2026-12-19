@@ -98,6 +98,36 @@
         "tokens": 30107
       },
       "reason": "The readable DSAR export adds two required arguments, readable_export_opt_in and recipient, plus the default-mode, opt-in, and sealing text the tool must state, so the all-preset surface cannot stay at the previous flattened-pack ceiling: the two argument entries alone cost 77 canonical bytes before any description. The final ceilings are the live measurement of clio mcp schema-export --tools all at this change: 30107 tokens and 141002 bytes, sha256 059df27ee885a6320af8b3997e688d07ae2d84453d01bc147cab4eb85e5261cd. The record preserves the initial row, factor, and target. No later run recomputes or replaces the final ceilings, and the preset is still checked."
+    },
+    {
+      "decision_id": "mcp-all-preset-source-text-bound-2026-12-20",
+      "date": "2026-12-20",
+      "preset": "all",
+      "initial": {
+        "baseline_row": {
+          "tokens": "client/synthetic-eager-client/turn/1/tokens",
+          "bytes": "client/synthetic-eager-client/turn/1/bytes"
+        },
+        "factor": {
+          "tokens": 70,
+          "bytes": 80
+        },
+        "target": {
+          "tokens": 15183,
+          "bytes": 84505
+        }
+      },
+      "final_target": {
+        "tokens": 30189,
+        "bytes": 140819
+      },
+      "measured_candidate": {
+        "path": "crates/clio-mcp/tests/fixtures/schema_pack.json",
+        "sha256": "475f00feb2c4f1606095c7685d502e261c45173b8228213f9778a296b9990128",
+        "bytes": 140819,
+        "tokens": 30189
+      },
+      "reason": "The source_text bound adds maxLength and the UTF-8 byte maximum to the verifying write tools. The all preset keeps its record of the initial row, factor, and target. The final ceilings are the live measurement of clio mcp schema-export --tools all at this change: 30189 tokens and 140819 bytes, sha256 475f00feb2c4f1606095c7685d502e261c45173b8228213f9778a296b9990128. No later run recomputes or replaces the final ceilings, and the preset is still checked."
     }
   ],
   "targets": [
@@ -174,8 +204,8 @@
       "baseline_row": "client/synthetic-eager-client/turn/1/tokens",
       "baseline_value": 21691,
       "factor": 70,
-      "target": 30107,
-      "headroom": -8416,
+      "target": 30189,
+      "headroom": -8498,
       "label": "Decision"
     },
     {
@@ -185,8 +215,8 @@
       "baseline_row": "client/synthetic-eager-client/turn/1/bytes",
       "baseline_value": 105632,
       "factor": 80,
-      "target": 141002,
-      "headroom": -35370,
+      "target": 140819,
+      "headroom": -35187,
       "label": "Decision"
     }
   ]

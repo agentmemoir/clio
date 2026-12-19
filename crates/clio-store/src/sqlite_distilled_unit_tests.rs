@@ -215,3 +215,29 @@ fn a_record_reads_back_by_its_id_and_lists_in_unit_order() {
     assert!(store.get_distilled_unit(&other, &ids[0]).unwrap().is_none());
     assert_eq!(store.list_distilled_units(&other).unwrap().len(), 0);
 }
+
+#[test]
+fn a_revision_stamped_before_the_prior_began_is_refused() {
+    let store = SqliteStore::open_in_memory(local_kms()).unwrap();
+    let bank = unique("b-revise-backdated");
+    let (subject, hub, a) = (unique("subject"), unique("hub"), unique("source-a"));
+    let item_id = format!("hub-distill:{bank}:{hub}");
+    let first = hub_item(&bank, &item_id, &subject, &hub, &[&a]);
+    let first_record = record(&bank, &item_id, &hub, std::slice::from_ref(&a));
+    store
+        .commit_distilled_unit(&first, &first_record, "tester")
+        .unwrap();
+    let mut second_record = record(&bank, &item_id, &hub, std::slice::from_ref(&a));
+    second_record.revision = 2;
+    second_record.distilled_at = "2020-01-01T00:00:00Z".to_owned();
+    let second_id = second_record.current_revision_item_id();
+    let second = hub_item(&bank, &second_id, &subject, &hub, &[&a]);
+
+    let err = store
+        .revise_distilled_unit(&second_record, &second, "tester")
+        .unwrap_err();
+
+    assert_eq!(err.code, ErrorCode::InvalidArgument, "{err:?}");
+    let prior = store.get_memory_item(&bank, &item_id).unwrap().unwrap();
+    assert_eq!(prior.valid_until, None);
+}

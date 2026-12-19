@@ -1,0 +1,1 @@
+Database address passwords no longer appear in status, config, setup, diagnose or usage-error output. The redactor removes the whole password when it contains an `@`, and redacts every address in a message.

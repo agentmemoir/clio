@@ -73,10 +73,13 @@ pub(crate) struct CliError {
 
 impl CliError {
     /// A usage error (exit 2): a bad flag, a missing argument, or a bad value.
+    ///
+    /// The message goes through the credential redactor, as a refusal's does:
+    /// a bad value can be a database address with a password in it.
     pub(crate) fn usage(message: impl Into<String>) -> Self {
         Self {
             code: "usage".to_owned(),
-            message: message.into(),
+            message: redact(&message.into()),
             hint: None,
             help: None,
             exit: EXIT_USAGE,

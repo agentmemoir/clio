@@ -13,18 +13,19 @@
 //!
 //! ## Does not own
 //! - EMA math (shared engine in `clio-types` behind the store) or SQL drivers
-//! - Admission scoring (mutators are N/A-gated; audit still emitted)
+//! - Admission scoring of the replacement (see `update_gate`)
 //!
-//! ## Discrete writes are not admission-scored
+//! ## Discrete writes pass the admission gates
 //!
-//! The discrete path stores the caller's value on a replacement revision
-//! without admission scoring: nothing measures whether the new text is
-//! admissible. Because of that, the replacement does not inherit the prior
-//! revision's admission score or confidence — unvetted content must not report
-//! a trust score it never earned. The fields that describe what the item is
-//! (category, episodic type, source reference, context) are carried over, and
-//! the value becomes the replacement's gist, plus its authoritative snapshot
-//! only when the value is a JSON object.
+//! The discrete path stores the caller's value on a replacement revision only
+//! after it passes the same gates as a stored write: structural validation,
+//! the taxonomy check and admission scoring, exact duplicates included. The
+//! replacement carries the score it earned, never the prior revision's score
+//! or confidence. The fields that describe what the item is (category,
+//! episodic type, context) are carried over. The source reference is not: it
+//! cited the prior text, and new text does not inherit that provenance. The
+//! value becomes the replacement's gist, plus its authoritative snapshot only
+//! when the value is a JSON object.
 //!
 //! ## Boundary
 //!
@@ -34,6 +35,7 @@
 //! Keep this module focused on the `update` rule splitter and continuous mutator telemetry.
 
 use crate::triple::{TripleEvent, TripleSink};
+pub use crate::update_gate::UpdateAdmission;
 use clio_store::{ContinuousStore, CorrectionSpec, Store};
 use clio_types::{
     AmError, ContinuousState, EpistemicKind, ErrorCode, MemoryItem, OpContext, UpdateRule,
@@ -138,6 +140,8 @@ pub struct UpdateArgs<'a> {
     pub continuous_sink: &'a dyn ContinuousSink,
     /// Discrete (invalidate) telemetry sink.
     pub triple_sink: &'a dyn TripleSink,
+    /// Admission gate the discrete replacement passes before it is stored.
+    pub admission: UpdateAdmission<'a>,
 }
 
 /// Shared `update` facade: one entrypoint, two legal paths.
@@ -243,6 +247,13 @@ fn route_unregistered(args: &UpdateArgs<'_>) -> Result<UpdateOutcome, AmError> {
     }
 }
 
+fn already_superseded(target: &str) -> AmError {
+    AmError::new(
+        ErrorCode::InvalidArgument,
+        format!("item `{target}` is already superseded; update the active revision"),
+    )
+}
+
 /// Supersede the target and store `new_value` on the replacement item.
 ///
 /// One `Store::correct_item` transaction closes the prior revision and inserts
@@ -280,31 +291,42 @@ fn supersede(args: &UpdateArgs<'_>) -> Result<DiscreteOutcome, AmError> {
              item-addressed records",
         ));
     }
-    let timestamp = clio_store::canonical_write_stamp(args.timestamp)?;
-    let spec = CorrectionSpec {
-        bank_id: bank.to_owned(),
-        prior_item_id: args.target.to_owned(),
-        new_item: replacement_item(&prior, args.new_value, args.new_item_id, &timestamp),
-        reason: SUPERSEDE_REASON.to_owned(),
-        actor: args.ctx.actor.as_str().to_owned(),
-        timestamp,
-    };
-    let outcome = args.store.correct_item(&spec)?;
-    if outcome.already_superseded {
-        return Err(AmError::new(
-            ErrorCode::InvalidArgument,
-            format!(
-                "item `{}` is already superseded; update the active revision",
-                args.target
-            ),
-        ));
+    // Named before admission, which would otherwise refuse the repeated value
+    // as a duplicate of the revision that superseded this one.
+    if prior.tx_until.is_some() {
+        return Err(already_superseded(args.target));
     }
-    let replacement_id = Some(outcome.new_item_id);
+    let timestamp = clio_store::canonical_write_stamp(args.timestamp)?;
+    let replacement = replacement_item(&prior, args.new_value, args.new_item_id, &timestamp);
+    let mut written = None;
+    crate::update_gate::admit_replacement(
+        &args.admission,
+        args.ctx,
+        &timestamp,
+        &prior,
+        &replacement,
+        &mut |admitted| {
+            let outcome = args.store.correct_item(&CorrectionSpec {
+                bank_id: bank.to_owned(),
+                prior_item_id: args.target.to_owned(),
+                new_item: admitted.clone(),
+                reason: SUPERSEDE_REASON.to_owned(),
+                actor: args.ctx.actor.as_str().to_owned(),
+                timestamp: timestamp.clone(),
+            })?;
+            if outcome.already_superseded {
+                return Err(already_superseded(args.target));
+            }
+            written = Some(outcome.new_item_id);
+            Ok(())
+        },
+    )?;
+    let replacement_id = written;
     args.triple_sink.emit(TripleEvent {
         operation: "invalidate".into(),
         bank: bank.into(),
         actor: args.ctx.actor.as_str().into(),
-        timestamp: spec.timestamp,
+        timestamp,
         edge_or_item_id: args.target.into(),
         prior_ids: vec![args.target.to_owned()],
         replacement_id: replacement_id.clone(),
@@ -322,9 +344,9 @@ fn supersede(args: &UpdateArgs<'_>) -> Result<DiscreteOutcome, AmError> {
 /// replacement carries no snapshot at all, so the prior revision's exact values
 /// cannot survive as a stale authoritative half of the new revision.
 ///
-/// Provenance, taxonomy, and context are carried over untouched. The
-/// admission score and confidence are not: this content was never admitted, so
-/// it must not report a score the prior revision earned.
+/// Taxonomy and context are carried over untouched. The source reference,
+/// admission score and confidence are not: they describe the prior text, so
+/// new text must not report a source or a score the prior revision earned.
 fn replacement_item(
     prior: &MemoryItem,
     new_value: &str,
@@ -346,7 +368,7 @@ fn replacement_item(
         source_type: prior.source_type,
         confidence: None,
         admission_score: None,
-        source_ref: prior.source_ref.clone(),
+        source_ref: None,
         context: prior.context.clone(),
         snapshot,
         gist: Some(new_value.to_owned()),

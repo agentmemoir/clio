@@ -27,7 +27,7 @@
 
 use std::borrow::Cow;
 
-use clio_config::secret::{masked_clone, scrub_inline_secrets};
+use clio_config::secret::{scrub_inline_secrets, scrubbed_clone};
 use clio_types::{ItemKind, MemoryItem, SemanticCategory};
 
 use crate::export_mask::scrub_context;
@@ -64,7 +64,7 @@ pub(crate) fn kind_key(item: &MemoryItem) -> (&'static str, &'static str) {
 pub(crate) fn masked_item(item: &MemoryItem) -> MemoryItem {
     let mut out = item.clone();
     if let Some(snapshot) = out.snapshot.as_mut() {
-        *snapshot = masked_clone(snapshot);
+        *snapshot = scrubbed_clone(snapshot);
     }
     if let Some(gist) = out.gist.as_mut() {
         *gist = scrub_inline_secrets(gist);

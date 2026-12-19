@@ -25,7 +25,7 @@
 //!
 //! Changes to verify telemetry fields should normally require changes here.
 
-use clio_config::secret::{masked_clone, scrub_inline_secrets};
+use clio_config::secret::{scrub_inline_secrets, scrubbed_clone};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Mutex;
@@ -89,12 +89,12 @@ pub fn redact_preview(
     gist: Option<&str>,
     diagnostic: Option<&Value>,
 ) -> Value {
-    let snap = snapshot.map_or(Value::Null, masked_clone);
+    let snap = snapshot.map_or(Value::Null, scrubbed_clone);
     let gist = gist.map(|g| {
         let short: String = g.chars().take(160).collect();
         scrub_inline_secrets(&short)
     });
-    let diagnostic = diagnostic.map(masked_clone);
+    let diagnostic = diagnostic.map(scrubbed_clone);
     serde_json::json!({
         "snapshot": snap,
         "gist": gist,

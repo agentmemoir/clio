@@ -53,6 +53,7 @@ pub mod store_path;
 pub mod telemetry;
 pub mod triple;
 pub mod update;
+mod update_gate;
 pub mod verify;
 pub mod verify_date;
 pub mod verify_entity;
@@ -112,7 +113,7 @@ pub use triple::{
     triple_add, triple_end, triple_query,
 };
 pub use update::{
-    ContinuousEvent, ContinuousSink, ContinuousVecSink, DiscreteOutcome, UpdateArgs, UpdateOutcome,
-    update,
+    ContinuousEvent, ContinuousSink, ContinuousVecSink, DiscreteOutcome, UpdateAdmission,
+    UpdateArgs, UpdateOutcome, update,
 };
 pub use verify::{SpanOffsets, VerifyConfig, VerifyFailure, VerifyReport, verify_snapshot};

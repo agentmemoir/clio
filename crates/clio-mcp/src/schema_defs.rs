@@ -25,6 +25,7 @@
 //!
 //! Keep this module focused on per-tool schema definitions.
 
+use crate::store_write::SOURCE_TEXT_MAX_BYTES;
 use serde_json::{Map, Value, json};
 
 /// Semantic categories, sourced from `clio-types` so the published enum
@@ -174,6 +175,16 @@ pub(crate) fn context_prop() -> (&'static str, Value) {
     )
 }
 
+/// `source_text`, the span haystack of a verifying write. It publishes the
+/// byte maximum that the write path refuses above, as `context_prop` does.
+pub(crate) fn source_text_prop(desc: &str) -> Value {
+    json!({
+        "type": "string",
+        "maxLength": SOURCE_TEXT_MAX_BYTES,
+        "description": format!("{desc} Max {SOURCE_TEXT_MAX_BYTES} UTF-8 bytes, never truncated.")
+    })
+}
+
 /// Required fields of one admission candidate.
 pub(crate) const ADMISSION_REQUIRED: &[&str] = &["item", "epistemic_kind"];
 
@@ -216,7 +227,7 @@ fn admission_candidate_props() -> Vec<(&'static str, Value)> {
         ),
         (
             "source_text",
-            s(
+            source_text_prop(
                 "Span haystack for snapshot verification; required with a snapshot and rejected without one.",
             ),
         ),

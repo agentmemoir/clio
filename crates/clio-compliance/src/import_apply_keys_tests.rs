@@ -127,6 +127,16 @@ fn staging_masks_the_snapshot_gist_and_context() {
     assert_eq!(masked.id, "itm-1", "the id is never masked");
 }
 
+/// A secret written as prose inside a snapshot value is scrubbed like one in
+/// the gist, not only a secret under a secret-looking field name.
+#[test]
+fn staging_scrubs_inline_secrets_inside_snapshot_values() {
+    let mut staged = item();
+    staged.snapshot = Some(json!({"entity": SECRET}));
+    let snapshot = masked_item(&staged).snapshot.expect("snapshot kept");
+    assert_eq!(snapshot["entity"], json!(SECRET_MASKED), "{snapshot}");
+}
+
 /// Absent halves stay absent, so staging cannot invent content.
 #[test]
 fn staging_keeps_absent_halves_absent() {
