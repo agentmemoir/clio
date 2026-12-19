@@ -50,6 +50,7 @@ use std::path::{Path, PathBuf};
 use base64::Engine;
 use clio_types::{AmError, ErrorCode};
 
+use crate::auth_tokens_lock::ExclusiveHold;
 use crate::secret_key_source::{self, KeySource};
 use crate::secret_key_store::{KeyringStore, NoKeystore, SYNC_ACCOUNT, SYNC_KEY, SecretStore};
 use crate::sync_key_file as file_store;
@@ -204,6 +205,12 @@ where
     F: Fn(&str) -> Option<String>,
 {
     let file = file_store::key_file_path(get);
+    let marker = marker_destination(get)?;
+    // Two generations at once would both archive the current key and both store
+    // a new one, and a keystore write replaces what is there. The hold on the
+    // record makes the second wait, so the record is read only under it: a
+    // choice another run made meanwhile is the one this run honours.
+    let _hold = ExclusiveHold::for_key_record(&marker)?;
     let recorded = source_or_error(get)?;
     let source = match (requested, recorded) {
         (Some(wanted), Some(held)) if wanted != held => {
@@ -220,7 +227,7 @@ where
         (None, Some(held)) => held,
         (None, None) => KeySource::recommended(),
     };
-    let marker = marker_destination(get)?;
+    let _entry_hold = entry_hold(source)?;
     let store = process_store(source);
     // The one custody shape rotation does not take on is refused before the
     // record is confirmed, so a refused run still leaves the machine exactly
@@ -267,6 +274,15 @@ where
 }
 
 pub use crate::sync_key_store::{delete_with, generate_with, load_with, report_with};
+
+/// The hold on the sync key's keystore entry, which runs with different key
+/// directories share. The file store needs only the hold on its own record.
+fn entry_hold(source: KeySource) -> Result<Option<ExclusiveHold>, AmError> {
+    if source == KeySource::File {
+        return Ok(None);
+    }
+    ExclusiveHold::for_keystore_entry(SYNC_ACCOUNT)
+}
 
 /// The production store for one source: the OS store, or nothing to ask.
 fn process_store(source: KeySource) -> Box<dyn SecretStore> {

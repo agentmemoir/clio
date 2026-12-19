@@ -268,6 +268,7 @@ impl PersistedSlot {
 
 /// Open an existing store; `None` when it is absent.
 fn open_existing(path: &Path) -> Result<Option<Connection>, AmError> {
+    crate::sqlite_path::refuse_uri(path)?;
     if !path.exists() {
         return Ok(None);
     }
@@ -276,6 +277,7 @@ fn open_existing(path: &Path) -> Result<Option<Connection>, AmError> {
 
 /// Open or create the store, creating parent directories when needed.
 fn open_or_create(path: &Path) -> Result<Connection, AmError> {
+    crate::sqlite_path::refuse_uri(path)?;
     create_parent_dir(path)?;
     if !path.exists() {
         install_empty_store(path)?;
@@ -286,9 +288,11 @@ fn open_or_create(path: &Path) -> Result<Connection, AmError> {
 /// Open a store that exists: initialize the schema, tighten permissions, and
 /// check the format version.
 fn open_ready(path: &Path) -> Result<Connection, AmError> {
+    // Judged before SQLite opens the path: a link planted there is refused
+    // before any schema is written through it.
+    tighten_permissions(path)?;
     let conn = Connection::open(path).am("open key store")?;
     init_schema(&conn)?;
-    tighten_permissions(path)?;
     check_format_version(&conn)?;
     Ok(conn)
 }

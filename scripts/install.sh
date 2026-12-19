@@ -7,7 +7,7 @@
 # Installs the prebuilt clio binary for this machine into a directory the user
 # owns. No admin rights, no compiler, no package manager.
 #
-#   curl -fsSL https://github.com/agentmemoir/clio/releases/latest/download/install.sh | sh
+#   curl -fsSL https://agentmemoir.com/s/clio/install.sh | sh
 #
 # Override the target directory with CLIO_INSTALL_DIR, and the release tag with
 # CLIO_VERSION. Both are read from the environment, so a pinned install is:
@@ -16,10 +16,11 @@
 #
 # Signature: each release publishes checksums.txt and a detached RSA signature
 # over it, and this installer carries the public key in this same file. The
-# signature defeats a swapped asset or a swapped manifest. It does not defeat an
-# attacker who can also replace this installer, because the install command
-# fetches the installer from the same release channel and the key travels with
-# it.
+# signature defeats a swapped asset or a swapped manifest. Before it uses that
+# key, the installer checks the key's fingerprint against the list that
+# agentmemoir.com publishes, outside the release channel, and stops when the key
+# is not on it. CLIO_RELEASE_KEY_SHA256 replaces that fetch with a fingerprint
+# you checked yourself (see docs/release-signing.md).
 #
 # POSIX sh only: this runs under dash, busybox ash, and bash alike.
 
@@ -45,6 +46,12 @@ eU/mdfgstiIAH3XJysGcm/U6zhtQ062mTEYx9T1vPFh12JztncHXFF9qz0n1rJ6n
 HtT0L2R+Gpg4gVz7j4s/vKk/LOp1kpOyOHVqPqiv62MWPpDVVeuzX5pfKEruRhYw
 JE1zgqo+qV7KSl1W444JWV8Bf7+f4zy3WXk9NmhAXpCHAgMBAAE=
 -----END PUBLIC KEY-----'
+
+# The fingerprints of the release keys an installer may use, one per line, as the
+# SHA-256 of the DER SubjectPublicKeyInfo. agentmemoir.com serves this file from
+# its own repository, so a release cannot change it. More than one line lets a
+# key move keep the old and the new installer working.
+KEY_PIN_URL="https://agentmemoir.com/s/clio/release-key.sha256"
 
 # Written to stderr, so a `curl` install piped into `sh` leaves nothing on stdout for a
 # caller who is redirecting it.
@@ -149,6 +156,43 @@ verify_manifest() {
         || die "the signature on checksums.txt does not match the key built into this installer. The manifest was changed, or it came from somewhere other than this release. Nothing was installed."
 }
 
+# --- key pin -----------------------------------------------------------------
+
+# The key above comes from the same release as the files it verifies, so whoever
+# can replace a release can replace the key. This checks the key against a
+# fingerprint from another channel before the release is touched. A fingerprint
+# list that cannot be fetched stops the install: an install that cannot check
+# its key is not done. CLIO_RELEASE_KEY_SHA256 is the way past an unreachable
+# site, with a fingerprint the user checked out of band.
+check_key_pin() {
+    command -v openssl >/dev/null 2>&1 \
+        || die "openssl is required to check the release key, and it was not found. Install openssl and re-run."
+
+    printf '%s\n' "$CLIO_RELEASE_PUBKEY" > "$workdir/release-key.pub.pem"
+    openssl pkey -pubin -in "$workdir/release-key.pub.pem" -outform DER \
+        > "$workdir/release-key.der" 2>/dev/null \
+        || die "the key built into this installer does not parse as a public key. Nothing was installed."
+    key_sha="$(sha256_of "$workdir/release-key.der")"
+    case "$key_sha" in
+        *[!0-9a-f]* | "") die "could not compute the fingerprint of the release key. Nothing was installed." ;;
+    esac
+
+    if [ -n "${CLIO_RELEASE_KEY_SHA256:-}" ]; then
+        pin_source="CLIO_RELEASE_KEY_SHA256"
+        printf '%s\n' "$CLIO_RELEASE_KEY_SHA256" > "$workdir/release-key.sha256"
+    else
+        pin_source="$KEY_PIN_URL"
+        download "$KEY_PIN_URL" "$workdir/release-key.sha256" \
+            || die "could not fetch $KEY_PIN_URL, so the release key cannot be checked. Nothing was installed. If this machine cannot reach that site, check the fingerprint in docs/release-signing.md of the agentmemoir/clio repository and re-run with CLIO_RELEASE_KEY_SHA256=<fingerprint>."
+    fi
+
+    # A comment, blank space, and upper-case hex are allowed; a line matches
+    # only when it is the whole fingerprint.
+    sed 's/#.*//' "$workdir/release-key.sha256" | tr -d ' \t\r' | tr 'A-F' 'a-f' \
+        | grep -qxF "$key_sha" \
+        || die "the key built into this installer has fingerprint $key_sha, which $pin_source does not list. This installer or its release was changed. Nothing was installed."
+}
+
 # --- install directory -------------------------------------------------------
 
 # GNU stat and BSD stat disagree on the flag and on the format name for the
@@ -230,6 +274,9 @@ main() {
     trap "rm -rf '$workdir'" EXIT INT TERM
 
     log "clio $VERSION ($target)"
+
+    check_key_pin
+    log "release key ok"
 
     log "downloading checksums"
     download "$release_url/checksums.txt" "$workdir/checksums.txt" \

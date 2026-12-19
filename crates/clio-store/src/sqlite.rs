@@ -83,6 +83,7 @@ impl SqliteStore {
     /// Migration or extension failures.
     pub fn open(path: &Path, kms: Arc<dyn DekProvider>) -> Result<Self, AmError> {
         ensure_registered()?;
+        crate::sqlite_path::refuse_uri(path)?;
         ensure_parent(path)?;
         // `:memory:` is a valid SQLite path that gives an in-memory database:
         // it has no file a restore could replace, so it takes no hold and

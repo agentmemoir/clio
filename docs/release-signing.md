@@ -26,4 +26,21 @@ To replace the keypair, generate a 3072-bit RSA key with `umask 077; openssl gen
 
 Store the private half with `gh secret set CLIO_RELEASE_SIGNING_KEY --env release < release-signing-key.pem` in the `agentmemoir/clio` repository. Keep the key files in `$HOME/clio-release-signing/`. Back up the private half in a password manager or offline storage before you delete the local copy, and delete it only when it is no longer needed.
 
-The limit is the channel: the install command fetches `install.sh` from the same release as the manifest, and the public key travels inside that file. The signature defeats a swapped archive or manifest and a wrong or stale key in the secret, but an attacker who can replace the installer replaces the key with it. Pinning the key outside the release channel, such as a package manager or a published fingerprint, is what would close that gap.
+## Key pin
+
+The installer fetches `install.sh` from the same release as the manifest, and the public key travels inside that file. So before the installer downloads anything from the release, it checks its key against a list on another channel: `https://agentmemoir.com/s/clio/release-key.sha256`. The agentmemoir.com repository serves that file as `static/s/clio/release-key.sha256`, and a release cannot change it. The file holds one fingerprint per line, in the same form as above; `#` starts a comment. The installer stops, and installs nothing, when its key is not on the list.
+
+When the installer cannot fetch the list, it stops and installs nothing. An install that cannot check its key is not done, and an attacker who can block one request must not be able to turn the check off. To install from a machine that cannot reach agentmemoir.com, check the fingerprint above through a channel you trust and pass it in: `CLIO_RELEASE_KEY_SHA256=<fingerprint> sh install.sh`. The variable replaces the fetch, and a value that differs from the key stops the install.
+
+To check an installer by hand before you run it, compare the fingerprint of its key with the list:
+
+```sh
+curl -fsSL https://agentmemoir.com/s/clio/install.sh -o install.sh
+sed -n "/BEGIN PUBLIC KEY/,/END PUBLIC KEY/{s/^.*-----BEGIN/-----BEGIN/;s/KEY-----'/KEY-----/;p;}" install.sh \
+  | openssl pkey -pubin -outform DER | shasum -a 256
+curl -fsSL https://agentmemoir.com/s/clio/release-key.sha256
+```
+
+The pin checks the key that an installer carries. An attacker who can replace `install.sh` in a release can also remove the check from it, so the pin protects an installer that was fetched from a clean release or checked by hand, and it lets the list withdraw a key from every such installer.
+
+To move to a new key, first add its fingerprint to `release-key.sha256` in the agentmemoir.com repository and deploy the site, keeping the old line. Then change the installer and the pin in `release.yml` as described above, and remove the old line only when no supported installer carries the old key. The release job stops when agentmemoir.com does not list the key in the installer it publishes, so a release that every install would refuse is not published.

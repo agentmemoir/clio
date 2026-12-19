@@ -14,6 +14,8 @@
 //! - The apply call after an applied `ranking_env_set` or a successful
 //!   `config_profile_apply`, made only once the runtime guard is released
 //! - The tool-view announce after a mutation that can change the visible list
+//! - Asking the provider-destination rule before a `config_set` reaches the
+//!   runtime (the rule itself lives in `provider_destination`)
 //!
 //! ## Does not own
 //! - Config resolution, validation, or ranking math (`clio-config` owns those;
@@ -58,6 +60,7 @@ pub(crate) fn dispatch_write(state: &McpState, name: &str, args: &Value) -> Resu
             let path = args.get("path").and_then(Value::as_str).unwrap_or("");
             let value = args.get("value").cloned().unwrap_or(Value::Null);
             let scope = ConfigScope::parse(scope_of(args))?;
+            crate::provider_destination::refuse_private_allow_hosts(path, &value)?;
             let outcome = tool_result_value(rt.config_set(path, value, scope));
             // The announce reads the same runtime, so the guard must be gone
             // before it runs. A failed set changes no tool view.
