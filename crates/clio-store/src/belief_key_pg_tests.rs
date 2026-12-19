@@ -105,8 +105,12 @@ fn postgres_a_text_row_beside_its_keyed_twin_does_not_refuse_the_open() {
     // Leave no text row behind for later opens with another key store.
     store
         .with_client(|c| {
-            c.execute("DELETE FROM beliefs WHERE bank_id = $1", &[&bank])
-                .am("cleanup")
+            c.batch_execute(&format!(
+                "DELETE FROM belief_confidence_entries WHERE belief_id IN \
+                 (SELECT id FROM beliefs WHERE bank_id = '{bank}'); \
+                 DELETE FROM beliefs WHERE bank_id = '{bank}'"
+            ))
+            .am("cleanup")
         })
         .unwrap();
 }
