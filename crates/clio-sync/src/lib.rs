@@ -98,9 +98,6 @@ mod client_wire_fixtures;
 #[cfg(test)]
 mod credential_fixtures;
 #[cfg(test)]
-#[path = "delivery_tests.rs"]
-mod delivery_tests;
-#[cfg(test)]
 mod denial_fixtures;
 #[cfg(test)]
 mod envelope_fixtures;

@@ -205,3 +205,7 @@ fn acknowledge(
 fn unreachable_answer(reason: String) -> DeliveryOutcome {
     DeliveryOutcome::Unreachable { reason }
 }
+
+#[cfg(test)]
+#[path = "delivery_tests.rs"]
+mod delivery_tests;
