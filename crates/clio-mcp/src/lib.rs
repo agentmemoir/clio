@@ -83,6 +83,7 @@ pub mod protocol;
 pub mod provider_adapter;
 mod provider_credentials;
 mod provider_destination;
+mod provider_http;
 mod read_compose;
 pub mod read_explain;
 mod read_history;

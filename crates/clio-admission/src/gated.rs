@@ -23,7 +23,7 @@
 
 use crate::decision::{Candidate, Decision, SignalInputs, decide, gate_reject};
 use crate::policy::AdmissionPolicy;
-use clio_config::secret::{masked_clone, scrub_inline_secrets};
+use clio_config::secret::{scrub_inline_secrets, scrubbed_clone};
 use clio_types::{AmError, EpisodicType, ErrorCode, MemoryItem, OpContext, SemanticCategory};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -86,7 +86,7 @@ fn masked_preview(item: &MemoryItem) -> Value {
     let snapshot = item
         .snapshot
         .clone()
-        .map_or(Value::Null, |s| masked_clone(&s));
+        .map_or(Value::Null, |s| scrubbed_clone(&s));
     let gist = item.gist.as_deref().map(|g| {
         let mut short = g.chars().take(160).collect::<String>();
         if g.chars().count() > 160 {

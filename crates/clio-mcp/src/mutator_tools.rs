@@ -26,7 +26,7 @@
 //!
 //! Keep this module focused on MCP item-lifecycle mutator dispatch.
 
-use crate::runtime::{McpState, StderrSinks};
+use crate::runtime::{McpState, StderrSinks, StoreSignals};
 use crate::write_tools::{end_outcome_json, opt_bool, opt_context, opt_str, req_str};
 use clio_types::{AmError, ErrorCode, UpdateRule};
 use serde_json::{Value, json};
@@ -63,6 +63,10 @@ fn update(state: &McpState, args: &Value) -> Result<Value, AmError> {
             _ => String::new(),
         })
         .ok_or_else(|| AmError::new(ErrorCode::InvalidArgument, "new_value is required"))?;
+    let signals = StoreSignals::new(
+        std::sync::Arc::clone(&state.store),
+        std::sync::Arc::clone(&state.index),
+    );
     let u_args = clio_write::UpdateArgs {
         store: &*state.store,
         continuous: &*state.continuous,
@@ -74,6 +78,11 @@ fn update(state: &McpState, args: &Value) -> Result<Value, AmError> {
         timestamp: &ts,
         continuous_sink: &StderrSinks,
         triple_sink: &StderrSinks,
+        admission: clio_write::UpdateAdmission {
+            policy: crate::write_tools::admission_policy(state, ctx.bank.as_str()),
+            signal_source: &signals,
+            sink: &StderrSinks,
+        },
     };
     match clio_write::update(&u_args)? {
         clio_write::UpdateOutcome::Continuous(state) => Ok(

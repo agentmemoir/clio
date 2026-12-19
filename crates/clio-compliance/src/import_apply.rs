@@ -356,7 +356,7 @@ impl<'a> Planner<'a> {
             key,
             args.signals,
             &mut |admitted: &MemoryItem| {
-                admitted_carriers.insert(it.id.clone(), admitted.clone());
+                admitted_carriers.insert(it.id.clone(), masked_item(admitted));
                 Ok(())
             },
         )?;

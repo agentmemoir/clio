@@ -152,8 +152,8 @@ fn template_egress_is_scrubbed_like_chat_path() {
     };
     ex.extract(&ExtractRequest {
         source_text: "the key is api_key: hunter2 in config".into(),
-        tool_payload: Some(json!({"password": "hunter2", "name": "svc"})),
-        schema_template: json!({"entity": ""}),
+        tool_payload: Some(json!({"password": "hunter2", "name": "svc", "note": "token=hunter2"})),
+        schema_template: json!({"entity": "api_key: hunter2"}),
         verify_feedback: Some("missing api_key: hunter2".into()),
         context: None,
     })
@@ -172,6 +172,9 @@ fn template_egress_is_scrubbed_like_chat_path() {
     assert_eq!(payload["name"].as_str().unwrap(), "svc");
     let feedback = body["verify_feedback"].as_str().unwrap();
     assert!(!feedback.contains("hunter2"), "{feedback}");
+    // No section of the request body carries the secret, template included.
+    assert!(!body.to_string().contains("hunter2"), "{body}");
+    assert_eq!(body["template"]["entity"], json!("api_key: [REDACTED]"));
 }
 
 #[test]

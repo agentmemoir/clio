@@ -32,7 +32,7 @@ use crate::distilled_unit::{
     revision_from_i64,
 };
 use crate::item_persist::{open_dual, require_actor, seal_dual, seal_dual_content};
-use crate::migrate::{IntoAmError, close_stamp};
+use crate::migrate::{IntoAmError, close_stamp, refuse_close_before_start};
 use crate::postgres::PostgresStore;
 use crate::postgres_memory::lock_subject_write_tx;
 use clio_types::{AmError, ErrorCode, MemoryItem};
@@ -362,14 +362,16 @@ impl PostgresStore {
         self.with_client(|client| {
             let mut tx = client.transaction().am("distilled revision begin pg")?;
             lock_subject_write_tx(&mut tx, &new_item.subject_id)?;
-            let prior_from: Option<String> = tx
+            let (prior_from, prior_valid_from): (String, String) = tx
                 .query_opt(
-                    "SELECT tx_from FROM items WHERE id = $1 AND bank_id = $2",
+                    "SELECT tx_from, valid_from FROM items WHERE id = $1 AND bank_id = $2",
                     &[&prior_id, &record.bank_id],
                 )
                 .am("distilled revision prior start pg")?
-                .map(|row| row.get(0));
-            let close = close_stamp(prior_from.as_deref().unwrap_or_default(), &ts);
+                .map(|row| (row.get(0), row.get(1)))
+                .unwrap_or_default();
+            refuse_close_before_start(&prior_id, &prior_valid_from, &ts)?;
+            let close = close_stamp(&prior_from, &ts);
             let n = tx
                 .execute(
                     "UPDATE items

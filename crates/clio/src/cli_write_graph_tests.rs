@@ -408,7 +408,7 @@ fn text_mode_views_are_deterministic() {
             "demo",
             "likes",
             "--valid-until",
-            "2025-01-01T00:00:00Z",
+            "2099-01-01T00:00:00Z",
             "--bank",
             "demo",
         ],
