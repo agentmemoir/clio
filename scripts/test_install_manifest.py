@@ -107,6 +107,18 @@ def make_keypair(base: Path) -> tuple[Path, Path]:
     return key, pub
 
 
+def fingerprint(key: Path) -> str:
+    """The SHA-256 of a private key's DER SubjectPublicKeyInfo, as the pin lists it."""
+    done = subprocess.run(
+        [OPENSSL, "pkey", "-in", str(key), "-pubout", "-outform", "DER"],
+        capture_output=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(f"could not read the test key: {done.stderr!r}")
+    return hashlib.sha256(done.stdout).hexdigest()
+
+
 def sign(key: Path, data: Path, out: Path) -> None:
     done = openssl("dgst", "-sha256", "-sign", str(key), "-out", str(out), str(data))
     if done.returncode != 0:
@@ -155,6 +167,9 @@ def build_release(base: Path, key: Path) -> Path:
     manifest = release / "checksums.txt"
     manifest.write_text(f"{sha256_of(archive)}  {archive.name}\n", encoding="utf-8")
     sign(key, manifest, release / "checksums.txt.sig")
+    # The stub downloader serves every URL by basename from this directory, so
+    # the fingerprint list the site publishes sits here too.
+    (release / "release-key.sha256").write_text(f"{fingerprint(key)}\n", encoding="utf-8")
     return release
 
 
@@ -162,7 +177,9 @@ def build_release(base: Path, key: Path) -> Path:
     OPENSSL is None and not os.environ.get("CI"),
     "openssl is not installed; CI never skips this suite",
 )
-class ManifestSignatureTests(unittest.TestCase):
+class InstallerCase(unittest.TestCase):
+    """The fixture tree and the installer runner; holds no test of its own."""
+
     def setUp(self) -> None:
         # The stub tools must run, so the tree goes in a directory the host
         # really executes from: CI mounts its temporary storage noexec, and a
@@ -180,6 +197,42 @@ class ManifestSignatureTests(unittest.TestCase):
         self.signature = self.base / "checksums.txt.sig"
         sign(self.key, self.manifest, self.signature)
 
+    def install(
+        self, release: Path, extra_env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        """Run main against the fixture release, with no network and no host target."""
+        bindir = self.base / "bin"
+        bindir.mkdir(exist_ok=True)
+        body = DOWNLOADER.format(release=release)
+        for name in ("curl", "wget"):
+            stub(bindir / name, body)
+        stub(bindir / "uname", UNAME)
+        home = self.base / "home"
+        home.mkdir(exist_ok=True)
+        env = dict(os.environ)
+        env["PATH"] = os.pathsep.join((str(bindir), env.get("PATH", "/usr/bin:/bin")))
+        env["HOME"] = str(home)
+        env["CLIO_INSTALL_DIR"] = str(self.install_dir)
+        env.pop("CLIO_INSTALL_LIB_ONLY", None)
+        env.pop("CLIO_RELEASE_KEY_SHA256", None)
+        env.update(extra_env or {})
+        return subprocess.run(
+            [SH, str(self.installer)],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+
+    def assert_nothing_installed(self, done: subprocess.CompletedProcess[str]) -> None:
+        installed = self.install_dir / "clio"
+        self.assertFalse(
+            installed.exists(),
+            "a failed verification installed a binary\n" + done.stdout + done.stderr,
+        )
+
+
+class ManifestSignatureTests(InstallerCase):
     # --- the verifier on its own ---------------------------------------------
 
     def verify(self, signature: Path) -> subprocess.CompletedProcess[str]:
@@ -243,36 +296,6 @@ class ManifestSignatureTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     # --- the whole installer -------------------------------------------------
-
-    def install(self, release: Path) -> subprocess.CompletedProcess[str]:
-        """Run main against the fixture release, with no network and no host target."""
-        bindir = self.base / "bin"
-        bindir.mkdir(exist_ok=True)
-        body = DOWNLOADER.format(release=release)
-        for name in ("curl", "wget"):
-            stub(bindir / name, body)
-        stub(bindir / "uname", UNAME)
-        home = self.base / "home"
-        home.mkdir(exist_ok=True)
-        env = dict(os.environ)
-        env["PATH"] = os.pathsep.join((str(bindir), env.get("PATH", "/usr/bin:/bin")))
-        env["HOME"] = str(home)
-        env["CLIO_INSTALL_DIR"] = str(self.install_dir)
-        env.pop("CLIO_INSTALL_LIB_ONLY", None)
-        return subprocess.run(
-            [SH, str(self.installer)],
-            capture_output=True,
-            text=True,
-            env=env,
-            check=False,
-        )
-
-    def assert_nothing_installed(self, done: subprocess.CompletedProcess[str]) -> None:
-        installed = self.install_dir / "clio"
-        self.assertFalse(
-            installed.exists(),
-            "a failed verification installed a binary\n" + done.stdout + done.stderr,
-        )
 
     def test_main_installs_the_binary_from_a_signed_release(self) -> None:
         done = self.install(build_release(self.base, self.key))
