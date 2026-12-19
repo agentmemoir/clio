@@ -253,3 +253,35 @@ fn other_refusals_keep_the_envelope() {
         .expect("list");
     assert_eq!(rows[0].envelope_json, envelope);
 }
+
+#[test]
+fn an_erased_subject_refusal_replaces_an_earlier_envelope() {
+    let (store, _kms) = fixture();
+    let m = upsert("m-again", BANK, STAMP, "dev-a", "earlier secret gist");
+    let engine = crate::apply::apply_freshness::test_engine(
+        store.as_ref(),
+        store.as_ref(),
+        "node-1",
+        None,
+        &m.transaction_time,
+    );
+    let envelope = serde_json::to_string(&m).expect("envelope");
+    let malformed = AmError::new(ErrorCode::InvalidArgument, "bad");
+    dead_letter(&engine, &m, &envelope, &malformed).expect("first refusal");
+    let erased = AmError::new(
+        ErrorCode::ErasedSubject,
+        "erased subject content resurrection",
+    );
+    dead_letter(&engine, &m, &envelope, &erased).expect("retry after erasure");
+    let rows = store
+        .dead_letter_list(BANK, DeadLetterStatus::Open, 10)
+        .expect("list");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].envelope_json, clio_store::ERASED_SYNC_PAYLOAD);
+    // A later reopen with content does not put the content back.
+    dead_letter(&engine, &m, &envelope, &malformed).expect("later refusal");
+    let rows = store
+        .dead_letter_list(BANK, DeadLetterStatus::Open, 10)
+        .expect("list");
+    assert_eq!(rows[0].envelope_json, clio_store::ERASED_SYNC_PAYLOAD);
+}

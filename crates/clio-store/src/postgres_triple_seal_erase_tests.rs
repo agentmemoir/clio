@@ -301,8 +301,8 @@ fn pg_the_erase_blanks_the_sync_journal_and_dead_letter_copies() {
     // Both copies keep their bookkeeping rows so sync's replay and ack
     // accounting stay sane, but the payloads are gone.
     assert_eq!(
-        journal_payload(&pg, &bank, &format!("mut-{}", ids.edge)),
-        None,
+        journal_payload(&pg, &bank, &format!("mut-{}", ids.edge)).as_deref(),
+        Some(crate::ERASED_SYNC_PAYLOAD),
         "journal payload must be blanked"
     );
     assert_eq!(

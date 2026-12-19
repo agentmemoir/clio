@@ -90,8 +90,9 @@ pub fn quarantine(
 
 /// Content-free envelope kept for a mutation refused because its subject is
 /// erased: the quarantine row and its ack bookkeeping stay, the erased content
-/// does not. The store's erasure purge writes the same marker.
-pub(crate) const ERASED_ENVELOPE: &str = r#"{"erased":true}"#;
+/// does not. The store's erasure purge writes the same marker, and a reopen of
+/// an existing row with it replaces the stored envelope.
+pub(crate) const ERASED_ENVELOPE: &str = clio_store::ERASED_SYNC_PAYLOAD;
 
 /// The envelope a dead-letter row may keep. A mutation refused because its
 /// subject is erased keeps none of its content, so a late sync copy cannot put

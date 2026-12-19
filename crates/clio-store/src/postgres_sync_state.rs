@@ -215,7 +215,9 @@ pub(crate) fn conflict_count_pg(store: &PostgresStore, bank_id: &str) -> Result<
     })
 }
 
-/// Postgres body of `SyncStore::dead_letter_open`: open/reopen a DLQ row.
+/// Postgres body of `SyncStore::dead_letter_open`: open/reopen a DLQ row. A
+/// reopen keeps the first envelope, except that the erased marker
+/// ([`crate::ERASED_SYNC_PAYLOAD`]) always replaces it.
 pub(crate) fn dead_letter_open_pg(
     store: &PostgresStore,
     row: &SyncDeadLetterRow,
@@ -230,6 +232,8 @@ pub(crate) fn dead_letter_open_pg(
                  ON CONFLICT (sync_mutation_id) DO UPDATE SET \
                  bank_id = excluded.bank_id, \
                  reason_code = excluded.reason_code, detail = excluded.detail, \
+                 envelope_json = CASE WHEN excluded.envelope_json = $10 \
+                   THEN excluded.envelope_json ELSE sync_dead_letter.envelope_json END, \
                  status = excluded.status, last_error = excluded.last_error, \
                  updated_at = excluded.updated_at",
                 &[
@@ -242,6 +246,7 @@ pub(crate) fn dead_letter_open_pg(
                     &row.first_seen,
                     &row.last_error,
                     &now,
+                    &crate::ERASED_SYNC_PAYLOAD,
                 ],
             )
             .am("sync dlq open")?;
@@ -355,3 +360,7 @@ pub(crate) fn persona_context_erased_pg(
         Ok(row.is_some())
     })
 }
+
+#[cfg(test)]
+#[path = "postgres_sync_state_tests.rs"]
+mod postgres_sync_state_tests;

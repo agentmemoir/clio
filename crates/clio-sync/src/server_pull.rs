@@ -112,7 +112,17 @@ pub(crate) fn handle_pull(
     let mut mutations = Vec::new();
     let mut bytes = 0usize;
     let mut last_seq = since;
+    let mut consumed = 0usize;
     for row in &rows {
+        // A compliance erasure replaced this row's payload with the erased
+        // marker. It is not served: as content it would read as a plaintext
+        // row, which a cipher-configured client refuses as a downgrade and
+        // stops on. The cursor still moves past it.
+        if row.content_sealed.as_deref() == Some(clio_store::ERASED_SYNC_PAYLOAD) {
+            last_seq = row.seq;
+            consumed += 1;
+            continue;
+        }
         let mutation = journal_row_to_mutation(options.kms.as_ref(), row)?;
         let size = serde_json::to_vec(&mutation)
             .map_err(|e| AmError::new(ErrorCode::Internal, format!("measure pull row: {e}")))?
@@ -123,10 +133,11 @@ pub(crate) fn handle_pull(
         bytes = bytes.saturating_add(size);
         mutations.push(mutation);
         last_seq = row.seq;
+        consumed += 1;
     }
     // More rows remain when the budget held some back, or when the store filled
     // the row cap and may hold rows past it.
-    let has_more = mutations.len() < rows.len() || rows.len() >= limit;
+    let has_more = consumed < rows.len() || rows.len() >= limit;
     let next_cursor = encode_cursor(&request.bank, last_seq);
     write_json(
         stream,

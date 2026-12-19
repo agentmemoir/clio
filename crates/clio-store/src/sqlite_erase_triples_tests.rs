@@ -183,9 +183,10 @@ fn the_erase_blanks_the_sync_journal_and_dead_letter_copies() {
     // Both copies keep their bookkeeping rows so sync's replay and ack
     // accounting stay sane, but the payloads are gone.
     let payload = journal_payload(&s, &bank, "e-1");
-    assert!(
-        payload.is_none(),
-        "journal payload must be blanked: {payload:?}"
+    assert_eq!(
+        payload.as_deref(),
+        Some(crate::ERASED_SYNC_PAYLOAD),
+        "journal payload must be blanked"
     );
     assert_eq!(
         s.journal_max_seq(&bank).expect("max seq"),
@@ -213,6 +214,8 @@ fn the_purge_only_touches_the_purged_triples_own_copies() {
     // must survive: the purge is scoped to the ids of the triples it deleted.
     // (A `persona` row would not be a fair probe here — the persona purge is
     // bank-scoped and blanks those on any verified erasure, by design.)
+    s.journal_append(&journal_row(&bank, "e-1"))
+        .expect("journal append");
     let mut other = journal_row(&bank, "e-1");
     other.sync_mutation_id = "mut-other-triple".into();
     other.entity_id = "e-other".into();
@@ -240,8 +243,8 @@ fn the_purge_only_touches_the_purged_triples_own_copies() {
     .expect("compliance erase");
 
     assert_eq!(
-        journal_payload(&s, &bank, "e-1"),
-        None,
+        journal_payload(&s, &bank, "e-1").as_deref(),
+        Some(crate::ERASED_SYNC_PAYLOAD),
         "the purged triple's own journal row is blanked"
     );
     let other_payload = s
@@ -268,16 +271,11 @@ fn the_purge_only_touches_the_purged_triples_own_copies() {
 #[test]
 fn purging_sync_copies_with_no_triples_is_a_noop() {
     let s = store();
-    let bank = unique("b");
     s.with_conn(|conn| {
         let tx = conn.transaction().am("test tx").expect("tx");
         assert_eq!(
-            purge_sync_copies(
-                &tx,
-                &bank,
-                &crate::erase_sync_copies::SyncErasure::default()
-            )
-            .expect("empty purge"),
+            purge_sync_copies(&tx, &crate::erase_sync_copies::SyncErasure::default())
+                .expect("empty purge"),
             0
         );
         tx.commit().am("test tx commit").expect("commit");

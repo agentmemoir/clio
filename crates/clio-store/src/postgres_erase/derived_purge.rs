@@ -34,7 +34,7 @@ use crate::erase_sync_copies::{
     KIND_ASSOC, KIND_BELIEF, KIND_FAILURE, KIND_ITEM, KIND_TASK, KIND_TRIPLE, SyncErasure,
 };
 use crate::migrate::IntoAmError;
-use crate::postgres_erase::triple_purge::{purge_item_triples, purge_sync_copies};
+use crate::postgres_erase::triple_purge::purge_item_triples;
 use clio_types::AmError;
 
 /// Item rows (metadata only) for one subject in one bank.
@@ -59,31 +59,42 @@ pub(crate) fn select_items(
         .collect())
 }
 
-/// Every bank (including the requesting one) holding items or beliefs for the
-/// subject.
+/// Every bank (including the requesting one) holding items for the subject.
 pub(crate) fn select_subject_banks(
     tx: &mut postgres::Transaction<'_>,
     subject_id: &str,
 ) -> Result<Vec<String>, AmError> {
     let rows = tx
         .query(
-            "SELECT bank_id FROM items WHERE subject_id = $1
-             UNION SELECT bank_id FROM beliefs WHERE subject_id = $1
-             ORDER BY bank_id",
+            "SELECT DISTINCT bank_id FROM items WHERE subject_id = $1 ORDER BY bank_id",
             &[&subject_id],
         )
         .am("erase banks")?;
     Ok(rows.iter().map(|r| r.get(0)).collect())
 }
 
+/// Every bank holding beliefs of the subject.
+pub(crate) fn select_belief_banks(
+    tx: &mut postgres::Transaction<'_>,
+    subject_id: &str,
+) -> Result<Vec<String>, AmError> {
+    let rows = tx
+        .query(
+            "SELECT DISTINCT bank_id FROM beliefs WHERE subject_id = $1 ORDER BY bank_id",
+            &[&subject_id],
+        )
+        .am("erase belief banks")?;
+    Ok(rows.iter().map(|r| r.get(0)).collect())
+}
+
 /// Purge one bank's index rows for the subject's items and their distilled
-/// referrers, the subject's beliefs, and the sync-derived copies of every
-/// record purged here.
+/// referrers, their task and failure records, and the subject's beliefs, and
+/// name every purged record in `sync` for the sync-copy purge.
 pub(crate) fn purge_bank(
     tx: &mut postgres::Transaction<'_>,
     bank_id: &str,
-    subject_id: &str,
     items: &[EraseRow],
+    sync: &mut SyncErasure,
 ) -> Result<BankPurge, AmError> {
     let erased_ids: Vec<String> = items.iter().map(|r| r.item_id.clone()).collect();
     let derived = distilled_referrers(tx, bank_id, &erased_ids)?;
@@ -91,27 +102,13 @@ pub(crate) fn purge_bank(
         derived_items: derived.clone(),
         ..BankPurge::default()
     };
-    let mut sync = SyncErasure::new(subject_id);
-    sync.add(KIND_ITEM, erased_ids.iter().chain(&derived).cloned());
-    for item_id in erased_ids.iter().chain(&derived) {
-        sync.add(
-            KIND_TASK,
-            string_column(
-                tx,
-                "SELECT task_id FROM task_records WHERE bank_id = $1 AND item_id = $2",
-                bank_id,
-                item_id,
-            )?,
-        );
-        sync.add(
-            KIND_FAILURE,
-            string_column(
-                tx,
-                "SELECT id FROM failure_records WHERE bank_id = $1 AND item_id = $2",
-                bank_id,
-                item_id,
-            )?,
-        );
+    sync.add(
+        bank_id,
+        KIND_ITEM,
+        erased_ids.iter().chain(&derived).cloned(),
+    );
+    for item_id in &erased_ids {
+        purge_item_records(tx, bank_id, item_id, sync)?;
     }
     for row in items {
         out.vectors += tx
@@ -134,28 +131,61 @@ pub(crate) fn purge_bank(
         .am("erase tsv")?;
         let edges = delete_item_edges(tx, bank_id, &row.item_id)?;
         out.edges += edges.len();
-        sync.add(KIND_ASSOC, edges);
+        sync.add(bank_id, KIND_ASSOC, edges);
         out.memtree += purge_memtree(tx, bank_id, &row.item_id)?;
         let purged = purge_item_triples(tx, bank_id, &row.item_id)?;
         out.triples += purged.rows;
-        sync.add(KIND_TRIPLE, purged.ids);
+        sync.add(bank_id, KIND_TRIPLE, purged.ids);
     }
     for item_id in &derived {
         let (v, e, m, t) = purge_derived_item(tx, bank_id, item_id)?;
         out.vectors += v;
         out.edges += e.len();
-        sync.add(KIND_ASSOC, e);
+        sync.add(bank_id, KIND_ASSOC, e);
         out.memtree += m;
         out.triples += t.rows;
-        sync.add(KIND_TRIPLE, t.ids);
+        sync.add(bank_id, KIND_TRIPLE, t.ids);
     }
-    sync.add(KIND_BELIEF, purge_beliefs(tx, bank_id, subject_id)?);
-    // The sync journal and the dead-letter quarantine hold their own copies of
-    // these records' payloads, some sealed under this node's journal DEK, which
-    // no data-subject erasure destroys. Blank them here, while the erased ids
-    // are still in hand.
-    purge_sync_copies(tx, bank_id, &sync)?;
+    let subject_id = sync.subject_id.clone();
+    let beliefs = purge_beliefs(tx, bank_id, &subject_id)?;
+    sync.add(bank_id, KIND_BELIEF, beliefs);
     Ok(out)
+}
+
+/// Delete the task and failure records an erased item carries, and name them
+/// with the item for the sync purge. See
+/// `crate::sqlite_erase_records::purge_item_records` for why a task id another
+/// subject shares is not used as a name.
+fn purge_item_records(
+    tx: &mut postgres::Transaction<'_>,
+    bank_id: &str,
+    item_id: &str,
+    sync: &mut SyncErasure,
+) -> Result<(), AmError> {
+    let tasks = string_column(
+        tx,
+        "SELECT DISTINCT task_id FROM task_records t
+         WHERE bank_id = $1 AND item_id = $2
+           AND NOT EXISTS (SELECT 1 FROM task_records o
+                           WHERE o.bank_id = t.bank_id AND o.task_id = t.task_id
+                             AND o.subject_id <> t.subject_id)",
+        bank_id,
+        item_id,
+    )?;
+    sync.add(bank_id, KIND_TASK, tasks);
+    let failures = string_column(
+        tx,
+        "DELETE FROM failure_records WHERE bank_id = $1 AND item_id = $2 RETURNING id",
+        bank_id,
+        item_id,
+    )?;
+    sync.add(bank_id, KIND_FAILURE, failures);
+    tx.execute(
+        "DELETE FROM task_records WHERE bank_id = $1 AND item_id = $2",
+        &[&bank_id, &item_id],
+    )
+    .am("erase task records")?;
+    Ok(())
 }
 
 /// One text column of the rows `sql` selects for `($1, $2)`.
@@ -321,3 +351,7 @@ fn purge_derived_item(
     .am("erase derived content")?;
     Ok((vectors, edges, memtree, triples))
 }
+
+#[cfg(test)]
+#[path = "postgres_erase_records_tests.rs"]
+mod postgres_erase_records_tests;

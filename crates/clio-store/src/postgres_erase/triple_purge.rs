@@ -24,13 +24,9 @@
 //! ordering should require `postgres_erase`.
 
 use crate::compliance_store::PurgedTriples;
-use crate::erase_sync_copies::SyncErasure;
+use crate::erase_sync_copies::{ERASED_SYNC_PAYLOAD, SyncErasure};
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
-
-/// Content-free replacement written over a purged sync payload, matching the
-/// marker the persona purge uses for the same reason.
-const ERASED_SYNC_ENVELOPE: &str = r#"{"erased":true}"#;
 
 /// Delete the SPO triple rows carried by one item (issue 20).
 ///
@@ -69,58 +65,43 @@ pub(crate) fn purge_item_triples(
     })
 }
 
-/// Blank the sync-derived copies of every record one bank's erasure destroyed.
+/// Blank the sync-derived copies of every record an erasure destroyed.
 ///
 /// See `crate::sqlite_erase_triples::purge_sync_copies` for why each copy
-/// outlives the subject DEK. Both rows keep their bookkeeping columns so sync's
-/// own replay and ack accounting stay sane; only the payload is replaced with a
-/// content-free marker. Returns the number of journal and dead-letter rows
-/// blanked.
+/// outlives the subject DEK and why every bank's dead letters are read. Both
+/// rows keep their bookkeeping columns so sync's own replay and ack accounting
+/// stay sane; only the payload is replaced with [`ERASED_SYNC_PAYLOAD`], which
+/// a pull skips. Returns the number of journal and dead-letter rows blanked.
 pub(crate) fn purge_sync_copies(
     tx: &mut postgres::Transaction<'_>,
-    bank_id: &str,
     erasure: &SyncErasure,
 ) -> Result<usize, AmError> {
     let mut purged = 0usize;
-    for (kind, id) in &erasure.entities {
+    for (bank_id, kind, id) in &erasure.entities {
         purged += tx
             .execute(
-                "UPDATE sync_mutations SET content_sealed = NULL, encrypted = 0
+                "UPDATE sync_mutations SET content_sealed = $4, encrypted = 0
                  WHERE bank_id = $1 AND entity_kind = $2 AND entity_id = $3",
-                &[&bank_id, kind, id],
+                &[bank_id, kind, id, &ERASED_SYNC_PAYLOAD],
             )
             .am("erase sync journal")?
             .try_into()
             .unwrap_or(0usize);
     }
-    purged += purge_dead_letter_copies(tx, bank_id, erasure)?;
-    Ok(purged)
-}
-
-/// Blank the dead-letter envelopes that hold erased content.
-///
-/// `sync_dead_letter` has no `entity_kind` or `entity_id` column, so the match is
-/// a Rust-side envelope parse. Returns the number of envelopes blanked.
-fn purge_dead_letter_copies(
-    tx: &mut postgres::Transaction<'_>,
-    bank_id: &str,
-    erasure: &SyncErasure,
-) -> Result<usize, AmError> {
     let rows = tx
         .query(
-            "SELECT sync_mutation_id, envelope_json FROM sync_dead_letter WHERE bank_id = $1",
-            &[&bank_id],
+            "SELECT sync_mutation_id, bank_id, envelope_json FROM sync_dead_letter",
+            &[],
         )
         .am("erase dead letter query")?;
-    let mut purged = 0usize;
     for row in &rows {
-        let mutation_id: String = row.get(0);
-        let envelope: String = row.get(1);
-        if erasure.names_envelope(&envelope) {
+        let (mutation_id, bank_id, envelope): (String, String, String) =
+            (row.get(0), row.get(1), row.get(2));
+        if erasure.names_envelope(&bank_id, &envelope) {
             purged += tx
                 .execute(
                     "UPDATE sync_dead_letter SET envelope_json = $2 WHERE sync_mutation_id = $1",
-                    &[&mutation_id, &ERASED_SYNC_ENVELOPE],
+                    &[&mutation_id, &ERASED_SYNC_PAYLOAD],
                 )
                 .am("erase dead letter blank")?
                 .try_into()
@@ -129,3 +110,7 @@ fn purge_dead_letter_copies(
     }
     Ok(purged)
 }
+
+#[cfg(test)]
+#[path = "postgres_triple_purge_tests.rs"]
+mod postgres_triple_purge_tests;
