@@ -215,8 +215,9 @@ fn delete_item_edges(
 }
 
 /// Delete the subject's beliefs in one bank and their confidence history;
-/// returns the deleted belief ids. The `proposition_key` and the confidence
-/// history are plaintext, so shredding the DEK alone leaves them readable.
+/// returns the deleted belief ids. The `proposition_key` (a keyed digest the
+/// store's key can still match) and the plaintext confidence history outlive
+/// the DEK, so shredding it alone does not erase them.
 fn purge_beliefs(
     tx: &mut postgres::Transaction<'_>,
     bank_id: &str,

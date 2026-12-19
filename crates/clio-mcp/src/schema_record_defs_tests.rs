@@ -89,7 +89,13 @@ fn record_defs_requires_the_declared_arguments_per_tool() {
         ("triple_end", &["subject", "predicate", "valid_until"]),
         (
             "belief_observe",
-            &["proposition", "confidence", "evidence_ref", "source_type"],
+            &[
+                "proposition",
+                "confidence",
+                "evidence_ref",
+                "source_type",
+                "subject_id",
+            ],
         ),
     ];
     for (name, required) in cases {

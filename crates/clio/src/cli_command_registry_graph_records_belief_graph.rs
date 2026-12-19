@@ -28,7 +28,7 @@
 //!
 //! Keep this module focused on the belief, graph, and associations records.
 
-use super::{AS_OF, CONTEXT, DRY_RUN, SUBJECT_ID, UNPRINTED_GLOBALS_OUTSIDE_BANK};
+use super::{AS_OF, CONTEXT, DRY_RUN, UNPRINTED_GLOBALS_OUTSIDE_BANK};
 use crate::cli_command_registry::{GLOBAL_BANK, GLOBAL_OUTPUT};
 use crate::cli_command_spec::{CommandSpec, Example, Flag, Positional, Section};
 use clio_types::SourceType;
@@ -139,8 +139,15 @@ pub(crate) const BELIEF_OBSERVE: CommandSpec = CommandSpec {
                 SourceType::WIRE,
             )
         },
+        Flag {
+            required: true,
+            ..Flag::text(
+                "subject-id",
+                "ID",
+                "`belief_observe_call` requires the `subject_id` whose erasure erases the belief.",
+            )
+        },
         AS_OF,
-        SUBJECT_ID,
         CONTEXT,
         DRY_RUN,
         GLOBAL_BANK,
@@ -152,15 +159,15 @@ pub(crate) const BELIEF_OBSERVE: CommandSpec = CommandSpec {
     usage_alternates: &[],
     examples: &[
         Example {
-            command: "clio belief observe \"the deploy is blocked\" --confidence 0.8 --evidence run-42 --source user_stated --db ./memory.db",
+            command: "clio belief observe \"the deploy is blocked\" --confidence 0.8 --evidence run-42 --source user_stated --subject-id user-7 --db ./memory.db",
             comment: None,
         },
         Example {
-            command: "clio belief observe \"the deploy is blocked\" --confidence 0.8 --evidence run-42 --source agent_inferred --dry-run",
+            command: "clio belief observe \"the deploy is blocked\" --confidence 0.8 --evidence run-42 --source agent_inferred --subject-id user-7 --dry-run",
             comment: Some("preview"),
         },
         Example {
-            command: "clio belief observe \"the deploy is blocked\" --confidence 0.8 --evidence run-42 --source third_party --as-of 2026-01-01",
+            command: "clio belief observe \"the deploy is blocked\" --confidence 0.8 --evidence run-42 --source third_party --subject-id user-7 --as-of 2026-01-01",
             comment: None,
         },
     ],

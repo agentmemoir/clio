@@ -6,7 +6,7 @@ record evidence and a new confidence
 ## Usage
 
 ```
-clio belief observe PROP --confidence C --evidence E --source S [--as-of TS] [--subject-id ID] [--context TEXT] [--dry-run] [--bank BANK] [--output json|text]
+clio belief observe PROP --confidence C --evidence E --source S --subject-id ID [--as-of TS] [--context TEXT] [--dry-run] [--bank BANK] [--output json|text]
 ```
 
 ## Arguments
@@ -22,8 +22,8 @@ clio belief observe PROP --confidence C --evidence E --source S [--as-of TS] [--
 | `--confidence C` | float |  | `belief_observe_call` requires the `0.0..=1.0` confidence. |
 | `--evidence E` | text |  | `belief_observe_call` requires the `evidence_ref`. |
 | `--source S` | enum: user_stated, agent_inferred, third_party |  | `belief_observe_call` requires a `source_type`: `user_stated\|agent_inferred\|third_party`. |
+| `--subject-id ID` | text |  | `belief_observe_call` requires the `subject_id` whose erasure erases the belief. |
 | `--as-of TS` | text |  | Sets the reference `as_of` timestamp. |
-| `--subject-id ID` | text |  | Sets `subject_id` for DEK selection. |
 | `--context TEXT` | text |  | `context_arg` bounds it to 4096 bytes. |
 | `--dry-run` |  |  | Previews with no durable change. |
 | `--bank BANK` | text |  | Scopes the command to one bank; `cli_read_args::base_args` passes it to the tool and the write scope defaults to `default`. |
@@ -42,16 +42,16 @@ clio belief observe PROP --confidence C --evidence E --source S [--as-of TS] [--
 ## Examples
 
 ```
-clio belief observe "the deploy is blocked" --confidence 0.8 --evidence run-42 --source user_stated --db ./memory.db
+clio belief observe "the deploy is blocked" --confidence 0.8 --evidence run-42 --source user_stated --subject-id user-7 --db ./memory.db
 ```
 
 preview
 ```
-clio belief observe "the deploy is blocked" --confidence 0.8 --evidence run-42 --source agent_inferred --dry-run
+clio belief observe "the deploy is blocked" --confidence 0.8 --evidence run-42 --source agent_inferred --subject-id user-7 --dry-run
 ```
 
 ```
-clio belief observe "the deploy is blocked" --confidence 0.8 --evidence run-42 --source third_party --as-of 2026-01-01
+clio belief observe "the deploy is blocked" --confidence 0.8 --evidence run-42 --source third_party --subject-id user-7 --as-of 2026-01-01
 ```
 
 ## See also

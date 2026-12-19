@@ -174,11 +174,11 @@ fn write_set_fixture() -> Vec<(&'static str, Value)> {
         ),
         (
             "belief_observe",
-            json!({"proposition": "Friday deploys are risky", "confidence": 0.7, "evidence_ref": "ev-1", "source_type": "user_stated", "timestamp": ts}),
+            json!({"subject_id": "subj-belief", "proposition": "Friday deploys are risky", "confidence": 0.7, "evidence_ref": "ev-1", "source_type": "user_stated", "timestamp": ts}),
         ),
         (
             "belief_observe",
-            json!({"proposition": "Friday deploys are risky", "confidence": 0.9, "evidence_ref": "ev-2", "source_type": "agent_inferred", "timestamp": ts2}),
+            json!({"subject_id": "subj-belief", "proposition": "Friday deploys are risky", "confidence": 0.9, "evidence_ref": "ev-2", "source_type": "agent_inferred", "timestamp": ts2}),
         ),
         (
             "graph_link",

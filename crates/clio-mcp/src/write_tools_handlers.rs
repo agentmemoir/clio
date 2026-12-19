@@ -118,12 +118,11 @@ pub(crate) fn belief_observe(state: &McpState, args: &Value) -> Result<Value, Am
     let ctx = state.resolve_ctx(args)?;
     let ts = state.resolve_timestamp(args)?;
     let proposition = req_str(args, "proposition")?;
-    let subject_default = format!("belief:{proposition}");
     let signals = StoreSignals::new(Arc::clone(&state.store), Arc::clone(&state.index));
     let context = opt_context(args, "context")?;
     let b_args = clio_belief::BeliefObserveArgs {
         ctx: &ctx,
-        subject_id: opt_str(args, "subject_id").unwrap_or(&subject_default),
+        subject_id: req_str(args, "subject_id")?,
         proposition,
         confidence: opt_num(args, "confidence")
             .ok_or_else(|| AmError::new(ErrorCode::InvalidArgument, "confidence is required"))?,

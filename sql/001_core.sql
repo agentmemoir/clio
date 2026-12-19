@@ -345,9 +345,10 @@ ON failure_records (bank_id, task_id);
 
 -- Beliefs are belief objects: NOT items, NOT a semantic category, and
 -- NOT an episodic type tag. Identity is (bank_id, proposition_key), where
--- proposition_key is the documented normalization of the proposition text.
--- The proposition CONTENT is sealed under the subject DEK; only the normalized
--- identity key and structure are plaintext (field-level encryption).
+-- proposition_key is a keyed digest (`K1:` and HMAC-SHA256 hex under the
+-- store's blind-index key) of the documented normalization of the proposition
+-- text. The proposition CONTENT is sealed under the subject DEK; the identity
+-- key holds no proposition text (field-level encryption).
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS beliefs
 (
