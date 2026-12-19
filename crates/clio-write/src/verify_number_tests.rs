@@ -52,6 +52,55 @@ fn a_digit_run_suffix_is_not_a_separate_number() {
     );
 }
 
+/// Master grounded each later number of a separated list by rescanning from
+/// every char. Linear scanning must keep that: a run that is not one
+/// well-formed number is a list, and each group grounds its own value.
+#[test]
+fn each_number_of_a_separated_list_grounds() {
+    let eu = VerifyConfig {
+        comma_grouping: false,
+        ..VerifyConfig::default()
+    };
+    for config in [cfg(), eu] {
+        assert_eq!(
+            match_number("on 19.12.2026 we", &json!(2026), &config),
+            Ok((9, 13))
+        );
+        assert_eq!(
+            match_number("on 19.12.2026 we", &json!(12), &config),
+            Ok((6, 8))
+        );
+    }
+    assert_eq!(
+        match_number("host 10.0.0.5 up", &json!(5), &cfg()),
+        Ok((12, 13))
+    );
+    assert_eq!(match_number("v1.2.3 out", &json!(3), &cfg()), Ok((5, 6)));
+    assert_eq!(match_number("1.5,2.5", &json!(2.5), &cfg()), Ok((4, 7)));
+    assert_eq!(match_number("10..15", &json!(15), &cfg()), Ok((4, 6)));
+    assert_eq!(match_number("1,2,3", &json!(3), &cfg()), Ok((4, 5)));
+    assert_eq!(
+        match_number("scores 3,7,9", &json!(9), &cfg()),
+        Ok((11, 12))
+    );
+    assert_eq!(match_number("down -5,6 now", &json!(6), &cfg()), Ok((8, 9)));
+}
+
+/// A well-formed number is one value: its groups and its fraction ground
+/// nothing, also before a sentence stop.
+#[test]
+fn groups_of_a_well_formed_number_do_not_ground() {
+    assert!(match_number("price 3.50", &json!(50), &cfg()).is_err());
+    assert!(match_number("1,234,567 rows.", &json!(567), &cfg()).is_err());
+    assert!(match_number("total 1,234.5.", &json!(234), &cfg()).is_err());
+    let eu = VerifyConfig {
+        comma_grouping: false,
+        ..VerifyConfig::default()
+    };
+    assert!(match_number("1.234,56 €", &json!(56), &eu).is_err());
+    assert_eq!(match_number("1,2,3", &json!(3), &eu), Ok((4, 5)));
+}
+
 #[test]
 fn locale_and_string_snapshot_values() {
     let eu = VerifyConfig {
@@ -94,6 +143,8 @@ fn long_digit_and_prefix_runs_finish_fast() {
         "$".repeat(200_000),
         format!("{}5", "$".repeat(200_000)),
         "-$".repeat(100_000),
+        "1.".repeat(100_000),
+        "-1,22,".repeat(40_000),
     ] {
         let started = Instant::now();
         assert!(match_number(&source, &json!(7), &cfg()).is_err());

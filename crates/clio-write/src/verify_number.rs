@@ -44,6 +44,9 @@ pub fn match_number(
             {
                 return Ok((i, token.end));
             }
+            if let Some(span) = list_group_match(&chars, token.digits, expected, config) {
+                return Ok(span);
+            }
             i = token.resume;
         } else {
             i += 1;
@@ -71,6 +74,8 @@ fn is_num_start(ch: char) -> bool {
 struct Token {
     /// Exclusive end of the token.
     end: usize,
+    /// Digits and separators after the sign and currency prefix.
+    digits: std::ops::Range<usize>,
     /// Parsed value, when the token has digits and parses.
     parsed: Option<f64>,
     /// Where the next scan starts after a miss. It is past the sign when the
@@ -111,6 +116,7 @@ fn scan_number(chars: &[char], start: usize, config: &VerifyConfig) -> Token {
         // No digits: every start inside this prefix also finds none.
         return Token {
             end,
+            digits: end..end,
             parsed: None,
             resume: end,
         };
@@ -118,9 +124,74 @@ fn scan_number(chars: &[char], start: usize, config: &VerifyConfig) -> Token {
     let token: String = chars[start..end].iter().collect();
     Token {
         end,
+        digits: digit_start..end,
         parsed: parse_number_token(token.trim(), config.comma_grouping),
         resume: sign.map_or(end, |at| at + 1),
     }
+}
+
+/// A digit run that is not one well-formed number, such as `19.12.2026`,
+/// `10.0.0.5` or `3,7,9`, is a list: each digit group between separators is
+/// its own number, and two groups joined by the decimal separator are a
+/// decimal. A well-formed run (`1,234`, `3.50`) is one number, so a group of
+/// it grounds nothing. Each group is read at most twice, so this stays linear.
+fn list_group_match(
+    chars: &[char],
+    digits: std::ops::Range<usize>,
+    expected: f64,
+    config: &VerifyConfig,
+) -> Option<(usize, usize)> {
+    let run: String = chars[digits.clone()].iter().collect();
+    if well_formed(run.trim_end_matches([',', '.']), config.comma_grouping) {
+        return None;
+    }
+    let decimal = if config.comma_grouping { '.' } else { ',' };
+    // Start of the group before a decimal separator: with the next group it
+    // forms a decimal such as `2.5` in `1.5,2.5`.
+    let mut decimal_from = None;
+    let mut at = digits.start;
+    while at < digits.end {
+        let group_end = (at..digits.end)
+            .find(|&k| !chars[k].is_ascii_digit())
+            .unwrap_or(digits.end);
+        if group_end > at {
+            for from in decimal_from.into_iter().chain([at]) {
+                let text: String = chars[from..group_end]
+                    .iter()
+                    .map(|&c| if c == decimal { '.' } else { c })
+                    .collect();
+                if text
+                    .parse::<f64>()
+                    .is_ok_and(|n| numbers_equal(n, expected, config.number_tolerance))
+                {
+                    return Some((from, group_end));
+                }
+            }
+        }
+        decimal_from =
+            (group_end > at && group_end < digits.end && chars[group_end] == decimal).then_some(at);
+        at = group_end + 1;
+    }
+    None
+}
+
+/// One number: at most one decimal separator, no separator in the fraction,
+/// and grouped integer digits only in groups of three after a lead of one to
+/// three.
+fn well_formed(run: &str, comma_grouping: bool) -> bool {
+    let (group, decimal) = if comma_grouping {
+        (',', '.')
+    } else {
+        ('.', ',')
+    };
+    let (int, frac) = run.split_once(decimal).unwrap_or((run, ""));
+    if frac.contains([',', '.']) {
+        return false;
+    }
+    let mut parts = int.split(group);
+    let lead = parts.next().unwrap_or_default();
+    let rest: Vec<&str> = parts.collect();
+    rest.is_empty() || ((1..=3).contains(&lead.len()) && rest.iter().all(|p| p.len() == 3))
 }
 
 fn parse_number_token(raw: &str, comma_grouping: bool) -> Option<f64> {
