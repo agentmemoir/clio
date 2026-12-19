@@ -218,6 +218,49 @@ fn a_reparse_point_at_the_marker_is_refused_and_its_target_is_never_repeated() {
     );
 }
 
+/// A reparse point that is no link (a cloud placeholder, a deduplicated file)
+/// is an ordinary file. A test tag with no filter behind it cannot be read, so
+/// the normal open reports the system's error, never the link refusal.
+#[cfg(windows)]
+#[test]
+fn a_reparse_point_that_is_no_link_is_not_refused_as_one() {
+    let dir = TempDir::new("reparse-plain");
+    fs::write(dir.marker(), "keystore\n").expect("the marker is written");
+    let set = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            SET_PLAIN_REPARSE_TAG,
+        ])
+        .env("CLIO_TEST_REPARSE", dir.marker())
+        .status()
+        .expect("powershell runs");
+    assert!(set.success(), "the test tag is set");
+    let error = read(Some(&dir.marker())).expect_err("no filter serves the test tag");
+    assert!(
+        !error.message.contains("link or junction"),
+        "not judged as a link: {}",
+        error.message
+    );
+}
+
+/// Sets reparse tag 0x100 (not Microsoft, not a name surrogate) on a file.
+#[cfg(windows)]
+const SET_PLAIN_REPARSE_TAG: &str = r#"
+$ErrorActionPreference = 'Stop'
+$sig = '[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern SafeFileHandle CreateFileW(string n, uint a, uint s, IntPtr p, uint d, uint f, IntPtr t); [DllImport("kernel32.dll", SetLastError = true)] public static extern bool DeviceIoControl(SafeFileHandle h, uint c, byte[] i, int il, IntPtr o, int ol, out int r, IntPtr ov);'
+$k = Add-Type -MemberDefinition $sig -Name K -Namespace W -UsingNamespace Microsoft.Win32.SafeHandles -PassThru
+$h = $k::CreateFileW($env:CLIO_TEST_REPARSE, 0x40000000, 0, [IntPtr]::Zero, 3, 0x02200000, [IntPtr]::Zero)
+$b = New-Object byte[] 28
+[BitConverter]::GetBytes([uint32]0x100).CopyTo($b, 0)
+$b[4] = 4
+[Guid]::NewGuid().ToByteArray().CopyTo($b, 8)
+$r = 0
+if (-not $k::DeviceIoControl($h, 0x900A4, $b, $b.Length, [IntPtr]::Zero, 0, [ref]$r, [IntPtr]::Zero)) { exit 1 }
+$h.Close()
+"#;
+
 #[cfg(unix)]
 #[test]
 fn a_fifo_at_the_marker_is_refused_without_waiting() {

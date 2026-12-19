@@ -133,10 +133,10 @@ pub(crate) fn tighten_permissions(path: &Path) -> Result<(), AmError> {
 ///
 /// Windows has no Unix mode to set. The file is opened as the entry at the path,
 /// not a link's target, and the handle is judged, so a symbolic link or junction
-/// planted there is refused before SQLite opens the path.
+/// standing there when the check runs is refused.
 ///
 /// # Errors
-/// The path is a reparse point or not a regular file, or it cannot be opened.
+/// The path is a link or junction or not a regular file, or it cannot be opened.
 #[cfg(windows)]
 pub(crate) fn tighten_permissions(path: &Path) -> Result<(), AmError> {
     use std::os::windows::fs::OpenOptionsExt;
@@ -145,7 +145,7 @@ pub(crate) fn tighten_permissions(path: &Path) -> Result<(), AmError> {
         .custom_flags(crate::sqlite_path::FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
         .am("open key store")?;
-    crate::sqlite_path::refuse_reparse_point(&file, path)
+    crate::sqlite_path::refuse_link(&file, path)
 }
 
 /// Permissions are already process-scoped on hosts that are neither Unix nor

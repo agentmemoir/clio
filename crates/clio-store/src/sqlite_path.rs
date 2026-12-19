@@ -134,7 +134,7 @@ pub(crate) fn no_follow_flags() -> i32 {
 /// is refused and nothing is created or opened through it.
 ///
 /// # Errors
-/// The path is a reparse point or not a regular file, or the file cannot be
+/// The path is a link or junction or not a regular file, or the file cannot be
 /// created.
 #[cfg(windows)]
 pub(crate) fn ensure_owner_only(path: &Path) -> Result<(), AmError> {
@@ -151,7 +151,7 @@ pub(crate) fn ensure_owner_only(path: &Path) -> Result<(), AmError> {
                 format!("create sqlite file `{}`: {e}", path.display()),
             )
         })?;
-    refuse_reparse_point(&file, path)
+    refuse_link(&file, path)
 }
 
 /// `FILE_FLAG_OPEN_REPARSE_POINT`: the open names a symbolic link or junction
@@ -159,17 +159,16 @@ pub(crate) fn ensure_owner_only(path: &Path) -> Result<(), AmError> {
 #[cfg(windows)]
 pub(crate) const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
-/// Refuse an opened file that is a reparse point or not a regular file.
+/// Refuse an opened file that is a link or junction, or not a regular file.
 ///
 /// The file must have been opened with [`FILE_FLAG_OPEN_REPARSE_POINT`], so the
-/// handle describes the entry at the path and not a link's target.
+/// handle describes the entry at the path and not a link's target. Other
+/// reparse points (a cloud placeholder, a deduplicated file) are ordinary files.
 ///
 /// # Errors
-/// The handle is a reparse point or not a regular file, or it cannot be read.
+/// The handle is a link or junction or not a regular file, or it cannot be read.
 #[cfg(windows)]
-pub(crate) fn refuse_reparse_point(file: &std::fs::File, path: &Path) -> Result<(), AmError> {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+pub(crate) fn refuse_link(file: &std::fs::File, path: &Path) -> Result<(), AmError> {
     let refused = |what: String| {
         AmError::new(
             ErrorCode::Internal,
@@ -177,7 +176,8 @@ pub(crate) fn refuse_reparse_point(file: &std::fs::File, path: &Path) -> Result<
         )
     };
     let meta = file.metadata().map_err(|e| refused(e.to_string()))?;
-    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+    // `is_symlink` is true for name-surrogate tags only: links and junctions.
+    if meta.file_type().is_symlink() {
         return Err(refused(
             "refused because it is a link or junction; replace it with a regular file".to_owned(),
         ));

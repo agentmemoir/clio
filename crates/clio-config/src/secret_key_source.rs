@@ -234,8 +234,12 @@ fn open_marker(path: &Path) -> std::io::Result<fs::File> {
         .open(path)
 }
 
-/// Open the entry at the path, not a link's target, and refuse a reparse point
-/// (a symbolic link or junction), as `O_NOFOLLOW` does on Unix.
+/// Open the entry at the path, not a link's target, and refuse a symbolic link
+/// or junction, as `O_NOFOLLOW` does on Unix.
+///
+/// Other reparse points (a cloud placeholder, a deduplicated file) are ordinary
+/// files, so they are opened again the normal way, which lets their filter
+/// supply the content.
 #[cfg(windows)]
 fn open_marker(path: &Path) -> std::io::Result<fs::File> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
@@ -245,8 +249,13 @@ fn open_marker(path: &Path) -> std::io::Result<fs::File> {
         .read(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
-    if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+    let meta = file.metadata()?;
+    // `is_symlink` is true for name-surrogate tags only: links and junctions.
+    if meta.file_type().is_symlink() {
         return Err(std::io::Error::other("it is a link or junction"));
+    }
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return fs::File::open(path);
     }
     Ok(file)
 }
