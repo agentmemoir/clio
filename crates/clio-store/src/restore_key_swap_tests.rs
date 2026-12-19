@@ -22,7 +22,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use crate::restore_swap::tests::{Scratch, staged_key};
+use crate::restore_swap::tests::{Scratch, damaged_key, staged_key};
 use std::path::PathBuf;
 
 use super::*;
@@ -302,4 +302,28 @@ fn a_staging_file_is_owner_only() {
         .permissions()
         .mode();
     assert_eq!(mode & 0o777, 0o600, "mode was {:o}", mode & 0o777);
+}
+
+#[test]
+fn a_staged_key_with_damaged_pages_is_reported_and_the_destination_survives() {
+    let scratch = Scratch::new("place-key-damaged");
+    let staged = damaged_key(&scratch.0);
+    let destination = scratch.join("live.kms.json");
+    std::fs::write(&destination, b"the live key store").expect("seed the destination");
+
+    let report = place_staged_key(&staged, &destination);
+
+    assert!(report.is_partial(), "{report:?}");
+    assert!(
+        report
+            .failure
+            .as_deref()
+            .unwrap_or("")
+            .contains("integrity check"),
+        "{report:?}"
+    );
+    assert_eq!(
+        std::fs::read(&destination).expect("the destination survived"),
+        b"the live key store"
+    );
 }

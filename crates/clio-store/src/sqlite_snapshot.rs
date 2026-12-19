@@ -186,19 +186,19 @@ pub fn snapshot_sqlite_into(source: &Path, staged: &Path) -> Result<SnapshotFact
 /// incomplete file behind, so a copy this run did not finish must not outlive
 /// the run. One guard over the whole span is what makes that true: a new failure
 /// step is covered the moment it is written. A kill is out of its reach.
-struct StagedCopy<'a> {
+pub(crate) struct StagedCopy<'a> {
     path: &'a Path,
     owned: bool,
 }
 
 impl<'a> StagedCopy<'a> {
     /// Take responsibility for `path` from here on.
-    const fn new(path: &'a Path) -> Self {
+    pub(crate) const fn new(path: &'a Path) -> Self {
         Self { path, owned: true }
     }
 
     /// Hand the finished copy over, because the caller is taking it now.
-    const fn release(&mut self) {
+    pub(crate) const fn release(&mut self) {
         self.owned = false;
     }
 }
@@ -235,7 +235,7 @@ fn measure(
 }
 
 /// Refuse a `staged` path that already holds bytes.
-fn refuse_existing_target(staged: &Path) -> Result<(), AmError> {
+pub(crate) fn refuse_existing_target(staged: &Path) -> Result<(), AmError> {
     match std::fs::metadata(staged) {
         Ok(meta) if meta.len() > 0 => Err(AmError::new(
             ErrorCode::InvalidArgument,
@@ -255,7 +255,7 @@ fn refuse_existing_target(staged: &Path) -> Result<(), AmError> {
 }
 
 /// Stream `path` once, returning its size and lowercase-hex SHA-256.
-fn digest_file(path: &Path) -> Result<(u64, String), AmError> {
+pub(crate) fn digest_file(path: &Path) -> Result<(u64, String), AmError> {
     let mut file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(error) => {

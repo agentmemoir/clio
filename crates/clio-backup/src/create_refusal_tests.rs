@@ -52,8 +52,8 @@ fn a_read_only_backup_directory_produces_no_archive() {
         let error = create_archive(&req).expect_err("a read-only directory takes no writes");
         assert_eq!(error.code, clio_types::ErrorCode::Internal);
         assert!(
-            error.message.contains("keys.kms.db"),
-            "the error names the member it was staging: {}",
+            error.message.contains("archive"),
+            "the error names the archive it was writing: {}",
             error.message
         );
         let entries = dir_entries(&readonly);

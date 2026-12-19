@@ -82,12 +82,28 @@ pub(crate) fn staged_payload(dir: &Path, rows: u32) -> PathBuf {
     staged
 }
 
-/// A staged key-store file holding the SQLite magic.
+/// A staged key-store file: a small, sound SQLite database.
 pub(crate) fn staged_key(dir: &Path) -> PathBuf {
     let path = dir.join("staged-keys.kms.json");
-    let mut bytes = b"SQLite format 3\0".to_vec();
-    bytes.extend(std::iter::repeat_n(0x5Au8, 64));
-    std::fs::write(&path, bytes).expect("write the staged key store");
+    let conn = Connection::open(&path).expect("create the staged key store");
+    conn.execute_batch(
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, body BLOB NOT NULL);
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 64)
+         INSERT INTO t (body) SELECT randomblob(200) FROM n;",
+    )
+    .expect("fill the staged key store");
+    path
+}
+
+/// A staged key store that keeps the SQLite magic but has a damaged page, the
+/// way a byte copy taken during a commit can.
+pub(crate) fn damaged_key(dir: &Path) -> PathBuf {
+    let path = staged_key(dir);
+    let mut bytes = std::fs::read(&path).expect("read the staged key store");
+    let page = usize::from(u16::from_be_bytes([bytes[16], bytes[17]]));
+    let end = (page * 3).min(bytes.len());
+    bytes[page + 8..end].fill(0x5A);
+    std::fs::write(&path, bytes).expect("damage the staged key store");
     path
 }
 
@@ -439,6 +455,42 @@ fn a_staged_key_that_is_not_a_key_store_is_refused_before_anything_changes() {
     .expect_err("a staged key that is not a key store must be refused");
     assert_eq!(error.code, ErrorCode::InvalidArgument);
     assert_eq!(std::fs::read(&target).expect("read the target"), before);
+    assert!(staged.exists(), "nothing was consumed");
+    assert!(staged_keys.exists());
+}
+
+#[test]
+fn a_staged_key_with_the_magic_but_damaged_pages_is_refused_before_anything_changes() {
+    let scratch = Scratch::new("damaged-keys");
+    let target = scratch.join("clio.db");
+    populated_store(&target, 3);
+    let staged = staged_payload(&scratch.0, 5);
+    let staged_keys = damaged_key(&scratch.0);
+    let destination = scratch.join("clio.db.kms.json");
+    std::fs::write(&destination, b"the live key store").expect("seed the live key store");
+    let before = std::fs::read(&target).expect("read the target");
+
+    let error = swap_sqlite_store(&SwapRequest {
+        staged_payload: staged.clone(),
+        target: target.clone(),
+        key: Some(KeyPlacement {
+            staged: staged_keys.clone(),
+            destination: destination.clone(),
+        }),
+    })
+    .expect_err("a damaged key store must be refused");
+
+    assert_eq!(error.code, ErrorCode::InvalidArgument);
+    assert!(
+        error.message.contains("integrity check"),
+        "{}",
+        error.message
+    );
+    assert_eq!(std::fs::read(&target).expect("read the target"), before);
+    assert_eq!(
+        std::fs::read(&destination).expect("read the live key store"),
+        b"the live key store"
+    );
     assert!(staged.exists(), "nothing was consumed");
     assert!(staged_keys.exists());
 }

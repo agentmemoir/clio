@@ -12,7 +12,8 @@
 //! - `preflight`, the three space footprints, what each one covers, and the
 //!   rule that footprints sharing a directory are checked as that directory's
 //!   whole total
-//! - `key_destination`, the key placement and its "nowhere to live" refusal
+//! - `key_destination`, the key placement, its damaged-key-member refusal, and
+//!   its "nowhere to live" refusal
 //!
 //! ## Does not own
 //! - The plan order and the per-backend plan (see `backup_restore_flow`)
@@ -97,7 +98,8 @@ pub(crate) fn preflight(
     })
 }
 
-/// Where the archive's key member goes, refusing a key with nowhere to live.
+/// Where the archive's key member goes, refusing a damaged key member and a key
+/// with nowhere to live.
 pub(crate) fn key_destination(
     staged_key: Option<&Path>,
     target: &ResolvedTarget,
@@ -122,6 +124,12 @@ pub(crate) fn key_destination(
         )
         .with_hint(hint));
     };
+    // Checked before anything is written, for both backends: a Postgres
+    // restore commits its load before the key swap, so a damaged key member
+    // found only at the swap would leave a partial restore.
+    clio_store::refuse_not_a_key_store(staged).map_err(|error| {
+        backup_restore_exit::from_am_error(RestoreFailure::ArchiveDamaged, &error)
+    })?;
     Ok(Some(KeyPlacement {
         staged: staged.to_path_buf(),
         destination,

@@ -107,7 +107,7 @@ pub(crate) fn take_snapshot_postgres(
         started_at: facts.started_at.clone(),
         duration_ms: facts.duration_ms,
         counts_complete: true,
-        keys: key_member(target)?,
+        keys: key_member(target, backup_dir)?,
         label: label.map(str::to_owned),
         note: note.map(str::to_owned),
         authority,

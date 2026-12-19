@@ -10,6 +10,8 @@
 //! ## Owns
 //! - `sqlite_integrity_ok`: the read-only open and `PRAGMA integrity_check`
 //!   a staged copy must pass
+//! - `integrity_failure`: the same check's verdict, for a caller that words
+//!   its own refusal (the staged key store)
 //!
 //! ## Does not own
 //! - The snapshot copy and its measurement (see `sqlite_snapshot`)
@@ -48,29 +50,28 @@ pub fn sqlite_integrity_ok(path: &Path) -> Result<(), AmError> {
             format!("no payload at {} to check", path.display()),
         ));
     }
-    let damaged = |detail: String| {
-        AmError::new(
+    match integrity_failure(path) {
+        None => Ok(()),
+        Some(detail) => Err(AmError::new(
             ErrorCode::ArchiveCorrupt,
             format!(
                 "the payload at {} is not a valid SQLite database: {detail}",
                 path.display()
             ),
-        )
-    };
+        )),
+    }
+}
+
+/// Why SQLite cannot vouch for the database at `path`, or `None` when its
+/// `PRAGMA integrity_check` passes. The file is opened read-only.
+pub(crate) fn integrity_failure(path: &Path) -> Option<String> {
     let conn = match Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
         Ok(conn) => conn,
-        Err(error) => return Err(damaged(format!("it cannot be opened: {error}"))),
+        Err(error) => return Some(format!("it cannot be opened: {error}")),
     };
-    let verdict: String = match conn.query_row("PRAGMA integrity_check", [], |row| row.get(0)) {
-        Ok(verdict) => verdict,
-        Err(error) => {
-            return Err(damaged(format!(
-                "the integrity check could not run: {error}"
-            )));
-        }
-    };
-    if verdict != "ok" {
-        return Err(damaged(verdict));
+    match conn.query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0)) {
+        Ok(verdict) if verdict == "ok" => None,
+        Ok(verdict) => Some(verdict),
+        Err(error) => Some(format!("the integrity check could not run: {error}")),
     }
-    Ok(())
 }

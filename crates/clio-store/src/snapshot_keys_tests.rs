@@ -240,3 +240,116 @@ fn no_key_byte_or_subject_identifier_escapes_the_reported_facts() {
         assert!(!rendered.contains(secret), "the reported facts leaked");
     }
 }
+
+/// The number of rows in table `t`, or `None` when the copy cannot be read
+/// as one sound database.
+fn committed_rows(path: &Path) -> Option<i64> {
+    if crate::sqlite_integrity::integrity_failure(path).is_some() {
+        return None;
+    }
+    let conn =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .ok()?;
+    conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0))
+        .ok()
+}
+
+/// A key store in the middle of a commit has pages from the open transaction
+/// in its file. A byte copy at that instant is torn; the snapshot waits for the
+/// writer and copies the last committed state.
+#[test]
+fn a_key_store_mid_commit_is_copied_as_its_last_committed_state() {
+    let scratch = Scratch::new("mid-commit");
+    let source = scratch.join("clio.db.kms.json");
+    let writer = rusqlite::Connection::open(&source).expect("open the key store");
+    // The key store's own journal mode, and a cache small enough that the open
+    // transaction spills its pages into the database file before it commits.
+    writer
+        .execute_batch(
+            "PRAGMA journal_mode = DELETE;
+             PRAGMA cache_size = 2;
+             CREATE TABLE t (id INTEGER PRIMARY KEY, body BLOB NOT NULL);
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50)
+             INSERT INTO t (body) SELECT randomblob(200) FROM n;",
+        )
+        .expect("seed 50 committed rows");
+    writer
+        .execute_batch(
+            "BEGIN IMMEDIATE;
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4000)
+             INSERT INTO t (body) SELECT randomblob(200) FROM n;",
+        )
+        .expect("write an open transaction");
+
+    // The premise: a byte copy now does not hold the 50 committed rows.
+    let raw = scratch.join("raw-copy.db");
+    std::fs::copy(&source, &raw).expect("byte-copy the key store");
+    assert_ne!(
+        committed_rows(&raw),
+        Some(50),
+        "the open transaction must have reached the file, or this test proves nothing"
+    );
+
+    // The writer gives up its transaction while the snapshot waits for it.
+    let rollback = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        writer.execute_batch("ROLLBACK;").expect("roll back");
+    });
+    let staged = scratch.join("staged-keys.tmp");
+    let (bytes, sha256) =
+        snapshot_key_store_into(&source, &staged).expect("snapshot the key store");
+    rollback.join().expect("the writer thread finished");
+
+    assert_eq!(
+        committed_rows(&staged),
+        Some(50),
+        "the copy is the committed state"
+    );
+    assert_eq!(
+        bytes,
+        std::fs::metadata(&staged).expect("stat the copy").len()
+    );
+    assert_eq!(sha256.len(), 64);
+}
+
+/// The copy is a key store this build reads like the original, and owner-only.
+#[test]
+fn a_snapshot_of_a_key_store_reads_back_as_the_same_key_store() {
+    let scratch = Scratch::new("snapshot-reads");
+    let source = scratch.join("clio.db.kms.json");
+    key_store_with_subjects(&source, &["subject-a", "subject-b"]);
+    let staged = scratch.join("staged-keys.tmp");
+
+    snapshot_key_store_into(&source, &staged).expect("snapshot the key store");
+
+    let copy = key_member_source(Some(&staged))
+        .expect("the copy is a key store")
+        .expect("the copy exists");
+    assert_eq!(copy.subjects, 2);
+    #[cfg(unix)]
+    assert_eq!(
+        std::fs::metadata(&staged)
+            .expect("stat the copy")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+}
+
+/// A staged path that already holds bytes is refused and left as it was.
+#[test]
+fn a_snapshot_refuses_a_staged_path_that_holds_bytes() {
+    let scratch = Scratch::new("snapshot-occupied");
+    let source = scratch.join("clio.db.kms.json");
+    key_store_with_subjects(&source, &["subject-a"]);
+    let staged = scratch.join("staged-keys.tmp");
+    std::fs::write(&staged, b"someone else's file").expect("occupy the staged path");
+
+    snapshot_key_store_into(&source, &staged).expect_err("an occupied target is refused");
+
+    assert_eq!(
+        std::fs::read(&staged).expect("the file survived"),
+        b"someone else's file"
+    );
+}

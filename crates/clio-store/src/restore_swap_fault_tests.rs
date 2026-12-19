@@ -79,12 +79,12 @@ fn sidecar(target: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(os)
 }
 
-/// A staged key store holding the SQLite magic.
+/// A staged key store: a small, sound SQLite database.
 fn staged_key(dir: &Path) -> PathBuf {
     let path = dir.join("fault-staged-keys.kms.json");
-    let mut bytes = b"SQLite format 3\0".to_vec();
-    bytes.extend(std::iter::repeat_n(0x5Au8, 32));
-    std::fs::write(&path, bytes).expect("write the staged key store");
+    let conn = Connection::open(&path).expect("create the staged key store");
+    conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1);")
+        .expect("fill the staged key store");
     path
 }
 

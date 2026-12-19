@@ -11,10 +11,12 @@
 //! - `key_member_source`: the key-store file a snapshot should carry, plus
 //!   its subject count
 //! - The refusal for a key-store path that is not a SQLite key-store database
+//! - `snapshot_key_store_into`: the consistent copy of the key store a
+//!   snapshot carries
 //!
 //! ## Does not own
-//! - Placing the member in an archive (see `clio-backup`, which copies the
-//!   bytes verbatim)
+//! - Placing the member in an archive (see `clio-backup`, which carries the
+//!   staged copy as it is)
 //! - The key store's schema, format-version gate, or row operations (see
 //!   `local_kms_db`)
 //! - Choosing the key-store path (see `clio-config`'s `kms_path`)
@@ -27,7 +29,9 @@
 //! Keep this module focused on the snapshot's key-store member.
 
 use crate::local_kms_db::{KmsDb, SQLITE_MAGIC};
+use crate::migrate::IntoAmError;
 use clio_types::{AmError, ErrorCode};
+use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 
 /// Bytes read to recognise a SQLite key-store database.
@@ -39,7 +43,8 @@ const MAGIC_LEN: usize = 16;
 /// byte, and no key length leaves this module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyMemberSource {
-    /// Path of the key-store file to copy verbatim.
+    /// Path of the live key-store file. Copy it with
+    /// [`snapshot_key_store_into`], never byte for byte.
     pub path: PathBuf,
     /// How many data-subject slots the key store holds. The reserved lexical
     /// blind-index slot is key infrastructure, not a data subject, and is not
@@ -84,6 +89,40 @@ pub fn key_member_source(kms_path: Option<&Path>) -> Result<Option<KeyMemberSour
         path: path.to_path_buf(),
         subjects,
     }))
+}
+
+/// Copy the key store at `source` to `staged` as one consistent read, and
+/// return the copy's size and lowercase-hex SHA-256.
+///
+/// The key store is a live SQLite database in rollback-journal mode: a commit
+/// rewrites its pages in place, so a byte copy taken during a commit can mix
+/// pages from two states and still carry the SQLite header. `VACUUM INTO`
+/// reads the whole database in one read transaction, which waits out a writer
+/// for the store's bounded time, so the copy holds one committed state. The
+/// source is opened read-only and is never written.
+///
+/// `staged` must be absent or empty. The copy is owner-only, and every failure
+/// removes it.
+///
+/// # Errors
+/// The key store cannot be opened or read in time, `staged` already holds
+/// bytes, or the copy or its digest fails.
+pub fn snapshot_key_store_into(source: &Path, staged: &Path) -> Result<(u64, String), AmError> {
+    let conn = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .am("open the key store read-only for a snapshot")?;
+    conn.busy_timeout(crate::sqlite::STORE_BUSY_TIMEOUT)
+        .am("key store snapshot busy timeout")?;
+    crate::sqlite_snapshot::refuse_existing_target(staged)?;
+    let mut staged_copy = crate::sqlite_snapshot::StagedCopy::new(staged);
+    // The target is bound, not interpolated, so a quote in the path cannot
+    // become SQL.
+    conn.execute("VACUUM INTO ?1", [staged.to_string_lossy().as_ref()])
+        .am("copy the key store into the staged snapshot")?;
+    drop(conn);
+    crate::local_kms_migrate::tighten_permissions(staged)?;
+    let digest = crate::sqlite_snapshot::digest_file(staged)?;
+    staged_copy.release();
+    Ok(digest)
 }
 
 /// Tell an absent key store from one that is present but cannot be carried.

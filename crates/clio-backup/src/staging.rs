@@ -230,10 +230,11 @@ pub fn stage_bytes(bytes: &[u8], dir: &Path, tag: &str) -> Result<StagedFile, Am
 
 /// Copy `source` into a staged member in `dir`, digesting it as it is written.
 ///
-/// The bytes are copied as they stand: this is how a key store travels with a
-/// snapshot, so nothing here parses or rewrites what it copies. The key store
-/// this copies holds per-subject keys already wrapped under the Clio encryption
-/// key, and the Clio key is not in it, so what travels is ciphertext.
+/// The bytes are copied as they stand, so nothing here parses or rewrites what
+/// it copies. Use it only for a file that nothing writes during the copy: a
+/// byte copy of a live SQLite database (the store or its key store) can catch
+/// a commit half-written, so those are copied by the store half with SQLite
+/// itself (`VACUUM INTO`) and arrive here already staged.
 ///
 /// The staged file is removed on every failure path — the source cannot be
 /// read, the copy cannot be written, or the copy cannot be flushed — and

@@ -83,6 +83,14 @@ pub(super) fn authority(salt: &[u8]) -> ManifestAuthority {
     }
 }
 
+/// Stage the key store at `path` in `dir`, the way a create carries it.
+fn staged_key(path: &Path, dir: &Path) -> clio_backup::create::KeySource {
+    clio_backup::create::KeySource {
+        file: clio_backup::staging::stage_copy(path, dir, "keys").expect("stage the key store"),
+        subjects: 1,
+    }
+}
+
 /// Create a SQLite database at `path` holding the tables `statements` build.
 pub(super) fn sqlite_file(path: &Path, statements: &[&str]) {
     let connection = rusqlite::Connection::open(path).expect("create the fixture database");
@@ -113,6 +121,7 @@ pub(super) fn build_sqlite_archive(
         }],
         None => Vec::new(),
     };
+    let keys = key.map(|path| staged_key(path, &backup_dir));
     let request = clio_backup::create::CreateRequest {
         backup_dir,
         slug: "clio".to_owned(),
@@ -128,10 +137,7 @@ pub(super) fn build_sqlite_archive(
         started_at: "2026-09-27T00:00:00Z".to_owned(),
         duration_ms: 1,
         counts_complete: true,
-        keys: key.map(|path| clio_backup::create::KeySource {
-            path: path.to_path_buf(),
-            subjects: 1,
-        }),
+        keys,
         label: None,
         note: None,
         authority,
@@ -201,6 +207,7 @@ pub(super) fn build_postgres_archive(
     let payload =
         clio_backup::staging::stage_bytes(&meta.to_json_bytes(), &backup_dir, "dump-meta")
             .expect("stage the dump meta");
+    let keys = key.map(|path| staged_key(path, &backup_dir));
     let request = clio_backup::create::CreateRequest {
         backup_dir,
         slug: "clio".to_owned(),
@@ -216,10 +223,7 @@ pub(super) fn build_postgres_archive(
         started_at: "2026-09-27T00:00:00Z".to_owned(),
         duration_ms: 1,
         counts_complete: true,
-        keys: key.map(|path| clio_backup::create::KeySource {
-            path: path.to_path_buf(),
-            subjects: 1,
-        }),
+        keys,
         label: None,
         note: None,
         authority: Some(authority(salt)),

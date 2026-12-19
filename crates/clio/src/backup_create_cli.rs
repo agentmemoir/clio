@@ -359,7 +359,7 @@ fn request(
         duration_ms: facts.duration_ms,
         // Every user table was counted, so the counted set is exhaustive.
         counts_complete: true,
-        keys: key_member(target)?,
+        keys: key_member(target, backup_dir)?,
         label: label.map(str::to_owned),
         note: note.map(str::to_owned),
         authority,
@@ -393,22 +393,29 @@ pub(crate) fn current_authority(journal_path: &Path) -> Result<Option<ManifestAu
     }))
 }
 
-/// The key member for this store, or `None` when there is no key-store file.
+/// The key member for this store, staged in `backup_dir`, or `None` when
+/// there is no key-store file.
 ///
-/// A count and a path, never key bytes: the archive half copies the file
-/// verbatim and this side only reports where the bytes come from.
+/// The store half takes the copy with SQLite in one read transaction, so a
+/// key-store commit that lands during the backup is wholly in the copy or
+/// wholly out of it. The staged copy removes itself when it is dropped.
 ///
 /// # Errors
 /// A key store exists but this build cannot read it. `None` means "there is no
 /// key-store file", so turning a read failure into `None` would write an archive
 /// that reports itself complete while silently dropping a key store the
 /// operator has. The error is returned instead, and the run stops.
-pub(crate) fn key_member(target: &ResolvedTarget) -> Result<Option<KeySource>, AmError> {
+pub(crate) fn key_member(
+    target: &ResolvedTarget,
+    backup_dir: &Path,
+) -> Result<Option<KeySource>, AmError> {
     let Some(source) = clio_store::key_member_source(target.kms_path.as_deref())? else {
         return Ok(None);
     };
+    let staged = clio_backup::staging::reserve_path(backup_dir, "keys")?;
+    let (bytes, sha256) = clio_store::snapshot_key_store_into(&source.path, &staged)?;
     Ok(Some(KeySource {
-        path: source.path,
+        file: clio_backup::staging::adopt_staged(staged, bytes, sha256),
         subjects: source.subjects,
     }))
 }
