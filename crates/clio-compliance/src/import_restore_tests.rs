@@ -193,6 +193,25 @@ fn belief_trajectory_dedupes_and_appends() {
 }
 
 #[test]
+fn belief_of_another_subject_is_not_appended() {
+    let h = Harness::new();
+    let ctx = h.ctx();
+    let first = write_bundle(
+        &h.belief_entities(vec![entry("2026-01-01", 0.7, "turn_1")]),
+        ExportContentMode::DsarPlaintext,
+    );
+    import(&h.args(&ctx, h.policy(), first.path(), false, false, None)).unwrap();
+
+    let mut other = h.belief_entities(vec![entry("2026-02-01", 0.8, "turn_2")]);
+    other.beliefs[0].subject_id = "someone-else".into();
+    let other = write_bundle(&other, ExportContentMode::DsarPlaintext);
+    let report = import(&h.args(&ctx, h.policy(), other.path(), false, false, None)).unwrap();
+    assert_eq!((report.would_create, report.would_reject), (0, 1));
+    let beliefs = h.store.list_beliefs(&h.bank).unwrap();
+    assert_eq!(beliefs[0].confidence_history.len(), 1);
+}
+
+#[test]
 fn belief_create_rejected_below_threshold() {
     let h = Harness::new();
     let entities = h.belief_entities(vec![entry("2026-01-01", 0.7, "turn_1")]);

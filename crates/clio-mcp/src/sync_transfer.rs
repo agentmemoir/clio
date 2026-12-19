@@ -93,6 +93,7 @@ pub(crate) fn transfer_with(
     for bank in &banks {
         state.require_sync_bank(bank)?;
     }
+    require_allowed_remote(state, opt_str(args, "remote"))?;
     let mut cfg = client_cfg(state, opt_str(args, "remote"), opt_str(args, "token"));
     cfg.cipher = required_custody_cipher(get)?;
     let mode = SyncModes::parse(opt_str(args, "mode").unwrap_or(default_mode))?;
@@ -146,6 +147,63 @@ fn denial_authority(
     JournalDenialProbe::resolved(state.journal_path.as_deref(), get)
 }
 
+/// The config path of the sync remotes a non-administrative caller may name.
+const ALLOW_REMOTES_POINTER: &str = "/sync/allow_remotes";
+
+/// Refuse a remote this caller may not make the server connect to.
+///
+/// A transfer opens a TCP connection to the named `host:port` and sends the
+/// caller's bearer token there, so a caller who may name any remote can make
+/// the server probe internal ports and read back what an internal service
+/// answers. An administrator, or the process owner on a local transport, may
+/// name any remote, exactly as the administrative verbs allow. Every other
+/// caller may name only a remote the operator listed in `sync.allow_remotes`;
+/// the compare is the whole `host:port`, case-insensitive, so a listed relay
+/// does not open its neighbours. No remote at all is left to the client, which
+/// refuses it with its own error and connects nowhere.
+///
+/// # Errors
+/// [`ErrorCode::Forbidden`] naming the setting when the remote is not listed.
+fn require_allowed_remote(state: &McpState, remote: Option<&str>) -> Result<(), AmError> {
+    let Some(remote) = remote.map(str::trim) else {
+        return Ok(());
+    };
+    if state.authorize_admin().is_ok()
+        || allowed_remotes(state)
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(remote))
+    {
+        return Ok(());
+    }
+    Err(AmError::new(
+        ErrorCode::Forbidden,
+        format!(
+            "sync remote `{remote}` is not in the operator list `sync.allow_remotes`;              a harness or system credential may name any remote, any other caller only a listed one"
+        ),
+    ))
+}
+
+/// The operator's list of sync remotes, empty when unset or unreadable, so a
+/// misread can only narrow what a caller may reach.
+fn allowed_remotes(state: &McpState) -> Vec<String> {
+    let Ok(runtime) = state.config.lock() else {
+        return Vec::new();
+    };
+    runtime
+        .effective_raw()
+        .pointer(ALLOW_REMOTES_POINTER)
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|entry| entry.trim().to_owned())
+                .filter(|entry| !entry.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Mask a bearer token: every present token becomes the same full mask.
 fn mask_token(token: Option<&String>) -> Option<String> {
     token.map(|_| "[REDACTED]".to_owned())
@@ -158,3 +216,7 @@ mod sync_transfer_tests;
 #[cfg(test)]
 #[path = "sync_transfer_grant_tests.rs"]
 mod sync_transfer_grant_tests;
+
+#[cfg(test)]
+#[path = "sync_transfer_remote_tests.rs"]
+mod sync_transfer_remote_tests;

@@ -366,3 +366,20 @@ fn extract_knob_validation() {
         ErrorCode::InvalidType
     );
 }
+
+#[test]
+fn sync_allow_remotes_is_a_settable_list_of_host_ports() {
+    validate_set_path("sync.allow_remotes").expect("allowlisted");
+    validate_set_value("sync.allow_remotes", &json!([])).expect("an empty list");
+    validate_set_value("sync.allow_remotes", &json!(["relay.example.com:8788"])).expect("one");
+    for bad in [
+        json!("relay:1"),
+        json!([""]),
+        json!([" "]),
+        json!([1]),
+        json!(null),
+    ] {
+        let err = validate_set_value("sync.allow_remotes", &bad).expect_err("not a list of text");
+        assert_eq!(err.code, ErrorCode::InvalidType, "{bad}");
+    }
+}

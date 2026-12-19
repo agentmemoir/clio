@@ -116,6 +116,57 @@ fn a_lookup_and_an_open_create_no_key_material() {
 }
 
 #[test]
+fn a_text_row_beside_its_keyed_twin_does_not_refuse_the_open() {
+    let dir = scratch_dir("bkey-twin");
+    let path = dir.join("clio.db");
+    let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
+    let bank = unique("bank-twin");
+    let first = mk_belief(&unique("bel-twin"), &bank, &unique("subj-twin"));
+    let mut second = mk_belief(&unique("bel-twin"), &bank, &first.subject_id);
+    second.proposition = "another claim".into();
+    {
+        let store = SqliteStore::open(&path, Arc::clone(&kms)).unwrap();
+        store.create_belief(&first, "agent").unwrap();
+        store.create_belief(&second, "agent").unwrap();
+        // What a v0.2.3 writer still running adds: the text key of a
+        // proposition that is already stored under its digest.
+        write_as_v0_2_3(&store, &second.id, &first.proposition);
+    }
+    let store = SqliteStore::open(&path, kms).expect("the store still opens");
+    let found = store
+        .find_belief_by_proposition(&bank, &proposition_key(&first.proposition))
+        .unwrap()
+        .expect("the rewritten belief");
+    assert_eq!(found.id, first.id);
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn an_open_waits_for_a_concurrent_writer_before_it_rewrites() {
+    let dir = scratch_dir("bkey-busy");
+    let path = dir.join("clio.db");
+    let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
+    let belief = mk_belief(&unique("bel-busy"), &unique("bank-busy"), &unique("subj-busy"));
+    {
+        let store = SqliteStore::open(&path, Arc::clone(&kms)).unwrap();
+        store.create_belief(&belief, "agent").unwrap();
+        write_as_v0_2_3(&store, &belief.id, &belief.proposition);
+    }
+    let writer = rusqlite::Connection::open(&path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        writer.execute_batch("COMMIT").unwrap();
+    });
+    let store = SqliteStore::open(&path, kms).expect("the open waits for the writer");
+    release.join().unwrap();
+    assert!(stored_key(&store, &belief.id).starts_with("K1:"));
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn a_lookup_without_the_key_fails_while_beliefs_exist() {
     let dir = scratch_dir("bkey-nokey");
     let path = dir.join("clio.db");
@@ -129,6 +180,9 @@ fn a_lookup_without_the_key_fails_while_beliefs_exist() {
     let store = SqliteStore::open(&path, Arc::new(LocalDevKms::new())).unwrap();
     let outcome = store.find_belief_by_proposition(&bank, &proposition_key(&belief.proposition));
     assert!(outcome.is_err(), "a lost key must not read as no belief");
+    // The key is store-wide: an empty bank must not mint a second one.
+    let other_bank = store.find_belief_by_proposition(&unique("bank-empty"), "anything");
+    assert!(other_bank.is_err(), "an empty bank of that store fails too");
     drop(store);
     let _ = std::fs::remove_dir_all(dir);
 }
