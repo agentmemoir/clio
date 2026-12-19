@@ -6,15 +6,13 @@ all-features = true
 yanked = "deny"
 unmaintained = "all"
 
-# ring is the only crypto provider for this workspace's TLS: rustls and
-# rustls-webpki resolve to it, and the aws-lc-rs features stay off. ring
-# 0.17.14 has had no release since 2025-03-11, so a future RUSTSEC fix
-# would arrive only when upstream publishes one. Keep it monitored instead
-# of migrating now: aws-lc-rs needs a C and C++ toolchain on every target,
-# on top of the C step SQLite already requires. A vulnerability or
-# unmaintained advisory against ring fails the dependency policy job that
-# runs this file every week, and that failure is the trigger to revisit
-# the choice. Upstream state as of 2026-11-04. Recorded from issue #366.
+# aws-lc-rs is the TLS crypto provider this workspace selects: the postgres
+# TLS and HTTP transport features enable it in Cargo.toml. ring 0.17.14 is
+# still in the lock, but only as a transitive dependency. It has had no
+# release since 2025-03-11, so a future RUSTSEC fix would arrive only when
+# upstream publishes one. Keep it monitored: an advisory against ring fails
+# the dependency policy job that runs this file every week. Upstream state as
+# of 2026-11-04. Recorded from issue #366.
 
 [licenses]
 allow = [

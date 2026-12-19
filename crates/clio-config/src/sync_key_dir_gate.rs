@@ -139,28 +139,30 @@ pub(crate) fn ensure_owner_only_dir(parent: &Path) -> Result<(), AmError> {
     }
 }
 
-/// The flags the key directory is opened with.
-///
-/// `DIRECTORY` makes the open refuse a parent that is not a directory
-/// (`ENOTDIR`) and `NOFOLLOW` makes it refuse one that is a link, both before any
-/// mode is touched, so the type of what Clio is about to tighten is the kernel's
-/// answer at this open and no second lookup is asked. `CLOEXEC` keeps the
-/// descriptor out of a child process.
-///
-/// `PATH` asks for no access at all, which is what lets a directory at `0300` or
-/// `0100` be opened and repaired: those are modes the path-based `chmod` this
-/// gate replaced used to fix, and a read open reports `EACCES` for them. A
-/// platform with no `O_PATH` opens read-only, as the gate always has.
-#[cfg(all(unix, any(target_os = "linux", target_os = "android")))]
-fn held_flags() -> rustix::fs::OFlags {
-    use rustix::fs::OFlags;
-    OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+/// Open the key directory without following a link. `PATH` needs no access, so a
+/// directory at `0300`, `0100` or `0000` opens and can be repaired.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn open_held(parent: &Path) -> rustix::io::Result<OwnedFd> {
+    use rustix::fs::{Mode, OFlags, open};
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    open(parent, flags, Mode::empty())
 }
 
+/// Without a path-only open, a read open is tried first. On macOS a directory
+/// without the owner's read bit is opened with `O_EXEC`, which is `O_SEARCH` there.
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
-fn held_flags() -> rustix::fs::OFlags {
-    use rustix::fs::OFlags;
-    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+fn open_held(parent: &Path) -> rustix::io::Result<OwnedFd> {
+    use rustix::fs::{Mode, OFlags, open};
+    const MACOS_O_EXEC: u32 = 0x4000_0000;
+    let common = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    match open(parent, OFlags::RDONLY | common, Mode::empty()) {
+        Err(rustix::io::Errno::ACCESS) if cfg!(target_os = "macos") => open(
+            parent,
+            OFlags::from_bits_retain(MACOS_O_EXEC) | common,
+            Mode::empty(),
+        ),
+        other => other,
+    }
 }
 
 /// Open the directory that holds key material, once, without following a link.
@@ -186,8 +188,7 @@ fn held_flags() -> rustix::fs::OFlags {
 /// looked up at all.
 #[cfg(unix)]
 fn open_key_dir(parent: &Path) -> Result<OwnedFd, AmError> {
-    use rustix::fs::{Mode, open};
-    match open(parent, held_flags(), Mode::empty()) {
+    match open_held(parent) {
         Ok(dir) => Ok(dir),
         Err(err) if err == rustix::io::Errno::LOOP || err == rustix::io::Errno::NOTDIR => {
             match refused_shape(parent) {
