@@ -49,12 +49,8 @@ static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 /// The store cannot be built, linked, or renamed into place.
 pub(crate) fn install_empty_store(path: &Path) -> Result<(), AmError> {
     crate::sqlite_path::refuse_uri(path)?;
-    let tmp = temp_path(path, "create");
-    let _ = std::fs::remove_file(&tmp);
+    let tmp = create_temp(path)?;
     let built = (|| {
-        // The temp file is created here, exclusively and owner-only, so a link
-        // planted at its name is refused rather than followed by SQLite.
-        create_new_owner_only(&tmp)?;
         let conn = Connection::open(&tmp).am("create key store")?;
         init_schema(&conn)?;
         seed_format_version(&conn)
@@ -87,14 +83,27 @@ pub(crate) fn temp_path(path: &Path, kind: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// Create the temp file exclusively and owner-only, so a link planted at its
+/// name is never followed by SQLite. A taken name is left in place and the next
+/// one is tried.
+fn create_temp(path: &Path) -> Result<PathBuf, AmError> {
+    loop {
+        let tmp = temp_path(path, "create");
+        match create_new_owner_only(&tmp) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            created => return created.map(|()| tmp).am("create key store"),
+        }
+    }
+}
+
 /// Create an empty file that did not exist, owner-only, without following a
 /// link at its name.
-fn create_new_owner_only(path: &Path) -> Result<(), AmError> {
+fn create_new_owner_only(path: &Path) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path).map(drop).am("create key store")
+    options.open(path).map(drop)
 }
 
 /// Create the store's parent directory owner-only when it is missing.
@@ -129,11 +138,31 @@ pub(crate) fn tighten_permissions(path: &Path) -> Result<(), AmError> {
     crate::sqlite_path::set_owner_only(&file, path)
 }
 
-/// Permissions are already process-scoped on non-Unix hosts.
+/// Refuse a link at the store path on Windows.
+///
+/// Windows has no Unix mode to set. The file is opened as the entry at the path,
+/// not a link's target, and the handle is judged, so a symbolic link or junction
+/// standing there when the check runs is refused.
+///
+/// # Errors
+/// The path is a link or junction or not a regular file, or it cannot be opened.
+#[cfg(windows)]
+pub(crate) fn tighten_permissions(path: &Path) -> Result<(), AmError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(crate::sqlite_path::FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .am("open key store")?;
+    crate::sqlite_path::refuse_link(&file, path)
+}
+
+/// Permissions are already process-scoped on hosts that are neither Unix nor
+/// Windows.
 ///
 /// # Errors
 /// Never.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn tighten_permissions(_path: &Path) -> Result<(), AmError> {
     Ok(())
 }

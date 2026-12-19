@@ -410,23 +410,21 @@ fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
         std::process::id(),
         next_seq()
     ));
-    let result = write_temp_then_rename(&temp, target, bytes, mode);
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    result
-}
-
-fn write_temp_then_rename(temp: &Path, target: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+    // Opened outside the cleanup below: an entry already at the temp name was not
+    // created by this call, so it is left in place.
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(NEW_FILE_MODE)
-        .open(temp)?;
-    file.set_permissions(fs::Permissions::from_mode(mode))?;
-    file.write_all(bytes)?;
-    drop(file);
-    fs::rename(temp, target)
+        .open(&temp)?;
+    let result = file
+        .set_permissions(fs::Permissions::from_mode(mode))
+        .and_then(|()| file.write_all(bytes))
+        .and_then(|()| fs::rename(&temp, target));
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
 }
 
 fn next_seq() -> u64 {
@@ -444,6 +442,9 @@ fn io_error(path: &Path, source: io::Error) -> ManagedBlockError {
 #[cfg(test)]
 #[path = "managed_block_len_tests.rs"]
 mod len_tests;
+#[cfg(test)]
+#[path = "managed_block_temp_tests.rs"]
+mod temp_tests;
 #[cfg(test)]
 #[path = "managed_block_tests.rs"]
 mod tests;
