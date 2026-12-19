@@ -24,7 +24,7 @@
 //! Keep this module focused on the item update transaction body.
 
 use crate::item_persist::source_type_sql;
-use crate::migrate::{IntoAmError, now_iso};
+use crate::migrate::{IntoAmError, now_iso, refuse_close_before_start};
 use clio_types::{AmError, ErrorCode, MemoryItem};
 use rusqlite::OptionalExtension;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -50,6 +50,21 @@ fn null_subject_err(item_id: &str) -> AmError {
              immutability — repair the stored row before updating"
         ),
     )
+}
+
+/// Refuse an update that moves the valid-time close before the row's start. A
+/// stored close is left alone, so an old row can still take other updates.
+fn refuse_reversed_close(
+    item: &MemoryItem,
+    valid_from: &str,
+    stored_until: Option<&str>,
+) -> Result<(), AmError> {
+    match item.valid_until.as_deref() {
+        Some(until) if Some(until) != stored_until => {
+            refuse_close_before_start(&item.id, valid_from, until)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Apply the mutable-field update + audit + index enqueue on SQLite.
@@ -84,6 +99,14 @@ pub(crate) fn update_memory_item_sqlite_tx(
     if crate::sqlite_memory::subject_is_shredded_sqlite(tx, &stored)? {
         return Err(crate::item_persist::shredded_subject_err(&stored));
     }
+    let (valid_from, valid_until): (String, Option<String>) = tx
+        .query_row(
+            "SELECT valid_from, valid_until FROM items WHERE id = ?1 AND bank_id = ?2",
+            params![item.id, item.bank_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .am("valid time lookup")?;
+    refuse_reversed_close(item, &valid_from, valid_until.as_deref())?;
     let n = tx
         .execute(
             "UPDATE items SET
@@ -179,6 +202,13 @@ pub(crate) fn update_memory_item_postgres_tx(
     if crate::postgres_memory::subject_is_shredded_postgres_tx(tx, &stored)? {
         return Err(crate::item_persist::shredded_subject_err(&stored));
     }
+    let row = tx
+        .query_one(
+            "SELECT valid_from, valid_until FROM items WHERE id = $1 AND bank_id = $2",
+            &[&item.id, &item.bank_id],
+        )
+        .am("valid time lookup")?;
+    refuse_reversed_close(item, row.get(0), row.get::<_, Option<&str>>(1))?;
     let n = tx
         .execute(
             "UPDATE items SET

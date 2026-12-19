@@ -24,7 +24,7 @@
 use crate::triple::TripleVecSink;
 use crate::update::update_tests::{args, item, store, unique};
 use crate::update::{ContinuousVecSink, UpdateOutcome, update};
-use clio_admission::{SignalSource, candidate_text};
+use clio_admission::{SignalSource, VecSink, candidate_text};
 use clio_store::Store;
 use clio_types::{Actor, AmError, Bank, ErrorCode, MemoryItem, OpContext, UpdateRule};
 
@@ -136,7 +136,28 @@ fn an_item_with_no_taxonomy_is_refused() {
         "2024-06-01T00:00:00Z",
         &prior,
         &prior,
+        &mut |_| Ok(()),
     )
     .expect_err("no candidate");
     assert_eq!(err.code, ErrorCode::InvalidArgument, "{err:?}");
+}
+
+/// An acceptance is reported only for a revision that was written.
+#[test]
+fn a_failed_write_reports_no_acceptance() {
+    let s = store();
+    let bank = unique("b-gate-superseded");
+    s.create_memory_item(&item("i1", &bank), "agent").unwrap();
+    let ctx = OpContext::new(Bank::new(&bank), Actor::Agent);
+    let (cont, triple) = (ContinuousVecSink::default(), TripleVecSink::default());
+    let rule = UpdateRule::Discrete;
+    update(&args(&s, &ctx, "i1", NEW_VALUE, rule, &cont, &triple)).expect("first update");
+    let sink: &'static VecSink = Box::leak(Box::default());
+    let mut again = args(&s, &ctx, "i1", NEW_VALUE, rule, &cont, &triple);
+    again.new_item_id = "itm-second";
+    again.admission.sink = sink;
+
+    update(&again).expect_err("the target is already superseded");
+
+    assert!(sink.events().is_empty(), "{:?}", sink.events());
 }

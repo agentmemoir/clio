@@ -110,3 +110,20 @@ fn postgres_update_for_erased_subject_is_refused_and_content_unchanged() {
         ))
         .unwrap();
 }
+
+#[test]
+fn sqlite_update_cannot_close_a_row_before_it_began() {
+    let store = SqliteStore::open_in_memory(local_kms()).unwrap();
+    let (bank, id) = (unique("upd-close-bank"), unique("upd-close-item"));
+    let mut seeded = memory_item(&bank, &id, &unique("upd-close-subject"));
+    seeded.valid_from = "2026-06-01T00:00:00Z".into();
+    store.create_memory_item(&seeded, "tester").unwrap();
+    let mut closed = revised(&seeded);
+    closed.valid_until = Some("2020-01-01T00:00:00Z".into());
+
+    let err = store.update_memory_item(&closed, "tester").unwrap_err();
+
+    assert_eq!(err.code, ErrorCode::InvalidArgument, "{err:?}");
+    let row = store.get_memory_item(&bank, &id).unwrap().unwrap();
+    assert_eq!(row.valid_until, None);
+}

@@ -267,7 +267,7 @@ pub(crate) fn refuse_close_before_start(
     valid_from: &str,
     valid_until: &str,
 ) -> Result<(), AmError> {
-    match (stamp_instant(valid_from), stamp_instant(valid_until)) {
+    match (valid_instant(valid_from), valid_instant(valid_until)) {
         (Some(from), Some(until)) if until < from => Err(AmError::new(
             ErrorCode::InvalidArgument,
             format!(
@@ -277,6 +277,12 @@ pub(crate) fn refuse_close_before_start(
         )),
         _ => Ok(()),
     }
+}
+
+/// [`stamp_instant`], with the bare date a released row may hold read as its
+/// midnight UTC.
+fn valid_instant(raw: &str) -> Option<i64> {
+    stamp_instant(raw).or_else(|| stamp_instant(&format!("{raw}T00:00:00Z")))
 }
 
 /// `YYYY-MM-DDThh:mm:ss[.fraction](Z|±hh:mm)` → (instant, offset in seconds east

@@ -317,12 +317,14 @@ fn log_event(operation: &str, value: &impl serde::Serialize) {
 }
 
 /// One stderr telemetry line: the event's ids, counts and decision, without
-/// its content preview. Memory text must not leave the sealed store through a
+/// its content preview or a belief's proposition key. Memory text must not leave the sealed store through a
 /// log, where a collector or a terminal keeps it beyond the reach of erasure.
 fn event_line(operation: &str, value: &impl serde::Serialize) -> String {
     let mut event = serde_json::to_value(value).unwrap_or_default();
     if let Some(fields) = event.as_object_mut() {
         fields.remove("preview");
+        // The key is the belief's own text, lowercased.
+        fields.remove("proposition_key");
     }
     format!("{operation} {event}")
 }

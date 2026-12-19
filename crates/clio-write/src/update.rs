@@ -286,37 +286,41 @@ fn supersede(args: &UpdateArgs<'_>) -> Result<DiscreteOutcome, AmError> {
     }
     let timestamp = clio_store::canonical_write_stamp(args.timestamp)?;
     let replacement = replacement_item(&prior, args.new_value, args.new_item_id, &timestamp);
-    let new_item = crate::update_gate::admit_replacement(
+    let mut written = None;
+    crate::update_gate::admit_replacement(
         &args.admission,
         args.ctx,
         &timestamp,
         &prior,
         &replacement,
+        &mut |admitted| {
+            let outcome = args.store.correct_item(&CorrectionSpec {
+                bank_id: bank.to_owned(),
+                prior_item_id: args.target.to_owned(),
+                new_item: admitted.clone(),
+                reason: SUPERSEDE_REASON.to_owned(),
+                actor: args.ctx.actor.as_str().to_owned(),
+                timestamp: timestamp.clone(),
+            })?;
+            if outcome.already_superseded {
+                return Err(AmError::new(
+                    ErrorCode::InvalidArgument,
+                    format!(
+                        "item `{}` is already superseded; update the active revision",
+                        args.target
+                    ),
+                ));
+            }
+            written = Some(outcome.new_item_id);
+            Ok(())
+        },
     )?;
-    let spec = CorrectionSpec {
-        bank_id: bank.to_owned(),
-        prior_item_id: args.target.to_owned(),
-        new_item,
-        reason: SUPERSEDE_REASON.to_owned(),
-        actor: args.ctx.actor.as_str().to_owned(),
-        timestamp,
-    };
-    let outcome = args.store.correct_item(&spec)?;
-    if outcome.already_superseded {
-        return Err(AmError::new(
-            ErrorCode::InvalidArgument,
-            format!(
-                "item `{}` is already superseded; update the active revision",
-                args.target
-            ),
-        ));
-    }
-    let replacement_id = Some(outcome.new_item_id);
+    let replacement_id = written;
     args.triple_sink.emit(TripleEvent {
         operation: "invalidate".into(),
         bank: bank.into(),
         actor: args.ctx.actor.as_str().into(),
-        timestamp: spec.timestamp,
+        timestamp,
         edge_or_item_id: args.target.into(),
         prior_ids: vec![args.target.to_owned()],
         replacement_id: replacement_id.clone(),
