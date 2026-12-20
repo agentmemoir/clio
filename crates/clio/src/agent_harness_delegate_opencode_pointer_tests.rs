@@ -259,3 +259,22 @@ fn the_delegate_install_and_uninstall_run_the_pointer() {
     );
     assert_eq!(json_of(&config)["instructions"], json!([]));
 }
+
+/// #1028: a link at the Clio config directory is refused, and nothing is
+/// written through it.
+#[cfg(unix)]
+#[test]
+fn a_linked_clio_config_directory_is_refused_and_its_target_stays_empty() {
+    let opencode = record_named("opencode");
+    let fixture = Fixture::new("pointer-linked-dir");
+    let text = "{\n  \"mcp\": {}\n}\n";
+    let config = fixture.write_raw(opencode, text);
+    let victim = fixture.root.join("victim");
+    fs::create_dir(&victim).expect("create the victim");
+    std::os::unix::fs::symlink(&victim, clio_config_dir(&fixture)).expect("plant the link");
+
+    assert!(install_pointer(opencode, &fixture.empty_env()).is_err());
+
+    assert_eq!(fs::read_dir(&victim).expect("read the victim").count(), 0);
+    assert_eq!(fs::read_to_string(&config).expect("the config reads"), text);
+}

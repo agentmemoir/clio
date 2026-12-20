@@ -35,9 +35,10 @@
 //! Keep this module focused on the decision, with no writes and no state.
 
 use crate::agent_harness_write::WriteError;
+use crate::skill_install_dir::{FileRead, PackageDir};
 use crate::skill_marker::{SKILL_MARKER_FILE, SkillMarker, sha256_hex};
+use rustix::fs::FileType;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 /// What an installation should do to one package directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,60 +256,58 @@ pub(crate) fn is_temp_sibling(name: &str) -> bool {
             .all(|field| !field.is_empty() && field.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-/// Hash every file the package directory `dir` holds, keyed by its path relative
-/// to `dir` with `/` separators, so the result is comparable across platforms.
+/// The digest the scan records for a symbolic link. It is never a SHA-256
+/// digest, so a link never matches a recorded file and is never read through.
+pub(crate) const LINK_DIGEST: &str = "symbolic-link";
+
+/// Hash every file the held package directory `dir` holds, keyed by its path
+/// relative to `dir` with `/` separators, so the result is comparable across
+/// platforms. `None`, a directory that does not exist, holds no files: a first
+/// installation plans from an empty map.
 ///
-/// A directory that does not exist holds no files: a first installation plans
-/// from an empty map. A leftover temp sibling of this program's own atomic write
-/// is not a package file and is skipped, so it neither refuses an installation nor
-/// appears in a plan.
+/// Every directory and file is opened relative to the held directory without
+/// following a link, so a component swapped for a link cannot make the scan
+/// read another directory. A link is recorded as [`LINK_DIGEST`]. A leftover
+/// temp sibling of this program's own atomic write is not a package file and is
+/// skipped, so it neither refuses an installation nor appears in a plan.
 ///
 /// # Errors
 /// A file or directory under `dir` cannot be read.
-pub(crate) fn scan_package_dir(dir: &Path) -> Result<BTreeMap<String, String>, WriteError> {
+pub(crate) fn scan_package_dir(
+    dir: Option<&PackageDir>,
+) -> Result<BTreeMap<String, String>, WriteError> {
     let mut found = BTreeMap::new();
-    walk(dir, dir, &mut found)?;
+    if let Some(dir) = dir {
+        walk(dir, "", &mut found)?;
+    }
     Ok(found)
 }
 
-fn walk(root: &Path, dir: &Path, found: &mut BTreeMap<String, String>) -> Result<(), WriteError> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(io_error("read", dir, &error)),
-    };
-    for entry in entries {
-        let entry = entry.map_err(|error| io_error("read", dir, &error))?;
-        let path = entry.path();
-        if entry
-            .file_type()
-            .map_err(|error| io_error("inspect", &path, &error))?
-            .is_dir()
-        {
-            walk(root, &path, found)?;
+fn walk(
+    dir: &PackageDir,
+    prefix: &str,
+    found: &mut BTreeMap<String, String>,
+) -> Result<(), WriteError> {
+    for (name, kind) in dir.entries()? {
+        let shown = name.to_string_lossy();
+        let relative = format!("{prefix}{shown}");
+        if kind == FileType::Directory {
+            if let Some(sub) = dir.existing(&name)? {
+                walk(&sub, &format!("{relative}/"), found)?;
+            }
             continue;
         }
-        if path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(is_temp_sibling)
-        {
+        if is_temp_sibling(&shown) {
             continue;
         }
-        let relative = path.strip_prefix(root).unwrap_or(&path);
-        let bytes = std::fs::read(&path).map_err(|error| io_error("read", &path, &error))?;
-        found.insert(
-            relative.to_string_lossy().replace('\\', "/"),
-            sha256_hex(&bytes),
-        );
+        let digest = match dir.read_name(&name)? {
+            FileRead::Bytes(bytes) => sha256_hex(&bytes),
+            FileRead::Link => LINK_DIGEST.to_owned(),
+            FileRead::Missing => continue,
+        };
+        found.insert(relative, digest);
     }
     Ok(())
-}
-
-fn io_error(action: &str, path: &Path, error: &std::io::Error) -> WriteError {
-    WriteError::Io {
-        detail: format!("failed to {action} {}: {error}", path.display()),
-    }
 }
 
 #[cfg(test)]

@@ -27,7 +27,7 @@
 use crate::agent_harness::HarnessRecord;
 use crate::agent_harness_targets::DirectWriteEnv;
 use crate::agent_harness_write::WriteError;
-use crate::skill_install::write_bytes_atomic;
+use crate::skill_install_dir::{FileRead, PackageDir};
 use crate::skill_install_plan::{ConflictReason, scan_package_dir};
 use crate::skill_marker::{
     SKILL_INSTALLER, SKILL_MARKER_FILE, SkillMarker, payload_digest_of_bytes, sha256_hex,
@@ -128,13 +128,15 @@ pub(crate) fn uninstall_skill_only(
                 },
             ));
         }
-        inspected.push(inspect_dir(&dir)?);
+        inspected.push(inspect_dir(home, &dir)?);
     }
     let mut outcomes = Vec::with_capacity(inspected.len());
     for entry in inspected {
         outcomes.push(match entry {
             Inspected::NoOp { dir } => RemovalOutcome::NoOp { dir },
-            Inspected::Ready { dir, marker } => remove_owned(&dir, &marker, harness)?,
+            Inspected::Ready { dir, held, marker } => {
+                remove_owned(home, &dir, &held, &marker, harness)?
+            }
         });
     }
     Ok(outcomes)
@@ -144,8 +146,14 @@ pub(crate) fn uninstall_skill_only(
 enum Inspected {
     /// The package directory or its marker is absent.
     NoOp { dir: PathBuf },
-    /// The package matches its marker and may be removed or retained.
-    Ready { dir: PathBuf, marker: SkillMarker },
+    /// The package matches its marker and may be removed or retained. `held`
+    /// is the package directory opened once, without following a link below
+    /// the home; every later read, removal, and write goes through it.
+    Ready {
+        dir: PathBuf,
+        held: PackageDir,
+        marker: SkillMarker,
+    },
 }
 
 /// The marker a package directory holds.
@@ -159,7 +167,7 @@ enum FoundMarker {
 }
 
 /// Inspect one package directory and either report a no-op, refuse with every reason, or return it ready for removal.
-fn inspect_dir(dir: &Path) -> Result<Inspected, UninstallError> {
+fn inspect_dir(home: &Path, dir: &Path) -> Result<Inspected, UninstallError> {
     let metadata = match std::fs::symlink_metadata(dir) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -173,8 +181,13 @@ fn inspect_dir(dir: &Path) -> Result<Inspected, UninstallError> {
         let path = dir.display().to_string();
         return Err(refused(dir, RefusalReason::Symlink { path }));
     }
-    let marker = match read_marker(dir) {
-        FoundMarker::Absent => return inspect_markerless(dir),
+    let Some(held) = PackageDir::open_existing(Some(home), dir).map_err(write_failure)? else {
+        return Ok(Inspected::NoOp {
+            dir: dir.to_path_buf(),
+        });
+    };
+    let marker = match read_marker(&held) {
+        FoundMarker::Absent => return inspect_markerless(dir, &held),
         FoundMarker::Refused(reason) => return Err(refused(dir, reason)),
         FoundMarker::Read(marker) => marker,
     };
@@ -186,7 +199,7 @@ fn inspect_dir(dir: &Path) -> Result<Inspected, UninstallError> {
             },
         ));
     }
-    let reasons = inspect(dir, &marker)?;
+    let reasons = inspect(dir, &held, &marker)?;
     if !reasons.is_empty() {
         return Err(UninstallError::Refused {
             dir: dir.to_path_buf(),
@@ -195,13 +208,14 @@ fn inspect_dir(dir: &Path) -> Result<Inspected, UninstallError> {
     }
     Ok(Inspected::Ready {
         dir: dir.to_path_buf(),
+        held,
         marker,
     })
 }
 
 /// What a package directory with no marker means: an empty directory is a no-op, and any entry is refused as a package an earlier clio installed without a record of what it owns.
-fn inspect_markerless(dir: &Path) -> Result<Inspected, UninstallError> {
-    let on_disk = scan_package_dir(dir).map_err(write_failure)?;
+fn inspect_markerless(dir: &Path, held: &PackageDir) -> Result<Inspected, UninstallError> {
+    let on_disk = scan_package_dir(Some(held)).map_err(write_failure)?;
     if on_disk.is_empty() {
         return Ok(Inspected::NoOp {
             dir: dir.to_path_buf(),
@@ -217,26 +231,17 @@ fn inspect_markerless(dir: &Path) -> Result<Inspected, UninstallError> {
     })
 }
 
-/// The marker `dir` holds, if any. A marker this program cannot read is a refusal, because without it nothing proves which files clio owns.
-fn read_marker(dir: &Path) -> FoundMarker {
-    let path = dir.join(SKILL_MARKER_FILE);
-    match std::fs::symlink_metadata(&path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            return FoundMarker::Refused(RefusalReason::Symlink {
-                path: SKILL_MARKER_FILE.to_owned(),
-            });
-        }
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return FoundMarker::Absent,
-        Err(_) => return FoundMarker::Refused(unreadable_marker()),
-    }
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return FoundMarker::Absent,
-        Err(_) => return FoundMarker::Refused(unreadable_marker()),
-    };
-    match SkillMarker::from_bytes(&bytes) {
-        Ok(marker) => FoundMarker::Read(marker),
+/// The marker the held package directory holds, if any. A marker this program cannot read is a refusal, because without it nothing proves which files clio owns, and a marker that is a link is refused without being followed.
+fn read_marker(held: &PackageDir) -> FoundMarker {
+    match held.read_file(SKILL_MARKER_FILE) {
+        Ok(FileRead::Missing) => FoundMarker::Absent,
+        Ok(FileRead::Link) => FoundMarker::Refused(RefusalReason::Symlink {
+            path: SKILL_MARKER_FILE.to_owned(),
+        }),
+        Ok(FileRead::Bytes(bytes)) => match SkillMarker::from_bytes(&bytes) {
+            Ok(marker) => FoundMarker::Read(marker),
+            Err(_) => FoundMarker::Refused(unreadable_marker()),
+        },
         Err(_) => FoundMarker::Refused(unreadable_marker()),
     }
 }
@@ -250,8 +255,12 @@ fn unreadable_marker() -> RefusalReason {
 
 /// Every fact that stops `dir` being removed: a symbolic link on a recorded path, a missing or edited file, an unrecorded file, or a payload digest that does not match the recorded bytes.
 ///
-/// The symbolic-link check runs before the directory scan, because the scan reads through links. The payload digest is compared only when every recorded hash matches, so one edited file is reported as the edit alone.
-fn inspect(dir: &Path, marker: &SkillMarker) -> Result<Vec<RefusalReason>, UninstallError> {
+/// The symbolic-link check runs first, so a link on a recorded path is named as one. Every read goes through the held directory without following a link, so a link swapped in after that check is refused, not read. The payload digest is compared only when every recorded hash matches, so one edited file is reported as the edit alone.
+fn inspect(
+    dir: &Path,
+    held: &PackageDir,
+    marker: &SkillMarker,
+) -> Result<Vec<RefusalReason>, UninstallError> {
     let mut reasons = Vec::new();
     for relative in marker.files.keys() {
         if symlink_component(dir, relative)? {
@@ -265,9 +274,8 @@ fn inspect(dir: &Path, marker: &SkillMarker) -> Result<Vec<RefusalReason>, Unins
     }
     let mut found: Vec<(&str, Vec<u8>)> = Vec::with_capacity(marker.files.len());
     for (relative, recorded) in &marker.files {
-        let path = dir.join(relative);
-        match std::fs::read(&path) {
-            Ok(bytes) => {
+        match held.read_file(relative).map_err(write_failure)? {
+            FileRead::Bytes(bytes) => {
                 if sha256_hex(&bytes) != *recorded {
                     reasons.push(RefusalReason::Conflict(ConflictReason::LocalEdit {
                         path: relative.clone(),
@@ -275,15 +283,17 @@ fn inspect(dir: &Path, marker: &SkillMarker) -> Result<Vec<RefusalReason>, Unins
                 }
                 found.push((relative.as_str(), bytes));
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            FileRead::Missing => {
                 reasons.push(RefusalReason::Conflict(ConflictReason::MissingOwned {
                     path: relative.clone(),
                 }));
             }
-            Err(error) => return Err(io_failure("read", &path, &error)),
+            FileRead::Link => reasons.push(RefusalReason::Symlink {
+                path: relative.clone(),
+            }),
         }
     }
-    let on_disk = scan_package_dir(dir).map_err(write_failure)?;
+    let on_disk = scan_package_dir(Some(held)).map_err(write_failure)?;
     for path in on_disk.keys() {
         if path != SKILL_MARKER_FILE && !marker.files.contains_key(path) {
             reasons.push(RefusalReason::Conflict(ConflictReason::UnexpectedFile {
@@ -312,7 +322,9 @@ fn inspect(dir: &Path, marker: &SkillMarker) -> Result<Vec<RefusalReason>, Unins
 ///
 /// The recorded harness set drops `harness` when one is named. A non-empty remainder retains every asset and rewrites the marker with that remainder, so the shared copy keeps naming the harnesses that still read it. Otherwise only the recorded files, their now-empty parent directories strictly inside the package directory, and the marker are deleted, and the package directory goes only when this installation created it and it holds no entry.
 fn remove_owned(
+    home: &Path,
     dir: &Path,
+    held: &PackageDir,
     marker: &SkillMarker,
     harness: Option<&str>,
 ) -> Result<RemovalOutcome, UninstallError> {
@@ -324,7 +336,7 @@ fn remove_owned(
                 harnesses: remaining.clone(),
                 ..marker.clone()
             };
-            write_marker(dir, &updated)?;
+            write_marker(dir, held, &updated)?;
         }
         return Ok(RemovalOutcome::Retained {
             dir: dir.to_path_buf(),
@@ -332,33 +344,25 @@ fn remove_owned(
         });
     }
     let mut files = Vec::with_capacity(marker.files.len());
-    let mut parents: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut parents: BTreeSet<&str> = BTreeSet::new();
     for relative in marker.files.keys() {
-        let path = dir.join(relative);
-        std::fs::remove_file(&path).map_err(|error| io_failure("remove", &path, &error))?;
-        if let Some(parent) = path.parent().filter(|parent| *parent != dir) {
-            let _ = parents.insert(parent.to_path_buf());
+        held.remove_file(relative).map_err(write_failure)?;
+        let mut current = relative.as_str();
+        while let Some((parent, _)) = current.rsplit_once('/') {
+            let _ = parents.insert(parent);
+            current = parent;
         }
         files.push(relative.clone());
     }
-    let mut ordered: Vec<&PathBuf> = parents.iter().collect();
-    ordered.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
+    // Deepest first, so a directory is empty by the time its parent is tried.
+    // A directory that still holds an entry stays.
+    let mut ordered: Vec<&str> = parents.into_iter().collect();
+    ordered.sort_by_key(|path| std::cmp::Reverse(path.matches('/').count()));
     for parent in ordered {
-        let mut current = Some(parent.as_path());
-        while let Some(candidate) = current {
-            if candidate == dir
-                || !candidate.starts_with(dir)
-                || std::fs::remove_dir(candidate).is_err()
-            {
-                break;
-            }
-            current = candidate.parent();
-        }
+        let _ = held.remove_empty_dir(parent);
     }
-    let marker_path = dir.join(SKILL_MARKER_FILE);
-    std::fs::remove_file(&marker_path)
-        .map_err(|error| io_failure("remove", &marker_path, &error))?;
-    let removed_dir = remove_created_dir(dir, marker)?;
+    held.remove_file(SKILL_MARKER_FILE).map_err(write_failure)?;
+    let removed_dir = remove_created_dir(home, dir, marker)?;
     Ok(RemovalOutcome::Removed {
         dir: dir.to_path_buf(),
         files,
@@ -366,28 +370,35 @@ fn remove_owned(
     })
 }
 
-/// Remove the package directory when this installation created it and it is now empty.
-fn remove_created_dir(dir: &Path, marker: &SkillMarker) -> Result<bool, UninstallError> {
+/// Remove the package directory when this installation created it and it is now empty. The parent is opened without following a link below the home, and the directory is removed by its name in that held parent.
+fn remove_created_dir(
+    home: &Path,
+    dir: &Path,
+    marker: &SkillMarker,
+) -> Result<bool, UninstallError> {
     if !marker.created_package_dir {
         return Ok(false);
     }
-    let mut entries = std::fs::read_dir(dir).map_err(|error| io_failure("read", dir, &error))?;
-    if entries.next().is_some() {
+    let (Some(parent), Some(name)) = (dir.parent(), dir.file_name().and_then(|name| name.to_str()))
+    else {
         return Ok(false);
+    };
+    match PackageDir::open_existing(Some(home), parent).map_err(write_failure)? {
+        Some(parent) => parent.remove_empty_dir(name).map_err(write_failure),
+        None => Ok(false),
     }
-    std::fs::remove_dir(dir).map_err(|error| io_failure("remove", dir, &error))?;
-    Ok(true)
 }
 
 /// Rewrite the marker after a harness leaves the recorded set.
-fn write_marker(dir: &Path, marker: &SkillMarker) -> Result<(), UninstallError> {
+fn write_marker(dir: &Path, held: &PackageDir, marker: &SkillMarker) -> Result<(), UninstallError> {
     let bytes = marker.to_bytes().map_err(|error| UninstallError::Io {
         detail: format!(
             "failed to serialize the skill marker for {}: {error:?}",
             dir.display()
         ),
     })?;
-    write_bytes_atomic(&dir.join(SKILL_MARKER_FILE), &bytes).map_err(write_failure)
+    held.write_atomic(SKILL_MARKER_FILE, &bytes)
+        .map_err(write_failure)
 }
 
 /// One refusal for one directory.

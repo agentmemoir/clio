@@ -57,6 +57,7 @@ use crate::cli_top_level::{
 };
 use crate::install_cli_help::{known_but_unsupported, unknown_harness};
 use crate::skill_install::{InstalledMarker, SKILL_DIR_NAME, installed_marker};
+use crate::skill_install_dir::PackageDir;
 use crate::skill_marker::SKILL_MARKER_FILE;
 use crate::skill_uninstall_guard::symlink_component;
 use crate::version_check_release;
@@ -239,7 +240,11 @@ pub(crate) fn installation_evidence(
         if !matches!(symlink_component(&package, SKILL_MARKER_FILE), Ok(false)) {
             return Err(Missing::UnreadableMarker);
         }
-        match installed_marker(&package) {
+        let installed = PackageDir::open_existing(env.home(), &package).and_then(|held| {
+            held.as_ref()
+                .map_or(Ok(InstalledMarker::Absent), installed_marker)
+        });
+        match installed {
             Ok(InstalledMarker::Absent) => {}
             // A marker that records no version, or no catalog hash, states only
             // one of the two facts this command reports. A blank field is

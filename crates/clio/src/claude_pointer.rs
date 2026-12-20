@@ -24,7 +24,7 @@
 
 use crate::agent_harness_targets::DirectWriteEnv;
 use crate::agent_harness_write::{WriteError, backup_file, read_json, write_json_atomic};
-use crate::skill_install::write_bytes_atomic;
+use crate::skill_install_dir::PackageDir;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 
@@ -59,12 +59,15 @@ pub(crate) fn install(env: &DirectWriteEnv) -> Result<(), String> {
     );
     let mut root = read_settings(&settings)?.unwrap_or_default();
     let changed = merge(&mut root, &command)?;
-    std::fs::create_dir_all(&skills)
-        .map_err(|error| format!("failed to create {}: {error}", skills.display()))?;
+    // Opened once without following a link below the home, as the skill
+    // install opens its packages, so the pointer goes into the directory that
+    // was opened and not into a link swapped in later.
+    let held = PackageDir::open(env.home(), &skills).map_err(failure)?;
     if changed {
         write_settings(&settings, root)?;
     }
-    write_bytes_atomic(&pointer, paragraph(&skills).as_bytes()).map_err(failure)
+    held.write_atomic(POINTER_FILE, paragraph(&skills).as_bytes())
+        .map_err(failure)
 }
 
 /// The paragraph the hook prints, and the one `OpenCode` loads. It names the three skill files by the absolute path of the skill folder it is given, so it reads the same from any working directory.

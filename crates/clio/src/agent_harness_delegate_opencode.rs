@@ -30,7 +30,7 @@ use crate::agent_harness_atomic_write::AnchoredTarget;
 use crate::agent_harness_targets::PORTABLE_SKILL_ROOT;
 use crate::agent_harness_write::{WriteError, effective_path, parse_jsonc_file};
 use crate::claude_pointer::paragraph;
-use crate::skill_install::write_bytes_atomic;
+use crate::skill_install_dir::PackageDir;
 use jsonc_parser::cst::{CstInputValue, CstNode};
 use std::path::{Path, PathBuf};
 
@@ -74,13 +74,8 @@ pub(super) fn install_pointer(
         )));
     }
     let edited = add_entry(&files.config, &files.paragraph)?;
-    std::fs::create_dir_all(&env.clio_config_dir).map_err(|error| {
-        refused(format!(
-            "failed to create {}: {error}",
-            env.clio_config_dir.display()
-        ))
-    })?;
-    write_bytes_atomic(&files.paragraph, paragraph(&files.skills).as_bytes())?;
+    let dir = clio_config_dir(&env.clio_config_dir)?;
+    dir.write_atomic(PARAGRAPH_FILE, paragraph(&files.skills).as_bytes())?;
     if let Some(text) = edited {
         write_config(&files.config, &text)?;
     }
@@ -164,6 +159,24 @@ pub(super) fn set_protocol(
         },
         WriteError::Io { detail } => DelegateError::VerificationFailed { detail },
     })
+}
+
+/// The Clio config directory, created when missing and held open. Its parent is
+/// followed as the rest of the Clio config is, and the directory itself is
+/// opened without following a link, so the paragraph is written into the
+/// directory that was opened and never through a link at its name.
+///
+/// # Errors
+/// The parent cannot be created, or the directory is a link or cannot be
+/// created or opened.
+fn clio_config_dir(dir: &Path) -> Result<PackageDir, DelegateError> {
+    let parent = dir
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or_else(|| refused(format!("{} has no parent directory", dir.display())))?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| refused(format!("failed to create {}: {error}", parent.display())))?;
+    Ok(PackageDir::open(Some(parent), dir)?)
 }
 
 /// The absolute paths the pointer touches. Refused when the home or the Clio config directory is unknown, so no file is written under a relative path.

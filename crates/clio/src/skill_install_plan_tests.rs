@@ -52,6 +52,12 @@ impl Scratch {
     }
 }
 
+/// Scan `package` through a held directory, its parent opened as the home.
+fn scan(package: &std::path::Path) -> Result<BTreeMap<String, String>, WriteError> {
+    let held = PackageDir::open_existing(package.parent(), package)?;
+    scan_package_dir(held.as_ref())
+}
+
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
@@ -301,7 +307,7 @@ fn a_file_beside_the_package_directory_is_not_scanned() {
     fs::write(scratch.root.join("other-skill.md"), b"not ours")
         .expect("the sibling file can be written");
 
-    let disk = scan_package_dir(&scratch.package()).expect("the package directory scans");
+    let disk = scan(&scratch.package()).expect("the package directory scans");
     assert!(
         disk.is_empty(),
         "only the package directory is read: {disk:?}"
@@ -328,7 +334,7 @@ fn the_scan_keys_each_file_by_its_relative_path_and_records_its_digest() {
     )
     .expect("the reference can be written");
 
-    let disk = scan_package_dir(&package).expect("the package directory scans");
+    let disk = scan(&package).expect("the package directory scans");
     let keys: Vec<&str> = disk.keys().map(String::as_str).collect();
     assert_eq!(keys, vec!["SKILL.md", "references/01-retrieval.md"]);
     assert_eq!(disk.get("SKILL.md"), Some(&sha256_hex(b"router")));
@@ -341,7 +347,7 @@ fn the_scan_keys_each_file_by_its_relative_path_and_records_its_digest() {
 #[test]
 fn a_package_directory_that_does_not_exist_scans_as_empty() {
     let scratch = Scratch::new("absent");
-    let disk = scan_package_dir(&scratch.package()).expect("a missing directory holds no files");
+    let disk = scan(&scratch.package()).expect("a missing directory holds no files");
     assert!(disk.is_empty(), "{disk:?}");
 }
 
@@ -421,7 +427,7 @@ fn a_leftover_temp_sibling_is_not_scanned() {
     )
     .expect("the leftover temp sibling can be written");
 
-    let disk = scan_package_dir(&package).expect("the package directory scans");
+    let disk = scan(&package).expect("the package directory scans");
     let keys: Vec<&str> = disk.keys().map(String::as_str).collect();
     assert_eq!(
         keys,
