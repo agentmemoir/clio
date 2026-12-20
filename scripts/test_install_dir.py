@@ -94,7 +94,7 @@ class InstallDirTests(unittest.TestCase):
             prelude = (
                 f"mode={mode}\n"
                 'stat() { case "$1" in -c) return 1 ;;'
-                ' -f) printf "%s %s\\n" "$mode" "$(id -u)" ;; esac; }\n'
+                ' -f) printf "0 %s %s\\n" "$mode" "$(id -u)" ;; esac; }\n'
             )
             done = self.check_install_dir(self.base / "directory", prelude)
             self.assertEqual(
@@ -103,12 +103,72 @@ class InstallDirTests(unittest.TestCase):
                 f"stat output {mode!r}: " + done.stdout + done.stderr,
             )
 
+    def test_a_sticky_parent_others_can_write_to_is_accepted_at_mode_1077(self) -> None:
+        # BSD stat spells 1077 as the special-bit digit 1 and the permission
+        # digits 77, which have no leading zero. Joined unpadded they read as
+        # 177, which has no sticky bit, so a parent the sticky bit protects is
+        # refused. The stand-in stat answers for the parent the way BSD stat
+        # does for mode 1077. A real 1077 directory cannot be used: its owner
+        # bits are empty, so the check could not even enter it.
+        team = self.base / "team"
+        team.mkdir(mode=0o755)
+        inst = team / "inst"
+        inst.mkdir(mode=0o700)
+        prelude = (
+            f"team='{team}'\n"
+            "stat() { if [ \"$3\" = \"$team\" ]; then\n"
+            "  [ \"$1\" = -f ] || return 1\n"
+            "  printf '%s\\n' \"$2\" | sed -e 's/%Mp/1/' -e 's/%Lp/77/' -e \"s/%u/$(id -u)/\"\n"
+            "else command stat \"$@\"; fi; }\n"
+        )
+        done = self.check_install_dir(inst, prelude)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.stdout.strip(), str(inst))
+
     def test_a_directory_owned_by_another_account_is_refused(self) -> None:
         # The stand-in id answers an account that does not own the directory.
         other = os.getuid() + 1
         done = self.check_install_dir(self.base, f'id() {{ printf "{other}\\n"; }}\n')
         self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("is owned by another account", done.stderr)
+
+    def test_a_parent_others_can_write_without_the_sticky_bit_is_refused(self) -> None:
+        # Another account that can write to a directory above the install
+        # directory can rename the install directory away and put its own in
+        # its place. The sticky bit stops that rename.
+        team = self.base / "team"
+        (team / "alice" / "bin").mkdir(parents=True)
+        for made in (team, team / "alice", team / "alice" / "bin"):
+            made.chmod(0o755)
+        for mode, refused in ((0o755, False), (0o775, True), (0o757, True), (0o1777, False)):
+            team.chmod(mode)
+            for path in (team / "alice" / "bin", team / "alice" / "bin" / "new"):
+                done = self.check_install_dir(path)
+                self.assertEqual(
+                    done.returncode != 0,
+                    refused,
+                    f"{path} under mode {mode:o}: " + done.stdout + done.stderr,
+                )
+                if refused:
+                    self.assertIn("without the sticky bit", done.stderr)
+        team.chmod(0o755)
+
+    def test_a_parent_owned_by_another_account_is_refused(self) -> None:
+        # The stand-in stat answers another account for the directory above
+        # the install directory only.
+        team = self.base / "team"
+        (team / "bin").mkdir(parents=True)
+        for made in (team, team / "bin"):
+            made.chmod(0o755)
+        other = os.getuid() + 1
+        prelude = (
+            f'team="{team}"\n'
+            'stat() { if [ "$3" = "$team" ]; then printf "755 %s\\n" '
+            f'"{other}"; else command stat "$@"; fi; }}\n'
+        )
+        done = self.check_install_dir(team / "bin", prelude)
+        self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(f"{team} is owned by another account", done.stderr)
 
     def test_a_link_is_judged_by_the_directory_it_names(self) -> None:
         # BSD stat reports a link itself as 755 and GNU stat as 777, so only the

@@ -202,7 +202,23 @@ dir_mode_owner() {
     if stat -c '%a %u' "$1" >/dev/null 2>&1; then
         stat_line="$(stat -c '%a %u' "$1")"
     else
-        stat_line="$(stat -f '%Lp %u' "$1")" || return 1
+        # %Lp is not zero-padded, so mode 1077 arrives as 1 and 77. The
+        # permission digits are padded to three before they are joined to the
+        # special-bit digit, or the sticky bit is lost.
+        fields="$(stat -f '%Mp %Lp %u' "$1")" || return 1
+        case "$fields" in
+            [0-7]" "[0-7]*" "[0-9]*) ;;
+            *) return 1 ;;
+        esac
+        special=${fields%% *}
+        perms=${fields#* }
+        perms=${perms%% *}
+        owner=${fields##* }
+        case "$perms" in
+            [0-7]) perms="00$perms" ;;
+            [0-7][0-7]) perms="0$perms" ;;
+        esac
+        stat_line="$special$perms $owner"
     fi
     case "$stat_line" in
         [0-7]*" "[0-9]*) printf '%s\n' "$stat_line" ;;
@@ -248,6 +264,28 @@ check_install_dir() {
         || die "$probe is writable by group or other, so another account could replace what this installer writes. Choose a directory only you can write to and re-run."
     [ "${info##* }" = "$(id -u)" ] \
         || die "$probe is owned by another account, so that account could replace what this installer writes. Choose a directory you own and re-run."
+    check_install_parents
+}
+
+# A directory above the install directory that another account can write to or
+# owns lets that account rename the install directory away and put its own in
+# its place, before this run or between the check and the write. The sticky bit
+# stops a rename by an account that owns neither the directory nor the entry.
+# probe is physical, so every directory above it is too.
+check_install_parents() {
+    parent="$probe"
+    while [ "$parent" != / ]; do
+        parent="${parent%/*}"
+        [ -n "$parent" ] || parent="/"
+        info="$(dir_mode_owner "$parent")" \
+            || die "could not read the permissions of $parent with stat, so this install cannot check that $probe is safe"
+        perm="$((0${info%% *}))"
+        [ $((perm & 022)) -eq 0 ] || [ $((perm & 01000)) -ne 0 ] \
+            || die "$parent is writable by group or other without the sticky bit, so another account could replace $probe. Choose a directory under ones only you or root can write to and re-run."
+        owner="${info##* }"
+        [ "$owner" = "$(id -u)" ] || [ "$owner" = 0 ] \
+            || die "$parent is owned by another account, so that account could replace $probe. Choose a directory under ones you or root own and re-run."
+    done
 }
 
 # --- main --------------------------------------------------------------------
