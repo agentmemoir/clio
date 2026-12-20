@@ -206,17 +206,13 @@ pub(crate) fn open_sqlite(path: &Path, flags: OpenFlags) -> Result<Connection, A
     {
         use std::os::windows::fs::OpenOptionsExt;
         const FILE_SHARE_READ_WRITE: u32 = 0x1 | 0x2;
-        crate::sqlite_vfs_windows::ensure_registered()?;
-        let path = &resolved_path(path)?;
         let held = no_follow_options()
             .read(true)
             .share_mode(FILE_SHARE_READ_WRITE)
             .open(path)
             .map_err(|e| refused(e.to_string()))?;
         refuse_link(&held, path)?;
-        let conn =
-            Connection::open_with_flags_and_vfs(path, flags, crate::sqlite_vfs_windows::VFS_NAME)
-                .map_err(|e| refused(e.to_string()));
+        let conn = Connection::open_with_flags(path, flags).map_err(|e| refused(e.to_string()));
         drop(held);
         conn
     }
