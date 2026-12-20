@@ -356,6 +356,10 @@ pub(crate) fn subject_is_shredded_sqlite(
     store: &SqliteStore,
     subject_id: &str,
 ) -> Result<bool, AmError> {
+    // A destroyed key slot refuses its subject even where no key row is left.
+    if !subject_id.is_empty() && store.kms().dek_destroyed(subject_id)? {
+        return Ok(true);
+    }
     store.with_conn(|conn| {
         let status: Option<String> = conn
             .query_row(

@@ -30,17 +30,66 @@
 //! leaves every belief under one of its two subjects and the next open
 //! finishes the work. It destroys no key. A belief whose proposition does not
 //! open, or whose subject is not `belief:` followed by its own proposition,
-//! is left as it is. Erasing the new subject erases the belief and the sync
+//! is left as it is. The key row of a generated subject that was erased
+//! before the move is dropped, because it holds the proposition text; the
+//! destroyed key slot keeps refusing that subject. Erasing the new subject erases the belief and the sync
 //! copies that name it, as for any subject.
 
 use crate::belief_store::{seal_belief_context, seal_proposition};
 use crate::dek::{CiphertextEnvelope, DekProvider};
 use crate::migrate::{IntoAmError, now_iso};
-use clio_types::{AmError, ErrorCode};
+use clio_types::{AmError, BeliefObject, ErrorCode};
 use zeroize::Zeroizing;
 
 /// Prefix of a generated belief subject.
 const PREFIX: &str = "belief:";
+
+/// The keyed form of a generated subject, for a belief an earlier version
+/// stored without `subject_id`: `belief:<belief id>` when `subject_id` is
+/// `belief:` followed by `proposition`, otherwise `None`.
+#[must_use]
+pub fn keyed_generated_subject(
+    subject_id: &str,
+    proposition: &str,
+    belief_id: &str,
+) -> Option<String> {
+    (subject_id.strip_prefix(PREFIX) == Some(proposition)).then(|| format!("{PREFIX}{belief_id}"))
+}
+
+/// The subject a belief from an older copy restores under: the keyed form of a
+/// generated subject, unless the key of the text form was destroyed. That form
+/// is then kept, so the erasure refuses the write.
+pub(crate) fn restored_subject(
+    kms: &dyn DekProvider,
+    belief: &BeliefObject,
+) -> Result<String, AmError> {
+    match keyed_generated_subject(&belief.subject_id, &belief.proposition, &belief.id) {
+        Some(keyed) if !kms.dek_destroyed(&belief.subject_id)? => Ok(keyed),
+        _ => Ok(belief.subject_id.clone()),
+    }
+}
+
+/// Key rows of erased subjects that can name a proposition. A belief id starts
+/// with `bel-`, so the keyed form is not listed.
+const SCAN_ERASED: &str = "SELECT subject_id FROM subject_keys \
+     WHERE shredded_at IS NOT NULL AND substr(subject_id, 1, 7) = 'belief:' \
+     AND substr(subject_id, 8, 4) <> 'bel-'";
+
+/// Drop such a row once no record names its subject. The destroyed key slot
+/// stays and keeps refusing the subject.
+const DROP_ERASED_SQLITE: &str = "DELETE FROM subject_keys WHERE subject_id = ?1 \
+     AND shredded_at IS NOT NULL \
+     AND NOT EXISTS (SELECT 1 FROM beliefs WHERE subject_id = ?1) \
+     AND NOT EXISTS (SELECT 1 FROM items WHERE subject_id = ?1) \
+     AND NOT EXISTS (SELECT 1 FROM task_records WHERE subject_id = ?1) \
+     AND NOT EXISTS (SELECT 1 FROM failure_records WHERE subject_id = ?1)";
+
+const DROP_ERASED_POSTGRES: &str = "DELETE FROM subject_keys WHERE subject_id = $1 \
+     AND shredded_at IS NOT NULL \
+     AND NOT EXISTS (SELECT 1 FROM beliefs WHERE subject_id = $1) \
+     AND NOT EXISTS (SELECT 1 FROM items WHERE subject_id = $1) \
+     AND NOT EXISTS (SELECT 1 FROM task_records WHERE subject_id = $1) \
+     AND NOT EXISTS (SELECT 1 FROM failure_records WHERE subject_id = $1)";
 
 /// Beliefs under a `belief:` subject that is not yet their own id's.
 const SCAN: &str = "SELECT id, subject_id, proposition_ciphertext, context_cipher \
@@ -137,9 +186,10 @@ impl Row {
         else {
             return Ok(None);
         };
-        if self.subject_id.strip_prefix(PREFIX) != Some(proposition.as_str()) {
+        let Some(subject_id) = keyed_generated_subject(&self.subject_id, &proposition, &self.id)
+        else {
             return Ok(None);
-        }
+        };
         let context = match self.context_cipher.as_deref().filter(|c| !c.is_empty()) {
             None => None,
             Some(cipher) => match open(kms, "belief.context", &self.id, cipher)? {
@@ -147,7 +197,6 @@ impl Row {
                 None => return Ok(None),
             },
         };
-        let subject_id = format!("{PREFIX}{}", self.id);
         // A destroyed key under the new subject refuses the seal: the belief
         // stays where it is rather than failing the open.
         let sealed = (|| {
@@ -222,7 +271,29 @@ pub(crate) fn move_generated_subjects_sqlite(
         tx.execute(FORGET_SQLITE, [&row.subject_id])
             .am("belief subject forget")?;
     }
+    drop_erased_sqlite(tx, kms)?;
     Ok(moved)
+}
+
+fn drop_erased_sqlite(
+    tx: &rusqlite::Transaction<'_>,
+    kms: &dyn DekProvider,
+) -> Result<(), AmError> {
+    let subjects: Vec<String> = {
+        let mut stmt = tx.prepare(SCAN_ERASED).am("erased subject scan")?;
+        let mapped = stmt.query_map([], |r| r.get(0)).am("erased subject scan")?;
+        mapped
+            .collect::<Result<_, _>>()
+            .am("erased subject scan row")?
+    };
+    for subject in subjects {
+        // A row whose key still waits to be destroyed stays.
+        if kms.dek_destroyed(&subject)? {
+            tx.execute(DROP_ERASED_SQLITE, [&subject])
+                .am("erased subject drop")?;
+        }
+    }
+    Ok(())
 }
 
 /// The Postgres twin of [`move_generated_subjects_sqlite`], in one
@@ -277,6 +348,15 @@ pub(crate) fn move_generated_subjects_postgres(
             .am("belief subject move")?;
         tx.execute(FORGET_POSTGRES, &[&row.subject_id])
             .am("belief subject forget")?;
+    }
+    for row in tx.query(SCAN_ERASED, &[]).am("erased subject scan")? {
+        let subject: String = row.get(0);
+        crate::postgres_memory::lock_subject_write_tx(&mut tx, &subject)?;
+        // A row whose key still waits to be destroyed stays.
+        if kms.dek_destroyed(&subject)? {
+            tx.execute(DROP_ERASED_POSTGRES, &[&subject])
+                .am("erased subject drop")?;
+        }
     }
     tx.commit().am("belief subject commit")?;
     usize::try_from(moved).map_err(|e| AmError::new(ErrorCode::Internal, e.to_string()))

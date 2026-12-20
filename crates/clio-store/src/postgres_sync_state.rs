@@ -336,6 +336,10 @@ pub(crate) fn subject_is_shredded_pg(
     store: &PostgresStore,
     subject_id: &str,
 ) -> Result<bool, AmError> {
+    // A destroyed key slot refuses its subject even where no key row is left.
+    if !subject_id.is_empty() && store.kms().dek_destroyed(subject_id)? {
+        return Ok(true);
+    }
     store.with_client(|client| {
         let row = client
             .query_opt(

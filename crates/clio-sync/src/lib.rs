@@ -61,6 +61,7 @@
 #![allow(clippy::module_name_repetitions)]
 
 pub mod apply;
+mod apply_belief_subject;
 mod apply_history;
 mod apply_records;
 mod bind_admission;

@@ -229,6 +229,7 @@ pub use audit_model::{
 };
 pub use batch_model::{BatchStore, BatchWrite, MAX_BATCH_OPS};
 pub use belief_store::BeliefStore;
+pub use belief_subject::keyed_generated_subject;
 pub use bootstrap::{StoreBackend, StoreOpenOptions, open_store};
 pub use compliance_store::{
     BankScopeStore, ComplianceStore, ComplianceTombstoneView, SubjectEraseOutcome, SubjectEraseSpec,

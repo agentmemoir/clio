@@ -299,8 +299,13 @@ impl Planner<'_> {
         let actor = args.ctx.actor.as_str();
         for belief in &self.envelope.entities.beliefs {
             let key = clio_types::proposition_key(&belief.proposition);
+            let subject_id = args.belief.restored_subject(belief)?;
             if let Some(existing) = args.belief.find_belief_by_proposition(bank, &key)? {
-                if existing.subject_id != belief.subject_id {
+                // A generated subject also matches the keyed subject the held
+                // belief moved to.
+                let moved = subject_id != belief.subject_id
+                    && existing.subject_id == format!("belief:{}", existing.id);
+                if !moved && existing.subject_id != belief.subject_id {
                     self.reject_reason(Some(
                         "belief proposition is held under another data subject",
                     ));
@@ -351,7 +356,7 @@ impl Planner<'_> {
             let created = BeliefObject {
                 id: import_belief_id(bank),
                 bank_id: bank.to_owned(),
-                subject_id: belief.subject_id.clone(),
+                subject_id,
                 proposition: belief.proposition.clone(),
                 // A hand-crafted bundle can carry a secret-shaped context that
                 // never passed the export scrubber. Scrub it here so no import

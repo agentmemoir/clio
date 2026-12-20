@@ -193,6 +193,22 @@ fn belief_trajectory_dedupes_and_appends() {
 }
 
 #[test]
+fn a_generated_belief_subject_imports_keyed() {
+    let h = Harness::new();
+    let ctx = h.ctx();
+    let mut old = h.belief_entities(vec![entry("2026-01-01", 0.7, "turn_1")]);
+    old.beliefs[0].subject_id = format!("belief:{}", old.beliefs[0].proposition);
+    let old = write_bundle(&old, ExportContentMode::DsarPlaintext);
+    let report = import(&h.args(&ctx, h.policy(), old.path(), false, false, None)).unwrap();
+    assert_eq!(report.would_create, 1);
+    let subject = h.store.list_beliefs(&h.bank).unwrap()[0].subject_id.clone();
+    assert!(subject.starts_with("belief:bel"), "{subject}");
+    // The same bundle again matches the held belief.
+    let again = import(&h.args(&ctx, h.policy(), old.path(), false, false, None)).unwrap();
+    assert_eq!((again.would_create, again.would_reject), (0, 0));
+}
+
+#[test]
 fn belief_of_another_subject_is_not_appended() {
     let h = Harness::new();
     let ctx = h.ctx();

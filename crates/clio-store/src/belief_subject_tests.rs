@@ -19,6 +19,7 @@ use crate::compliance_store::ComplianceStore;
 use crate::dek::{CiphertextEnvelope, DekProvider, LocalDevKms};
 use crate::erase_test_support::spec;
 use crate::sqlite::SqliteStore;
+use crate::sync_store::SyncStore;
 use crate::test_unique::{scratch_dir, unique};
 use clio_types::{BeliefObject, proposition_key};
 use std::sync::Arc;
@@ -210,6 +211,37 @@ fn a_shredded_target_subject_does_not_refuse_the_open() {
     let store = SqliteStore::open(&path, dyn_kms).expect("the store still opens");
     let (subject, _, _) = stored(&store, &belief.id);
     assert_eq!(subject, belief.subject_id, "the belief stays where it is");
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_belief_erased_before_the_move_leaves_no_text_key_row_and_stays_erased() {
+    let dir = scratch_dir("bel-erased");
+    let path = dir.join("clio.db");
+    let kms = Arc::new(LocalDevKms::new());
+    let dyn_kms = Arc::clone(&kms) as Arc<dyn DekProvider>;
+    let bank = unique("bank-erased");
+    let belief = {
+        let store = SqliteStore::open(&path, Arc::clone(&dyn_kms)).unwrap();
+        let belief = write_as_v0_2_3(&store, &bank);
+        assert_eq!(
+            store.restored_subject(&belief).unwrap(),
+            format!("belief:{}", belief.id)
+        );
+        store
+            .erase_subject(&spec(&bank, &belief.subject_id, &unique("req")))
+            .unwrap();
+        assert!(key_rows(&store).contains(&belief.subject_id));
+        belief
+    };
+
+    let store = SqliteStore::open(&path, dyn_kms).unwrap();
+    assert!(!key_rows(&store).contains(&belief.subject_id));
+    assert!(store.subject_is_shredded(&belief.subject_id).unwrap());
+    // A replayed copy keeps the erased name, so the write is refused.
+    assert_eq!(store.restored_subject(&belief).unwrap(), belief.subject_id);
+    assert!(store.create_belief(&belief, "agent").is_err());
     drop(store);
     let _ = std::fs::remove_dir_all(dir);
 }
