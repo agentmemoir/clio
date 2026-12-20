@@ -270,7 +270,6 @@ impl RetentionStore {
         }
         Self { deployment, banks }
     }
-
 }
 
 /// Name under which a stored provenance floor sits in the file.

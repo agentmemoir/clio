@@ -36,8 +36,12 @@ fn write_keeps_an_edit_made_after_setup_read_the_file() {
         ToolResult::Ok { .. }
     ));
 
-    write(&mut rt, &path, &[("rerank.provider".to_owned(), json!("cohere"))])
-        .expect("write");
+    write(
+        &mut rt,
+        &path,
+        &[("rerank.provider".to_owned(), json!("cohere"))],
+    )
+    .expect("write");
 
     let on_disk: Value =
         serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");

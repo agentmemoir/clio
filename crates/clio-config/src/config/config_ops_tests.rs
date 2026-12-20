@@ -408,7 +408,10 @@ fn a_deployment_set_waits_for_another_save_and_keeps_its_change() {
         }
     });
     std::thread::sleep(std::time::Duration::from_millis(300));
-    assert!(!path.exists(), "the set reads only once the other save ends");
+    assert!(
+        !path.exists(),
+        "the set reads only once the other save ends"
+    );
     // The other save lands while the set waits.
     let mut other = crate::config::merge::Overlay::new();
     other.insert("rerank.provider".to_owned(), json!("cohere"));
