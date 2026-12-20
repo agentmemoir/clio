@@ -245,9 +245,12 @@ fn open_marker(path: &Path) -> std::io::Result<fs::File> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    // Without `FILE_SHARE_DELETE`, so the judged entry cannot be replaced
+    // while it is held across the second open below.
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .share_mode(0x1 | 0x2)
         .open(path)?;
     let meta = file.metadata()?;
     // `is_symlink` is true for name-surrogate tags only: links and junctions.
@@ -255,7 +258,9 @@ fn open_marker(path: &Path) -> std::io::Result<fs::File> {
         return Err(std::io::Error::other("it is a link or junction"));
     }
     if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return fs::File::open(path);
+        let reopened = fs::File::open(path);
+        drop(file);
+        return reopened;
     }
     Ok(file)
 }
