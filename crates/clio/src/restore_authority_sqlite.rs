@@ -140,9 +140,9 @@ pub(super) fn classify_key_store(
 ///
 /// A missing table or column yields no values: the store simply holds no such
 /// record. A NULL value is skipped: it names no subject, which is what the
-/// `COPY` text reader does with its `\N` marker. The connection is opened
-/// read-write with `query_only` set, the pattern that lets a store recover a
-/// hot journal while a statement still cannot write.
+/// `COPY` text reader does with its `\N` marker. The member is opened
+/// read-only through [`open_member`]: a freshly extracted member has no hot
+/// journal to recover.
 fn sqlite_column(path: &Path, table: &str, column: &str) -> Result<Vec<String>, ClassifyRefusal> {
     sqlite_column_where(path, table, column, "")
 }

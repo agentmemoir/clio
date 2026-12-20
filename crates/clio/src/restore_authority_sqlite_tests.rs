@@ -337,7 +337,13 @@ fn a_member_that_is_a_link_is_refused() {
 fn a_missing_member_is_refused_and_not_created() {
     let scratch = Scratch::new("member-missing");
     let salt = deployment_salt(&scratch);
-    let missing = scratch.join("missing.db");
+    let members = scratch.join("members");
+    std::fs::create_dir(&members).expect("create the member directory");
+    // Resolved as the classifier's own scratch directory is, so the open
+    // reaches the missing name instead of stopping at a link in the
+    // temporary directory's path (`/var` on macOS).
+    let members = std::fs::canonicalize(&members).expect("resolve the member directory");
+    let missing = members.join("missing.db");
 
     let read = super::classify_sqlite_payload(&salt, &missing, &BTreeSet::new(), true);
 
