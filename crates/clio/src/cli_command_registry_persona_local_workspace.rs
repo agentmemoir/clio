@@ -105,7 +105,7 @@ const EPISTEMIC_KIND_REQUIRED: Flag = Flag {
 const SOURCE_TYPE: Flag = Flag::choice(
     "source-type",
     "T",
-    "`source_type_arg` requires it with `belief`: `user_stated|agent_inferred|third_party`.",
+    "`source_type_arg` accepts it with `belief`: `user_stated|agent_inferred|third_party`.",
     SourceType::WIRE,
 );
 
@@ -132,7 +132,7 @@ const AS_OF: Flag = Flag::text(
 
 /// The `--epistemic-kind`/`--source-type` pairing `canonical put` prints under
 /// its usage line.
-const SOURCE_TYPE_PAIRING_NOTE: &str = "--epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is required with belief and must be omitted with fact";
+const SOURCE_TYPE_PAIRING_NOTE: &str = "--epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is optional with belief and must be omitted with fact; the server sets it from the actor and lowers a higher claim";
 
 /// The global flags the canonical records accept without printing: `--bank` is
 /// documented on each usage line, so it is left out here.

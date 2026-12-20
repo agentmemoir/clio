@@ -4,7 +4,7 @@
 //! # Responsibility
 //!
 //! This module is responsible for the `--epistemic-kind`/`--source-type` flag
-//! pair on the candidate write verbs: `--source-type` is required with belief,
+//! pair on the candidate write verbs: `--source-type` is optional with belief,
 //! refused with fact, and its value must be one of the published wire values.
 //!
 //! ## Owns
@@ -33,8 +33,8 @@ const SOURCE_TYPES: &[&str] = SourceType::WIRE;
 
 /// Resolve `--source-type` against `--epistemic-kind`.
 ///
-/// The two flags are a pair: a belief needs a source type and a fact must not
-/// carry one. Checked here, at the flag boundary with every other caller-supplied
+/// The two flags are a pair: a belief may name a source type (the server sets it
+/// from the actor when absent) and a fact must not carry one. Checked here, at the flag boundary with every other caller-supplied
 /// flag value, so a mistake is a usage error that names both flags and the valid
 /// values rather than an `invalid_argument` from the domain layer. Returns the
 /// value to forward, or `None` when the flag was absent.
@@ -48,10 +48,6 @@ pub(crate) fn source_type_arg<'a>(
     };
     let values = SOURCE_TYPES.join("|");
     match (kind, source) {
-        ("belief", None) => Err(CliError::usage_hint(
-            format!("--epistemic-kind belief requires --source-type ({values})"),
-            format!("add one of: {}", SOURCE_TYPES.join(", ")),
-        )),
         ("fact", Some(_)) => Err(CliError::usage_hint(
             format!(
                 "--epistemic-kind fact must not include --source-type; set it only for belief ({values})"

@@ -5,14 +5,15 @@
 //!
 //! This module is responsible for MCP-surface coverage of the ephemeral
 //! scratchpad (quotas + isolation from retrieval) and the single-slot
-//! canonical tools (supersession, admission rejection, snapshot passthrough).
+//! canonical tools (supersession, admission rejection, snapshot passthrough),
+//! the reviewer `validate` tool, and the read-only `stats` reporter.
 //!
 //! ## Owns
-//! - Dispatcher-level assertions for `scratchpad_*` and `canonical_*`
+//! - Dispatcher-level assertions for `scratchpad_*`, `canonical_*`, `validate`,
+//!   and `stats`
 //!
 //! ## Does not own
-//! - Shared-surface, `validate`, and `stats` assertions (see
-//!   `additive_tools_shared_tests`)
+//! - Shared-surface assertions (see `additive_tools_shared_tests`)
 //! - Shared state/dispatch fixtures (see `additive_tools_test_support_tests`)
 //!
 //! ## Boundary
@@ -345,4 +346,72 @@ fn canonical_put_snapshot_round_trips_through_canonical_get() {
     .unwrap();
     assert_eq!(got["snapshot"]["entity"], json!("db-a"));
     assert_eq!(got["snapshot"]["amount"], json!(1));
+}
+
+// ---------- validate ----------
+
+#[test]
+fn validate_reviewer_actions() {
+    let s = state();
+    call(&s, "store", store_args("itm-v"));
+    let item_id = "itm-v";
+
+    let attest = call(
+        &s,
+        "validate",
+        json!({
+            "item_id": item_id, "action": "attest", "note": "verified", "bank": "bank-a", "actor": "agent"
+        }),
+    );
+    assert_eq!(attest["ok"], json!(true), "{attest}");
+    assert_eq!(attest["applied"], false);
+
+    let note_free = call(
+        &s,
+        "validate",
+        json!({
+            "item_id": item_id, "action": "attest", "bank": "bank-a", "actor": "agent"
+        }),
+    );
+    assert_eq!(note_free["ok"], json!(true));
+
+    let destructive = call(
+        &s,
+        "validate",
+        json!({
+            "item_id": item_id, "action": "invalidate", "bank": "bank-a", "actor": "agent"
+        }),
+    );
+    assert_eq!(destructive["ok"], json!(false));
+
+    let invalidated = call(
+        &s,
+        "validate",
+        json!({
+            "item_id": item_id, "action": "invalidate", "note": "stale", "bank": "bank-a", "actor": "agent"
+        }),
+    );
+    assert_eq!(invalidated["ok"], json!(true));
+    assert!(
+        s.store
+            .get_memory_item("bank-a", item_id)
+            .unwrap()
+            .unwrap()
+            .tx_until
+            .is_some()
+    );
+}
+
+// ---------- stats ----------
+
+#[test]
+fn stats_counts_stay_bank_scoped() {
+    let s = state();
+    call(&s, "store", store_args("itm-stats"));
+    let report = call_read(&s, "stats", json!({"bank": "bank-a", "actor": "agent"})).unwrap();
+    assert_eq!(report["bank"], "bank-a");
+    assert!(report["items_total"].as_u64().unwrap_or(0) >= 1);
+    let other = call_read(&s, "stats", json!({"actor": "agent"})).unwrap();
+    assert_eq!(other["bank"], s.default_bank);
+    assert_eq!(other["items_total"], 0);
 }

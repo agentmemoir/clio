@@ -116,7 +116,7 @@ const UNPRINTED_GLOBALS_OUTSIDE_BANK: &[&str] = &["db", "backend", "actor", "no-
 
 /// The `--epistemic-kind`/`--source-type` pairing `triple add` prints under
 /// its usage line.
-const SOURCE_TYPE_PAIRING_NOTE: &str = "--epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is required with belief and must be omitted with fact";
+const SOURCE_TYPE_PAIRING_NOTE: &str = "--epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is optional with belief and must be omitted with fact; the server sets it from the actor and lowers a higher claim";
 
 /// `triple query`'s usage line: its three positionals are nested optionals, a
 /// shape the assembled form cannot print.
@@ -206,7 +206,7 @@ pub(crate) const TRIPLE_ADD: CommandSpec = CommandSpec {
         Flag::choice(
             "source-type",
             "T",
-            "`source_type_arg` requires it with `belief`: `user_stated|agent_inferred|third_party`.",
+            "`source_type_arg` accepts it with `belief`: `user_stated|agent_inferred|third_party`.",
             SourceType::WIRE,
         ),
         Flag::float(

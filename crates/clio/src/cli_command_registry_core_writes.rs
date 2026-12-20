@@ -116,7 +116,7 @@ const CONFIDENCE: Flag = Flag::float("confidence", "N", "`parse_unit_f64` bounds
 const SOURCE_TYPE: Flag = Flag::choice(
     "source-type",
     "T",
-    "Names belief provenance (`user_stated`, `agent_inferred`, `third_party`); required with belief.",
+    "Names belief provenance (`user_stated`, `agent_inferred`, `third_party`); belief only, set from the actor when absent.",
     SourceType::WIRE,
 );
 
@@ -149,7 +149,7 @@ const ADMIT_FILE_ALTERNATE: &str = "clio admit --file ops.json [--bank BANK] [--
 /// The `--epistemic-kind`/`--source-type` pairing `remember`, `admit`,
 /// `triple add`, `canonical put`, and `shared store` print under their usage
 /// lines.
-const SOURCE_TYPE_PAIRING_NOTE: &str = "--epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is required with belief and must be omitted with fact";
+const SOURCE_TYPE_PAIRING_NOTE: &str = "--epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is optional with belief and must be omitted with fact; the server sets it from the actor and lowers a higher claim";
 
 /// The `correct` printed line: `--confirm` gates the live run and prints bare,
 /// but the confirm gate owns the refusal (a run without it is refused with

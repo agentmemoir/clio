@@ -78,21 +78,6 @@ fn triple_add_requires_three_positionals() {
 }
 
 #[test]
-fn triple_add_belief_without_source_type_is_refused() {
-    // Source_type is required iff belief, refused at the flag boundary.
-    let s = state();
-    let (code, out, err) = run_write_state(
-        "triple add",
-        &["a", "b", "c", "--epistemic-kind", "belief"],
-        &s,
-        false,
-    );
-    assert_eq!(code, ExitCode::from(2), "{out}{err}");
-    assert!(err.contains("--source-type"), "{err}");
-    assert!(err.contains("belief"), "{err}");
-}
-
-#[test]
 fn triple_add_dry_run_writes_nothing() {
     let s = state();
     let (code, out, err) =

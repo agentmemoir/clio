@@ -426,6 +426,7 @@ fn every_published_fallback_clause_names_the_form_the_selector_produced() {
                 .expect("the stored snapshot renders within the byte cap"),
             HitForm::Reference => format!("{REFERENCE_MARKER}{ARM_ITEM}"),
         };
+        let expected = format!(r#"<memory id="{ARM_ITEM}" kind="fact">{expected}</memory>"#);
         assert_eq!(
             memory["text"].as_str().expect("section text"),
             expected,
