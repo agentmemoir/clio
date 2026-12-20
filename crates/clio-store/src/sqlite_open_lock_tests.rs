@@ -273,6 +273,27 @@ fn an_in_memory_target_takes_no_hold_and_leaves_no_lock_file() {
     );
 }
 
+/// Only the exact name `:memory:` is in-memory to SQLite. A file of that name
+/// in a directory is a store file, so it takes the hold and is owner-only.
+#[test]
+fn a_file_named_memory_in_a_directory_is_opened_as_a_file_store() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new("memory-name");
+    let path = scratch.join(":memory:");
+    let store = SqliteStore::open(&path, Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>)
+        .expect("the store opens");
+    drop(store);
+    let mode = std::fs::metadata(&path)
+        .expect("the store is a file")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600, "the file is owner-only");
+    assert!(
+        crate::store_lock::lock_file_path(&path).exists(),
+        "the open took the store hold"
+    );
+}
+
 #[test]
 fn an_unwritable_directory_does_not_break_a_read_only_open_whose_lock_file_exists() {
     let scratch = Scratch::new("unwritable-dir");

@@ -100,3 +100,37 @@ fn a_symlink_at_the_staged_path_is_refused() {
         "the planted link is left as it was"
     );
 }
+
+/// On Windows the staged create does not follow a link planted at the staged
+/// path, so `VACUUM INTO` never writes where it points.
+#[cfg(windows)]
+#[test]
+fn a_reparse_point_at_the_staged_path_is_refused() {
+    let scratch = Scratch::new("reparse-point");
+    let source = scratch.join("clio.db");
+    populated_store(&source, 1);
+    let elsewhere = scratch.join("elsewhere.db");
+    let staged = scratch.join("staged.db");
+    std::os::windows::fs::symlink_file(&elsewhere, &staged).expect("plant a link");
+
+    let error = snapshot_sqlite_into(&source, &staged).expect_err("a link is refused");
+
+    assert_eq!(error.code, ErrorCode::InvalidArgument);
+    assert!(!elsewhere.exists(), "nothing was written through the link");
+}
+
+/// SQLite's own open of the target still succeeds while the staged file is
+/// held without delete sharing.
+#[cfg(windows)]
+#[test]
+fn a_snapshot_fills_the_held_staged_target_reparse_point_guard() {
+    let scratch = Scratch::new("held-target");
+    let source = scratch.join("clio.db");
+    populated_store(&source, 1);
+    let staged = scratch.join("staged.db");
+
+    snapshot_sqlite_into(&source, &staged).expect("the copy completes");
+
+    let size = std::fs::metadata(&staged).expect("the staged copy").len();
+    assert!(size > 0, "VACUUM INTO wrote the copy");
+}

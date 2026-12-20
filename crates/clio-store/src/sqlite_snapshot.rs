@@ -151,10 +151,13 @@ pub fn snapshot_sqlite_into(source: &Path, staged: &Path) -> Result<SnapshotFact
     // makes the copy fail with "attempt to write a readonly database". The
     // open mode is the stronger guarantee anyway — SQLite cannot write a
     // connection opened `SQLITE_OPEN_READ_ONLY`.
-    create_staged_target(staged)?;
+    let held = create_staged_target(staged)?;
     // From here the staged path is this run's to clean up: only a returned
     // `Ok` hands it over, so a half-written copy never outlives a failed run.
     let mut staged_copy = StagedCopy::new(staged);
+    // Bound after `staged_copy`, so a failure closes the held target before
+    // the cleanup removes it.
+    let held = held;
     // The clock and the stamp bracket the copy and nothing else, so the stamp is
     // when the copy began and the duration is the copy's own cost. Both are read
     // before the call because the copy is the part the manifest describes.
@@ -165,6 +168,7 @@ pub fn snapshot_sqlite_into(source: &Path, staged: &Path) -> Result<SnapshotFact
     let target = crate::sqlite_path::resolved_path(staged)?;
     conn.execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()])
         .am("copy the store into the staged snapshot")?;
+    drop(held);
     let duration_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
 
     let facts = measure(staged, &conn, started_at, duration_ms)?;
@@ -228,22 +232,28 @@ fn measure(
     })
 }
 
-/// Create `staged` as a new, empty, owner-only file for `VACUUM INTO` to fill.
+/// Create `staged` as a new, empty, owner-only file for `VACUUM INTO` to fill,
+/// and return it open.
 ///
 /// SQLite would otherwise create the file itself with the process umask, so the
 /// copy would be readable by others until a later `chmod`. An exclusive create
 /// with mode 0600 in the same `open` leaves no such window, and it refuses any
-/// existing entry at the path, a symlink included, without touching it.
-pub(crate) fn create_staged_target(staged: &Path) -> Result<(), AmError> {
-    let mut options = std::fs::OpenOptions::new();
+/// existing entry at the path, a link included, without touching it. On
+/// Windows the create does not follow a link either, and the returned handle
+/// shares no delete access: SQLite's own open of the target shares read and
+/// write, so while the caller holds it the created file cannot be renamed or
+/// replaced by a link before `VACUUM INTO` opens it.
+pub(crate) fn create_staged_target(staged: &Path) -> Result<std::fs::File, AmError> {
+    let mut options = crate::sqlite_path::no_follow_options();
     options.create_new(true).write(true);
-    #[cfg(unix)]
+    #[cfg(windows)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        use std::os::windows::fs::OpenOptionsExt;
+        // `FILE_SHARE_READ | FILE_SHARE_WRITE`, without `FILE_SHARE_DELETE`.
+        options.share_mode(0x1 | 0x2);
     }
     match options.open(staged) {
-        Ok(_) => Ok(()),
+        Ok(held) => Ok(held),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(AmError::new(
             ErrorCode::InvalidArgument,
             format!(

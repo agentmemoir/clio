@@ -111,13 +111,17 @@ pub fn snapshot_key_store_into(source: &Path, staged: &Path) -> Result<(u64, Str
     let conn = crate::sqlite_path::open_sqlite(source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.busy_timeout(crate::sqlite::STORE_BUSY_TIMEOUT)
         .am("key store snapshot busy timeout")?;
-    crate::sqlite_snapshot::create_staged_target(staged)?;
+    let held = crate::sqlite_snapshot::create_staged_target(staged)?;
     let mut staged_copy = crate::sqlite_snapshot::StagedCopy::new(staged);
+    // Bound after `staged_copy`, so a failure closes the held target before
+    // the cleanup removes it.
+    let held = held;
     // The target is bound, not interpolated, so a quote in the path cannot
     // become SQL.
     let target = crate::sqlite_path::resolved_path(staged)?;
     conn.execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()])
         .am("copy the key store into the staged snapshot")?;
+    drop(held);
     drop(conn);
     let digest = crate::sqlite_snapshot::digest_file(staged)?;
     staged_copy.release();
