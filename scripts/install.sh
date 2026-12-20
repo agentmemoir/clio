@@ -199,10 +199,11 @@ check_key_pin() {
 # octal mode, and macOS ships the BSD one. Anything that is not the two fields
 # this expects is an error rather than a mode of zero.
 dir_mode_owner() {
-    if stat -c '%a %u' "$1" >/dev/null 2>&1; then
-        stat_line="$(stat -c '%a %u' "$1")"
+    # -L reads the directory a link names, which is where the binary is written.
+    if stat -L -c '%a %u' "$1" >/dev/null 2>&1; then
+        stat_line="$(stat -L -c '%a %u' "$1")"
     else
-        stat_line="$(stat -f '%Lp %u' "$1")" || return 1
+        stat_line="$(stat -L -f '%Lp %u' "$1")" || return 1
     fi
     case "$stat_line" in
         [0-7]*" "[0-9]*) printf '%s\n' "$stat_line" ;;
@@ -210,8 +211,9 @@ dir_mode_owner() {
     esac
 }
 
-# A directory another account can write to lets that account put an entry where
-# this installer is about to write, so it is refused before anything is created.
+# A directory another account can write to or owns lets that account put an entry
+# where this installer is about to write, so it is refused before anything is
+# created.
 # A directory that does not exist yet is judged by the nearest one that does,
 # because that is the one it will be created inside.
 check_install_dir() {
@@ -230,9 +232,8 @@ check_install_dir() {
     perm="$((0${info%% *}))"
     [ $((perm & 022)) -eq 0 ] \
         || die "$probe is writable by group or other, so another account could replace what this installer writes. Choose a directory only you can write to and re-run."
-    if [ "${info##* }" != "$(id -u)" ]; then
-        log "warning: $probe is not owned by you, so its owner can change what is installed there"
-    fi
+    [ "${info##* }" = "$(id -u)" ] \
+        || die "$probe is owned by another account, so that account could replace what this installer writes. Choose a directory you own and re-run."
 }
 
 # --- main --------------------------------------------------------------------

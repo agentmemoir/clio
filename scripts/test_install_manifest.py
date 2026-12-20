@@ -415,7 +415,7 @@ class ManifestSignatureTests(InstallerCase):
         for mode, refused in (("700", False), ("775", True), ("not-a-mode", True)):
             prelude = (
                 f"mode={mode}\n"
-                'stat() { case "$1" in -c) return 1 ;;'
+                'stat() { case "$2" in -c) return 1 ;;'
                 ' -f) printf "%s %s\\n" "$mode" "$(id -u)" ;; esac; }\n'
             )
             done = self.check_install_dir(self.base / "directory", prelude)
@@ -425,10 +425,29 @@ class ManifestSignatureTests(InstallerCase):
                 f"stat output {mode!r}: " + done.stdout + done.stderr,
             )
 
-    def test_a_directory_owned_by_another_account_warns(self) -> None:
-        done = self.check_install_dir(self.base, 'id() { printf "0\\n"; }\n')
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("is not owned by you", done.stderr)
+    def test_a_directory_owned_by_another_account_is_refused(self) -> None:
+        # The stand-in id answers an account that does not own the directory.
+        other = os.getuid() + 1
+        done = self.check_install_dir(self.base, f'id() {{ printf "{other}\\n"; }}\n')
+        self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("is owned by another account", done.stderr)
+
+    def test_a_link_is_judged_by_the_directory_it_names(self) -> None:
+        # BSD stat reports a link itself as 755 and GNU stat as 777, so only the
+        # directory the link names gives the mode the binary is written under.
+        for mode, refused in ((0o700, False), (0o777, True)):
+            target = self.base / f"target-{mode:o}"
+            target.mkdir()
+            target.chmod(mode)
+            link = self.base / f"link-{mode:o}"
+            link.symlink_to(target)
+            for path in (link, link / "bin"):
+                done = self.check_install_dir(path)
+                self.assertEqual(
+                    done.returncode != 0,
+                    refused,
+                    f"{path} to mode {mode:o}: " + done.stdout + done.stderr,
+                )
 
 
 if __name__ == "__main__":
