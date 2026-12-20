@@ -10,7 +10,8 @@
 //!
 //! ## Owns
 //! - The `ModelFetcher` seam and its real HTTP implementation
-//! - The per-run temporary file, the length and digest checks, and the rename
+//! - The per-run temporary file, the length and digest checks, and the rename,
+//!   which places the file that was checked or nothing
 //! - The local-copy install, which takes the same checks without a socket
 //!
 //! ## Does not own
@@ -197,7 +198,8 @@ fn stream_to_file(
     }
     file.sync_all()
         .map_err(|e| format!("cannot flush {}: {e}", part.display()))?;
-    drop(file);
+    // The file stays open until after the rename, so the entry that lands at the
+    // destination can be compared with the file that was written and checked.
     if written == 0 {
         return Err(
             "the answer carried no bytes, so the download was refused; run `clio setup` again"
@@ -222,13 +224,60 @@ fn stream_to_file(
             dest.display()
         ));
     }
-    std::fs::rename(&part, dest).map_err(|e| {
+    place_checked(&file, &part, dest)?;
+    Ok(written)
+}
+
+/// Rename this run's temporary file over `dest`, then confirm the entry now at
+/// `dest` is the file `written` has open.
+///
+/// The rename moves whatever entry sits at the temporary name, so an entry put
+/// there after the checks (another file, or a link) would otherwise become the
+/// model. Such an entry is removed and the download is refused.
+fn place_checked(written: &std::fs::File, part: &Path, dest: &Path) -> Result<(), String> {
+    std::fs::rename(part, dest).map_err(|e| {
         format!(
             "cannot move the download into place at {}: {e}",
             dest.display()
         )
     })?;
-    Ok(written)
+    if is_written_file(written, dest).unwrap_or(false) {
+        return Ok(());
+    }
+    match std::fs::remove_file(dest) {
+        Ok(()) => Err(format!(
+            "the file moved into place at {} is not the download that was checked, so it was \
+             removed; run `clio setup` again",
+            dest.display()
+        )),
+        Err(e) => Err(format!(
+            "the entry moved into place at {} is not the download that was checked, and it could \
+             not be removed ({e}); remove it and run `clio setup` again",
+            dest.display()
+        )),
+    }
+}
+
+/// Whether the entry at `path` itself, not followed, is the file `written` has
+/// open: a regular file on the same device and inode. Outside Unix the standard
+/// library has no stable file id, so there a regular file at the name is all
+/// that is checked.
+fn is_written_file(written: &std::fs::File, path: &Path) -> std::io::Result<bool> {
+    let placed = std::fs::symlink_metadata(path)?;
+    if !placed.file_type().is_file() {
+        return Ok(false);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let written = written.metadata()?;
+        Ok(placed.dev() == written.dev() && placed.ino() == written.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = written;
+        Ok(true)
+    }
 }
 
 /// This run's half-written file: a sibling of `dest` on the same filesystem, so
@@ -253,6 +302,10 @@ fn to_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 #[path = "setup_extract_model_stream_tests.rs"]
 mod stream_tests;
+
+#[cfg(all(test, unix))]
+#[path = "setup_extract_model_place_tests.rs"]
+mod place_tests;
 
 #[cfg(test)]
 #[path = "setup_extract_model_http_tests.rs"]

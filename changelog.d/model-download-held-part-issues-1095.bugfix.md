@@ -1,0 +1,1 @@
+`clio setup` now places the extract model file it downloaded and checked, or nothing: another file or a link put at the download's temporary name before it is moved into place is removed and the download is refused, instead of becoming the model.
