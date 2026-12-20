@@ -145,6 +145,60 @@ fn a_symlink_at_the_lock_path_is_refused_and_its_target_is_unchanged() {
     let _ = std::fs::remove_dir(&dir);
 }
 
+/// A directory junction made with `mklink /J`, which needs no privilege.
+#[cfg(windows)]
+fn junction(link: &Path, target: &Path) {
+    let done = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .expect("run mklink");
+    assert!(done.status.success(), "mklink /J failed: {done:?}");
+}
+
+/// On Windows the lock is opened as the entry at its path, so a file link
+/// there is refused and the file it points at keeps its bytes.
+#[cfg(windows)]
+#[test]
+fn a_file_link_reparse_point_at_the_lock_path_is_refused() {
+    let store = tmp("win-link");
+    let victim = store.with_extension("victim");
+    std::fs::write(&victim, b"unchanged").expect("write the victim");
+    let lock_path = lock_file_path(&store);
+    std::os::windows::fs::symlink_file(&victim, &lock_path).expect("plant the link");
+
+    let err = ExclusiveHold::acquire(&store).expect_err("a link at the lock path is refused");
+    assert_eq!(err.code, crate::error::ErrorCode::Internal);
+    assert!(err.message.contains("it is a link or junction"), "{err}");
+    assert_eq!(std::fs::read(&victim).expect("the victim"), b"unchanged");
+
+    let _ = std::fs::remove_file(&lock_path);
+    let _ = std::fs::remove_file(&victim);
+}
+
+/// A directory junction at the lock path is refused as a link, not reported
+/// as access denied, and nothing is created inside its target.
+#[cfg(windows)]
+#[test]
+fn a_junction_reparse_point_at_the_lock_path_is_refused() {
+    let store = tmp("win-junction");
+    let target = store.with_extension("target");
+    std::fs::create_dir_all(&target).expect("create the junction target");
+    let lock_path = lock_file_path(&store);
+    junction(&lock_path, &target);
+
+    let err = ExclusiveHold::acquire(&store).expect_err("a junction is refused");
+    assert!(err.message.contains("it is a link or junction"), "{err}");
+    assert_eq!(
+        std::fs::read_dir(&target).expect("read the target").count(),
+        0
+    );
+
+    let _ = std::fs::remove_dir(&lock_path);
+    let _ = std::fs::remove_dir(&target);
+}
+
 #[test]
 fn a_contended_hold_still_reports_its_lock_path() {
     // The refusal path names the lock through the hold it could not take, so

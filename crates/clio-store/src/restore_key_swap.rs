@@ -166,18 +166,17 @@ fn copy_then_swap_at(staged: &Path, destination: &Path, temp: &Path) -> KeySwapR
 ///
 /// The temp path is predictable, so this never writes through whatever is
 /// already there: an exclusive create fails with `AlreadyExists` instead of
-/// following a symlink or truncating a planted file. The key material is
+/// following a symlink or truncating a planted file. The open goes through
+/// the store's no-follow options, so on Windows it names a link or junction
+/// at the path itself, a dangling one included, and does not rely on how the
+/// standard library opens an exclusive create. The key material is
 /// owner-only from the first byte, and there is no retry and no parent
 /// creation, so a failure is the caller's to report.
 fn create_staging_file(path: &Path) -> std::io::Result<File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options.open(path)
+    crate::sqlite_path::no_follow_options()
+        .create_new(true)
+        .write(true)
+        .open(path)
 }
 
 #[cfg(test)]
