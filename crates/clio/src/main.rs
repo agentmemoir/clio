@@ -232,6 +232,7 @@ mod setup_verify;
 mod setup_wizard;
 mod sigpipe;
 mod skill_install;
+mod skill_install_dir;
 mod skill_install_plan;
 mod skill_install_text;
 mod skill_marker;

@@ -332,3 +332,33 @@ fn a_second_run_writes_nothing_in_either_root() {
         "every root says nothing was written: {text}"
     );
 }
+
+/// Regression for #996: the link check ran while the install was planned and
+/// the write resolved the package path again, so a link swapped in after the
+/// check received every asset.
+#[test]
+fn a_link_swapped_in_after_the_plan_receives_no_asset() {
+    let scratch = Scratch::new("swap-after-plan");
+    let victim = scratch.root.join("victim");
+    fs::create_dir_all(&victim).expect("the victim directory can be created");
+    fs::create_dir_all(scratch.root.join(".agents")).expect("the agents directory can be created");
+    std::os::unix::fs::symlink(&victim, scratch.root.join(".agents/skills"))
+        .expect("the link can be created");
+    let package = scratch.root.join(".agents/skills").join(SKILL_DIR_NAME);
+    let files: Vec<String> = SKILL_ASSETS
+        .iter()
+        .map(|(name, _)| (*name).to_owned())
+        .collect();
+    let marker = SkillMarker::from_assets(SKILL_ASSETS, &skill_marker::catalog_hash());
+    let written = write_package(
+        Some(&scratch.root),
+        &package,
+        SKILL_ASSETS,
+        &files,
+        Vec::new(),
+        &marker,
+    );
+    assert!(written.is_err(), "the write refuses the link: {written:?}");
+    let entries = fs::read_dir(&victim).expect("readable").count();
+    assert_eq!(entries, 0, "no asset is written through the link");
+}
