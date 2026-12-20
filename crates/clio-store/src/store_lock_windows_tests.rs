@@ -21,3 +21,28 @@ fn a_reparse_point_at_the_lock_path_is_refused_and_its_target_is_unchanged() {
     assert_eq!(std::fs::read(&victim).expect("read the victim"), b"victim");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #1025: a directory junction at the lock path is opened as itself and
+/// refused as a link, not reported as access denied.
+#[test]
+fn a_junction_reparse_point_at_the_lock_path_is_refused_as_a_link() {
+    let dir = crate::test_unique::scratch_dir("clio-store-lock-junction");
+    let store = dir.join("clio.db");
+    let target = dir.join("target");
+    std::fs::create_dir(&target).expect("create the junction target");
+    let lock_path = lock_file_path(&store);
+    let made = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&lock_path)
+        .arg(&target)
+        .output()
+        .expect("run mklink");
+    assert!(made.status.success(), "mklink /J failed: {made:?}");
+    let refused = ExclusiveHold::acquire(&store).expect_err("a junction lock is refused");
+    assert!(
+        refused.message.contains("link or junction"),
+        "{}",
+        refused.message
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

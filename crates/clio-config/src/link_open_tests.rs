@@ -143,7 +143,8 @@ fn a_junction_reparse_point_at_a_file_path_is_refused_as_a_link() {
 }
 
 /// #1025: the token-store lock opens through `open_entry`, so a dangling link
-/// at the lock path is refused and nothing is created at its target.
+/// at the lock path is refused and nothing is created at its target, and a
+/// junction there is refused as a link, not as access denied.
 #[test]
 fn a_reparse_point_at_the_token_lock_is_refused_and_nothing_is_created() {
     let dir = Scratch::new("token-lock");
@@ -154,10 +155,19 @@ fn a_reparse_point_at_the_token_lock_is_refused_and_nothing_is_created() {
     crate::auth_tokens_lock::ExclusiveHold::acquire(&store)
         .expect_err("a linked lock file is refused");
     assert!(!absent.exists(), "nothing is created through the link");
+
+    fs::remove_file(&lock).expect("remove the link");
+    let target = dir.0.join("target");
+    fs::create_dir(&target).expect("create the junction target");
+    junction(&lock, &target);
+    let err = crate::auth_tokens_lock::ExclusiveHold::acquire(&store)
+        .expect_err("a junction lock file is refused");
+    assert!(err.message.contains("link or junction"), "{}", err.message);
 }
 
 /// #1025: the config backup opens its source through `open_entry`, so a link
-/// at the source is refused as forbidden and its target is not copied.
+/// or junction at the source is refused as forbidden, a directory there is
+/// refused as forbidden too, and nothing is copied.
 #[test]
 fn a_reparse_point_at_a_backup_source_is_refused() {
     let dir = Scratch::new("backup-source");
@@ -165,13 +175,31 @@ fn a_reparse_point_at_a_backup_source_is_refused() {
     fs::write(&victim, b"{}").expect("write the victim");
     let source = dir.0.join("config.json");
     std::os::windows::fs::symlink_file(&victim, &source).expect("plant the link");
-    let err =
-        crate::config::backup_config_file(&source).expect_err("a linked backup source is refused");
-    assert_eq!(
-        err.code,
-        clio_types::ErrorCode::Forbidden,
-        "{}",
-        err.message
-    );
+    let target = dir.0.join("target");
+    fs::create_dir(&target).expect("create the junction target");
+    let junctioned = dir.0.join("junction.json");
+    junction(&junctioned, &target);
+    for path in [&source, &junctioned, &target] {
+        let err = crate::config::backup_config_file(path).expect_err("the source is refused");
+        assert_eq!(
+            err.code,
+            clio_types::ErrorCode::Forbidden,
+            "{}",
+            err.message
+        );
+    }
     assert!(!dir.0.join("backups").exists(), "no backup is written");
+}
+
+/// #1025: the key-store record opens through `open_entry`, so a junction at
+/// the record is refused as a link, not as access denied.
+#[test]
+fn a_junction_reparse_point_at_the_key_store_record_is_refused_as_a_link() {
+    let dir = Scratch::new("key-record");
+    let target = dir.0.join("target");
+    fs::create_dir(&target).expect("create the junction target");
+    let record = dir.0.join("keystore-record");
+    junction(&record, &target);
+    let err = crate::secret_key_source::read(Some(&record)).expect_err("a junction is refused");
+    assert!(err.message.contains("link or junction"), "{}", err.message);
 }
