@@ -1,0 +1,1 @@
+Opening a store lowers belief items that an earlier version stored as `user_stated` although an agent wrote them to `agent_inferred`. Only items whose audit record shows a write by an actor other than `user` move; other rows keep their stored source type. Belief trajectory rows are not changed by this step (see issue 1062).
