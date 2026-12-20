@@ -62,6 +62,7 @@ pub mod retention_mission;
 pub mod retention_resolved;
 pub mod retention_schema;
 pub mod retention_store;
+mod retention_store_save;
 pub mod secret;
 pub mod secret_key;
 pub mod secret_key_file;

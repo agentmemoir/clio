@@ -230,3 +230,34 @@ fn a_request_carrying_an_older_version_is_refused() {
     );
     assert_eq!(get["source"], serde_json::json!("builtin"));
 }
+
+#[test]
+fn a_deployment_default_set_keeps_a_bank_another_process_saved() {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("time")
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!("am-retention-stale-{nanos}.json"));
+    let mut rt = Runtime::with_env(&|_| None);
+    rt.set_retention_path(path.clone());
+    // Another process saves bank-b after this runtime loaded the store.
+    let mut other = crate::retention_store::RetentionStore::default();
+    other
+        .set_bank("bank-b", RetentionProfile::default())
+        .expect("bank-b");
+    other.save(&path).expect("other save");
+
+    let ToolResult::Ok { .. } = rt.retention_profile_set_deployment(RetentionProfile::default())
+    else {
+        panic!("set deployment");
+    };
+
+    let on_disk = crate::retention_store::RetentionStore::load(&path).expect("load");
+    assert!(on_disk.deployment.is_some());
+    assert!(
+        on_disk.banks.contains_key("bank-b"),
+        "the other process's bank is kept"
+    );
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(crate::auth_tokens_lock::lock_file_path(&path));
+}

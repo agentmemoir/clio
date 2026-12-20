@@ -93,15 +93,7 @@ impl Runtime {
         bank: &str,
         profile: RetentionProfile,
     ) -> Result<RetentionProfileSetData, AmError> {
-        let previous = self.retention.bank_override(bank).cloned();
-        self.retention.set_bank(bank, profile.clone())?;
-        let persisted = match self.persist_retention() {
-            Ok(persisted) => persisted,
-            Err(e) => {
-                restore_bank_override(&mut self.retention, bank, previous);
-                return Err(e);
-            }
-        };
+        let persisted = self.update_retention(|store| store.set_bank(bank, profile.clone()))?;
         log::info(
             "retention_profile_set",
             &[("bank", bank), ("scope", "bank")],
@@ -130,15 +122,7 @@ impl Runtime {
         &mut self,
         profile: RetentionProfile,
     ) -> Result<RetentionProfileSetData, AmError> {
-        let previous = self.retention.deployment.clone();
-        self.retention.set_deployment(profile.clone())?;
-        let persisted = match self.persist_retention() {
-            Ok(persisted) => persisted,
-            Err(e) => {
-                self.retention.deployment = previous;
-                return Err(e);
-            }
-        };
+        let persisted = self.update_retention(|store| store.set_deployment(profile.clone()))?;
         log::info(
             "retention_profile_set",
             &[("bank", "deployment"), ("scope", "deployment")],
@@ -152,30 +136,25 @@ impl Runtime {
         })
     }
 
-    /// Write the store to disk when a path is configured; `Ok(false)` when in-memory only.
-    fn persist_retention(&self) -> Result<bool, AmError> {
-        match &self.retention_path {
+    /// Apply `change` and write the store when a path is configured;
+    /// `Ok(false)` when in-memory only.
+    ///
+    /// With a path, the change is made to the store as it is on disk under the
+    /// store's writer hold, and the in-memory store becomes what was saved. A
+    /// failure leaves the in-memory store as it was.
+    fn update_retention(
+        &mut self,
+        change: impl FnOnce(&mut RetentionStore) -> Result<(), AmError>,
+    ) -> Result<bool, AmError> {
+        match self.retention_path.clone() {
             Some(path) => {
-                self.retention.save(path)?;
+                self.retention = RetentionStore::update_file(&path, change)?;
                 Ok(true)
             }
-            None => Ok(false),
-        }
-    }
-}
-
-/// Roll the in-memory bank override back so a failed persist leaves no change.
-fn restore_bank_override(
-    store: &mut RetentionStore,
-    bank: &str,
-    previous: Option<RetentionProfile>,
-) {
-    match previous {
-        Some(profile) => store
-            .set_bank(bank, profile)
-            .expect("rollback profile was validated"),
-        None => {
-            store.clear_bank(bank);
+            None => {
+                change(&mut self.retention)?;
+                Ok(false)
+            }
         }
     }
 }

@@ -390,3 +390,37 @@ fn config_set_updates_the_bank_policy() {
     );
     assert_eq!(rt.effective_raw()["bank"]["policy"]["kind"], json!("fixed"));
 }
+
+#[test]
+fn a_deployment_set_waits_for_another_save_and_keeps_its_change() {
+    let dir = tmp("cfg-hold");
+    let path = dir.join("deployment.json");
+    let hold = crate::config::lock_deployment_file(&path).expect("hold");
+    let writer = std::thread::spawn({
+        let path = path.clone();
+        move || {
+            let mut rt = Runtime::with_env(&|_| None);
+            rt.set_deployment_path(&path);
+            matches!(
+                rt.config_set("log.level", json!("debug"), ConfigScope::Deployment),
+                ToolResult::Ok { .. }
+            )
+        }
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!path.exists(), "the set reads only once the other save ends");
+    // The other save lands while the set waits.
+    let mut other = crate::config::merge::Overlay::new();
+    other.insert("rerank.provider".to_owned(), json!("cohere"));
+    crate::config::persist::save_overlay_file(&path, &other).expect("other save");
+    drop(hold);
+    assert!(writer.join().expect("join"), "the set succeeds");
+    let on_disk = crate::config::persist::load_overlay_file(&path).expect("load");
+    assert_eq!(on_disk.get("log.level"), Some(&json!("debug")));
+    assert_eq!(
+        on_disk.get("rerank.provider"),
+        Some(&json!("cohere")),
+        "the other save is kept"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
