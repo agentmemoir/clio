@@ -30,7 +30,7 @@ use crate::agent_harness_atomic_write::AnchoredTarget;
 use crate::agent_harness_targets::PORTABLE_SKILL_ROOT;
 use crate::agent_harness_write::{WriteError, effective_path, parse_jsonc_file};
 use crate::claude_pointer::paragraph;
-use crate::skill_install::write_bytes_atomic;
+use crate::skill_install_dir::PackageDir;
 use jsonc_parser::cst::{CstInputValue, CstNode};
 use std::path::{Path, PathBuf};
 
@@ -52,7 +52,10 @@ pub(super) fn check_pointer(
         return Ok(());
     }
     let files = Files::new(record, env)?;
-    add_entry(&files.config, &files.paragraph).map(|_| ())
+    add_entry(&files.config, &files.paragraph)?;
+    // A linked Clio config directory is refused here, before the vendor
+    // command registers anything, and not only when the paragraph is written.
+    existing_clio_config_dir(&env.clio_config_dir).map(|_| ())
 }
 
 /// Write the paragraph file, then add its path to the `instructions` list. The config is checked before anything is written, and installing twice leaves one entry.
@@ -74,13 +77,8 @@ pub(super) fn install_pointer(
         )));
     }
     let edited = add_entry(&files.config, &files.paragraph)?;
-    std::fs::create_dir_all(&env.clio_config_dir).map_err(|error| {
-        refused(format!(
-            "failed to create {}: {error}",
-            env.clio_config_dir.display()
-        ))
-    })?;
-    write_bytes_atomic(&files.paragraph, paragraph(&files.skills).as_bytes())?;
+    let dir = clio_config_dir(&env.clio_config_dir)?;
+    dir.write_atomic(PARAGRAPH_FILE, paragraph(&files.skills).as_bytes())?;
     if let Some(text) = edited {
         write_config(&files.config, &text)?;
     }
@@ -119,14 +117,10 @@ pub(super) fn uninstall_pointer(
             write_config(&files.config, &root.to_string())?;
         }
     }
-    match std::fs::remove_file(&files.paragraph) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(refused(format!(
-            "failed to remove {}: {error}",
-            files.paragraph.display()
-        ))),
+    if let Some(dir) = existing_clio_config_dir(&env.clio_config_dir)? {
+        dir.remove_if_present(PARAGRAPH_FILE)?;
     }
+    Ok(())
 }
 
 /// `OpenCode` needs `"protocol": "auto"` on Clio's entry, or it fails the MCP
@@ -164,6 +158,34 @@ pub(super) fn set_protocol(
         },
         WriteError::Io { detail } => DelegateError::VerificationFailed { detail },
     })
+}
+
+/// The Clio config directory, created when missing and held open. Its parent is
+/// followed as the rest of the Clio config is, and the directory itself is
+/// opened without following a link, so the paragraph is written into the
+/// directory that was opened and never through a link at its name.
+///
+/// # Errors
+/// The parent cannot be created, or the directory is a link or cannot be
+/// created or opened.
+fn clio_config_dir(dir: &Path) -> Result<PackageDir, DelegateError> {
+    let parent = config_parent(dir)?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| refused(format!("failed to create {}: {error}", parent.display())))?;
+    Ok(PackageDir::open(Some(parent), dir)?)
+}
+
+/// The Clio config directory opened as [`clio_config_dir`] opens it, creating
+/// nothing. `None` when it does not exist.
+fn existing_clio_config_dir(dir: &Path) -> Result<Option<PackageDir>, DelegateError> {
+    Ok(PackageDir::open_existing(Some(config_parent(dir)?), dir)?)
+}
+
+/// The directory that holds the Clio config directory.
+fn config_parent(dir: &Path) -> Result<&Path, DelegateError> {
+    dir.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or_else(|| refused(format!("{} has no parent directory", dir.display())))
 }
 
 /// The absolute paths the pointer touches. Refused when the home or the Clio config directory is unknown, so no file is written under a relative path.

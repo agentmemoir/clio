@@ -51,18 +51,20 @@
 
 use crate::agent_harness::{self, SkillRoot};
 use crate::agent_harness_targets::{DirectWriteEnv, resolve_skill_root};
+use crate::agent_harness_write::WriteError;
 use crate::cli_error::{CliError, EXIT_OK, EXIT_OPERATIONAL};
 use crate::cli_top_level::{
     parse_flags, print_version_help, record_flag_names, report_usage_error,
 };
 use crate::install_cli_help::{known_but_unsupported, unknown_harness};
-use crate::skill_install::{InstalledMarker, SKILL_DIR_NAME, installed_marker};
+use crate::skill_install::{InstalledMarker, SKILL_DIR_NAME, marker_of};
+use crate::skill_install_dir::{FileRead, PackageDir};
 use crate::skill_marker::SKILL_MARKER_FILE;
 use crate::skill_uninstall_guard::symlink_component;
 use crate::version_check_release;
 use crate::version_check_semver::Version;
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 /// The portable root alone, which is what `clio install` writes with no
@@ -239,7 +241,8 @@ pub(crate) fn installation_evidence(
         if !matches!(symlink_component(&package, SKILL_MARKER_FILE), Ok(false)) {
             return Err(Missing::UnreadableMarker);
         }
-        match installed_marker(&package) {
+        let installed = held_marker(env.home(), &package);
+        match installed {
             Ok(InstalledMarker::Absent) => {}
             // A marker that records no version, or no catalog hash, states only
             // one of the two facts this command reports. A blank field is
@@ -324,6 +327,19 @@ impl Report {
 #[cfg(test)]
 #[path = "version_check_test_support.rs"]
 pub(crate) mod test_support;
+
+/// The marker in `package`, read once through the directory opened without
+/// following a link below `home`. A marker swapped for a link after the path
+/// guard is unreadable, as the guard makes a link it finds.
+fn held_marker(home: Option<&Path>, package: &Path) -> Result<InstalledMarker, WriteError> {
+    let Some(held) = PackageDir::open_existing(home, package)? else {
+        return Ok(InstalledMarker::Absent);
+    };
+    Ok(match held.read_file(SKILL_MARKER_FILE)? {
+        FileRead::Link => InstalledMarker::Unreadable,
+        read => marker_of(read),
+    })
+}
 
 #[cfg(test)]
 #[path = "version_check_tests.rs"]

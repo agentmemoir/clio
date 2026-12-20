@@ -223,3 +223,46 @@ fn install_and_uninstall_use_the_claude_config_dir_and_leave_the_home_alone() {
     uninstall(&env).expect("uninstall from the Claude config dir");
     assert!(!pointer.exists(), "the pointer file is removed");
 }
+
+/// #1028: a link at the skills directory is refused before the settings are
+/// changed, and no pointer is written through it.
+#[cfg(unix)]
+#[test]
+fn a_linked_skills_directory_is_refused_and_its_target_stays_empty() {
+    let home = Scratch::new("claude-pointer");
+    let victim = home.root.join("victim");
+    std::fs::create_dir(&victim).expect("create the victim");
+    std::fs::create_dir(home.root.join(".claude")).expect("create the claude directory");
+    std::os::unix::fs::symlink(&victim, home.root.join(".claude/skills")).expect("plant the link");
+
+    assert!(install(&env(home.root.as_path())).is_err());
+
+    assert_eq!(
+        std::fs::read_dir(&victim).expect("read the victim").count(),
+        0
+    );
+    assert!(
+        !settings_path(home.root.as_path()).exists(),
+        "the settings are not written"
+    );
+}
+
+/// #1028: uninstall removes the pointer through the held skills directory, so
+/// a link there removes nothing in its target.
+#[test]
+fn uninstall_through_a_linked_skills_directory_removes_nothing() {
+    let home = Scratch::new("claude-pointer-uninstall");
+    let victim = home.root.join("victim");
+    std::fs::create_dir(&victim).expect("create the victim");
+    let planted = victim.join("clio-session-start.txt");
+    std::fs::write(&planted, b"keep").expect("write the victim file");
+    std::fs::create_dir(home.root.join(".claude")).expect("create the claude directory");
+    std::os::unix::fs::symlink(&victim, home.root.join(".claude/skills")).expect("plant the link");
+
+    assert!(uninstall(&env(home.root.as_path())).is_err());
+
+    assert_eq!(
+        std::fs::read(&planted).expect("the victim file stays"),
+        b"keep"
+    );
+}

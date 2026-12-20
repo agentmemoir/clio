@@ -323,3 +323,60 @@ fn an_unreadable_marker_refuses() {
         })]
     );
 }
+
+/// Copy the directory tree `from` to `to`, for a stand-in package.
+#[cfg(unix)]
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    fs::create_dir_all(to).expect("create the copy");
+    for entry in fs::read_dir(from).expect("read the tree") {
+        let entry = entry.expect("read an entry");
+        let target = to.join(entry.file_name());
+        if entry.file_type().expect("entry type").is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), &target).expect("copy a file");
+        }
+    }
+}
+
+/// #1028: every removal goes through the package directory the inspection
+/// opened. A package directory swapped for a link after the inspection sends
+/// no removal to the link's target.
+#[cfg(unix)]
+#[test]
+fn a_package_swapped_for_a_link_after_inspection_is_not_reached() {
+    let scratch = Scratch::new("swap-after-inspect");
+    let env = env(&scratch.root);
+    write_package(&env);
+    let native = native_package(&scratch.root);
+    let Inspected::Ready { dir, held, marker } =
+        inspect_dir(&scratch.root, &native).expect("the package is inspected")
+    else {
+        panic!("the installed package is ready for removal");
+    };
+    let moved = scratch.root.join("moved");
+    fs::rename(&native, &moved).expect("move the inspected package away");
+    let victim = scratch.root.join("victim");
+    copy_tree(&moved, &victim);
+    std::os::unix::fs::symlink(&victim, &native).expect("swap in a link");
+
+    let outcome = remove_owned(&scratch.root, &dir, &held, &marker, Some("claude"))
+        .expect("the held package is removed");
+
+    assert!(
+        matches!(outcome, RemovalOutcome::Removed { .. }),
+        "{outcome:?}"
+    );
+    for relative in marker.files.keys() {
+        assert!(
+            victim.join(relative).is_file(),
+            "{relative} stays in the link target"
+        );
+        assert!(
+            !moved.join(relative).exists(),
+            "{relative} left the held package"
+        );
+    }
+    assert!(victim.join(SKILL_MARKER_FILE).is_file());
+    assert!(native.is_symlink(), "the link itself is not removed");
+}

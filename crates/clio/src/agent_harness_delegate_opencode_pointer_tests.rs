@@ -259,3 +259,54 @@ fn the_delegate_install_and_uninstall_run_the_pointer() {
     );
     assert_eq!(json_of(&config)["instructions"], json!([]));
 }
+
+/// #1028: a link at the Clio config directory is refused, and nothing is
+/// written through it.
+#[cfg(unix)]
+#[test]
+fn a_linked_clio_config_directory_is_refused_and_its_target_stays_empty() {
+    let opencode = record_named("opencode");
+    let fixture = Fixture::new("pointer-linked-dir");
+    let text = "{\n  \"mcp\": {}\n}\n";
+    let config = fixture.write_raw(opencode, text);
+    let victim = fixture.root.join("victim");
+    fs::create_dir(&victim).expect("create the victim");
+    std::os::unix::fs::symlink(&victim, clio_config_dir(&fixture)).expect("plant the link");
+
+    assert!(install_pointer(opencode, &fixture.empty_env()).is_err());
+
+    assert_eq!(fs::read_dir(&victim).expect("read the victim").count(), 0);
+    assert_eq!(fs::read_to_string(&config).expect("the config reads"), text);
+}
+
+/// #1028: the preflight refuses a linked Clio config directory before the
+/// vendor command registers anything.
+#[test]
+fn the_check_refuses_a_linked_clio_config_directory() {
+    let opencode = record_named("opencode");
+    let fixture = Fixture::new("pointer-linked-check");
+    fixture.write_raw(opencode, "{\n  \"mcp\": {}\n}\n");
+    let victim = fixture.root.join("victim");
+    fs::create_dir(&victim).expect("create the victim");
+    std::os::unix::fs::symlink(&victim, clio_config_dir(&fixture)).expect("plant the link");
+
+    assert!(check_pointer(opencode, &fixture.empty_env()).is_err());
+}
+
+/// #1028: uninstall removes the paragraph through the held Clio config
+/// directory, so a link there removes nothing in its target.
+#[test]
+fn uninstall_through_a_linked_clio_config_directory_removes_nothing() {
+    let opencode = record_named("opencode");
+    let fixture = Fixture::new("pointer-linked-uninstall");
+    fixture.write_raw(opencode, "{\n  \"mcp\": {}\n}\n");
+    let victim = fixture.root.join("victim");
+    fs::create_dir(&victim).expect("create the victim");
+    let planted = victim.join("opencode-instructions.md");
+    fs::write(&planted, b"keep").expect("write the victim file");
+    std::os::unix::fs::symlink(&victim, clio_config_dir(&fixture)).expect("plant the link");
+
+    assert!(uninstall_pointer(opencode, &fixture.empty_env()).is_err());
+
+    assert_eq!(fs::read(&planted).expect("the victim file stays"), b"keep");
+}
