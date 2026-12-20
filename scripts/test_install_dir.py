@@ -23,6 +23,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -203,6 +204,55 @@ class InstallDirTests(unittest.TestCase):
             done = self.check_install_dir(path)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertEqual(done.stdout.strip(), str(expected), done.stderr)
+
+    def test_a_directory_an_acl_entry_lets_others_write_to_is_refused(self) -> None:
+        # macOS grants write through ACL entries that the mode bits do not
+        # show. The stand-in uname and ls answer the way macOS does, so this
+        # runs on every host: a mode-755 directory with an "allow" entry for
+        # writes is refused, as the directory itself and as a parent, and a
+        # "deny" entry (a macOS home directory has one) passes.
+        team = self.base / "team"
+        (team / "bin").mkdir(parents=True)
+        for made in (team, team / "bin"):
+            made.chmod(0o755)
+        for entry, refused in (
+            ("group:everyone allow add_file,add_subdirectory,delete_child", True),
+            ("user:other allow writesecurity", True),
+            ("group:everyone allow list,search,readattr", False),
+            ("group:everyone deny delete", False),
+        ):
+            prelude = (
+                f"team='{team}'\nentry='{entry}'\n"
+                "uname() { printf 'Darwin\\n'; }\n"
+                'ls() { printf "drwxr-xr-x+ 2 u g 64 1 Jan 00:00 %s\\n" "$2"\n'
+                '  if [ "$2" = "$team" ]; then printf " 0: %s\\n" "$entry"; fi; }\n'
+            )
+            for path in (team, team / "bin", team / "bin" / "new"):
+                done = self.check_install_dir(path, prelude)
+                self.assertEqual(
+                    done.returncode != 0,
+                    refused,
+                    f"{path} with {entry!r}: " + done.stdout + done.stderr,
+                )
+                if refused:
+                    self.assertIn("access control list entry", done.stderr)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS ACLs")
+    def test_a_real_macos_acl_entry_that_lets_others_write_is_refused(self) -> None:
+        team = self.base / "team"
+        (team / "bin").mkdir(parents=True)
+        for made in (team, team / "bin"):
+            made.chmod(0o755)
+        subprocess.run(
+            ["chmod", "+a", "everyone allow add_file,delete_child", str(team)],
+            check=True,
+        )
+        done = self.check_install_dir(team / "bin")
+        self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(f"{team} has an access control list entry", done.stderr)
+        subprocess.run(["chmod", "-N", str(team)], check=True)
+        done = self.check_install_dir(team / "bin")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
 if __name__ == "__main__":
