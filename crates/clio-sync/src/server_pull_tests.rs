@@ -23,11 +23,16 @@
 //!
 //! Keep this module focused on the pull route's transport tests.
 
+use super::assemble_page;
 use crate::envelope_fixtures::{opened_document, seal_own_content};
-use crate::protocol::decode_cursor;
-use crate::server::server_tests::{http, mutation, push_body, serve};
-use clio_store::{SyncJournalRow, SyncStore};
+use crate::http::MAX_RESPONSE_VALUES;
+use crate::protocol::{REASON_OVER_VALUE_BOUND, SyncContent, decode_cursor};
+use crate::server::server_push_decode::MAX_PUSH_VALUES;
+use crate::server::server_tests::{http, mutation, push_body, serve, sqlite};
+use clio_store::{DeadLetterStatus, DekProvider, LocalDevKms, SyncJournalRow, SyncStore};
+use clio_types::json_value_bound;
 use serde_json::json;
+use std::sync::Arc;
 
 #[test]
 fn pull_returns_commit_ordered_pages_and_decrypts_server_seal() {
@@ -238,6 +243,45 @@ fn pull_holds_a_page_within_the_byte_budget_and_resumes_past_it() {
     server.stop();
 }
 
+/// Rows of many small values are held within the push value bound, so a page
+/// stays within the bound a client judges the response by.
+#[test]
+fn pull_holds_a_page_within_the_value_budget() {
+    let (server, store) = serve(&["b1"], Some("t1"), false, None, None);
+    let addr = server.addr().to_owned();
+    for n in 0..3 {
+        let mid = format!("m-many-{n}");
+        let mut m = mutation(&mid, "b1", "2026-01-01T00:00:00Z", "g");
+        m.content = SyncContent::Plain(json!(vec![0; MAX_PUSH_VALUES * 3 / 4]));
+        store
+            .journal_append(&SyncJournalRow {
+                seq: 0,
+                sync_mutation_id: mid.clone(),
+                bank_id: "b1".into(),
+                entity_kind: "item".into(),
+                entity_id: format!("i-many-{n}"),
+                op: "upsert".into(),
+                transaction_time: "2026-01-01T00:00:00Z".into(),
+                device_id: "dev-a".into(),
+                content_hash: format!("hm{n}"),
+                content_sealed: Some(serde_json::to_string(&m).expect("serialize row")),
+                client_encrypted: true,
+                admission_receipt: None,
+                created_at: "2026-01-01T00:00:00Z".into(),
+            })
+            .expect("append row");
+    }
+    let req = json!({ "bank": "b1", "cursor": "", "limit": 10 });
+    let (status, page) = http(&addr, "POST", "/sync/pull", Some("t1"), Some(&req));
+    assert_eq!(status, 200, "pull refused");
+    let rows = page["mutations"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1, "the value budget must stop after one row");
+    assert_eq!(page["has_more"], json!(true));
+    let bytes = serde_json::to_vec(&page).expect("serialize page");
+    assert!(json_value_bound(&bytes) <= MAX_RESPONSE_VALUES);
+    server.stop();
+}
+
 #[test]
 fn pull_skips_a_row_an_erasure_blanked_and_moves_the_cursor_past_it() {
     let (server, store) = serve(&["b1"], Some("t1"), false, None, None);
@@ -321,4 +365,119 @@ fn a_denied_bank_is_forbidden_and_an_unreadable_authority_is_a_server_error() {
     let status = |code| super::pull_refusal_status(&clio_types::AmError::new(code, "refused"));
     assert_eq!(status(clio_types::ErrorCode::ErasedSubject), 403);
     assert_eq!(status(clio_types::ErrorCode::Internal), 500);
+}
+
+/// Appends one client-encrypted journal row whose wire mutation carries `content`
+/// as plaintext, the shape a released peer stored.
+fn append_plain_row<S: SyncStore>(store: &S, bank: &str, mid: &str, content: serde_json::Value) {
+    let mut m = mutation(mid, bank, "2026-01-01T00:00:00Z", "g");
+    m.content = SyncContent::Plain(content);
+    store
+        .journal_append(&SyncJournalRow {
+            seq: 0,
+            sync_mutation_id: mid.into(),
+            bank_id: bank.into(),
+            entity_kind: "item".into(),
+            entity_id: format!("i-{mid}"),
+            op: "upsert".into(),
+            transaction_time: "2026-01-01T00:00:00Z".into(),
+            device_id: "dev-a".into(),
+            content_hash: format!("h-{mid}"),
+            content_sealed: Some(serde_json::to_string(&m).expect("serialize row")),
+            client_encrypted: true,
+            admission_receipt: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+        })
+        .expect("append row");
+}
+
+/// A bank and row ids no other test on a shared database uses.
+fn unique_names() -> (String, String, String) {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let s = format!("{}-{nanos}", std::process::id());
+    (format!("b-{s}"), format!("m-big-{s}"), format!("m-ok-{s}"))
+}
+
+/// A row past the value bound is withheld from the page, the cursor moves past
+/// it, the row stays in the journal, and an open dead letter records it.
+fn withholds_over_bound_row<S: SyncStore>(store: &S, kms: &dyn DekProvider) {
+    let (bank, big, ok) = unique_names();
+    append_plain_row(store, &bank, &big, json!(vec![0; MAX_PUSH_VALUES]));
+    append_plain_row(store, &bank, &ok, json!({ "gist": "ok" }));
+    let rows = store.journal_list_since(&bank, 0, 10).expect("list");
+    assert_eq!(rows.len(), 2);
+    let page = assemble_page(store, kms, &rows, 0).expect("assemble");
+    let ids: Vec<&str> = page
+        .mutations
+        .iter()
+        .map(|m| m.sync_mutation_id.as_str())
+        .collect();
+    assert_eq!(ids, vec![ok.as_str()]);
+    assert_eq!(page.last_seq, rows[1].seq);
+    assert_eq!(page.consumed, 2);
+    assert_eq!(
+        store.journal_list_since(&bank, 0, 10).expect("list").len(),
+        2
+    );
+    let open = store
+        .dead_letter_list(&bank, DeadLetterStatus::Open, 10)
+        .expect("dead letters");
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].sync_mutation_id, big);
+    assert_eq!(open[0].reason_code, REASON_OVER_VALUE_BOUND);
+    // Assembling the same rows again records nothing new.
+    assemble_page(store, kms, &rows, 0).expect("assemble again");
+    assert_eq!(
+        store
+            .dead_letter_count(&bank, DeadLetterStatus::Open)
+            .expect("count"),
+        1
+    );
+}
+
+#[test]
+fn over_bound_row_is_withheld_recorded_and_not_deleted_on_sqlite() {
+    let (store, kms) = sqlite();
+    withholds_over_bound_row(store.as_ref(), kms.as_ref());
+}
+
+#[test]
+fn over_bound_row_is_withheld_recorded_and_not_deleted_on_postgres() {
+    let _guard = clio_store::lock_pg_test();
+    let url =
+        std::env::var("CLIO_DATABASE_URL").expect("CLIO_DATABASE_URL names the test database");
+    let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
+    let store = clio_store::PostgresStore::open(&url, Arc::clone(&kms)).expect("postgres");
+    withholds_over_bound_row(&store, kms.as_ref());
+}
+
+#[test]
+fn pull_withholds_an_over_bound_row_and_serves_the_rows_after_it() {
+    let (server, store) = serve(&["b1"], Some("t1"), false, None, None);
+    let addr = server.addr().to_owned();
+    append_plain_row(
+        store.as_ref(),
+        "b1",
+        "m-big",
+        json!(vec![0; MAX_PUSH_VALUES]),
+    );
+    append_plain_row(store.as_ref(), "b1", "m-ok", json!({ "gist": "ok" }));
+    let req = json!({ "bank": "b1", "cursor": "", "limit": 10 });
+    let (status, page) = http(&addr, "POST", "/sync/pull", Some("t1"), Some(&req));
+    assert_eq!(status, 200, "pull refused");
+    let rows = page["mutations"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["sync_mutation_id"], "m-ok");
+    assert_eq!(page["has_more"], json!(false));
+    let next = page["next_cursor"].as_str().expect("next cursor");
+    assert_eq!(decode_cursor(next, "b1").expect("decode"), 2);
+    let open = store
+        .dead_letter_list("b1", DeadLetterStatus::Open, 10)
+        .expect("dead letters");
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].sync_mutation_id, "m-big");
+    server.stop();
 }

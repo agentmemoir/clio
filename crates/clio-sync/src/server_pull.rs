@@ -9,9 +9,12 @@
 //! writing the page response.
 //!
 //! ## Owns
-//! - Pull page assembly: the row cap (`PULL_PAGE_LIMIT`) and the serialized
-//!   byte budget (`PULL_RESPONSE_BYTE_BUDGET`), plus `has_more` and the resume
-//!   cursor, both derived from the rows actually assembled
+//! - Pull page assembly: the row cap (`PULL_PAGE_LIMIT`), the serialized
+//!   byte budget (`PULL_RESPONSE_BYTE_BUDGET`) and the value budget
+//!   (`MAX_PUSH_VALUES`), plus `has_more` and the resume cursor, both derived
+//!   from the rows actually assembled
+//! - Withholding a journal row past the value bound: it is not served, its
+//!   record is an open dead letter on this server, and the cursor moves past it
 //! - Journal row to wire mutation conversion, including client-encrypted rows
 //!   and rows sealed by this node's KMS
 //! - The pull refusal status mapping: a bank a recorded denial covers answers
@@ -32,15 +35,17 @@
 //!
 //! Keep this module focused on the pull route.
 
+use super::server_push_decode::MAX_PUSH_VALUES;
 use crate::credential::AuthOutcome;
 use crate::protocol::{
-    PullRequest, PullResponse, SyncContent, SyncMutation, decode_cursor, encode_cursor,
+    PullRequest, PullResponse, REASON_OVER_VALUE_BOUND, SyncContent, SyncMutation, decode_cursor,
+    encode_cursor,
 };
 use crate::server::{ServeOptions, bank_authorized};
 use crate::server_conn::{write_json, write_status_error};
 use crate::tls::Conn;
-use clio_store::{DekProvider, SyncJournalRow};
-use clio_types::{AmError, ErrorCode};
+use clio_store::{DeadLetterStatus, DekProvider, SyncDeadLetterRow, SyncJournalRow, SyncStore};
+use clio_types::{AmError, ErrorCode, json_value_bound};
 
 /// The status a pull refusal answers with: a bank a recorded denial covers is a
 /// `403`; an unreadable authority is the server's own failure (`500`).
@@ -105,45 +110,16 @@ pub(crate) fn handle_pull(
         }
         rows
     };
-    // The row cap bounds the number of rows, not their bytes: one row may carry
-    // a large sealed payload, and the response is serialized whole before it is
-    // written. Assemble the page against a byte budget, always keeping the
-    // first row so a client makes progress and resumes from its cursor.
-    let mut mutations = Vec::new();
-    let mut bytes = 0usize;
-    let mut last_seq = since;
-    let mut consumed = 0usize;
-    for row in &rows {
-        // A compliance erasure replaced this row's payload with the erased
-        // marker. It is not served: as content it would read as a plaintext
-        // row, which a cipher-configured client refuses as a downgrade and
-        // stops on. The cursor still moves past it.
-        if row.content_sealed.as_deref() == Some(clio_store::ERASED_SYNC_PAYLOAD) {
-            last_seq = row.seq;
-            consumed += 1;
-            continue;
-        }
-        let mutation = journal_row_to_mutation(options.kms.as_ref(), row)?;
-        let size = serde_json::to_vec(&mutation)
-            .map_err(|e| AmError::new(ErrorCode::Internal, format!("measure pull row: {e}")))?
-            .len();
-        if !mutations.is_empty() && bytes.saturating_add(size) > crate::PULL_RESPONSE_BYTE_BUDGET {
-            break;
-        }
-        bytes = bytes.saturating_add(size);
-        mutations.push(mutation);
-        last_seq = row.seq;
-        consumed += 1;
-    }
+    let page = assemble_page(options.sync.as_ref(), options.kms.as_ref(), &rows, since)?;
     // More rows remain when the budget held some back, or when the store filled
     // the row cap and may hold rows past it.
-    let has_more = consumed < rows.len() || rows.len() >= limit;
-    let next_cursor = encode_cursor(&request.bank, last_seq);
+    let has_more = page.consumed < rows.len() || rows.len() >= limit;
+    let next_cursor = encode_cursor(&request.bank, page.last_seq);
     write_json(
         stream,
         200,
         &serde_json::to_value(PullResponse {
-            mutations,
+            mutations: page.mutations,
             next_cursor,
             has_more,
         })
@@ -151,6 +127,89 @@ pub(crate) fn handle_pull(
     )
 }
 
+/// One assembled pull page: the wire mutations it serves, the sequence of the
+/// last row it moved past, and how many rows of the read it consumed.
+struct Page {
+    mutations: Vec<SyncMutation>,
+    last_seq: i64,
+    consumed: usize,
+}
+
+/// Assemble one pull page from a journal read, in commit order.
+///
+/// Rows are held against a byte budget and a value budget, always keeping the
+/// first served row so a client makes progress. A row that holds more JSON
+/// values than one push body may carry (`MAX_PUSH_VALUES`) is withheld, not
+/// served: its record is written as an open dead letter on this server, the
+/// operator sees it there, and the cursor moves past it. No row is deleted.
+/// The value budget keeps every page within the bound a client judges a
+/// response by.
+fn assemble_page(
+    sync: &dyn SyncStore,
+    kms: &dyn DekProvider,
+    rows: &[SyncJournalRow],
+    since: i64,
+) -> Result<Page, AmError> {
+    let mut page = Page {
+        mutations: Vec::new(),
+        last_seq: since,
+        consumed: 0,
+    };
+    let mut bytes = 0usize;
+    let mut values = 0usize;
+    for row in rows {
+        // A compliance erasure replaced this row's payload with the erased
+        // marker. It is not served: as content it would read as a plaintext
+        // row, which a cipher-configured client refuses as a downgrade and
+        // stops on. The cursor still moves past it.
+        if row.content_sealed.as_deref() == Some(clio_store::ERASED_SYNC_PAYLOAD) {
+            page.last_seq = row.seq;
+            page.consumed += 1;
+            continue;
+        }
+        let mutation = journal_row_to_mutation(kms, row)?;
+        let encoded = serde_json::to_vec(&mutation)
+            .map_err(|e| AmError::new(ErrorCode::Internal, format!("measure pull row: {e}")))?;
+        let count = json_value_bound(&encoded);
+        if count > MAX_PUSH_VALUES {
+            sync.dead_letter_open(&over_bound_record(row, count))?;
+            page.last_seq = row.seq;
+            page.consumed += 1;
+            continue;
+        }
+        let size = encoded.len();
+        if !page.mutations.is_empty()
+            && (bytes.saturating_add(size) > crate::PULL_RESPONSE_BYTE_BUDGET
+                || values.saturating_add(count) > MAX_PUSH_VALUES)
+        {
+            break;
+        }
+        bytes = bytes.saturating_add(size);
+        values = values.saturating_add(count);
+        page.mutations.push(mutation);
+        page.last_seq = row.seq;
+        page.consumed += 1;
+    }
+    Ok(page)
+}
+
+/// The open dead letter that records one withheld row on the serving store.
+fn over_bound_record(row: &SyncJournalRow, count: usize) -> SyncDeadLetterRow {
+    SyncDeadLetterRow {
+        sync_mutation_id: row.sync_mutation_id.clone(),
+        bank_id: row.bank_id.clone(),
+        reason_code: REASON_OVER_VALUE_BOUND.to_owned(),
+        detail: format!(
+            "journal row holds {count} JSON values, more than {MAX_PUSH_VALUES}; \
+             withheld from the pull page and kept in the journal"
+        ),
+        envelope_json: row.content_sealed.clone().unwrap_or_default(),
+        status: DeadLetterStatus::Open,
+        first_seen: row.created_at.clone(),
+        last_error: None,
+        updated_at: None,
+    }
+}
 fn journal_row_to_mutation(
     kms: &dyn DekProvider,
     row: &SyncJournalRow,

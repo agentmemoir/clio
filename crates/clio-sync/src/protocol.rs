@@ -84,6 +84,10 @@ pub const REASON_STALE_ENVELOPE: &str = "stale_envelope";
 /// Dead-letter reason: writer stamp names no instant this build can place, so
 /// the freshness bounds cannot be applied to it.
 pub const REASON_MALFORMED_STAMP: &str = "malformed_stamp";
+/// Dead-letter reason on the serving store: the journal row holds more JSON
+/// values than one push body may carry, so the pull page withholds it. The row
+/// stays in the journal; the cursor moves past it.
+pub const REASON_OVER_VALUE_BOUND: &str = "over_value_bound";
 
 /// Content as it travels: decrypted JSON, or client-encrypted opaque bytes.
 ///
