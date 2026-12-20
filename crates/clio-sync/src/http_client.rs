@@ -160,3 +160,7 @@ pub(crate) fn post_json_status(
         serde_json::from_str(text[body_start..].trim()).map_err(io_bad_response)?;
     Ok((status, value))
 }
+
+#[cfg(test)]
+#[path = "http_client_tests.rs"]
+mod http_client_tests;
