@@ -54,6 +54,11 @@ fn a_deployment_set_of_a_destination_path_is_refused_and_changes_nothing() {
         ),
         ("store.sqlite_path", json!("/var/tmp/other.db")),
         ("sync.tls_ca", json!("/var/tmp/ca.pem")),
+        ("sync.tls_cert", json!("/var/tmp/cert.pem")),
+        ("sync.tls_key", json!("/var/tmp/key.pem")),
+        ("sync.allow_public_bind", json!(true)),
+        ("sync.trust_erasure_carriers", json!(true)),
+        ("sync.max_envelope_skew_secs", json!(0)),
     ] {
         let err = set(&state, path, &value, "deployment").expect_err(path);
         assert_eq!(err.code, ErrorCode::Forbidden, "{path}: {err:?}");

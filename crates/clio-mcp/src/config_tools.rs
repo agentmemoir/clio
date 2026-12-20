@@ -127,12 +127,18 @@ pub(crate) fn dispatch_write(state: &McpState, name: &str, args: &Value) -> Resu
 /// - `store.database_url`, `store.sqlite_path`: where every stored memory is
 ///   written.
 /// - `sync.tls_ca`: the root a sync TLS peer is trusted by.
+/// - `sync.tls_cert`, `sync.tls_key`: the identity the sync server presents.
+/// - `sync.allow_public_bind`: whether `sync_serve` may bind a non-loopback
+///   address.
+/// - `sync.trust_erasure_carriers`: whether a pulled erasure carrier records a
+///   denial that refuses a subject for every bank here.
+/// - `sync.max_envelope_skew_secs`: how old a signed push envelope may be.
 ///
 /// The `credentials.*` keys stay settable: a key is a value the caller
 /// supplies, and with the endpoints above refused it reaches only an endpoint
-/// the operator named. Every other settable path names no destination and no
-/// trust root.
-const OPERATOR_SAVED_PATHS: &[&str] = &[
+/// the operator named. Every other settable path names no destination, no
+/// trust root and no exposure grant.
+pub(crate) const OPERATOR_SAVED_PATHS: &[&str] = &[
     "sync.allow_remotes",
     "extract.url",
     "embed.url",
@@ -140,6 +146,11 @@ const OPERATOR_SAVED_PATHS: &[&str] = &[
     "store.database_url",
     "store.sqlite_path",
     "sync.tls_ca",
+    "sync.tls_cert",
+    "sync.tls_key",
+    "sync.allow_public_bind",
+    "sync.trust_erasure_carriers",
+    "sync.max_envelope_skew_secs",
 ];
 
 /// Refuse an MCP `deployment`-scope `config_set` of an [`OPERATOR_SAVED_PATHS`]
