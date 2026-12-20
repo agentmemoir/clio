@@ -47,8 +47,12 @@ fn a_dangling_reparse_point_is_refused_and_nothing_is_created_at_its_target() {
     let absent = dir.0.join("absent");
     let link = dir.0.join("link");
     std::os::windows::fs::symlink_file(&absent, &link).expect("plant the link");
-    open_entry(fs::OpenOptions::new().write(true).create(true), &link)
+    let err = open_entry(fs::OpenOptions::new().write(true).create(true), &link)
         .expect_err("a dangling link is refused");
+    assert!(
+        is_link_refusal(&err),
+        "a link refusal, not a missing file: {err}"
+    );
     assert!(!absent.exists(), "nothing is created through the link");
     open_entry(fs::OpenOptions::new().write(true).create_new(true), &link)
         .expect_err("an exclusive create is refused too");
