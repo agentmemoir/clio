@@ -350,6 +350,9 @@ fn zone_offset(zone: &str) -> Option<i64> {
 #[path = "migrate_ts_backfill.rs"]
 pub(crate) mod ts_backfill;
 
+#[path = "migrate_source_type_backfill.rs"]
+pub(crate) mod source_type_backfill;
+
 #[cfg(test)]
 #[path = "migrate_canonical_tests.rs"]
 mod canonical_tests;
