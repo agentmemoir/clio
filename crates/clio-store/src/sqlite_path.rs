@@ -3,6 +3,7 @@
 //! SQLite file-path helpers.
 
 use clio_types::{AmError, ErrorCode};
+use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
 /// Refuse a database path that SQLite reads as a URI.
@@ -138,6 +139,88 @@ pub(crate) fn no_follow_options() -> std::fs::OpenOptions {
         options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
     options
+}
+
+/// `path` with its parent directory resolved, so the only name that can still
+/// be a link is the final one.
+///
+/// A connection opened by [`open_sqlite`] carries `SQLITE_OPEN_NOFOLLOW` on
+/// Unix, and SQLite applies it to every file the connection names, so a
+/// `VACUUM INTO` target is passed through here too.
+///
+/// # Errors
+/// The path names no file, or its parent cannot be resolved.
+pub(crate) fn resolved_path(path: &Path) -> Result<std::path::PathBuf, AmError> {
+    #[cfg(unix)]
+    {
+        let refused = |what: String| {
+            AmError::new(
+                ErrorCode::Internal,
+                format!("resolve `{}`: {what}", path.display()),
+            )
+        };
+        let name = path
+            .file_name()
+            .ok_or_else(|| refused("the path names no file".to_owned()))?;
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+        let dir = std::fs::canonicalize(parent.unwrap_or(Path::new(".")))
+            .map_err(|e| refused(e.to_string()))?;
+        Ok(dir.join(name))
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(path.to_path_buf())
+    }
+}
+
+/// Open the SQLite database at `path` so the link rule holds for the file
+/// SQLite itself opens, not only for an earlier check of the path.
+///
+/// On Unix the parent directory is resolved once and SQLite opens the name in
+/// it with `SQLITE_OPEN_NOFOLLOW`: SQLite then refuses a link at the final name,
+/// and its own `open` passes `O_NOFOLLOW`, so a link swapped in after any
+/// earlier check is refused by the open that would have used it.
+///
+/// On Windows the entry at the path is opened first, a link or junction there
+/// is refused, and that handle is held while SQLite opens the path. The held
+/// handle does not share delete access, so the entry cannot be renamed or
+/// replaced until SQLite has its own handle, which does not share it either.
+///
+/// # Errors
+/// The path is a link, the parent cannot be resolved, or SQLite cannot open it.
+pub(crate) fn open_sqlite(path: &Path, flags: OpenFlags) -> Result<Connection, AmError> {
+    let refused = |what: String| {
+        AmError::new(
+            ErrorCode::Internal,
+            format!("open sqlite file `{}`: {what}", path.display()),
+        )
+    };
+    #[cfg(unix)]
+    {
+        Connection::open_with_flags(
+            resolved_path(path)?,
+            flags | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .map_err(|e| refused(e.to_string()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ_WRITE: u32 = 0x1 | 0x2;
+        let held = no_follow_options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ_WRITE)
+            .open(path)
+            .map_err(|e| refused(e.to_string()))?;
+        refuse_link(&held, path)?;
+        let conn = Connection::open_with_flags(path, flags).map_err(|e| refused(e.to_string()));
+        drop(held);
+        conn
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        Connection::open_with_flags(path, flags).map_err(|e| refused(e.to_string()))
+    }
 }
 
 /// `O_NOFOLLOW | O_NONBLOCK`: a link at the final name is refused, and a FIFO
@@ -315,6 +398,93 @@ mod tests {
             "a dangling link is refused"
         );
         assert!(!absent.exists(), "nothing is created through the link");
+    }
+
+    /// Regression for #1000: the path was checked, closed, and opened again by
+    /// SQLite with the default follow behaviour, so a link swapped in between
+    /// the two carried SQLite's create and schema writes to its target.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_swapped_in_after_the_check_is_refused_by_the_sqlite_open() {
+        let dir = scratch("swap");
+        let path = dir.0.join("clio.db");
+        ensure_owner_only(&path).expect("the check passes on a regular file");
+        let victim = dir.0.join("victim");
+        std::fs::write(&victim, b"keep").expect("write the victim");
+        std::fs::remove_file(&path).expect("remove the checked file");
+        std::os::unix::fs::symlink(&victim, &path).expect("swap in a link");
+        for flags in [OpenFlags::default(), OpenFlags::SQLITE_OPEN_READ_ONLY] {
+            let conn = open_sqlite(&path, flags);
+            assert!(conn.is_err(), "a link at the path is refused");
+        }
+        assert_eq!(std::fs::read(&victim).expect("read victim"), b"keep");
+
+        // A dangling link is refused too, and nothing is created at its target.
+        let absent = dir.0.join("absent");
+        std::fs::remove_file(&path).expect("remove the link");
+        std::os::unix::fs::symlink(&absent, &path).expect("swap in a dangling link");
+        assert!(open_sqlite(&path, OpenFlags::default()).is_err());
+        assert!(!absent.exists(), "nothing is created through the link");
+    }
+
+    /// A link in a parent directory, such as a home directory on another disk,
+    /// still opens: only the final name must not be a link.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_parent_directory_still_opens() {
+        let dir = scratch("parent-link");
+        let real = dir.0.join("real");
+        std::fs::create_dir(&real).expect("create the real directory");
+        let linked = dir.0.join("linked");
+        std::os::unix::fs::symlink(&real, &linked).expect("link the directory");
+        let conn = open_sqlite(&linked.join("clio.db"), OpenFlags::default())
+            .expect("a linked parent opens");
+        conn.execute_batch("CREATE TABLE t (x)")
+            .expect("write through the open");
+        assert!(
+            real.join("clio.db").is_file(),
+            "the store is in the real directory"
+        );
+    }
+
+    /// Regression for #1000 on Windows: SQLite opened the path with the
+    /// default follow behaviour after the link check had closed its handle.
+    #[cfg(windows)]
+    #[test]
+    fn open_sqlite_refuses_a_reparse_point_and_leaves_its_target_alone() {
+        let dir = scratch("reparse-open");
+        let victim = dir.0.join("victim");
+        std::fs::write(&victim, b"keep").expect("write the victim");
+        let path = dir.0.join("clio.db");
+        std::os::windows::fs::symlink_file(&victim, &path).expect("plant the link");
+        for flags in [OpenFlags::default(), OpenFlags::SQLITE_OPEN_READ_ONLY] {
+            assert!(open_sqlite(&path, flags).is_err(), "a link is refused");
+        }
+        assert_eq!(std::fs::read(&victim).expect("read victim"), b"keep");
+    }
+
+    /// The handle held across the SQLite open on Windows shares no delete
+    /// access, so the checked entry cannot be renamed away while it is held.
+    #[cfg(windows)]
+    #[test]
+    fn the_held_handle_stops_a_rename_of_the_checked_entry_reparse_point_guard() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = scratch("reparse-held");
+        let path = dir.0.join("clio.db");
+        ensure_owner_only(&path).expect("create the file");
+        let held = no_follow_options()
+            .read(true)
+            .share_mode(0x1 | 0x2)
+            .open(&path)
+            .expect("hold the entry");
+        assert!(
+            std::fs::rename(&path, dir.0.join("moved")).is_err(),
+            "the entry cannot be renamed while held"
+        );
+        drop(held);
+        let conn = open_sqlite(&path, OpenFlags::default()).expect("a regular file opens");
+        conn.execute_batch("CREATE TABLE t (x)")
+            .expect("write through the open");
     }
 
     /// Regression for #916: a new store directory took the umask's 0755.

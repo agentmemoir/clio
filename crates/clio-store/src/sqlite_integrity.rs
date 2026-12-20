@@ -27,7 +27,7 @@
 //! Keep this module focused on the integrity check of a SQLite database file.
 
 use clio_types::{AmError, ErrorCode};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::OpenFlags;
 use std::path::Path;
 
 /// Ask SQLite whether `path` is a structurally valid database.
@@ -65,9 +65,9 @@ pub fn sqlite_integrity_ok(path: &Path) -> Result<(), AmError> {
 /// Why SQLite cannot vouch for the database at `path`, or `None` when its
 /// `PRAGMA integrity_check` passes. The file is opened read-only.
 pub(crate) fn integrity_failure(path: &Path) -> Option<String> {
-    let conn = match Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
+    let conn = match crate::sqlite_path::open_sqlite(path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
         Ok(conn) => conn,
-        Err(error) => return Some(format!("it cannot be opened: {error}")),
+        Err(error) => return Some(format!("it cannot be opened: {}", error.message)),
     };
     match conn.query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0)) {
         Ok(verdict) if verdict == "ok" => None,

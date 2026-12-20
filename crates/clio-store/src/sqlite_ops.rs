@@ -26,7 +26,7 @@ use crate::migrate::{IntoAmError, now_iso};
 use crate::ops_store::{IntegritySignals, OpsStore, StoreCounts};
 use crate::sqlite::SqliteStore;
 use clio_types::{AmError, ErrorCode};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{OpenFlags, OptionalExtension, params};
 use std::path::Path;
 
 /// COUNT(*) helper: `?1` is the optional bank scope shared by every signal.
@@ -50,8 +50,7 @@ fn count(conn: &rusqlite::Connection, sql: &str, bank: Option<&str>) -> Result<u
 /// The file cannot be opened read-only, or the count query fails (a file that
 /// is not a Clio store has no `items` table).
 pub fn sqlite_store_counts(path: &Path) -> Result<StoreCounts, AmError> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|e| AmError::new(ErrorCode::Internal, format!("open read-only: {e}")))?;
+    let conn = crate::sqlite_path::open_sqlite(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     // A writer in another process holds the write lock while this counts, so
     // the handle waits the store's bounded time instead of failing at once.
     conn.busy_timeout(crate::sqlite::STORE_BUSY_TIMEOUT)

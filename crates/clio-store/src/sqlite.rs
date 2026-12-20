@@ -105,7 +105,11 @@ impl SqliteStore {
             ensure_owner_only(path)?;
             Some(hold)
         };
-        let conn = Connection::open(path).am("sqlite open")?;
+        let conn = if in_memory {
+            Connection::open(path).am("sqlite open")?
+        } else {
+            crate::sqlite_path::open_sqlite(path, rusqlite::OpenFlags::default())?
+        };
         // The handle is registered before bootstrap so a failure inside it
         // releases the count like any other path out of this function.
         let handle = crate::open_handles::register(path);

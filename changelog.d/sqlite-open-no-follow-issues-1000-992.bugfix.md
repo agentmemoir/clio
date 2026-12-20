@@ -1,0 +1,1 @@
+SQLite now opens the store, the key store and their backup snapshots under the link rule itself: on macOS and Linux the open refuses a link at the final name (`SQLITE_OPEN_NOFOLLOW`), and on Windows the checked entry is held open, so it cannot be replaced, until SQLite has opened it. A link swapped in after the earlier check no longer receives the schema or the snapshot.

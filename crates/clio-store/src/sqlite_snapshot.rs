@@ -136,8 +136,7 @@ pub fn snapshot_sqlite_into(source: &Path, staged: &Path) -> Result<SnapshotFact
     // performs through the `vector_backend` seam, and it is process-wide, so
     // this is not a second copy of anything.
     crate::vector_backend::ensure_registered()?;
-    let conn = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .am("open the store read-only for a snapshot")?;
+    let conn = crate::sqlite_path::open_sqlite(source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     // A writer in another process holds the write lock while this copies, so
     // the handle waits the store's bounded time instead of failing at once.
     conn.busy_timeout(crate::sqlite::STORE_BUSY_TIMEOUT)
@@ -163,7 +162,8 @@ pub fn snapshot_sqlite_into(source: &Path, staged: &Path) -> Result<SnapshotFact
     let started_at = now_utc();
     // The INTO argument is a scalar expression, so the target path is bound
     // rather than interpolated: a path with a quote in it cannot become SQL.
-    conn.execute("VACUUM INTO ?1", [staged.to_string_lossy().as_ref()])
+    let target = crate::sqlite_path::resolved_path(staged)?;
+    conn.execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()])
         .am("copy the store into the staged snapshot")?;
     let duration_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
 
