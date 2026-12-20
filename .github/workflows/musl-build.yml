@@ -1,0 +1,101 @@
+# Builds the x86_64 musl release binary the way release.yml does, on every
+# change that can break it: the dependency tree, the musl C wrapper, the
+# toolchain pin, and the release workflow itself. The C dependencies (SQLite,
+# sqlite-vec, ring, aws-lc) compile through scripts/musl-cc.sh only on this
+# target, so a dependency change that breaks it is otherwise first seen when a
+# tag is pushed.
+#
+# x86_64 only: it is the target that broke for v0.3.0, and one build keeps the
+# check cheap. The aarch64 musl target uses the same wrapper on its own runner
+# and stays covered by release.yml.
+name: musl build
+
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - 'Cargo.toml'
+      - '**/Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
+      - 'rust-toolchain.toml'
+      - 'scripts/musl-cc.sh'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/musl-build.yml'
+  pull_request:
+    branches: [master, main]
+    paths:
+      - 'Cargo.toml'
+      - '**/Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/**'
+      - 'rust-toolchain.toml'
+      - 'scripts/musl-cc.sh'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/musl-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: musl-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -C strip=symbols
+  TARGET: x86_64-unknown-linux-musl
+
+jobs:
+  build:
+    name: clio-x86_64-unknown-linux-musl
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Mount temporary storage
+        run: |
+          sudo mkdir -p /mnt/noexec
+          sudo mount -t tmpfs -o noexec,nosuid,nodev,mode=1777 tmpfs /mnt/noexec
+          sudo mount -t tmpfs -o noexec,nosuid,nodev,mode=1777 tmpfs /dev/shm
+          echo "TMPDIR=/mnt/noexec" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: 1.99.1
+          targets: x86_64-unknown-linux-musl
+
+      # A key of its own: release.yml never restores this cache.
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: musl-build
+
+      - name: Install the musl C toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools perl make
+
+      - name: Route the musl C build through the header wrapper
+        run: |
+          chmod +x scripts/musl-cc.sh
+          echo "CC_x86_64_unknown_linux_musl=$PWD/scripts/musl-cc.sh" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --locked --release --bin clio --target "$TARGET"
+
+      - name: Smoke test and static link check
+        run: |
+          bin="target/$TARGET/release/clio"
+          "$bin" version
+          file "$bin"
+          if ldd "$bin" 2>&1 | grep -q '\.so'; then
+            echo "::error::$bin links against shared libraries"
+            ldd "$bin" || true
+            exit 1
+          fi
+          echo "static: no shared library dependencies"

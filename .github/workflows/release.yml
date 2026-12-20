@@ -166,10 +166,11 @@ jobs:
 
       # sqlite-vec's C source uses BSD integer names that musl only declares
       # inside <sys/types.h>, so the musl build fails in cc-rs before any Rust
-      # is compiled. The wrapper force-includes that header for C sources and
-      # leaves assembly alone, because `cc` would otherwise hand the flag to the
-      # assembler and ring's hand-written .S would not build. Full explanation
-      # in scripts/musl-cc.sh.
+      # is compiled. The wrapper force-includes that header into sqlite-vec.c
+      # alone: `cc` would hand a CFLAGS entry to the assembler too, and a header
+      # forced into aws-lc's getentropy.c hides getentropy. Full explanation in
+      # scripts/musl-cc.sh. .github/workflows/musl-build.yml runs this build on
+      # pull requests that change the dependencies.
       # The target comes from the environment and is checked against an allowlist
       # before any later step uses it.
       - name: Check the release target is expected
