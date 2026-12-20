@@ -146,31 +146,26 @@ pub(crate) fn no_follow_options() -> std::fs::OpenOptions {
 ///
 /// A connection opened by [`open_sqlite`] carries `SQLITE_OPEN_NOFOLLOW` on
 /// Unix, and SQLite applies it to every file the connection names, so a
-/// `VACUUM INTO` target is passed through here too.
+/// `VACUUM INTO` target is passed through here too. On Windows the
+/// connection's VFS refuses a link or junction in any directory of a name it
+/// opens, so a name SQLite opens must have its directories resolved first.
 ///
 /// # Errors
 /// The path names no file, or its parent cannot be resolved.
 pub(crate) fn resolved_path(path: &Path) -> Result<std::path::PathBuf, AmError> {
-    #[cfg(unix)]
-    {
-        let refused = |what: String| {
-            AmError::new(
-                ErrorCode::Internal,
-                format!("resolve `{}`: {what}", path.display()),
-            )
-        };
-        let name = path
-            .file_name()
-            .ok_or_else(|| refused("the path names no file".to_owned()))?;
-        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
-        let dir = std::fs::canonicalize(parent.unwrap_or(Path::new(".")))
-            .map_err(|e| refused(e.to_string()))?;
-        Ok(dir.join(name))
-    }
-    #[cfg(not(unix))]
-    {
-        Ok(path.to_path_buf())
-    }
+    let refused = |what: String| {
+        AmError::new(
+            ErrorCode::Internal,
+            format!("resolve `{}`: {what}", path.display()),
+        )
+    };
+    let name = path
+        .file_name()
+        .ok_or_else(|| refused("the path names no file".to_owned()))?;
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+    let dir = std::fs::canonicalize(parent.unwrap_or(Path::new(".")))
+        .map_err(|e| refused(e.to_string()))?;
+    Ok(dir.join(name))
 }
 
 /// Open the SQLite database at `path` so the link rule holds for the file
@@ -181,10 +176,14 @@ pub(crate) fn resolved_path(path: &Path) -> Result<std::path::PathBuf, AmError> 
 /// and its own `open` passes `O_NOFOLLOW`, so a link swapped in after any
 /// earlier check is refused by the open that would have used it.
 ///
-/// On Windows the entry at the path is opened first, a link or junction there
-/// is refused, and that handle is held while SQLite opens the path. The held
-/// handle does not share delete access, so the entry cannot be renamed or
-/// replaced until SQLite has its own handle, which does not share it either.
+/// On Windows the parent directory is resolved once too, the entry at the path
+/// is opened first, a link or junction there is refused, and that handle is
+/// held while SQLite opens the path. The held handle does not share delete
+/// access, so the entry cannot be renamed or replaced until SQLite has its own
+/// handle, which does not share it either. SQLite opens through the
+/// `clio-nofollow` VFS, which holds every directory of the name and the entry
+/// itself across each open, the database's and every sidecar's, and refuses a
+/// link or junction in any of them.
 ///
 /// # Errors
 /// The path is a link, the parent cannot be resolved, or SQLite cannot open it.
@@ -207,13 +206,17 @@ pub(crate) fn open_sqlite(path: &Path, flags: OpenFlags) -> Result<Connection, A
     {
         use std::os::windows::fs::OpenOptionsExt;
         const FILE_SHARE_READ_WRITE: u32 = 0x1 | 0x2;
+        crate::sqlite_vfs_windows::ensure_registered()?;
+        let path = &resolved_path(path)?;
         let held = no_follow_options()
             .read(true)
             .share_mode(FILE_SHARE_READ_WRITE)
             .open(path)
             .map_err(|e| refused(e.to_string()))?;
         refuse_link(&held, path)?;
-        let conn = Connection::open_with_flags(path, flags).map_err(|e| refused(e.to_string()));
+        let conn =
+            Connection::open_with_flags_and_vfs(path, flags, crate::sqlite_vfs_windows::VFS_NAME)
+                .map_err(|e| refused(e.to_string()));
         drop(held);
         conn
     }

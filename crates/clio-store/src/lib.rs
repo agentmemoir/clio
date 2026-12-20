@@ -202,6 +202,8 @@ mod sqlite_triple;
 mod sqlite_triple_asserted;
 mod sqlite_triple_invalidate;
 mod sqlite_triple_read;
+#[cfg(windows)]
+mod sqlite_vfs_windows;
 mod sqlite_window;
 mod store;
 mod store_lock;
