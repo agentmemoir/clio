@@ -3,11 +3,11 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for the sync server's push route: request
-//! decoding, per-mutation bank authorization, the credential authority the
-//! denial-carrier gate reads, the per-bank apply lock, the guarded apply of
-//! every mutation, the dead-letter quarantine of refused mutations, and the
-//! acknowledgement that carries each denial operation's durable proof.
+//! This module is responsible for the sync server's push route: per-mutation
+//! bank authorization, the credential authority the denial-carrier gate reads,
+//! the per-bank apply lock, the guarded apply of every mutation, the
+//! dead-letter quarantine of refused mutations, and the acknowledgement that
+//! carries each denial operation's durable proof.
 //!
 //! ## Owns
 //! - `handle_push` and the push acknowledgement body it writes
@@ -32,6 +32,7 @@
 //!
 //! Keep this module focused on the push route.
 
+use super::server_push_decode::decode_push;
 use crate::apply::{ApplyEngine, ApplyOutcome, apply_mutation_guarded_relaying, quarantine};
 use crate::credential::AuthOutcome;
 use crate::crypto::SyncCipherKey;
@@ -43,7 +44,6 @@ use crate::server_conn::{write_json, write_status_error};
 use crate::tls::Conn;
 use clio_store::DenialVerdict;
 use clio_types::{AmError, ErrorCode};
-use serde_json::Value;
 
 /// The refusal a served mutation carrying plaintext content gets. It names
 /// what this node stores and the remedy the sending peer can act on: seal the
@@ -204,32 +204,6 @@ fn apply_and_record(
     Ok(())
 }
 
-/// The bank and the mutations one push body carries.
-///
-/// # Errors
-/// A body that is not JSON, or a mutation that does not decode as one.
-fn decode_push(body: &str) -> Result<(String, Vec<SyncMutation>), AmError> {
-    let payload: Value = serde_json::from_str(body)
-        .map_err(|e| AmError::new(ErrorCode::InvalidArgument, format!("bad push body: {e}")))?;
-    let bank = payload
-        .get("bank")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let mutations = payload
-        .get("mutations")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .map(|m| serde_json::from_value(m.clone()))
-                .collect::<Result<Vec<SyncMutation>, _>>()
-        })
-        .transpose()
-        .map_err(|e| AmError::new(ErrorCode::InvalidArgument, format!("bad mutation: {e}")))?
-        .unwrap_or_default();
-    Ok((bank, mutations))
-}
-
 /// The bank set one push must hold before it applies anything, sorted and
 /// deduplicated.
 ///
@@ -293,7 +267,14 @@ pub(crate) fn handle_push(
     body: &str,
     auth: &AuthOutcome,
 ) -> Result<(), AmError> {
-    let (bank, mutations) = decode_push(body)?;
+    // A push past the parse bounds is answered, so the sender learns the cap
+    // instead of seeing the connection close.
+    let (bank, mutations) = match decode_push(body) {
+        Err(err) if err.code == ErrorCode::OutOfRange => {
+            return write_status_error(stream, 413, &err);
+        }
+        decoded => decoded?,
+    };
     if !bank_authorized(options, auth, &bank) {
         return write_status_error(
             stream,

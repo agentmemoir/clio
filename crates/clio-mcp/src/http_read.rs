@@ -27,6 +27,7 @@
 //! changes here.
 
 use crate::http::{MAX_BODY, MAX_BODY_VALUES, MAX_HEAD_BYTES};
+use clio_types::json_value_bound;
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read};
 use std::net::TcpStream;
@@ -214,34 +215,6 @@ pub(crate) fn read_body(
     }
     request.body = String::from_utf8_lossy(&buf[body_start..end]).into_owned();
     Ok(())
-}
-
-/// An upper bound on the JSON values a body parses into, in one pass.
-///
-/// After the first value, every value follows a `[`, a `,` or a `:` outside a
-/// string, so one plus the count of those bytes is never below the number of
-/// values. Bytes inside a string, escaped quotes included, are not counted.
-fn json_value_bound(body: &[u8]) -> usize {
-    let mut count = 1;
-    let mut in_string = false;
-    let mut escaped = false;
-    for &byte in body {
-        if in_string {
-            match (escaped, byte) {
-                (true, _) => escaped = false,
-                (false, b'\\') => escaped = true,
-                (false, b'"') => in_string = false,
-                _ => {}
-            }
-        } else {
-            match byte {
-                b'"' => in_string = true,
-                b'[' | b',' | b':' => count += 1,
-                _ => {}
-            }
-        }
-    }
-    count
 }
 
 /// Header names that must appear at most once. Each one decides how the

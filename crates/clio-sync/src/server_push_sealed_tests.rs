@@ -7,15 +7,14 @@
 //! gates: a sealed row for a denied subject is quarantined before any write, a
 //! sealed row this peer opens applies while the journal keeps the sealed form,
 //! a sealed denial carrier from a bank token is refused before it records
-//! anything, an envelope bank the token cannot reach answers forbidden, and a
-//! body this route cannot decode is refused with the argument code.
+//! anything, and an envelope bank the token cannot reach answers forbidden.
 //!
 //! ## Owns
 //! - Behavior coverage for `check_sealed_subject` on a serving peer that holds
 //!   the sync key
 //! - Behavior coverage for the sealed branch of `apply_and_record`
 //! - Behavior coverage for a sealed denial carrier's actor gate
-//! - Behavior coverage for the envelope-bank refusal and `decode_push` failures
+//! - Behavior coverage for the envelope-bank refusal
 //!
 //! ## Does not own
 //! - The plaintext carrier's erasure-actor and covered-bank gates
@@ -41,7 +40,7 @@ use crate::protocol::{
 use crate::server::server_tests::{http, push_body, sqlite};
 use crate::server::{SyncServer, SyncServerOptions, sync_serve_with_denial};
 use clio_store::{DeadLetterStatus, ErasureDenial, SqliteStore, Store, SyncStore};
-use clio_types::{Actor, ErrorCode};
+use clio_types::Actor;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -290,31 +289,4 @@ fn a_push_for_an_envelope_bank_the_token_cannot_reach_is_forbidden() {
     assert_eq!(value["code"], "forbidden", "{value}");
     assert_eq!(s.store.journal_max_seq("b-b").unwrap(), 0);
     s.server.stop();
-}
-
-/// A body that is not JSON is refused as an argument error, before any bank or
-/// mutation is read.
-#[test]
-fn a_push_body_that_is_not_json_is_refused_locally() {
-    let err = super::decode_push("{ not json").expect_err("the body does not parse");
-    assert_eq!(err.code, ErrorCode::InvalidArgument);
-    assert!(
-        err.message.contains("bad push body"),
-        "the refusal names the body: {}",
-        err.message
-    );
-}
-
-/// A body whose mutation does not decode is refused as an argument error, so a
-/// malformed row never reaches the apply path.
-#[test]
-fn a_push_mutation_that_does_not_decode_is_refused_locally() {
-    let err = super::decode_push(r#"{"bank":"b-a","mutations":[7]}"#)
-        .expect_err("a number is not a mutation");
-    assert_eq!(err.code, ErrorCode::InvalidArgument);
-    assert!(
-        err.message.contains("bad mutation"),
-        "the refusal names the mutation: {}",
-        err.message
-    );
 }

@@ -1,0 +1,95 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for turning one push body into its bank and its
+//! mutations under the push route's parse bounds.
+//!
+//! ## Owns
+//! - The value bound a push body is judged by before it is parsed
+//! - The mutation bound a parsed push is judged by before any row decodes
+//! - `decode_push` and its argument refusals
+//!
+//! ## Does not own
+//! - The byte cap on the body and the read itself (`http`, `server_conn`)
+//! - Authorization, apply, and the acknowledgement (`server_push`)
+//! - The value count itself (`clio_types::json_value_bound`)
+//!
+//! ## Boundary
+//!
+//! Changes to how a push body is decoded or bounded should normally require
+//! changes here. Changes to what the route does with the mutations should not
+//! require changes here.
+//!
+//! Keep this module focused on push body decoding.
+
+use crate::client_feed::PUSH_KINDS;
+use crate::protocol::SyncMutation;
+use clio_types::{AmError, ErrorCode, json_value_bound};
+use serde_json::Value;
+
+/// Most mutations one push may carry: one feed page of every kind a client
+/// pushes, which is the largest batch `push_bank` sends.
+pub(crate) const MAX_PUSH_MUTATIONS: usize = PUSH_KINDS.len() * crate::PULL_PAGE_LIMIT;
+
+/// JSON values one mutation may hold on average, envelope and content together.
+///
+/// A sealed row holds about twenty and a plaintext item row about sixty, so a
+/// full batch of either stays well below the cap.
+const VALUES_PER_MUTATION: usize = 128;
+
+/// Most JSON values one push body may hold: the largest batch plus one
+/// mutation's share for the envelope.
+///
+/// The body is parsed into a `serde_json::Value` tree, and every value costs a
+/// fixed node (32 bytes, and up to a few times that inside a map) on top of its
+/// text. A 16 MiB body of small values, such as `[0,0,0,...]`, would otherwise
+/// grow to many times its size on every connection the pool serves. With this
+/// cap the nodes take a few MiB beyond the body's string bytes.
+pub(crate) const MAX_PUSH_VALUES: usize = (MAX_PUSH_MUTATIONS + 1) * VALUES_PER_MUTATION;
+
+/// The bank and the mutations one push body carries.
+///
+/// The value bound is judged on the bytes before the parse, so a body of many
+/// small values never builds its tree. Each mutation is moved out of the tree
+/// as it decodes, so the body is never held twice.
+///
+/// # Errors
+/// [`ErrorCode::OutOfRange`] for a body past the value bound or a push past
+/// the mutation bound. [`ErrorCode::InvalidArgument`] for a body that is not
+/// JSON, or a mutation that does not decode as one.
+pub(crate) fn decode_push(body: &str) -> Result<(String, Vec<SyncMutation>), AmError> {
+    if json_value_bound(body.as_bytes()) > MAX_PUSH_VALUES {
+        return Err(AmError::new(
+            ErrorCode::OutOfRange,
+            format!("push body holds more than {MAX_PUSH_VALUES} JSON values"),
+        ));
+    }
+    let mut payload: Value = serde_json::from_str(body)
+        .map_err(|e| AmError::new(ErrorCode::InvalidArgument, format!("bad push body: {e}")))?;
+    let bank = payload
+        .get("bank")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let Some(Value::Array(rows)) = payload.get_mut("mutations").map(Value::take) else {
+        return Ok((bank, Vec::new()));
+    };
+    if rows.len() > MAX_PUSH_MUTATIONS {
+        return Err(AmError::new(
+            ErrorCode::OutOfRange,
+            format!("push carries more than {MAX_PUSH_MUTATIONS} mutations"),
+        ));
+    }
+    let mutations = rows
+        .into_iter()
+        .map(serde_json::from_value)
+        .collect::<Result<Vec<SyncMutation>, _>>()
+        .map_err(|e| AmError::new(ErrorCode::InvalidArgument, format!("bad mutation: {e}")))?;
+    Ok((bank, mutations))
+}
+
+#[cfg(test)]
+#[path = "server_push_decode_tests.rs"]
+mod server_push_decode_tests;
