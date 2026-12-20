@@ -202,6 +202,7 @@ impl SqliteStore {
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .am("timestamp backfill begin")?;
         crate::migrate::ts_backfill::backfill_sqlite(&tx)?;
+        crate::migrate::source_type_backfill::lower_sqlite(&tx)?;
         // Identity keys an earlier build stored as proposition text are
         // rewritten into the keyed form the lookups compare against.
         crate::belief_key::rewrite_text_keys_sqlite(&tx, kms.as_ref())?;

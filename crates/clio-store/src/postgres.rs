@@ -76,6 +76,9 @@ impl PostgresStore {
             // open: a database whose bootstrap is already current skips the DDL
             // above, and is exactly one that still needs its stored stamps fixed.
             crate::migrate::ts_backfill::backfill_postgres(client)?;
+            // Belief items an earlier build stored as user_stated although an
+            // agent wrote them are lowered to agent_inferred.
+            crate::migrate::source_type_backfill::lower_postgres(client)?;
             // Identity keys an earlier build stored as proposition text are
             // rewritten into the keyed form the lookups compare against.
             crate::belief_key::rewrite_text_keys_postgres(client, kms.as_ref())?;
