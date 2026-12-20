@@ -110,7 +110,8 @@ pub use backup_path::{
 };
 pub use config::{
     CONFIG_SCHEMA_VERSION, ConfigScope, DEPLOYMENT_CONFIG_ENV, DEPLOYMENT_CONFIG_FILE_NAME,
-    Runtime, backup_config_file, bearer_for_effective, resolve_deployment_path,
+    Runtime, backup_config_file, bearer_for_effective, lock_deployment_file,
+    resolve_deployment_path,
 };
 pub use db_path::{ResolvedDatabase, default_sqlite_path, infer_backend, resolve_database};
 pub use erasure_journal_path::{
