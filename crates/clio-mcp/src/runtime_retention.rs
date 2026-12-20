@@ -51,7 +51,7 @@ impl McpState {
     /// # Errors
     /// An empty bank name, an invalid profile, or a persistence failure.
     pub fn set_retention(&self, bank: &str, profile: RetentionProfile) -> Result<bool, AmError> {
-        self.update_retention(|store| store.set_bank(bank, profile.clone()))
+        self.update_retention(move |store| store.set_bank(bank, profile.clone()))
     }
 
     /// Store a validated deployment default, persisting it when a path is configured.
@@ -61,7 +61,7 @@ impl McpState {
     /// # Errors
     /// An invalid profile or a persistence failure.
     pub fn set_retention_deployment(&self, profile: RetentionProfile) -> Result<bool, AmError> {
-        self.update_retention(|store| store.set_deployment(profile.clone()))
+        self.update_retention(move |store| store.set_deployment(profile.clone()))
     }
 
     /// Override the durable retention store path (embedders and tests).

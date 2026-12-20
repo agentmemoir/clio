@@ -143,7 +143,7 @@ fn retention_profile_errors_and_in_memory_only_paths() {
     };
     assert!(!data.persisted);
 
-    // A write to an unwritable store path surfaces the I/O failure.
+    // A store path that is not a readable file is refused before any write.
     let dir = std::env::temp_dir().join(format!(
         "am-retention-dir-{}",
         SystemTime::now()
@@ -159,7 +159,7 @@ fn retention_profile_errors_and_in_memory_only_paths() {
     else {
         panic!("expected save error");
     };
-    assert_eq!(code, ErrorCode::Internal);
+    assert_eq!(code, ErrorCode::ConfigCorrupt);
     // A failed persist rolls back: the in-memory store holds no new override.
     let ToolResult::Ok { data, .. } = broken.retention_profile_get("bank-a") else {
         panic!("get after failed persist");
