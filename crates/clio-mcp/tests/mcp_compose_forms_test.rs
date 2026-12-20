@@ -256,7 +256,12 @@ fn gistless_snapshot_hit_is_a_marked_reference() {
     let pack = compose(&state);
     let memory = section(&pack, "memory");
     let text = memory["text"].as_str().expect("section text");
-    let lines: Vec<&str> = text.lines().collect();
+    // Each entry is one fenced line; the checks below read the fenced text.
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|l| l.split_once('>').map_or(l, |(_, t)| t))
+        .map(|t| t.strip_suffix("</memory>").unwrap_or(t))
+        .collect();
     let marked = format!("{REFERENCE_MARKER}fx-snap");
     assert!(
         lines.contains(&marked.as_str()),

@@ -128,3 +128,35 @@ fn batch_cannot_reach_shared_bank_when_surface_disabled() {
     );
     assert_eq!(wrapper["code"], json!("forbidden"));
 }
+
+/// Single and batched canonical puts record the actor's source type, not the claim.
+#[test]
+fn an_agent_claiming_user_stated_on_a_canonical_belief_records_agent_inferred() {
+    let s = state();
+    let params = |key: &str| {
+        json!({
+            "key": key, "value": format!("{key} is db-a"), "category": "tool_config", "epistemic_kind": "belief",
+            "source_type": "user_stated", "bank": "bank-a", "actor": "agent"
+        })
+    };
+    let single = crate::write_tools::dispatch(&s, "canonical_put", &params("single_host"));
+    assert_eq!(single["ok"], json!(true), "{single}");
+    let out = batch(
+        &s,
+        json!([{"tool": "canonical_put", "params": params("batch_host")}]),
+        false,
+    );
+    assert_eq!(out["ok"], json!(true), "{out}");
+    for key in ["single_host", "batch_host"] {
+        let item = s
+            .store
+            .get_item_by_subject("bank-a", &clio_compliance::canonical_subject(key), None)
+            .unwrap()
+            .expect("stored");
+        assert_eq!(
+            item.source_type,
+            Some(clio_types::SourceType::AgentInferred),
+            "{key}"
+        );
+    }
+}

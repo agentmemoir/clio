@@ -158,6 +158,15 @@
       "candidate_sha256": "a60374d4de2d19b8d06979f4ba0dba3ef431224b51d03e3b38d045df7f9c431f",
       "max_bytes": 140806,
       "max_tokens": 30188
+    },
+    {
+      "decision_id": "mcp-source-type-belief-only-wording-2026-12-20",
+      "date": "2026-12-20",
+      "reason": "The server sets a belief's source type, so canonical_put and triple_add no longer call source_type required. The shorter wording takes the canonical tools array to 140790 bytes and 30188 cl100k_base tokens. This record covers the new candidate digest at a ceiling no higher than the previous record's 140806 bytes and 30188 tokens.",
+      "base_commit": "e717adde7c0020d6d3d0a35d7a6441034f36155d",
+      "candidate_sha256": "385c0af9d566f64cd2f0427c2cc01e4543d502a8eb4649dd65b1a65e898e5bb5",
+      "max_bytes": 140790,
+      "max_tokens": 30188
     }
   ]
 }

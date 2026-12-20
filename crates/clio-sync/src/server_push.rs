@@ -3,11 +3,11 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for the sync server's push route: request
-//! decoding, per-mutation bank authorization, the credential authority the
-//! denial-carrier gate reads, the per-bank apply lock, the guarded apply of
-//! every mutation, the dead-letter quarantine of refused mutations, and the
-//! acknowledgement that carries each denial operation's durable proof.
+//! This module is responsible for the sync server's push route: per-mutation
+//! bank authorization, the credential authority the denial-carrier gate reads,
+//! the per-bank apply lock, the guarded apply of every mutation, the
+//! dead-letter quarantine of refused mutations, and the acknowledgement that
+//! carries each denial operation's durable proof.
 //!
 //! ## Owns
 //! - `handle_push` and the push acknowledgement body it writes
@@ -32,6 +32,7 @@
 //!
 //! Keep this module focused on the push route.
 
+use super::server_push_decode::decode_push;
 use crate::apply::{ApplyEngine, ApplyOutcome, apply_mutation_guarded_relaying, quarantine};
 use crate::credential::AuthOutcome;
 use crate::crypto::SyncCipherKey;
@@ -43,7 +44,6 @@ use crate::server_conn::{write_json, write_status_error};
 use crate::tls::Conn;
 use clio_store::DenialVerdict;
 use clio_types::{AmError, ErrorCode};
-use serde_json::Value;
 
 /// The refusal a served mutation carrying plaintext content gets. It names
 /// what this node stores and the remedy the sending peer can act on: seal the
@@ -170,13 +170,20 @@ fn apply_and_record(
         .as_deref()
         .and_then(|key| crate::denial_guard::sealed_content(key, m))
     {
-        Some(content) => {
-            let opened = SyncMutation {
-                content: SyncContent::Plain(content),
-                ..m.clone()
-            };
-            apply_mutation_guarded_relaying(engine, denial, Some(&authority), &opened, envelope, m)?
-        }
+        Some(content) => match crate::handle_resolution::opened_with_identifier(m, content) {
+            Ok(opened) => apply_mutation_guarded_relaying(
+                engine,
+                denial,
+                Some(&authority),
+                &opened,
+                envelope,
+                m,
+            )?,
+            Err(reason) => {
+                let malformed = crate::protocol::REASON_MALFORMED;
+                return refuse(engine, bank, m, envelope, malformed, &reason, rejected);
+            }
+        },
         None => apply_mutation_guarded_relaying(engine, denial, Some(&authority), m, envelope, m)?,
     };
     // The durable record is written before this acknowledgement: the proof is
@@ -202,32 +209,6 @@ fn apply_and_record(
         ApplyOutcome::DeadLettered { .. } => rejected.push(m.sync_mutation_id.clone()),
     }
     Ok(())
-}
-
-/// The bank and the mutations one push body carries.
-///
-/// # Errors
-/// A body that is not JSON, or a mutation that does not decode as one.
-fn decode_push(body: &str) -> Result<(String, Vec<SyncMutation>), AmError> {
-    let payload: Value = serde_json::from_str(body)
-        .map_err(|e| AmError::new(ErrorCode::InvalidArgument, format!("bad push body: {e}")))?;
-    let bank = payload
-        .get("bank")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let mutations = payload
-        .get("mutations")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .map(|m| serde_json::from_value(m.clone()))
-                .collect::<Result<Vec<SyncMutation>, _>>()
-        })
-        .transpose()
-        .map_err(|e| AmError::new(ErrorCode::InvalidArgument, format!("bad mutation: {e}")))?
-        .unwrap_or_default();
-    Ok((bank, mutations))
 }
 
 /// The bank set one push must hold before it applies anything, sorted and
@@ -267,18 +248,11 @@ fn banks_to_lock(
         // The effective mutation for carrier inspection: the content this peer
         // opens under its own key, decoded exactly as `apply_and_record` opens
         // it, so the lock set and the writes it guards cannot disagree.
-        let opened;
-        let effective = match sync_key.and_then(|key| crate::denial_guard::sealed_content(key, m)) {
-            Some(content) => {
-                opened = SyncMutation {
-                    content: SyncContent::Plain(content),
-                    ..m.clone()
-                };
-                &opened
-            }
-            None => m,
-        };
-        if let Ok(Some(carrier)) = crate::denial::denial_carrier(effective) {
+        // A row `apply_and_record` refuses applies nothing, so it adds no bank.
+        let opened = sync_key
+            .and_then(|key| crate::denial_guard::sealed_content(key, m))
+            .and_then(|content| crate::handle_resolution::opened_with_identifier(m, content).ok());
+        if let Ok(Some(carrier)) = crate::denial::denial_carrier(opened.as_ref().unwrap_or(m)) {
             banks.extend(carrier.covered_banks().iter().cloned());
         }
     }
@@ -293,7 +267,14 @@ pub(crate) fn handle_push(
     body: &str,
     auth: &AuthOutcome,
 ) -> Result<(), AmError> {
-    let (bank, mutations) = decode_push(body)?;
+    // A push past the parse bounds is answered, so the sender learns the cap
+    // instead of seeing the connection close.
+    let (bank, mutations) = match decode_push(body, options.sync_key.as_deref()) {
+        Err(err) if err.code == ErrorCode::OutOfRange => {
+            return write_status_error(stream, 413, &err);
+        }
+        decoded => decoded?,
+    };
     if !bank_authorized(options, auth, &bank) {
         return write_status_error(
             stream,

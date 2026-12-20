@@ -1,0 +1,1 @@
+The server sets the source type of a belief from the resolved actor: an agent, harness or system write records `agent_inferred`, a user write records `user_stated`, and a caller-supplied `source_type` can only lower it. A fact still needs no evidence.

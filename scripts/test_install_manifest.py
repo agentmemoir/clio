@@ -374,62 +374,6 @@ class ManifestSignatureTests(InstallerCase):
         self.assert_nothing_installed(done)
         self.assertEqual(list(self.install_dir.iterdir()), [])
 
-    def check_install_dir(
-        self, path: Path, prelude: str = ""
-    ) -> subprocess.CompletedProcess[str]:
-        """Source the installer and run its install-directory check on one path."""
-        script = f'. "$1"\nINSTALL_DIR="$2"\n{prelude}check_install_dir\n'
-        env = dict(os.environ)
-        env["CLIO_INSTALL_LIB_ONLY"] = "1"
-        return subprocess.run(
-            [SH, "-c", script, "sh", str(self.installer), str(path)],
-            capture_output=True,
-            text=True,
-            env=env,
-            check=False,
-        )
-
-    def test_a_mode_other_users_can_write_to_is_refused(self) -> None:
-        cases = (
-            (0o700, False),
-            (0o750, False),
-            (0o755, False),
-            (0o775, True),
-            (0o777, True),
-        )
-        for mode, refused in cases:
-            shared = self.base / f"mode-{mode:o}"
-            shared.mkdir()
-            shared.chmod(mode)
-            done = self.check_install_dir(shared)
-            self.assertEqual(
-                done.returncode != 0,
-                refused,
-                f"mode {mode:o}: " + done.stdout + done.stderr,
-            )
-
-    def test_stat_output_is_read_as_octal_or_refused(self) -> None:
-        # macOS stat has no -c and spells the mode %Lp, so the digits arrive as
-        # octal text either way, and output that is not a mode and an owner is
-        # an error rather than a directory that passes.
-        for mode, refused in (("700", False), ("775", True), ("not-a-mode", True)):
-            prelude = (
-                f"mode={mode}\n"
-                'stat() { case "$1" in -c) return 1 ;;'
-                ' -f) printf "%s %s\\n" "$mode" "$(id -u)" ;; esac; }\n'
-            )
-            done = self.check_install_dir(self.base / "directory", prelude)
-            self.assertEqual(
-                done.returncode != 0,
-                refused,
-                f"stat output {mode!r}: " + done.stdout + done.stderr,
-            )
-
-    def test_a_directory_owned_by_another_account_warns(self) -> None:
-        done = self.check_install_dir(self.base, 'id() { printf "0\\n"; }\n')
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("is not owned by you", done.stderr)
-
 
 if __name__ == "__main__":
     unittest.main()

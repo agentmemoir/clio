@@ -109,7 +109,7 @@ fn store_source_type_description_limits_it_to_belief_items() {
 #[test]
 fn triple_add_source_type_description_names_the_belief_rule() {
     let description = source_type_description("triple_add");
-    assert!(description.contains("Required iff belief"), "{description}");
+    assert!(description.contains("Belief only"), "{description}");
     assert!(
         description.contains("omit it for fact items"),
         "{description}"
@@ -119,7 +119,7 @@ fn triple_add_source_type_description_names_the_belief_rule() {
 #[test]
 fn canonical_put_source_type_description_names_the_belief_rule() {
     let description = source_type_description("canonical_put");
-    assert!(description.contains("Required iff belief"), "{description}");
+    assert!(description.contains("Belief only"), "{description}");
     assert!(
         description.contains("omit it for fact items"),
         "{description}"

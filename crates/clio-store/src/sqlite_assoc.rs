@@ -90,11 +90,48 @@ fn require_pair(bank_id: &str, a: &str, b: &str, eta: f64) -> Result<(), AmError
     Ok(())
 }
 
-/// Transaction-scoped association-edge upsert (batch executor reuse).
+/// The refusal for an edge with an endpoint whose subject was crypto-shredded.
+///
+/// Erasure deletes a subject's edges and keeps its item rows as identity
+/// lineage, so an endpoint still resolves after erasure. A later edge from
+/// sync or import would put the erased relationship back; it is refused here,
+/// where every edge write lands. The message names no subject.
+pub(crate) fn erased_endpoint_err() -> AmError {
+    AmError::new(
+        ErrorCode::ErasedSubject,
+        "an assoc edge endpoint belongs to an erased subject; the edge is refused",
+    )
+}
+
+/// Refuse an edge whose `a` or `b` endpoint belongs to an erased subject.
+fn refuse_erased_endpoint(
+    tx: &rusqlite::Transaction<'_>,
+    bank_id: &str,
+    a: &str,
+    b: &str,
+) -> Result<(), AmError> {
+    let erased: bool = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM items i \
+             JOIN subject_keys k ON k.subject_id = i.subject_id \
+             WHERE i.bank_id = ?1 AND i.id IN (?2, ?3) AND k.status = 'shredded')",
+            params![bank_id, a, b],
+            |r| r.get(0),
+        )
+        .am("assoc edge erased-endpoint probe")?;
+    if erased {
+        return Err(erased_endpoint_err());
+    }
+    Ok(())
+}
+
+/// Transaction-scoped association-edge upsert (batch executor reuse). An edge
+/// with an endpoint whose subject was erased is refused.
 pub(crate) fn put_assoc_edge_tx(
     tx: &rusqlite::Transaction<'_>,
     edge: &AssocEdgeRecord,
 ) -> Result<(), AmError> {
+    refuse_erased_endpoint(tx, &edge.bank_id, &edge.source_id, &edge.target_id)?;
     let ts = now_iso();
     tx.execute(
         "INSERT INTO assoc_edges (
@@ -270,7 +307,12 @@ impl SqliteStore {
         let now = now_millis.to_string();
         let ts = now_iso();
         self.with_conn(|conn| {
-            conn.execute(
+            // Immediate, so no erasure commits between the probe and the write.
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .am("assoc reinforce begin")?;
+            refuse_erased_endpoint(&tx, bank_id, &lo, &hi)?;
+            tx.execute(
                 "INSERT INTO assoc_edges (
                     id, bank_id, source_id, target_id, assoc_kind, relationship,
                     weight, last_updated_at, created_at, updated_at
@@ -283,6 +325,7 @@ impl SqliteStore {
                 params![id, bank_id, lo, hi, eta, now, ts],
             )
             .am("assoc_edges reinforce")?;
+            tx.commit().am("assoc reinforce commit")?;
             Ok(())
         })?;
         self.get_assoc_edge_impl(bank_id, &id)?.ok_or_else(|| {
@@ -340,3 +383,7 @@ impl SqliteStore {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "sqlite_assoc_tests.rs"]
+mod sqlite_assoc_tests;

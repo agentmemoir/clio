@@ -213,7 +213,8 @@ fn compose(state: &McpState, channel: Option<&str>, budget: usize) -> Value {
     pack
 }
 
-/// The memory section's packed text, split into lines.
+/// The memory section's packed text, one entry per line, each with its fence
+/// checked and removed.
 fn memory_lines(pack: &Value) -> Vec<String> {
     pack["sections"]
         .as_array()
@@ -224,7 +225,12 @@ fn memory_lines(pack: &Value) -> Vec<String> {
         .as_str()
         .expect("section text")
         .lines()
-        .map(str::to_owned)
+        .map(|line| {
+            let inner = line.strip_suffix("</memory>").expect("fence closes");
+            let (open, text) = inner.split_once('>').expect("fence opens");
+            assert!(open.starts_with("<memory id=\""), "{line}");
+            text.to_owned()
+        })
         .collect()
 }
 

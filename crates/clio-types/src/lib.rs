@@ -30,15 +30,19 @@ pub mod civil;
 pub mod context;
 pub mod decay;
 pub mod error;
+pub mod fence;
 pub mod gist;
 pub mod history;
 pub mod item;
+pub mod json_bound;
 pub mod mcp_tool_groups;
 mod mcp_tool_groups_data;
 pub mod mcp_tools;
 pub mod net;
 pub mod persona;
 pub mod read;
+mod source_policy;
+pub mod subject;
 pub mod tokens;
 pub mod triple;
 
@@ -61,6 +65,7 @@ pub use item::{
     CONTEXT_MAX_BYTES, EpisodicType, EpistemicKind, ItemKind, MemoryItem, SemanticCategory,
     SourceType, validate_context,
 };
+pub use json_bound::json_value_bound;
 pub use mcp_tool_groups::{
     DEFAULT_PRESET, GROUP_TABLE, GroupSpec, ToolGroup, ToolGroupError, ToolPreset, bound_names,
     closure, custom, group_of, selection,
@@ -75,6 +80,7 @@ pub use persona::{
     validate_persona_source,
 };
 pub use read::{RetrieveHit, SearchDomain};
+pub use subject::{BLIND_INDEX_KEY_SUBJECT, validate_subject_id};
 pub use tokens::estimate_tokens;
 pub use triple::{
     TimeAxis, TripleAddOutcome, TripleEndOutcome, TripleQuery, TripleRecord, UpdateRule,

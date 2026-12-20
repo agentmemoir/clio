@@ -57,6 +57,7 @@ mod http_guard;
 mod http_post;
 mod http_read;
 pub mod hygiene_tools;
+mod import_source;
 pub mod index_drain;
 pub mod maintenance_trigger;
 mod method_guard;

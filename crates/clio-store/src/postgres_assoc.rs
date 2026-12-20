@@ -163,8 +163,9 @@ impl PostgresStore {
         let now = now_millis.to_string();
         let ts = now_iso();
         self.with_client(|client| {
-            client
-                .execute(
+            let mut tx = client.transaction().am("assoc reinforce begin")?;
+            refuse_erased_endpoint(&mut tx, bank_id, &lo, &hi)?;
+            tx.execute(
                     "INSERT INTO assoc_edges (
                         id, bank_id, source_id, target_id, assoc_kind, relationship,
                         weight, last_updated_at, created_at, updated_at
@@ -177,6 +178,7 @@ impl PostgresStore {
                     &[&id, &bank_id, &lo, &hi, &eta, &now, &ts],
                 )
                 .am("assoc_edges reinforce")?;
+            tx.commit().am("assoc reinforce commit")?;
             Ok(())
         })?;
         self.get_assoc_edge_impl(bank_id, &id)?.ok_or_else(|| {
@@ -236,11 +238,57 @@ impl PostgresStore {
     }
 }
 
-/// Transaction-scoped association-edge upsert (batch executor reuse).
+/// The subjects of the items named by `item_ids`, sorted, so every caller takes
+/// their write locks in one order.
+pub(crate) fn endpoint_subjects(
+    tx: &mut postgres::Transaction<'_>,
+    item_ids: &[&str],
+) -> Result<Vec<String>, AmError> {
+    Ok(tx
+        .query(
+            "SELECT DISTINCT subject_id FROM items WHERE id = ANY($1) ORDER BY subject_id",
+            &[&item_ids],
+        )
+        .am("assoc edge endpoint subjects")?
+        .iter()
+        .map(|row| row.get(0))
+        .collect())
+}
+
+/// Refuse an edge whose `a` or `b` endpoint belongs to an erased subject,
+/// holding each endpoint subject's write lock so no erasure commits between the
+/// probe and the caller's write.
+fn refuse_erased_endpoint(
+    tx: &mut postgres::Transaction<'_>,
+    bank_id: &str,
+    a: &str,
+    b: &str,
+) -> Result<(), AmError> {
+    for subject_id in endpoint_subjects(tx, &[a, b])? {
+        crate::postgres_memory::lock_subject_write_tx(tx, &subject_id)?;
+    }
+    let erased: bool = tx
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM items i \
+             JOIN subject_keys k ON k.subject_id = i.subject_id \
+             WHERE i.bank_id = $1 AND i.id IN ($2, $3) AND k.status = 'shredded')",
+            &[&bank_id, &a, &b],
+        )
+        .am("assoc edge erased-endpoint probe")?
+        .get(0);
+    if erased {
+        return Err(crate::sqlite_assoc::erased_endpoint_err());
+    }
+    Ok(())
+}
+
+/// Transaction-scoped association-edge upsert (batch executor reuse). An edge
+/// with an endpoint whose subject was erased is refused.
 pub(crate) fn put_assoc_edge_tx(
     tx: &mut postgres::Transaction<'_>,
     edge: &AssocEdgeRecord,
 ) -> Result<(), AmError> {
+    refuse_erased_endpoint(tx, &edge.bank_id, &edge.source_id, &edge.target_id)?;
     let ts = now_iso();
     let kind = edge.assoc_kind.as_str().to_owned();
     let weight = edge.weight;
@@ -307,3 +355,7 @@ pub(crate) fn record_audit_event_tx(
 #[cfg(test)]
 #[path = "postgres_assoc_edge_tests.rs"]
 mod postgres_assoc_edge_tests;
+
+#[cfg(test)]
+#[path = "postgres_assoc_erased_tests.rs"]
+mod postgres_assoc_erased_tests;

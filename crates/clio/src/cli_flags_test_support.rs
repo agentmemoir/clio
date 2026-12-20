@@ -51,6 +51,7 @@ pub(crate) const RESERVED_FLAGS: &[&str] = &[
     "target",
     "token-file",
     "tools",
+    "trusted-proxy",
 ];
 
 /// The flag map `parse_flags` builds for `argv` against [`RESERVED_FLAGS`].

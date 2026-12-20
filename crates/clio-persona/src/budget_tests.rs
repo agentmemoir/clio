@@ -16,7 +16,13 @@
 use crate::budget::{
     PersonaPackEntry, persona_pack_entries, render_preference, render_stable, truncate_document,
 };
+use clio_types::fence::persona_line;
 use clio_types::{PersonaDocument, PersonaPreference, PersonaStableEntry, estimate_tokens};
+
+/// What one entry costs: the estimate of the fenced line compose emits.
+fn cost(key: &str, text: &str) -> usize {
+    estimate_tokens(&persona_line(key, text))
+}
 
 fn stable(key: &str, score: f64) -> PersonaStableEntry {
     PersonaStableEntry {
@@ -52,7 +58,7 @@ fn pref(key: &str, score: f64, value: f64) -> PersonaPreference {
 /// token count stays within budget.
 #[test]
 fn over_budget_truncates_by_score_then_key() {
-    // Four stables with known scores; each entry costs tokens(key)+tokens(text).
+    // Four stables with known scores; each entry costs its fenced line.
     let doc = PersonaDocument {
         stable: vec![
             stable("alpha", 0.9),
@@ -63,7 +69,7 @@ fn over_budget_truncates_by_score_then_key() {
         preferences: vec![],
     };
     // Budget admits exactly two "v…v" entries with their keys.
-    let entry_tokens = |e: &PersonaStableEntry| estimate_tokens(&e.key) + estimate_tokens(&e.value);
+    let entry_tokens = |e: &PersonaStableEntry| cost(&e.key, &e.value);
     let budget = 2 * entry_tokens(&doc.stable[0]);
     let t = truncate_document(&doc, budget);
     // alpha and beta tie at 0.9 → key asc keeps alpha first; gamma and delta drop.
@@ -74,7 +80,7 @@ fn over_budget_truncates_by_score_then_key() {
         .document
         .stable
         .iter()
-        .map(|e| estimate_tokens(&e.key) + estimate_tokens(&e.value))
+        .map(|e| cost(&e.key, &e.value))
         .sum();
     assert!(used <= budget, "used {used} > budget {budget}");
 }
@@ -87,10 +93,7 @@ fn equal_scores_tie_break_by_key_ascending() {
         stable: vec![stable("b", 0.5), stable("a", 0.5), stable("c", 0.5)],
         preferences: vec![],
     };
-    let t = truncate_document(
-        &doc,
-        estimate_tokens("a") + estimate_tokens(&"v".repeat(10)),
-    );
+    let t = truncate_document(&doc, cost("a", &"v".repeat(12)));
     let kept: Vec<String> = t.document.stable.iter().map(|e| e.key.clone()).collect();
     assert_eq!(kept, vec!["a"]);
     assert_eq!(t.dropped_keys, vec!["b", "c"]);
@@ -105,7 +108,7 @@ fn preferences_rank_against_stables() {
     };
     let t = truncate_document(
         &doc,
-        estimate_tokens("high") + estimate_tokens(&render_preference(&pref("high", 0.2, 0.8))),
+        cost("high", &render_preference(&pref("high", 0.2, 0.8))),
     );
     assert!(t.document.stable.is_empty(), "{:?}", t.document.stable);
     assert_eq!(t.dropped_keys, vec!["low"]);
@@ -151,7 +154,7 @@ fn oversized_entry_dropped_and_exact_budget_kept() {
             stable: vec![stable("a", 0.9)],
             preferences: vec![],
         },
-        estimate_tokens("a") + estimate_tokens(&"v".repeat(12)),
+        cost("a", &"v".repeat(12)),
     );
     let kept: Vec<&str> = exact
         .document

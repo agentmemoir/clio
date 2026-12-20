@@ -140,7 +140,7 @@ pub(crate) fn decrypt_for_apply(
 /// receipt a plaintext row carries on the wire. A payload with no usable
 /// receipt leaves the wire value, which is the documented absent-score fallback
 /// (`lww_compare` maps `None` to `0.0`) and not an error.
-fn restore_admission_receipt(opened: &mut SyncMutation, plain: &Value) {
+pub(crate) fn restore_admission_receipt(opened: &mut SyncMutation, plain: &Value) {
     let Some(receipt) = plain.get(crate::client_feed::package::ADMISSION_RECEIPT_KEY) else {
         return;
     };

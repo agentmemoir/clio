@@ -15,6 +15,8 @@
 //!   credential cannot widen the list past the address-class refusal
 //! - Recording the hosts an MCP `config_set` added, so a fetch to one of them
 //!   judges the resolved address at connect time
+//! - Refusing an MCP `config_set` that would save the allowlist, so a restart
+//!   cannot give an MCP-written entry the operator's authority
 //! - Requiring the judged host to be the fetchable host, by asking for the
 //!   unambiguous split rather than the lenient one
 //!
@@ -35,6 +37,7 @@
 
 use std::net::IpAddr;
 
+use clio_config::ConfigScope;
 use clio_types::net::strict_http_target;
 use clio_types::{
     AmError, BUILT_IN_PROVIDER_HOST, ErrorCode, HttpTarget, is_denied_destination, is_loopback_host,
@@ -161,6 +164,32 @@ pub(crate) fn refuse_private_allow_hosts(path: &str, value: &Value) -> Result<()
         }
     }
     Ok(())
+}
+
+/// Refuse an MCP `deployment`-scope `config_set` of `provider.allow_hosts`.
+///
+/// A deployment-scope set is saved to the deployment file. After a restart that
+/// file is read as the operator's own list, and an entry in it is fetched with
+/// operator authority: no address-class rule and the server's own key. The
+/// file does not record who wrote an entry, and it outranks the environment and
+/// profile layers, so a saved list would also keep a host the operator named
+/// only for one run, or shadow a host the operator adds later. An MCP caller
+/// therefore never saves this path; it sets it with `session` scope for the
+/// life of this process, where an added host keeps the public-only fetch.
+///
+/// # Errors
+/// [`ErrorCode::Forbidden`] naming the scopes that remain.
+pub(crate) fn refuse_saved_allow_hosts(path: &str, scope: ConfigScope) -> Result<(), AmError> {
+    if path != "provider.allow_hosts" || scope != ConfigScope::Deployment {
+        return Ok(());
+    }
+    Err(AmError::new(
+        ErrorCode::Forbidden,
+        "an MCP caller may not save provider.allow_hosts at deployment scope, because a saved \
+         entry is read as the operator's own after a restart; set it with scope `session` for \
+         this process, or name hosts in the config file, with `clio config set`, or with \
+         `CLIO_PROVIDER_ALLOW_HOSTS`",
+    ))
 }
 
 /// Whether `url`'s host is outside the allowlist the operator had when the
@@ -335,3 +364,7 @@ fn normalise_host(host: &str) -> String {
 #[cfg(test)]
 #[path = "provider_destination_tests.rs"]
 mod provider_destination_tests;
+
+#[cfg(test)]
+#[path = "provider_destination_saved_tests.rs"]
+mod provider_destination_saved_tests;

@@ -36,7 +36,7 @@
 //! Keep this module focused on extracting an archive's declared members.
 
 use crate::KEY_MEMBER;
-use crate::container::{ArchiveReader, MemberHeader};
+use crate::container::{ArchiveReader, MemberHeader, ReaderBounds};
 use crate::dump_meta::{DUMP_TABLES_PREFIX, DumpMeta};
 use crate::extract_dump_tables::{
     check_dump_tables_complete, declared_table, read_dump_meta, take_dump_table,
@@ -124,6 +124,17 @@ pub fn extract_members(
     manifest: &BackupManifest,
     dir: &Path,
 ) -> Result<ExtractedArchive, AmError> {
+    extract_members_with(archive, manifest, dir, &crate::free_space::require_room)
+}
+
+/// [`extract_members`] with the free-space check passed in, so a test can read
+/// what each check asks for.
+fn extract_members_with(
+    archive: &Path,
+    manifest: &BackupManifest,
+    dir: &Path,
+    require_room: &dyn Fn(&Path, u64) -> Result<(), AmError>,
+) -> Result<ExtractedArchive, AmError> {
     sweep_staging_journals(dir);
     let mut journal: Option<StagingJournal> = None;
     let file = match std::fs::File::open(archive) {
@@ -133,7 +144,11 @@ pub fn extract_members(
             return Err(staging::io_error(&context, &error));
         }
     };
-    let mut reader = ArchiveReader::new(file)?;
+    // The declared members must fit before any is staged, and the reader
+    // inflates no more than they declare.
+    require_room(dir, manifest.declared_member_bytes())?;
+    let bounds = ReaderBounds::for_declared(manifest.declared_member_bytes());
+    let mut reader = ArchiveReader::with_bounds(file, bounds)?;
     let mut payload: Option<ExtractedMember> = None;
     let mut key: Option<ExtractedMember> = None;
     // A Postgres dump's table members are declared by `dump/meta.json`, not by
@@ -149,7 +164,12 @@ pub fn extract_members(
         if header.name == manifest.payload.member {
             let taken = take_payload(&mut reader, manifest, &header, dir, &mut journal)?;
             if postgres {
-                meta = Some(read_dump_meta(&taken, manifest)?);
+                let read = read_dump_meta(&taken, manifest)?;
+                // The key member follows the tables, so its room is still owed.
+                let owed_key = manifest.declared_member_bytes() - manifest.payload.bytes;
+                require_room(dir, read.table_member_bytes().saturating_add(owed_key))?;
+                reader.allow_more(read.table_member_bytes());
+                meta = Some(read);
             }
             payload = Some(taken);
         } else if header.name == KEY_MEMBER {
@@ -336,6 +356,10 @@ pub(crate) fn staging_failure(member: &str, did: &str, error: &AmError) -> AmErr
 #[cfg(test)]
 #[path = "extract_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "extract_bounds_tests.rs"]
+mod extract_bounds_tests;
 
 /// The staging-directory refusals, which are the machine's fault.
 #[cfg(test)]

@@ -346,6 +346,7 @@ impl MemoryItem {
                 "item id, bank_id, and subject_id are required",
             ));
         }
+        crate::validate_subject_id(&self.subject_id)?;
         if self.valid_from.is_empty() || self.tx_from.is_empty() {
             return Err(AmError::new(
                 ErrorCode::InvalidArgument,

@@ -95,7 +95,8 @@ fn the_derived_names_keep_each_surfaces_accepted_set() {
             "insecure-no-auth",
             "shared-bank",
             "token-file",
-            "tools"
+            "tools",
+            "trusted-proxy"
         ]
     );
     assert_eq!(
