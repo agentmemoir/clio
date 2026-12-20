@@ -205,7 +205,7 @@ fn source_type_filter_counts_and_index_parity() {
             store
                 .create_memory_item(
                     &item(id, &bank, SemanticCategory::Persona, *kind, *source),
-                    "agent",
+                    "user", // #1007 lowers user_stated rows that an agent wrote on reopen
                 )
                 .expect("fixture item");
         }

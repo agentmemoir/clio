@@ -112,8 +112,10 @@ fn pg_sync_journal_cursors_conflict_dlq_roundtrip() {
     assert_eq!(s.conflict_count(&bank).expect("count"), 1);
     assert_eq!(s.conflict_list(&bank, 10).expect("list").len(), 1);
 
+    // Unique per run: the upsert keeps an acked_skip row from an earlier run on a shared database.
+    let poison = unique("m-poison");
     let dlq = SyncDeadLetterRow {
-        sync_mutation_id: "m-poison".into(),
+        sync_mutation_id: poison.clone(),
         bank_id: bank.clone(),
         reason_code: "malformed".into(),
         detail: "bad envelope".into(),
@@ -130,11 +132,11 @@ fn pg_sync_journal_cursors_conflict_dlq_roundtrip() {
         1
     );
     assert!(
-        s.dead_letter_ack_skip("m-poison", "2026-01-02T00:00:00Z")
+        s.dead_letter_ack_skip(&poison, "2026-01-02T00:00:00Z")
             .expect("ack")
     );
     assert!(
-        !s.dead_letter_ack_skip("m-poison", "2026-01-03T00:00:00Z")
+        !s.dead_letter_ack_skip(&poison, "2026-01-03T00:00:00Z")
             .expect("ack")
     );
     assert_eq!(
