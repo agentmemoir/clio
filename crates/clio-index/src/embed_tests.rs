@@ -202,7 +202,7 @@ fn single_string_input_and_missing_inputs_shapes() {
 fn a_snapshot_secret_field_is_masked_before_it_is_embedded() {
     let it = item(None, Some(json!({"password": "hunter2", "entity": "db"})));
     for text in [embed_text(&it).unwrap(), lexical_text(&it).unwrap()] {
-        assert!(!text.contains("hunter2"), "{text}");
-        assert!(text.contains("db"), "{text}");
+        assert!(!text.contains("hunter2"), "the secret value must be masked");
+        assert!(text.contains("db"), "a field that is not secret must stay");
     }
 }

@@ -134,7 +134,10 @@ fn no_key_anywhere_and_no_key_file_path_names_the_store_and_the_env_var() {
     let err = err_of(load_or_create_with(&FakeStore::empty(), None));
 
     assert_eq!(err.code, ErrorCode::ConfigCorrupt);
-    assert!(err.message.contains(KEY_FILE_ENV), "{}", err.message);
+    assert!(
+        err.message.contains(KEY_FILE_ENV),
+        "the refusal must name the key file variable"
+    );
 }
 
 #[test]

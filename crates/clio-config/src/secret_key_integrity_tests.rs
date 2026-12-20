@@ -49,8 +49,7 @@ fn a_short_key_in_the_file_is_refused_and_left_alone() {
             "the key in key file {} is 5 bytes; expected 32",
             file.display()
         )),
-        "{}",
-        err.message
+        "the refusal must name the key file and its length"
     );
     assert!(
         err.message.contains("will not replace it"),
@@ -79,8 +78,7 @@ fn a_long_key_in_the_keystore_is_refused_and_left_alone() {
             "the key in {} is 64 bytes; expected 32",
             display_name()
         )),
-        "{}",
-        err.message
+        "the refusal must name the keystore and the key length"
     );
     assert_eq!(store.set_calls(), 0);
     assert_eq!(
@@ -121,14 +119,15 @@ fn an_unreadable_key_file_names_the_file_and_the_env_var() {
     assert!(
         err.message
             .contains(&format!("cannot read the key file {}", too_long.display())),
-        "{}",
-        err.message
+        "the refusal must name the unreadable key file"
     );
-    assert!(err.message.contains(KEY_FILE_ENV), "{}", err.message);
+    assert!(
+        err.message.contains(KEY_FILE_ENV),
+        "the refusal must name the key file variable"
+    );
     assert!(
         err.message.contains("will not generate a replacement"),
-        "{}",
-        err.message
+        "the refusal must say no replacement key is made"
     );
 }
 
