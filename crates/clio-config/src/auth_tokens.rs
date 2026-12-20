@@ -134,11 +134,7 @@ pub fn load_auth_tokens(path: &Path) -> Result<Vec<AuthTokenRecord>, AmError> {
         // which is then refused by the file-type check on the descriptor.
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    #[cfg(unix)]
-    let opened = options.open(path);
-    #[cfg(not(unix))]
-    let opened = crate::link_open::open_entry(&mut options, path);
-    let mut file = match opened {
+    let mut file = match crate::link_open::open_entry(&mut options, path) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(unreadable(path, &e)),
