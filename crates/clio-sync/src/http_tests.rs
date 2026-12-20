@@ -46,16 +46,9 @@ fn respond_once(response: &'static str) -> String {
     let addr = listener.local_addr().expect("addr").to_string();
     thread::spawn(move || {
         if let Ok((mut stream, _)) = listener.accept() {
-            // Drain the request before closing; a close with unread bytes sends
-            // RST and can discard the response the client already buffered.
-            let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
-            let mut buf = [0u8; 8192];
-            loop {
-                match stream.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {}
-                }
-            }
+            // Read the whole request before answering; a close with unread bytes
+            // sends RST and can discard the response the client already buffered.
+            read_whole_request(&mut stream);
             let _ = stream.write_all(response.as_bytes());
             let _ = stream.flush();
             let _ = stream.shutdown(std::net::Shutdown::Write);
@@ -63,6 +56,27 @@ fn respond_once(response: &'static str) -> String {
         }
     });
     addr
+}
+
+/// Reads one request: the head up to its blank line, then the declared
+/// `Content-Length` bytes. Returns when the request is complete, on close, or
+/// on a read timeout.
+fn read_whole_request(stream: &mut TcpStream) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 1024];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&buf[..pos]);
+            if buf.len() >= pos + 4 + content_length(&head).unwrap_or(0) {
+                return;
+            }
+        }
+    }
 }
 
 fn body() -> serde_json::Value {
@@ -188,6 +202,28 @@ fn post_json_repeats_a_sync_refusal_code_and_a_short_message() {
         err.message, "remote rejected (403)",
         "a code that is not a sync code"
     );
+}
+
+/// A request whose body arrives after a pause must still be read whole before
+/// the responder answers. Before the fix, the responder stopped reading after a
+/// 50 ms idle window and answered while the request was still in flight.
+#[test]
+fn respond_once_answers_only_after_the_whole_request_arrives() {
+    let addr = respond_once("HTTP/1.1 403 Forbidden\r\n\r\n{\"message\":\"no\"}");
+    let payload = body().to_string();
+    let head = format!(
+        "POST /sync/push HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+        payload.len()
+    );
+    let mut stream = TcpStream::connect(&addr).expect("connect");
+    stream.write_all(head.as_bytes()).expect("head");
+    thread::sleep(Duration::from_millis(300));
+    stream.write_all(payload.as_bytes()).expect("body");
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .expect("read the response");
+    assert!(response.starts_with("HTTP/1.1 403"), "{response}");
 }
 
 #[test]
