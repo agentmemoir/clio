@@ -226,6 +226,22 @@ dir_mode_owner() {
     esac
 }
 
+# macOS can grant write access through an access control list (ACL) entry that
+# the mode bits do not show, so a directory with mode 755 can still let another
+# account add, remove or rename its entries. `ls -lde` lists the entries; an
+# "allow" entry that grants any change to the entries or to the permissions is
+# treated like a writable mode. A listing that cannot be read counts as one.
+# "deny" entries take access away, so they pass (macOS gives a home directory
+# "group:everyone deny delete"). Linux needs no extra step: a POSIX ACL keeps
+# its mask in the group mode bits, which the mode check reads. GNU ls
+# (coreutils first on PATH) has no -e, so the system ls is tried next.
+acl_allows_write() {
+    [ "$(uname -s)" = Darwin ] || return 1
+    acl_listing="$(ls -lde "$1" 2>/dev/null || /bin/ls -lde "$1")" || return 0
+    printf '%s\n' "$acl_listing" | sed '1d' | grep ' allow ' | sed 's/.* allow //' \
+        | grep -Eq 'write|append|add_|delete|chown'
+}
+
 # A directory another account can write to or owns lets that account put an entry
 # where this installer is about to write, so it is refused before anything is
 # created.
@@ -264,6 +280,8 @@ check_install_dir() {
         || die "$probe is writable by group or other, so another account could replace what this installer writes. Choose a directory only you can write to and re-run."
     [ "${info##* }" = "$(id -u)" ] \
         || die "$probe is owned by another account, so that account could replace what this installer writes. Choose a directory you own and re-run."
+    ! acl_allows_write "$probe" \
+        || die "$probe has an access control list entry that lets another account write to it, so that account could replace what this installer writes. Remove the entry (chmod -N $probe) or choose another directory, and re-run."
     check_install_parents
 }
 
@@ -285,6 +303,8 @@ check_install_parents() {
         owner="${info##* }"
         [ "$owner" = "$(id -u)" ] || [ "$owner" = 0 ] \
             || die "$parent is owned by another account, so that account could replace $probe. Choose a directory under ones you or root own and re-run."
+        ! acl_allows_write "$parent" \
+            || die "$parent has an access control list entry that lets another account write to it, so that account could replace $probe. Remove the entry (chmod -N $parent) or choose another directory, and re-run."
     done
 }
 

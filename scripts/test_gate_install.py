@@ -241,6 +241,69 @@ class GateInstallTests(unittest.TestCase):
                     self.assertIn("without the sticky bit", output)
         team.chmod(0o755)
 
+    def test_a_dest_parent_an_acl_entry_lets_others_write_to_is_refused(self) -> None:
+        # macOS grants write through ACL entries that the mode bits do not
+        # show. The stand-in uname and ls first on PATH answer the way macOS
+        # does for a mode-755 parent, so this runs on every host.
+        team = self.base / "team"
+        dest = team / "alice" / "bin"
+        dest.mkdir(parents=True)
+        for made in (team, dest.parent, dest):
+            made.chmod(0o755)
+        fake = self.base / "aclbin"
+        fake.mkdir(mode=0o755)
+        (fake / "uname").write_text("#!/bin/sh\nprintf 'Darwin\\n'\n", encoding="utf-8")
+        for entry, refused in (
+            ("group:everyone allow add_file,delete_child", True),
+            ("group:everyone deny delete", False),
+        ):
+            with self.subTest(entry=entry):
+                (fake / "ls").write_text(
+                    "#!/bin/sh\n"
+                    'printf "drwxr-xr-x+ 2 u g 64 1 Jan 00:00 %s\\n" "$2"\n'
+                    f'[ "$2" = "{team}" ] && printf " 0: %s\\n" "{entry}"\n'
+                    "exit 0\n",
+                    encoding="utf-8",
+                )
+                for tool in ("uname", "ls"):
+                    (fake / tool).chmod(0o755)
+                for name in ("cargo", "make"):
+                    (dest / name).unlink(missing_ok=True)
+                result = run_installer(
+                    dest,
+                    os.pathsep.join((str(fake), str(dest), SYSTEM_PATH)),
+                    home=self.home,
+                )
+                output = result.stdout + result.stderr
+                self.assertEqual((dest / "cargo").is_symlink(), not refused, output)
+                if refused:
+                    self.assertNotEqual(result.returncode, 0, output)
+                    self.assertIn(f"{team} has an access control list entry", output)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS ls")
+    def test_a_gnu_ls_first_on_path_does_not_refuse_a_plain_dest(self) -> None:
+        # GNU ls (coreutils first on PATH) has no -e and exits 2; the system
+        # ls then lists the entries, so a dest with no ACL entry gets its shims.
+        dest = self.base / "plain" / "bin"
+        dest.mkdir(parents=True)
+        for made in (dest.parent, dest):
+            made.chmod(0o755)
+        fake = self.base / "gnuls"
+        fake.mkdir(mode=0o755)
+        (fake / "ls").write_text(
+            "#!/bin/sh\nprintf \"ls: invalid option -- 'e'\\n\" >&2\nexit 2\n",
+            encoding="utf-8",
+        )
+        (fake / "ls").chmod(0o755)
+        result = run_installer(
+            dest,
+            os.pathsep.join((str(fake), str(dest), SYSTEM_PATH)),
+            home=self.home,
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertTrue((dest / "cargo").is_symlink(), output)
+
     def test_a_dest_with_a_parent_component_is_refused(self) -> None:
         # `missing/..` is resolved only by `mkdir -p`, after the check, so the
         # check would judge `base` while the shims land in `shared`.

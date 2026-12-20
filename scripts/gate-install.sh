@@ -72,6 +72,22 @@ dir_mode_owner() {
     esac
 }
 
+# macOS can grant write access through an access control list (ACL) entry that
+# the mode bits do not show, so a directory with mode 755 can still let another
+# account add, remove or rename its entries. `ls -lde` lists the entries; an
+# "allow" entry that grants any change to the entries or to the permissions is
+# treated like a writable mode. A listing that cannot be read counts as one.
+# "deny" entries take access away, so they pass (macOS gives a home directory
+# "group:everyone deny delete"). Linux needs no extra step: a POSIX ACL keeps
+# its mask in the group mode bits, which the mode check reads. GNU ls
+# (coreutils first on PATH) has no -e, so the system ls is tried next.
+acl_allows_write() {
+    [ "$(uname -s)" = Darwin ] || return 1
+    acl_listing=$(ls -lde "$1" 2>/dev/null || /bin/ls -lde "$1") || return 0
+    printf '%s\n' "$acl_listing" | sed '1d' | grep ' allow ' | sed 's/.* allow //' \
+        | grep -Eq 'write|append|add_|delete|chown'
+}
+
 # The shims run whenever the developer runs `cargo` or `make`, so a directory
 # another account can write to or owns lets that account replace them. The
 # rule is the one scripts/install.sh applies to its install directory: a
@@ -120,6 +136,10 @@ check_dest() {
         echo "gate-install: $probe is owned by another account, so that account could replace the shims; choose a directory you own" >&2
         exit 1
     fi
+    if acl_allows_write "$probe"; then
+        echo "gate-install: $probe has an access control list entry that lets another account write to it, so that account could replace the shims; remove the entry (chmod -N $probe) or choose another directory" >&2
+        exit 1
+    fi
     # A directory above dest that another account can write to or owns lets
     # that account rename dest away and put its own in its place. The sticky
     # bit stops a rename by an account that owns neither the directory nor the
@@ -140,6 +160,10 @@ check_dest() {
         fi
         if [ "${info##* }" != "$caller" ] && [ "${info##* }" != 0 ]; then
             echo "gate-install: $parent is owned by another account, so that account could replace $probe; choose a directory under ones you or root own" >&2
+            exit 1
+        fi
+        if acl_allows_write "$parent"; then
+            echo "gate-install: $parent has an access control list entry that lets another account write to it, so that account could replace $probe; remove the entry (chmod -N $parent) or choose another directory" >&2
             exit 1
         fi
     done
