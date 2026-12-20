@@ -25,6 +25,7 @@
 //!
 //! Keep this module focused on HTTP framing and POST-client tests.
 
+use super::io_mappers::bad_shape as io_bad_shape;
 use super::{content_length, header_value, parse_route, post_json, read_request};
 use crate::http::{BODY_CAP_BYTES, HEAD_CAP_BYTES, MAX_RESPONSE_VALUES, ReadRequestError};
 use crate::protocol::{PullResponse, PushAck};
@@ -102,11 +103,7 @@ fn io_error_mappers_produce_internal_errors() {
             .message
             .contains("bad response")
     );
-    assert!(
-        super::io_bad_shape(bad())
-            .message
-            .contains("bad response shape")
-    );
+    assert!(io_bad_shape(bad()).message.contains("bad response shape"));
 }
 
 #[test]

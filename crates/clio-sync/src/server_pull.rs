@@ -36,10 +36,14 @@
 //! Keep this module focused on the pull route.
 
 use super::server_push_decode::MAX_PUSH_VALUES;
+
+/// Dead-letter reason on the serving store: the journal row holds more JSON
+/// values than one push body may carry, so the pull page withholds it. The row
+/// stays in the journal; the cursor moves past it.
+pub(crate) const REASON_OVER_VALUE_BOUND: &str = "over_value_bound";
 use crate::credential::AuthOutcome;
 use crate::protocol::{
-    PullRequest, PullResponse, REASON_OVER_VALUE_BOUND, SyncContent, SyncMutation, decode_cursor,
-    encode_cursor,
+    PullRequest, PullResponse, SyncContent, SyncMutation, decode_cursor, encode_cursor,
 };
 use crate::server::{ServeOptions, bank_authorized};
 use crate::server_conn::{write_json, write_status_error};
@@ -256,3 +260,7 @@ fn journal_row_to_mutation(
 #[cfg(test)]
 #[path = "server_pull_tests.rs"]
 mod server_pull_tests;
+
+#[cfg(test)]
+#[path = "server_pull_withhold_tests.rs"]
+mod server_pull_withhold_tests;
