@@ -32,6 +32,7 @@
 use crate::agent_harness::{self, HarnessRecord, SkillRoot};
 use crate::agent_harness_targets::{DirectWriteEnv, resolve_skill_root};
 use crate::agent_harness_write::WriteError;
+use crate::skill_install_dir::PackageDir;
 use crate::skill_install_plan::{
     ConflictReason, InstallPlan, plan_install, scan_package_dir, temp_sibling_name,
 };
@@ -174,7 +175,14 @@ fn write_into_all(
                 files,
                 preserved_foreign,
                 marker,
-            } => write_package(&package, assets, &files, preserved_foreign, &marker)?,
+            } => write_package(
+                env.home(),
+                &package,
+                assets,
+                &files,
+                preserved_foreign,
+                &marker,
+            )?,
         });
     }
     Ok(SkillOutcome::Written { roots })
@@ -289,24 +297,27 @@ pub(crate) fn installed_marker(package: &Path) -> Result<InstalledMarker, WriteE
 /// Write the planned files into `package`, the marker last.
 ///
 /// The references go first and the router goes last, so a failure on a reference leaves no loadable router that points at a missing file. Only the files the plan named are touched, so a plan holding nothing but the marker rewrites the marker and leaves every asset's bytes and timestamp alone. The marker written is the one the plan built from the incoming assets and the install state.
+///
+/// The package directory is opened once, without following a link below `home`, and every write names a file in that held directory, so a component swapped for a link after the plan's check cannot send the assets elsewhere.
 fn write_package(
+    home: Option<&Path>,
     package: &Path,
     assets: &[(&str, &str)],
     files: &[String],
     preserved_foreign: Vec<String>,
     marker: &SkillMarker,
 ) -> Result<SkillRootOutcome, WriteError> {
-    std::fs::create_dir_all(package).map_err(|error| io_error("create", package, &error))?;
+    let dir = PackageDir::open(home, package)?;
     let planned = |name: &str| files.iter().any(|file| file == name);
     let mut written = Vec::with_capacity(files.len() + 1);
     // The router is the first asset, so the references are written first and the router last.
     for &(name, text) in assets[1..].iter().chain(&assets[..1]) {
         if planned(name) {
-            write_asset(package, name, text)?;
+            dir.write_nested(name, text.as_bytes())?;
             written.push(name.to_owned());
         }
     }
-    if planned(SKILL_MARKER_FILE) && write_marker(package, marker)? {
+    if planned(SKILL_MARKER_FILE) && write_marker(&dir, marker)? {
         written.push(SKILL_MARKER_FILE.to_owned());
     }
     Ok(SkillRootOutcome {
@@ -316,28 +327,18 @@ fn write_package(
     })
 }
 
-/// Write one asset into `package`, creating the parent directory a reference needs.
-fn write_asset(package: &Path, name: &str, text: &str) -> Result<(), WriteError> {
-    let path = package.join(name);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| io_error("create", parent, &error))?;
-    }
-    write_bytes_atomic(&path, text.as_bytes())
-}
-
 /// Write `marker` unless the package already holds exactly those bytes. The plan already asked for it whenever a recorded field differs; the byte comparison stays as the last guard, so a marker that is somehow current is never rewritten. Returns whether it wrote, so the outcome names the marker only when the file changed.
-fn write_marker(package: &Path, marker: &SkillMarker) -> Result<bool, WriteError> {
-    let path = package.join(SKILL_MARKER_FILE);
+fn write_marker(package: &PackageDir, marker: &SkillMarker) -> Result<bool, WriteError> {
     let bytes = marker.to_bytes().map_err(|error| WriteError::Io {
-        detail: format!(
-            "failed to serialize the skill marker for {}: {error:?}",
-            path.display()
-        ),
+        detail: format!("failed to serialize the skill marker: {error:?}"),
     })?;
-    if std::fs::read(&path).is_ok_and(|existing| existing == bytes) {
+    if package
+        .read(SKILL_MARKER_FILE)
+        .is_some_and(|existing| existing == bytes)
+    {
         return Ok(false);
     }
-    write_bytes_atomic(&path, &bytes)?;
+    package.write_atomic(SKILL_MARKER_FILE, &bytes)?;
     Ok(true)
 }
 
