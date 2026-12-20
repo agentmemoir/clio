@@ -117,3 +117,28 @@ fn a_walk_from_the_root_refuses_a_user_link() {
     assert!(PackageDir::open(None, &other.join("skills/clio-mcp")).is_err());
     assert_eq!(fs::read_dir(&victim).expect("read the victim").count(), 0);
 }
+
+/// The start of a walk is opened as it is: a missing start opens nothing and
+/// creates nothing, a file there is refused, and the root opens as `/`.
+#[test]
+fn the_start_of_a_walk_is_opened_as_it_is() {
+    let scratch = Scratch::new("start");
+    let missing = scratch.0.join("missing-home");
+    assert!(
+        PackageDir::open_existing(Some(&missing), &missing.join("skills"))
+            .expect("a missing start is not an error")
+            .is_none()
+    );
+    assert!(PackageDir::open(Some(&missing), &missing.join("skills")).is_err());
+    assert!(!missing.exists(), "nothing was created");
+    let file = scratch.0.join("file-home");
+    fs::write(&file, b"").expect("write a file");
+    assert!(PackageDir::open_existing(Some(&file), &file.join("skills")).is_err());
+
+    let root = PackageDir::root().expect("the root opens");
+    let held = fstat(&root.fd).expect("inspect the root");
+    assert_eq!(
+        held.st_ino,
+        fs::metadata("/").expect("inspect the root").ino()
+    );
+}

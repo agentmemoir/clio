@@ -3,12 +3,13 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for the steps of a package walk that are not a
-//! plain name: the directory the walk starts from, a `..` in a link target, and
-//! the system link a walk from the root may cross.
+//! This module is responsible for the opens of a package walk that are not a
+//! plain name below the held directory: the directory the walk starts from, the
+//! root an absolute link target restarts at, and the system link a walk from the
+//! root may cross.
 //!
 //! ## Owns
-//! - `Step` and the bound on system links one walk may cross
+//! - The bound on system links one walk may cross
 //! - The rule for a system link: a link only root can make or change
 //!
 //! ## Does not own
@@ -23,20 +24,13 @@
 
 use super::{PackageDir, errno_error};
 use crate::agent_harness_write::WriteError;
-use rustix::fs::{AtFlags, FileType, Mode, OFlags, fstat, open, openat, readlinkat, statat};
+use rustix::fs::{AtFlags, FileType, Mode, OFlags, fstat, open, readlinkat, statat};
 use rustix::io::Errno;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 /// The system links one walk may cross before it is refused as a loop.
 pub(super) const MAX_SYSTEM_LINKS: usize = 40;
-
-/// One step of a walk: a name to open, or a link target's root or parent.
-pub(super) enum Step {
-    Name(OsString),
-    Root,
-    Parent,
-}
 
 impl PackageDir {
     /// Open the directory a walk starts from, following a link there.
@@ -53,6 +47,16 @@ impl PackageDir {
         }
     }
 
+    /// The root directory, where the walk goes on after a link whose target
+    /// is absolute.
+    ///
+    /// # Errors
+    /// The root cannot be opened.
+    pub(super) fn root() -> Result<Self, WriteError> {
+        let root = Path::new("/");
+        Self::open_start(root)?.ok_or_else(|| errno_error("open", root, Errno::NOENT))
+    }
+
     /// The target of the link `name` in this directory when only root can have
     /// made or changed it: the link and this directory are owned by root, no
     /// group or other account can write this directory, and this process is
@@ -63,34 +67,21 @@ impl PackageDir {
     /// This directory cannot be inspected, or the link cannot be read.
     pub(super) fn system_link(&self, name: &OsStr) -> Result<Option<PathBuf>, WriteError> {
         use std::os::unix::ffi::OsStringExt;
-        if rustix::process::geteuid().is_root() {
-            return Ok(None);
-        }
         let Ok(link) = statat(&self.fd, name, AtFlags::SYMLINK_NOFOLLOW) else {
             return Ok(None);
         };
-        if FileType::from_raw_mode(link.st_mode) != FileType::Symlink || link.st_uid != 0 {
-            return Ok(None);
-        }
         let held = fstat(&self.fd).map_err(|err| errno_error("inspect", &self.shown, err))?;
-        if held.st_uid != 0 || held.st_mode & 0o022 != 0 {
+        let only_root = !rustix::process::geteuid().is_root()
+            && FileType::from_raw_mode(link.st_mode) == FileType::Symlink
+            && link.st_uid == 0
+            && held.st_uid == 0
+            && held.st_mode & 0o022 == 0;
+        if !only_root {
             return Ok(None);
         }
         let target = readlinkat(&self.fd, name, Vec::new())
             .map_err(|err| errno_error("read", &self.shown.join(name), err))?;
         Ok(Some(PathBuf::from(OsString::from_vec(target.into_bytes()))))
-    }
-
-    /// The parent of this directory, for a `..` in a system link's target.
-    ///
-    /// # Errors
-    /// The parent cannot be opened.
-    pub(super) fn parent(&self) -> Result<Self, WriteError> {
-        let shown = self.shown.parent().unwrap_or(Path::new("/")).to_path_buf();
-        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let fd = openat(&self.fd, "..", flags, Mode::empty())
-            .map_err(|err| errno_error("open", &shown, err))?;
-        Ok(Self { fd, shown })
     }
 }
 

@@ -36,7 +36,7 @@ use rustix::fs::{
     AtFlags, Dir, FileType, Mode, OFlags, mkdirat, openat, renameat, statat, unlinkat,
 };
 use rustix::io::Errno;
-use skill_install_dir_links::{MAX_SYSTEM_LINKS, Step};
+use skill_install_dir_links::MAX_SYSTEM_LINKS;
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
@@ -106,7 +106,7 @@ impl PackageDir {
         let mut steps = VecDeque::new();
         for component in relative.components() {
             match component {
-                Component::Normal(name) => steps.push_back(Step::Name(name.to_os_string())),
+                Component::Normal(name) => steps.push_back(name.to_os_string()),
                 Component::RootDir | Component::CurDir => {}
                 Component::ParentDir | Component::Prefix(_) => {
                     return Err(WriteError::Io {
@@ -116,30 +116,20 @@ impl PackageDir {
             }
         }
         let mut links = 0;
-        while let Some(step) = steps.pop_front() {
-            let name = match step {
-                Step::Name(name) => name,
-                Step::Root => {
-                    dir = Self::open_start(Path::new("/"))?
-                        .ok_or_else(|| errno_error("open", Path::new("/"), Errno::NOENT))?;
-                    continue;
-                }
-                Step::Parent => {
-                    dir = dir.parent()?;
-                    continue;
-                }
-            };
+        while let Some(name) = steps.pop_front() {
             if from_root && let Some(target) = dir.system_link(&name)? {
                 links += 1;
                 if links > MAX_SYSTEM_LINKS {
                     return Err(errno_error("open", package, Errno::LOOP));
                 }
-                for component in target.components().rev() {
-                    match component {
-                        Component::Normal(name) => steps.push_front(Step::Name(name.into())),
-                        Component::RootDir => steps.push_front(Step::Root),
-                        Component::ParentDir => steps.push_front(Step::Parent),
-                        Component::CurDir | Component::Prefix(_) => {}
+                if target.has_root() {
+                    dir = Self::root()?;
+                }
+                // A `..` in the target opens the held directory's parent, which
+                // is never a link.
+                for part in target.components().rev() {
+                    if let Component::Normal(_) | Component::ParentDir = part {
+                        steps.push_front(part.as_os_str().to_os_string());
                     }
                 }
                 continue;
