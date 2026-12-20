@@ -1,0 +1,1 @@
+A Postgres store whose schema stamp is current but which lacks a table Clio creates (for example `memtree_nodes` dropped by hand) now runs its bootstrap again on open and creates the table, instead of opening and failing on the first write to it.
