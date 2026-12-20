@@ -184,9 +184,9 @@ fn a_symlink_at_the_staging_path_is_refused_and_the_victim_is_untouched() {
     );
 }
 
-/// #1025: std's `create_new` opens with `FILE_FLAG_OPEN_REPARSE_POINT` on
-/// Windows, so a dangling link at the staging name is refused as an existing
-/// entry and nothing is created at its target.
+/// The staging create opens with `FILE_FLAG_OPEN_REPARSE_POINT` on Windows,
+/// so a dangling link at the staging name is refused as an existing entry and
+/// nothing is created at its target.
 #[cfg(windows)]
 #[test]
 fn a_dangling_reparse_point_at_the_staging_path_is_refused_and_nothing_is_created() {
@@ -342,5 +342,31 @@ fn a_staged_key_with_damaged_pages_is_reported_and_the_destination_survives() {
     assert_eq!(
         std::fs::read(&destination).expect("the destination survived"),
         b"the live key store"
+    );
+}
+
+/// A directory junction at the staging name is refused, and nothing is
+/// created inside its target.
+#[cfg(windows)]
+#[test]
+fn a_junction_reparse_point_at_the_staging_path_is_refused() {
+    let scratch = Scratch::new("staging-junction");
+    let target = scratch.join("junction-target");
+    std::fs::create_dir(&target).expect("create the junction target");
+    let planted = scratch.join("planted-swap");
+    let done = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&planted)
+        .arg(&target)
+        .output()
+        .expect("run mklink");
+    assert!(done.status.success(), "mklink /J failed: {done:?}");
+
+    create_staging_file(&planted).expect_err("a junction is refused");
+
+    assert_eq!(
+        std::fs::read_dir(&target).expect("read the target").count(),
+        0,
+        "nothing is created through the junction"
     );
 }
