@@ -1,0 +1,1 @@
+A backup made on a store with no erasure journal yet now restores: `clio backup create` starts the deployment's empty erasure journal and records it in the archive, instead of warning that no erasure authority was recorded.
