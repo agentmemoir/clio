@@ -143,3 +143,24 @@ fn an_unreadable_key_member_is_refused() {
     assert!(matches!(refusal, ClassifyRefusal::KeyStoreUnreadable));
     assert_eq!(refusal.code(), ErrorCode::ConfigCorrupt);
 }
+
+/// The scratch directory is owner-only whatever the umask (#1024), and its path
+/// is resolved, so the member opens see no link on the way to a member.
+#[cfg(unix)]
+#[test]
+fn the_scratch_directory_is_owner_only_and_resolved() {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(scratch) = super::Scratch::new() else {
+        panic!("create the scratch directory");
+    };
+    let mode = std::fs::metadata(scratch.path())
+        .expect("read the scratch directory")
+        .permissions()
+        .mode();
+
+    assert_eq!(mode & 0o777, 0o700, "mode {mode:o}");
+    assert_eq!(
+        std::fs::canonicalize(scratch.path()).expect("resolve the scratch directory"),
+        scratch.path()
+    );
+}

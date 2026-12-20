@@ -26,6 +26,7 @@ use super::super::restore_authority_test_support::{
     key_store_with_slot, sqlite_file,
 };
 use clio_compliance::MemberFacts;
+use std::collections::BTreeSet;
 
 #[test]
 fn a_tombstone_hash_becomes_a_reference() {
@@ -294,4 +295,52 @@ fn a_subject_column_in_another_case_names_its_subject() {
         "{:?}",
         classified.members
     );
+}
+
+/// A link planted at a member's name is refused instead of read (#1024), so
+/// another database cannot stand in for the extracted member.
+#[cfg(unix)]
+#[test]
+fn a_member_that_is_a_link_is_refused() {
+    let scratch = Scratch::new("member-link");
+    let salt = deployment_salt(&scratch);
+    let members = scratch.join("members");
+    std::fs::create_dir(&members).expect("create the member directory");
+    // Resolved as the classifier's own scratch directory is, so only the
+    // member's name can be a link.
+    let members = std::fs::canonicalize(&members).expect("resolve the member directory");
+    let payload = members.join("store.db");
+    sqlite_file(
+        &payload,
+        &[
+            "CREATE TABLE beliefs (subject_id TEXT)",
+            "INSERT INTO beliefs (subject_id) VALUES ('subject-linked')",
+        ],
+    );
+    let linked = members.join("linked.db");
+    std::os::unix::fs::symlink(&payload, &linked).expect("plant the link");
+    let live = BTreeSet::new();
+
+    assert!(
+        super::classify_sqlite_payload(&salt, &payload, &live, true).is_ok(),
+        "the member itself is read"
+    );
+    assert!(
+        super::classify_sqlite_payload(&salt, &linked, &live, true).is_err(),
+        "a link at the member's name must be refused"
+    );
+}
+
+/// A member is opened read-only (#1024): a missing one is an error, not an
+/// empty database created in its place that names no subject.
+#[test]
+fn a_missing_member_is_refused_and_not_created() {
+    let scratch = Scratch::new("member-missing");
+    let salt = deployment_salt(&scratch);
+    let missing = scratch.join("missing.db");
+
+    let read = super::classify_sqlite_payload(&salt, &missing, &BTreeSet::new(), true);
+
+    assert!(read.is_err(), "a missing member must not read as empty");
+    assert!(!missing.exists(), "the read must not create the member");
 }

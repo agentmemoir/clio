@@ -66,8 +66,8 @@ fn subject_tables(path: &Path) -> Result<Vec<String>, ClassifyRefusal> {
     // Reading every table's columns connects the store's vector virtual table,
     // and a restore runs this before any store open has registered its module.
     clio_store::register_vector_backend()?;
-    let connection = rusqlite::Connection::open(path)
-        .map_err(|error| sqlite_error(path, "sqlite_master", &error))?;
+    let connection =
+        open_member(path).map_err(|error| sqlite_error(path, "sqlite_master", &error))?;
     connection
         .busy_timeout(STORE_BUSY_TIMEOUT)
         .map_err(|error| sqlite_error(path, "sqlite_master", &error))?;
@@ -157,8 +157,7 @@ fn sqlite_column_where(
     column: &str,
     predicate: &str,
 ) -> Result<Vec<String>, ClassifyRefusal> {
-    let connection =
-        rusqlite::Connection::open(path).map_err(|error| sqlite_error(path, table, &error))?;
+    let connection = open_member(path).map_err(|error| sqlite_error(path, table, &error))?;
     connection
         .busy_timeout(STORE_BUSY_TIMEOUT)
         .map_err(|error| sqlite_error(path, table, &error))?;
@@ -195,8 +194,7 @@ fn sqlite_column_where(
 
 /// Whether `table` holds a column named `column` in the database at `path`.
 fn column_present(path: &Path, table: &str, column: &str) -> Result<bool, ClassifyRefusal> {
-    let connection =
-        rusqlite::Connection::open(path).map_err(|error| sqlite_error(path, table, &error))?;
+    let connection = open_member(path).map_err(|error| sqlite_error(path, table, &error))?;
     connection
         .busy_timeout(STORE_BUSY_TIMEOUT)
         .map_err(|error| sqlite_error(path, table, &error))?;
@@ -204,6 +202,22 @@ fn column_present(path: &Path, table: &str, column: &str) -> Result<bool, Classi
         .execute_batch("PRAGMA query_only = ON")
         .map_err(|error| sqlite_error(path, table, &error))?;
     column_exists(&connection, table, column).map_err(|error| sqlite_error(path, table, &error))
+}
+
+/// Open an extracted member read-only, refusing a link at its name.
+///
+/// The member sits in the classification's owner-only scratch directory, whose
+/// path is resolved when it is made. `SQLITE_OPEN_NOFOLLOW` makes SQLite refuse
+/// a link in the path instead of reading what it points at, and the read-only
+/// open neither creates a missing member nor writes to one.
+fn open_member(path: &Path) -> rusqlite::Result<rusqlite::Connection> {
+    use rusqlite::OpenFlags;
+    rusqlite::Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
 }
 
 /// Whether `table` holds a column named `column`.
