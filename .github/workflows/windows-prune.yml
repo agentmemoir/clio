@@ -108,6 +108,11 @@ jobs:
       - name: Prune tests
         run: cargo test --locked -p clio-backup prune_delete
 
+      # The archive staging creates use std's `create_new`, which opens with
+      # `FILE_FLAG_OPEN_REPARSE_POINT`, so a dangling link at the name is refused.
+      - name: Backup staging link tests
+        run: cargo test --locked -p clio-backup reparse_point
+
       # The key-store record is opened as the entry at its path on Windows, and a
       # link or junction there is refused. A lost flag fails this step.
       - name: Key-store record link tests

@@ -64,6 +64,17 @@ pub fn backup_config_file(path: &Path) -> Result<Option<PathBuf>, AmError> {
     backup_config_file_with_stamp(path, stamp)
 }
 
+/// The refusal for a backup source that is not a regular file.
+fn not_regular(path: &Path) -> AmError {
+    AmError::new(
+        ErrorCode::Forbidden,
+        format!(
+            "backup source {}: refused because it is not a regular file",
+            path.display()
+        ),
+    )
+}
+
 /// The `backups/` sibling of `path`. A source that carries no parent name still
 /// gets a relative `./backups`, never a directory joined onto an empty path.
 fn backup_dir_for(path: &Path) -> PathBuf {
@@ -102,6 +113,11 @@ fn backup_config_file_with_stamp(path: &Path, stamp: u128) -> Result<Option<Path
                 ),
             ));
         }
+        // Windows refuses a directory at the open; Unix opens it and the
+        // file-type check below refuses it. Both give the same refusal.
+        Err(e) if e.kind() == std::io::ErrorKind::IsADirectory => {
+            return Err(not_regular(path));
+        }
         Err(e) => {
             return Err(AmError::new(
                 ErrorCode::Internal,
@@ -116,13 +132,7 @@ fn backup_config_file_with_stamp(path: &Path, stamp: u128) -> Result<Option<Path
         )
     })?;
     if !meta.is_file() {
-        return Err(AmError::new(
-            ErrorCode::Forbidden,
-            format!(
-                "backup source {}: refused because it is not a regular file",
-                path.display()
-            ),
-        ));
+        return Err(not_regular(path));
     }
     let dir = backup_dir_for(path);
     // Inspect the entry before creating it, so a planted link or file is

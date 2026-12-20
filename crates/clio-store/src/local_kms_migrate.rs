@@ -150,7 +150,10 @@ pub(crate) fn tighten_permissions(path: &Path) -> Result<(), AmError> {
     use std::os::windows::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(crate::sqlite_path::FILE_FLAG_OPEN_REPARSE_POINT)
+        .custom_flags(
+            crate::sqlite_path::FILE_FLAG_OPEN_REPARSE_POINT
+                | crate::sqlite_path::FILE_FLAG_BACKUP_SEMANTICS,
+        )
         .open(path)
         .am("open key store")?;
     crate::sqlite_path::refuse_link(&file, path)

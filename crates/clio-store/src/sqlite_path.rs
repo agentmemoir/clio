@@ -136,7 +136,7 @@ pub(crate) fn no_follow_options() -> std::fs::OpenOptions {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS);
     }
     options
 }
@@ -248,7 +248,7 @@ pub(crate) fn ensure_owner_only(path: &Path) -> Result<(), AmError> {
         .write(true)
         .create(true)
         .truncate(false)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)
         .map_err(|e| {
             AmError::new(
@@ -263,6 +263,11 @@ pub(crate) fn ensure_owner_only(path: &Path) -> Result<(), AmError> {
 /// itself, not its target.
 #[cfg(windows)]
 pub(crate) const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+/// `FILE_FLAG_BACKUP_SEMANTICS`: lets the open name a directory junction,
+/// which otherwise fails as access denied before [`refuse_link`] can judge it.
+#[cfg(windows)]
+pub(crate) const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 
 /// Refuse an opened file that is a link or junction, or not a regular file.
 ///
