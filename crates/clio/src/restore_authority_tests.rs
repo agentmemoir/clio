@@ -143,3 +143,71 @@ fn an_unreadable_key_member_is_refused() {
     assert!(matches!(refusal, ClassifyRefusal::KeyStoreUnreadable));
     assert_eq!(refusal.code(), ErrorCode::ConfigCorrupt);
 }
+
+/// The scratch directory is owner-only whatever the umask (#1024), and its path
+/// is resolved, so the member opens see no link on the way to a member.
+#[cfg(unix)]
+#[test]
+fn the_scratch_directory_is_owner_only_and_resolved() {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(scratch) = super::Scratch::new() else {
+        panic!("create the scratch directory");
+    };
+    let mode = std::fs::metadata(scratch.path())
+        .expect("read the scratch directory")
+        .permissions()
+        .mode();
+
+    assert_eq!(mode & 0o777, 0o700, "mode {mode:o}");
+    assert_eq!(
+        std::fs::canonicalize(scratch.path()).expect("resolve the scratch directory"),
+        scratch.path()
+    );
+}
+
+/// Each refusal keeps its stable code and names itself, so a caller can map it
+/// to an exit and report it.
+#[test]
+fn every_refusal_has_its_code_and_message() {
+    let io = super::io_error(
+        "reading a member",
+        std::path::Path::new("member.db"),
+        &std::io::Error::other("denied"),
+    );
+    let cases = [
+        (
+            ClassifyRefusal::ArchiveMissingAuthority,
+            ErrorCode::NotFound,
+            "no erasure authority",
+        ),
+        (
+            ClassifyRefusal::SaltFingerprintMismatch,
+            ErrorCode::Forbidden,
+            "salt fingerprint",
+        ),
+        (
+            ClassifyRefusal::KeyStoreUnreadable,
+            ErrorCode::ConfigCorrupt,
+            "readable key store",
+        ),
+        (
+            ClassifyRefusal::KeyMemberChanged,
+            ErrorCode::ArchiveCorrupt,
+            "changed after",
+        ),
+        (
+            ClassifyRefusal::UnknownMember("extra".to_owned()),
+            ErrorCode::ConfigCorrupt,
+            "cannot be classified",
+        ),
+        (
+            ClassifyRefusal::from(io),
+            ErrorCode::Internal,
+            "reading a member member.db: denied",
+        ),
+    ];
+    for (refusal, code, text) in cases {
+        assert_eq!(refusal.code(), code, "{refusal}");
+        assert!(refusal.to_string().contains(text), "{refusal}");
+    }
+}
