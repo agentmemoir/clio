@@ -32,6 +32,7 @@ use crate::embedding_space::{
     EmbeddingSpace, IndexMode, SETTING_EMBEDDING_DIM, SETTING_EMBEDDING_MODEL,
 };
 use crate::migrate::{IntoAmError, SQL_COMPLIANCE_SLOTS, SQL_CORE, SQL_VECTORS_POSTGRES, now_iso};
+use crate::postgres_bootstrap_objects::{declared_objects_present, restore_foreign_keys};
 use crate::vector_ddl::{HALFVEC_MIN_VERSION, pgvector_supports_halfvec, postgres_vector_ddl};
 use clio_types::{AmError, ErrorCode};
 use postgres::Client;
@@ -66,6 +67,7 @@ pub(crate) fn bootstrap_schema(client: &mut Client) -> Result<(EmbeddingSpace, b
     crate::destination_custody_converge::converge_pg(client)?;
     if bootstrap_is_current(client)?
         && let Some(space) = read_space(client)?
+        && declared_objects_present(client, &space)?
     {
         return Ok((space, false));
     }
@@ -92,6 +94,7 @@ pub(crate) fn bootstrap_schema(client: &mut Client) -> Result<(EmbeddingSpace, b
         (space, true)
     };
     apply_vector_ddl(client, &space)?;
+    restore_foreign_keys(client)?;
     crate::schema_reshape::bump_schema_version_pg(client)?;
     client
         .execute(

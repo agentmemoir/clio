@@ -24,7 +24,7 @@ use postgres::Client;
 use rusqlite::Connection;
 use std::fmt::Write as _;
 
-const BANK_SCOPED_TABLES: &[&str] = &[
+pub(crate) const BANK_SCOPED_TABLES: &[&str] = &[
     "attribute_schemas",
     "continuous_state",
     "continuous_observations",
