@@ -41,6 +41,7 @@ CI is the gate. `.github/workflows/` holds one file per workflow, and each file 
 - `lockfile-diff.yml`: `Cargo.lock`, `scripts/lockfile_diff.py`, and the workflow file itself.
 - `golden-version.yml`: `Cargo.toml`, `crates/clio/tests/fixtures/golden_cli_help.json`, `scripts/golden_version_check.py`, and the workflow file itself.
 - `prompt-surface-diff.yml`: `crates/clio-mcp/**`, `crates/clio-types/src/mcp_tools.rs`, `scripts/prompt_surface_diff.py`, and the workflow file itself.
+- `musl-build.yml`: `Cargo.toml`, `**/Cargo.toml`, `Cargo.lock`, `.cargo/**`, `rust-toolchain.toml`, `scripts/musl-cc.sh`, `release.yml`, and the workflow file itself. It builds the `x86_64-unknown-linux-musl` release binary the way `release.yml` does and checks that it runs and links statically.
 
 `first-defence.yml`, `cla.yml`, `dco.yml`, and `external-contrib.yml` have no path filter, so they run on every pull request. Nothing about a change is verified until CI says so.
 
