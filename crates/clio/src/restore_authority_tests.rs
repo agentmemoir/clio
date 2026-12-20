@@ -164,3 +164,50 @@ fn the_scratch_directory_is_owner_only_and_resolved() {
         scratch.path()
     );
 }
+
+/// Each refusal keeps its stable code and names itself, so a caller can map it
+/// to an exit and report it.
+#[test]
+fn every_refusal_has_its_code_and_message() {
+    let io = super::io_error(
+        "reading a member",
+        std::path::Path::new("member.db"),
+        &std::io::Error::other("denied"),
+    );
+    let cases = [
+        (
+            ClassifyRefusal::ArchiveMissingAuthority,
+            ErrorCode::NotFound,
+            "no erasure authority",
+        ),
+        (
+            ClassifyRefusal::SaltFingerprintMismatch,
+            ErrorCode::Forbidden,
+            "salt fingerprint",
+        ),
+        (
+            ClassifyRefusal::KeyStoreUnreadable,
+            ErrorCode::ConfigCorrupt,
+            "readable key store",
+        ),
+        (
+            ClassifyRefusal::KeyMemberChanged,
+            ErrorCode::ArchiveCorrupt,
+            "changed after",
+        ),
+        (
+            ClassifyRefusal::UnknownMember("extra".to_owned()),
+            ErrorCode::ConfigCorrupt,
+            "cannot be classified",
+        ),
+        (
+            ClassifyRefusal::from(io),
+            ErrorCode::Internal,
+            "reading a member member.db: denied",
+        ),
+    ];
+    for (refusal, code, text) in cases {
+        assert_eq!(refusal.code(), code, "{refusal}");
+        assert!(refusal.to_string().contains(text), "{refusal}");
+    }
+}
