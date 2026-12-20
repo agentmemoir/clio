@@ -86,6 +86,28 @@ impl Default for ReaderBounds {
     }
 }
 
+impl ReaderBounds {
+    /// The default bounds with the total cap lowered to `declared` member
+    /// bytes plus the manifest and every member's block padding.
+    ///
+    /// Without it a small gzip can decode to the 1 TiB default, through
+    /// members the manifest never declared, before any of them is refused.
+    /// The slack left over admits a few small undeclared members, which a
+    /// verify pass still reports as untrusted.
+    #[must_use]
+    pub fn for_declared(declared: u64) -> Self {
+        let bounds = Self::default();
+        let padding = (bounds.max_members as u64).saturating_mul(tar_header::HEADER_SIZE as u64);
+        let total = declared
+            .saturating_add(MAX_MANIFEST_BYTES)
+            .saturating_add(padding);
+        Self {
+            max_total_bytes: total.min(bounds.max_total_bytes),
+            ..bounds
+        }
+    }
+}
+
 /// The manifest stays a few kilobytes; a larger first member is refused.
 pub const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 

@@ -42,6 +42,7 @@ pub mod net;
 pub mod persona;
 pub mod read;
 mod source_policy;
+pub mod subject;
 pub mod tokens;
 pub mod triple;
 
@@ -79,6 +80,7 @@ pub use persona::{
     validate_persona_source,
 };
 pub use read::{RetrieveHit, SearchDomain};
+pub use subject::{BLIND_INDEX_KEY_SUBJECT, validate_subject_id};
 pub use tokens::estimate_tokens;
 pub use triple::{
     TimeAxis, TripleAddOutcome, TripleEndOutcome, TripleQuery, TripleRecord, UpdateRule,

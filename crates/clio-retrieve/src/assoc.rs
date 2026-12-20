@@ -225,9 +225,16 @@ impl AssociationEngine {
         let mut pairs = 0;
         for i in 0..ids.len() {
             for j in (i + 1)..ids.len() {
-                self.store
-                    .reinforce_assoc_edge(bank, &ids[i], &ids[j], now, policy.eta)?;
-                pairs += 1;
+                match self
+                    .store
+                    .reinforce_assoc_edge(bank, &ids[i], &ids[j], now, policy.eta)
+                {
+                    Ok(_) => pairs += 1,
+                    // A subject erased after the hits were read: the pair has
+                    // no relationship to record, and the retrieve still answers.
+                    Err(error) if error.code == ErrorCode::ErasedSubject => {}
+                    Err(error) => return Err(error),
+                }
             }
         }
         // PII-safe reinforce telemetry (spirit): counts only, no payloads.

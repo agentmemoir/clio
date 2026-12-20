@@ -301,3 +301,34 @@ fn persona_context_erased_follows_the_bank_tombstone() {
     assert!(store.persona_context_erased("b1").expect("probe"));
     assert!(!store.persona_context_erased("b2").expect("probe"));
 }
+
+/// A redelivery of an operator-acked id reopens the dead-letter row, and the
+/// acknowledgement stays: `acked_skip` is sticky, so the row never returns to
+/// the open queue the operator already cleared.
+#[test]
+fn dead_letter_reopen_keeps_an_acked_row_acked() {
+    let store = store();
+    store
+        .dead_letter_open(&dlq("mut-acked", "2026-01-01T00:00:00Z"))
+        .expect("open");
+    assert!(
+        store
+            .dead_letter_ack_skip("mut-acked", "2026-01-02T00:00:00Z")
+            .expect("ack")
+    );
+    store
+        .dead_letter_open(&dlq("mut-acked", "2026-01-03T00:00:00Z"))
+        .expect("reopen");
+    assert_eq!(
+        store.dead_letter_status("mut-acked").expect("status"),
+        Some(DeadLetterStatus::AckedSkip),
+        "a redelivery must not reopen an acked row"
+    );
+    assert!(
+        store
+            .dead_letter_list("b1", DeadLetterStatus::Open, 10)
+            .expect("list")
+            .is_empty(),
+        "the open queue stays clear"
+    );
+}

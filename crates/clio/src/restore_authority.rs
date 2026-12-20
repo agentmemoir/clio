@@ -275,7 +275,11 @@ pub fn classify_archive(
         .transpose()?;
 
     let mut members = Vec::new();
-    for name in member_names(archive)? {
+    let declared = manifest.declared_member_bytes().saturating_add(
+        meta.as_ref()
+            .map_or(0, clio_backup::DumpMeta::table_member_bytes),
+    );
+    for name in member_names(archive, declared)? {
         if name == clio_backup::MANIFEST_MEMBER {
             members.push(MemberFacts::None);
         } else if name == manifest.payload.member {
@@ -314,11 +318,13 @@ pub fn classify_archive(
     })
 }
 
-/// Every member name the archive carries, in archive order.
-fn member_names(archive: &Path) -> Result<Vec<String>, ClassifyRefusal> {
+/// Every member name the archive carries, in archive order, inflating no more
+/// than the `declared` member bytes allow.
+fn member_names(archive: &Path, declared: u64) -> Result<Vec<String>, ClassifyRefusal> {
     let file = std::fs::File::open(archive)
         .map_err(|error| io_error("opening the archive", archive, &error))?;
-    let mut reader = clio_backup::ArchiveReader::new(file)?;
+    let bounds = clio_backup::ReaderBounds::for_declared(declared);
+    let mut reader = clio_backup::ArchiveReader::with_bounds(file, bounds)?;
     let mut names = Vec::new();
     while let Some(header) = reader.next_member()? {
         names.push(header.name);

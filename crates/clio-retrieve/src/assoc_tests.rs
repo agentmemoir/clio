@@ -182,6 +182,27 @@ fn t05_reinforce_failure_fails_retrieve_closed() {
     assert_eq!(err.code, clio_types::ErrorCode::OutOfRange);
 }
 
+/// A subject erased after the hits were read refuses its pairs; the other
+/// pairs are still reinforced.
+#[test]
+fn a_hit_of_an_erased_subject_is_skipped_by_reinforce() {
+    let store = fx::store();
+    for (id, subject) in [("A", "kept"), ("B", "kept"), ("C", "gone")] {
+        let mut item = fx::item(id, "bank", id);
+        item.subject_id = subject.into();
+        store.create_memory_item(&item, "actor").expect("seed");
+    }
+    store
+        .upsert_subject_key_ref("gone", "shredded", "shredded")
+        .expect("shred");
+    let engine =
+        AssociationEngine::new(Arc::clone(&store) as Arc<dyn Store>, AssocPolicy::default());
+    let pairs = engine
+        .reinforce_hits("bank", &["A".into(), "B".into(), "C".into()])
+        .expect("reinforce");
+    assert_eq!(pairs, 1);
+}
+
 #[test]
 fn t12_eta_change_scales_growth_step() {
     let store = fx::store();

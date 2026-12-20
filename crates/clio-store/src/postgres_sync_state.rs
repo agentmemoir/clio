@@ -217,7 +217,8 @@ pub(crate) fn conflict_count_pg(store: &PostgresStore, bank_id: &str) -> Result<
 
 /// Postgres body of `SyncStore::dead_letter_open`: open/reopen a DLQ row. A
 /// reopen keeps the first envelope, except that the erased marker
-/// ([`crate::ERASED_SYNC_PAYLOAD`]) always replaces it.
+/// ([`crate::ERASED_SYNC_PAYLOAD`]) always replaces it. An operator-acked row
+/// stays acked: a redelivery of its id never reopens it.
 pub(crate) fn dead_letter_open_pg(
     store: &PostgresStore,
     row: &SyncDeadLetterRow,
@@ -234,7 +235,9 @@ pub(crate) fn dead_letter_open_pg(
                  reason_code = excluded.reason_code, detail = excluded.detail, \
                  envelope_json = CASE WHEN excluded.envelope_json = $10 \
                    THEN excluded.envelope_json ELSE sync_dead_letter.envelope_json END, \
-                 status = excluded.status, last_error = excluded.last_error, \
+                 status = CASE WHEN sync_dead_letter.status = 'acked_skip' \
+                   THEN sync_dead_letter.status ELSE excluded.status END, \
+                 last_error = excluded.last_error, \
                  updated_at = excluded.updated_at",
                 &[
                     &row.sync_mutation_id,

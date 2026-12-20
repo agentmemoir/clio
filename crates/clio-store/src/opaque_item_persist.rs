@@ -32,6 +32,9 @@ pub(crate) fn put_opaque_item_sqlite_tx(
     item: &OpaqueItemRecord,
 ) -> Result<(), AmError> {
     use rusqlite::params;
+    // The opaque path skips item validation, so the subject-id rule is applied
+    // here: a row no erasure could address is never written.
+    clio_types::validate_subject_id(&item.subject_id)?;
     if crate::sqlite_memory::subject_is_shredded_sqlite(tx, &item.subject_id)? {
         return Err(crate::item_persist::shredded_subject_err(&item.subject_id));
     }
@@ -97,6 +100,7 @@ pub(crate) fn put_opaque_item_postgres_tx(
     tx: &mut postgres::Transaction<'_>,
     item: &OpaqueItemRecord,
 ) -> Result<(), AmError> {
+    clio_types::validate_subject_id(&item.subject_id)?;
     crate::postgres_memory::lock_subject_write_tx(tx, &item.subject_id)?;
     if crate::postgres_memory::subject_is_shredded_postgres_tx(tx, &item.subject_id)? {
         return Err(crate::item_persist::shredded_subject_err(&item.subject_id));

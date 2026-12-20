@@ -202,12 +202,20 @@ fn review_export_tool(state: &McpState, args: &Value) -> Result<Value, AmError> 
 }
 
 /// `import(source, dry_run?, force?, reason?)`: manifest-validated, idempotent,
-/// admission-gated restore.
+/// admission-gated restore of a bundle inside the export root.
 #[inline(never)]
 fn import_tool(state: &McpState, args: &Value) -> Result<Value, AmError> {
     state.authorize_admin()?;
     let ctx = state.resolve_ctx(args)?;
     let ts = state.resolve_timestamp(args)?;
+    // The source is a local file read on the server's behalf, so it is held to
+    // the same deployment-owned root an export writes into.
+    let source = crate::import_source::confine_import_source(
+        &state.export_root,
+        state.export_root_trusted,
+        req_str(args, "source")?,
+    )?;
+    let source = source.to_string_lossy();
     let signals = StoreSignals::new(Arc::clone(&state.store), Arc::clone(&state.index));
     let i_args = ImportArgs {
         store: &*state.store,
@@ -216,7 +224,7 @@ fn import_tool(state: &McpState, args: &Value) -> Result<Value, AmError> {
         history: &*state.history,
         belief: &*state.belief,
         ctx: &ctx,
-        source: req_str(args, "source")?,
+        source: &source,
         dry_run: opt_bool(args, "dry_run", false)?,
         force: opt_bool(args, "force", false)?,
         reason: opt_str(args, "reason"),
@@ -288,3 +296,7 @@ mod portability_tools_tests;
 #[cfg(test)]
 #[path = "portability_tools_readable_tests.rs"]
 mod portability_tools_readable_tests;
+
+#[cfg(test)]
+#[path = "portability_tools_import_tests.rs"]
+mod portability_tools_import_tests;

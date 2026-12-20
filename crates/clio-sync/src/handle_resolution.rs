@@ -80,6 +80,25 @@ pub(crate) fn resolve_entity_id(
     Ok(())
 }
 
+/// A sealed row as this peer opened it: the plaintext payload with the
+/// record's real identifier put back in place of an opaque wire handle, as
+/// the pull path does, so the per-kind identifier checks see the record's own
+/// identifier.
+///
+/// # Errors
+/// The operator-facing refusal when a handled row's payload lacks its
+/// identifier: such a row is refused, never applied under the handle.
+pub(crate) fn opened_with_identifier(
+    m: &crate::protocol::SyncMutation,
+    plain: Value,
+) -> Result<crate::protocol::SyncMutation, String> {
+    let mut opened = m.clone();
+    resolve_entity_id(&mut opened, &plain).map_err(|e| e.reason(&m.entity_kind, &m.bank))?;
+    crate::client::client_decrypt::restore_admission_receipt(&mut opened, &plain);
+    opened.content = crate::protocol::SyncContent::Plain(plain);
+    Ok(opened)
+}
+
 /// The record's real identifier as it sits inside its sealed payload.
 ///
 /// Each handled kind already seals the whole record, so this is a read of a

@@ -40,7 +40,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 #[path = "client_decrypt.rs"]
-mod client_decrypt;
+pub(crate) mod client_decrypt;
 
 use client_decrypt::decrypt_for_apply;
 

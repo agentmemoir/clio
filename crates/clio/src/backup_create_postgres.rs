@@ -14,8 +14,9 @@
 //!
 //! ## Does not own
 //! - The dump transaction itself (see `clio-store`'s postgres dump half)
-//! - The SQLite create path and the shared report view (see
-//!   `backup_create_cli`, which owns the dispatch and the views)
+//! - The SQLite create path (see `backup_create_sqlite`) and the shared
+//!   report view (see `backup_create_cli`, which owns the dispatch and the
+//!   views)
 //! - Archive assembly (see `clio-backup`)
 //!
 //! ## Boundary
@@ -54,7 +55,29 @@ pub(crate) fn take_snapshot_postgres(
     note: Option<&str>,
     authority: Option<ManifestAuthority>,
 ) -> Result<Created, AmError> {
+    take_snapshot_postgres_with(target, backup_dir, label, note, authority, &|| {})
+}
+
+/// The Postgres create path with a hook that runs after the dump and before the
+/// key-store copy, the window a test holds open.
+fn take_snapshot_postgres_with(
+    target: &ResolvedTarget,
+    backup_dir: &Path,
+    label: Option<&str>,
+    note: Option<&str>,
+    authority: Option<ManifestAuthority>,
+    between_copies: &dyn Fn(),
+) -> Result<Created, AmError> {
     clio_backup::staging::ensure_backup_dir(backup_dir)?;
+    // One shared hold on the key store covers the dump and the key-store copy,
+    // so a restore cannot replace rows and keys between them.
+    // A key path with no directory holds no key store and has nowhere to lock.
+    let _keys = target
+        .kms_path
+        .as_deref()
+        .filter(|path| has_directory(path))
+        .map(clio_store::StoreHold::acquire)
+        .transpose()?;
     let mut staged_paths: Vec<PathBuf> = Vec::new();
     let mut stage = |_table: &clio_store::PgTable,
                      _ordinal: usize|
@@ -88,6 +111,7 @@ pub(crate) fn take_snapshot_postgres(
             file: clio_backup::staging::adopt_staged(path, table.bytes, table.sha256.clone()),
         })
         .collect();
+    between_copies();
     let meta = build_dump_meta(&facts, target);
     meta.validate()?;
     let payload =
@@ -118,6 +142,12 @@ pub(crate) fn take_snapshot_postgres(
         archive,
         facts: view_of_postgres(&facts, target),
     })
+}
+
+/// Whether the directory that would hold `path` exists.
+pub(crate) fn has_directory(path: &Path) -> bool {
+    path.parent()
+        .is_none_or(|dir| dir.as_os_str().is_empty() || dir.is_dir())
 }
 
 /// The `dump/meta.json` the dump's facts record.

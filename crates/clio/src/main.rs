@@ -39,6 +39,7 @@ mod backup_create_cli;
 mod backup_create_custody;
 mod backup_create_postgres;
 mod backup_create_report;
+mod backup_create_sqlite;
 mod backup_list_cli;
 mod backup_prune_cli;
 mod backup_restore_cli;

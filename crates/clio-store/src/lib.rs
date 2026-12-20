@@ -303,7 +303,7 @@ pub use sqlite_content::sqlite_content_digest;
 pub use sqlite_integrity::sqlite_integrity_ok;
 pub use sqlite_ops::sqlite_store_counts;
 pub use sqlite_snapshot::{
-    CONSISTENCY, METHOD, PAYLOAD_MEMBER, SnapshotFacts, snapshot_sqlite_into,
+    CONSISTENCY, METHOD, PAYLOAD_MEMBER, SnapshotFacts, StoreHold, snapshot_sqlite_into,
 };
 pub use store::Store;
 pub use store_lock::ExclusiveHold;
@@ -312,7 +312,7 @@ pub use sync_store::{
     SyncJournalRow, SyncStore,
 };
 pub use triple_assertion::TripleAssertion;
-pub use vector_backend::sqlite_vector_ddl;
+pub use vector_backend::{ensure_registered as register_vector_backend, sqlite_vector_ddl};
 pub use vector_ddl::{HALFVEC_MIN_VERSION, pgvector_supports_halfvec, postgres_vector_ddl};
 
 pub use clio_types::{

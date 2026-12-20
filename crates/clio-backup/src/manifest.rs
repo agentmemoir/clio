@@ -162,6 +162,19 @@ pub struct BackupManifest {
 }
 
 impl BackupManifest {
+    /// The member bytes this manifest declares: the payload and, when the
+    /// archive carries one, the key member. A reader bounds what it inflates by
+    /// this figure, so a small archive cannot decode to far more than it says.
+    #[must_use]
+    pub fn declared_member_bytes(&self) -> u64 {
+        let keys = if self.keys.carries_key_member() {
+            self.keys.bytes.unwrap_or(0)
+        } else {
+            0
+        };
+        self.payload.bytes.saturating_add(keys)
+    }
+
     /// Serialize to deterministic JSON bytes.
     pub fn to_json_bytes(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("manifest serialization cannot fail")
@@ -251,7 +264,7 @@ impl BackupManifest {
                 ),
             ));
         }
-        check_payload_size(self.payload.bytes)?;
+        check_payload_size("payload.bytes", self.payload.bytes)?;
         // The declaration flag and the member name must agree: one saying the
         // archive carries the key member while the other says it does not is
         // a manifest no later check could read one way.
@@ -281,25 +294,23 @@ impl BackupManifest {
                          carries a key member",
                     ));
                 }
-                Some(_) => {}
+                Some(bytes) => check_payload_size("keys.bytes", bytes)?,
             }
         }
         Ok(())
     }
 }
 
-/// Refuse a payload size the container could never hold.
+/// Refuse a member size the container could never hold.
 ///
 /// The payload size is what a verify pass or a restore reserves room against
 /// before it stages anything, so a manifest claiming more than the container
 /// can carry is refused here rather than after the reservation is attempted.
-fn check_payload_size(bytes: u64) -> Result<(), AmError> {
+fn check_payload_size(field: &str, bytes: u64) -> Result<(), AmError> {
     if bytes > MAX_PAYLOAD_BYTES {
         return Err(AmError::new(
             ErrorCode::ArchiveCorrupt,
-            format!(
-                "manifest field payload.bytes is {bytes}, over the cap of {MAX_PAYLOAD_BYTES} bytes"
-            ),
+            format!("manifest field {field} is {bytes}, over the cap of {MAX_PAYLOAD_BYTES} bytes"),
         ));
     }
     Ok(())

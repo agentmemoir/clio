@@ -86,8 +86,15 @@ pub(super) fn apply_assoc(
     {
         return Ok(ApplyOutcome::ConflictLoser);
     }
-    engine.store.put_assoc_edge(&edge)?;
-    Ok(ApplyOutcome::Applied)
+    // The store refuses an edge whose endpoint subject was erased: that is a
+    // permanent refusal of this row, so it is quarantined as the erased
+    // subject, never retried.
+    match engine.store.put_assoc_edge(&edge) {
+        Err(err) if err.code == ErrorCode::ErasedSubject => {
+            dead_letter(engine, m, envelope_json, &err)
+        }
+        other => other.map(|()| ApplyOutcome::Applied),
+    }
 }
 
 pub(super) fn apply_triple_invalidate(

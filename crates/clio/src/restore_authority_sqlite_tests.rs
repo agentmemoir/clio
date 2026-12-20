@@ -196,3 +196,102 @@ fn a_payload_subject_key_id_with_a_usable_slot_becomes_a_live_key() {
         classified.members
     );
 }
+
+/// A subject named only in a belief, task, or failure row is still a subject
+/// the archive carries: every table with a subject column is read, so an
+/// archive cannot hide a denied subject by leaving it out of the item and
+/// subject-key tables.
+#[test]
+fn every_table_with_a_subject_column_names_its_subject() {
+    for table in [
+        "beliefs",
+        "task_records",
+        "failure_records",
+        "a_future_table",
+    ] {
+        let scratch = Scratch::new(&format!("subject-only-{table}"));
+        let salt = deployment_salt(&scratch);
+        let id = format!("subject-in-{table}");
+        let payload = scratch.join("store.db");
+        sqlite_file(
+            &payload,
+            &[
+                &format!("CREATE TABLE \"{table}\" (id TEXT PRIMARY KEY, subject_id TEXT)"),
+                &format!("INSERT INTO \"{table}\" (id, subject_id) VALUES ('row-1', '{id}')"),
+            ],
+        );
+        let key = empty_key_store(&scratch);
+        let built =
+            build_sqlite_archive(&scratch, &payload, Some(&key), Some(authority(&salt)), None);
+        let expected = clio_store::sha256_hex(&salt, &id);
+
+        let classified = classify_archive(&salt, &built.path, &built.manifest).expect("classify");
+
+        assert!(
+            classified.members.contains(&MemberFacts::Reference {
+                subject_hash: expected,
+            }),
+            "{table}: {:?}",
+            classified.members
+        );
+    }
+}
+
+/// A table name in the archive is read as an identifier, never as SQL.
+#[test]
+fn a_hostile_table_name_is_read_as_a_name() {
+    let scratch = Scratch::new("hostile-table");
+    let salt = deployment_salt(&scratch);
+    let payload = scratch.join("store.db");
+    sqlite_file(
+        &payload,
+        &[
+            "CREATE TABLE \"x\"\" WHERE 0 --\" (subject_id TEXT)",
+            "INSERT INTO \"x\"\" WHERE 0 --\" (subject_id) VALUES ('subject-hostile')",
+        ],
+    );
+    let key = empty_key_store(&scratch);
+    let built = build_sqlite_archive(&scratch, &payload, Some(&key), Some(authority(&salt)), None);
+    let expected = clio_store::sha256_hex(&salt, "subject-hostile");
+
+    let classified = classify_archive(&salt, &built.path, &built.manifest).expect("classify");
+
+    assert!(
+        classified.members.contains(&MemberFacts::Reference {
+            subject_hash: expected,
+        }),
+        "{:?}",
+        classified.members
+    );
+}
+
+/// SQLite matches column names without case, so a subject column declared in
+/// another case still names its subject.
+#[test]
+fn a_subject_column_in_another_case_names_its_subject() {
+    let scratch = Scratch::new("subject-column-case");
+    let salt = deployment_salt(&scratch);
+    let payload = scratch.join("store.db");
+    sqlite_file(
+        &payload,
+        &[
+            "CREATE TABLE beliefs (Subject_ID TEXT)",
+            "INSERT INTO beliefs (Subject_ID) VALUES ('subject-cased')",
+        ],
+    );
+    let key = empty_key_store(&scratch);
+    let built = build_sqlite_archive(&scratch, &payload, Some(&key), Some(authority(&salt)), None);
+
+    let classified = classify_archive(&salt, &built.path, &built.manifest).expect("classify");
+
+    let subject_hash = clio_store::sha256_hex(&salt, "subject-cased");
+    assert!(
+        classified.members.iter().any(|member| matches!(
+            member,
+            MemberFacts::Reference { subject_hash: found }
+            | MemberFacts::UnprovenKey { subject_hash: found } if *found == subject_hash
+        )),
+        "{:?}",
+        classified.members
+    );
+}

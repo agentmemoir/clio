@@ -170,13 +170,20 @@ fn apply_and_record(
         .as_deref()
         .and_then(|key| crate::denial_guard::sealed_content(key, m))
     {
-        Some(content) => {
-            let opened = SyncMutation {
-                content: SyncContent::Plain(content),
-                ..m.clone()
-            };
-            apply_mutation_guarded_relaying(engine, denial, Some(&authority), &opened, envelope, m)?
-        }
+        Some(content) => match crate::handle_resolution::opened_with_identifier(m, content) {
+            Ok(opened) => apply_mutation_guarded_relaying(
+                engine,
+                denial,
+                Some(&authority),
+                &opened,
+                envelope,
+                m,
+            )?,
+            Err(reason) => {
+                let malformed = crate::protocol::REASON_MALFORMED;
+                return refuse(engine, bank, m, envelope, malformed, &reason, rejected);
+            }
+        },
         None => apply_mutation_guarded_relaying(engine, denial, Some(&authority), m, envelope, m)?,
     };
     // The durable record is written before this acknowledgement: the proof is
@@ -241,18 +248,11 @@ fn banks_to_lock(
         // The effective mutation for carrier inspection: the content this peer
         // opens under its own key, decoded exactly as `apply_and_record` opens
         // it, so the lock set and the writes it guards cannot disagree.
-        let opened;
-        let effective = match sync_key.and_then(|key| crate::denial_guard::sealed_content(key, m)) {
-            Some(content) => {
-                opened = SyncMutation {
-                    content: SyncContent::Plain(content),
-                    ..m.clone()
-                };
-                &opened
-            }
-            None => m,
-        };
-        if let Ok(Some(carrier)) = crate::denial::denial_carrier(effective) {
+        // A row `apply_and_record` refuses applies nothing, so it adds no bank.
+        let opened = sync_key
+            .and_then(|key| crate::denial_guard::sealed_content(key, m))
+            .and_then(|content| crate::handle_resolution::opened_with_identifier(m, content).ok());
+        if let Ok(Some(carrier)) = crate::denial::denial_carrier(opened.as_ref().unwrap_or(m)) {
             banks.extend(carrier.covered_banks().iter().cloned());
         }
     }

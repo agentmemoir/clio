@@ -167,6 +167,7 @@ impl BeliefObject {
                 "belief id, bank_id, subject_id, and proposition are required",
             ));
         }
+        crate::validate_subject_id(&self.subject_id)?;
         for entry in &self.confidence_history {
             entry.validate()?;
         }

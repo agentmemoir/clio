@@ -389,3 +389,32 @@ fn a_postgres_archive_is_refused_over_a_sqlite_target_naming_both_backends() {
         "the target is untouched"
     );
 }
+
+/// A create holds the key store while it copies rows and keys; a restore that
+/// meets that hold refuses before it loads anything.
+#[test]
+fn a_restore_does_not_load_while_the_key_store_is_held() {
+    let _guard = lock_pg_test();
+    let base = base_url();
+    let a = ScopedSchema::new(&base);
+    let b = ScopedSchema::new(&base);
+    let scratch = Scratch::new("restore-pg-keyhold");
+    let kms_a = scratch.join("kms-a.json").display().to_string();
+    seed(&a, Path::new(&kms_a), 2);
+    let kms_b = scratch.join("kms-b.json");
+    seed(&b, &kms_b, 0);
+    let id = snapshot(&scratch, &a, &kms_a);
+
+    let _held = clio_store::StoreHold::acquire(&kms_b).expect("hold the key store");
+    let (code, _, err) = run_json_in_with(
+        &scratch,
+        &["restore", &id, "--yes"],
+        &[
+            ("CLIO_DATABASE_URL", b.url()),
+            ("CLIO_KMS_FILE", &kms_b.display().to_string()),
+        ],
+    );
+    assert_ne!(code, ExitCode::SUCCESS, "{err}");
+    let state_b = clio_store::postgres_target_state(b.url()).expect("measure B");
+    assert_eq!(state_b.count_of("items"), Some(0), "nothing was loaded");
+}
