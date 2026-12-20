@@ -4,6 +4,7 @@
 //! Tests for the Windows SQLite VFS that refuses a link or junction at a
 //! sidecar name and in the directories above it.
 
+use super::windows::hold;
 use super::*;
 use crate::sqlite_path::{open_sqlite, resolved_path};
 use rusqlite::OpenFlags;
