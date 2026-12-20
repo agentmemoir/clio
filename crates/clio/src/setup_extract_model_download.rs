@@ -244,12 +244,18 @@ fn place_checked(written: &std::fs::File, part: &Path, dest: &Path) -> Result<()
     if is_written_file(written, dest).unwrap_or(false) {
         return Ok(());
     }
-    let _ = std::fs::remove_file(dest);
-    Err(format!(
-        "the file moved into place at {} is not the download that was checked, so it was \
-         removed; run `clio setup` again",
-        dest.display()
-    ))
+    match std::fs::remove_file(dest) {
+        Ok(()) => Err(format!(
+            "the file moved into place at {} is not the download that was checked, so it was \
+             removed; run `clio setup` again",
+            dest.display()
+        )),
+        Err(e) => Err(format!(
+            "the entry moved into place at {} is not the download that was checked, and it could \
+             not be removed ({e}); remove it and run `clio setup` again",
+            dest.display()
+        )),
+    }
 }
 
 /// Whether the entry at `path` itself, not followed, is the file `written` has
@@ -296,6 +302,10 @@ fn to_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 #[path = "setup_extract_model_stream_tests.rs"]
 mod stream_tests;
+
+#[cfg(all(test, unix))]
+#[path = "setup_extract_model_place_tests.rs"]
+mod place_tests;
 
 #[cfg(test)]
 #[path = "setup_extract_model_http_tests.rs"]
