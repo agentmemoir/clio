@@ -23,7 +23,11 @@
 //!
 //! Keep this module focused on the per-frame byte cap.
 
-use super::{MAX_FRAME_BYTES, serve_frames};
+use super::{MAX_FRAME_BYTES, serve, serve_frames};
+use crate::http::MAX_BODY_VALUES;
+use crate::protocol::ERR_INVALID_REQUEST;
+use crate::stateless_fixtures::state;
+use serde_json::{Value, json};
 use std::io::{BufReader, Cursor};
 
 fn serve_unanswered(input: Vec<u8>) -> std::io::Result<Vec<u8>> {
@@ -78,4 +82,21 @@ fn frame_with_newline_at_cap_plus_one_is_refused() {
     let error = serve_unanswered(input).expect_err("the newline sits one byte past the cap");
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
     assert_eq!(error.to_string(), "frame exceeds the 10 MiB frame cap");
+}
+
+#[test]
+fn a_frame_over_the_value_bound_is_answered_as_an_invalid_request() {
+    // "[0,0,...,0]" with MAX_BODY_VALUES commas holds MAX_BODY_VALUES + 2 by the count.
+    let frame = format!("[{}0]\n", "0,".repeat(MAX_BODY_VALUES));
+    let mut output = Vec::new();
+    serve(&state(), BufReader::new(Cursor::new(frame)), &mut output)
+        .expect("the frame is answered");
+    let answer: Value = serde_json::from_slice(&output).expect("one JSON answer line");
+    assert_eq!(answer["error"]["code"], json!(ERR_INVALID_REQUEST));
+    assert_eq!(
+        answer["error"]["message"],
+        json!(format!(
+            "frame holds more than {MAX_BODY_VALUES} JSON values"
+        ))
+    );
 }
