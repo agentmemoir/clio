@@ -220,6 +220,25 @@ class GateInstallTests(unittest.TestCase):
                     self.assertFalse(dest.exists() and dest != writable, output)
             writable.chmod(0o755)
 
+    def test_a_parent_others_can_write_without_the_sticky_bit_is_refused(self) -> None:
+        # Another account that can write to a directory above dest can rename
+        # dest away and put its own in its place. The sticky bit stops that.
+        team = self.base / "team"
+        dest = team / "alice" / "bin"
+        dest.mkdir(parents=True, mode=0o755)
+        for mode, refused in ((0o775, True), (0o1777, False)):
+            with self.subTest(mode=oct(mode)):
+                team.chmod(mode)
+                result = run_installer(
+                    dest, os.pathsep.join((str(dest), SYSTEM_PATH)), home=self.home
+                )
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode != 0, refused, output)
+                self.assertEqual((dest / "cargo").is_symlink(), not refused, output)
+                if refused:
+                    self.assertIn("without the sticky bit", output)
+        team.chmod(0o755)
+
     def test_a_dest_with_a_parent_component_is_refused(self) -> None:
         # `missing/..` is resolved only by `mkdir -p`, after the check, so the
         # check would judge `base` while the shims land in `shared`.

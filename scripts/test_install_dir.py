@@ -110,6 +110,40 @@ class InstallDirTests(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("is owned by another account", done.stderr)
 
+    def test_a_parent_others_can_write_without_the_sticky_bit_is_refused(self) -> None:
+        # Another account that can write to a directory above the install
+        # directory can rename the install directory away and put its own in
+        # its place. The sticky bit stops that rename.
+        team = self.base / "team"
+        (team / "alice" / "bin").mkdir(parents=True, mode=0o755)
+        for mode, refused in ((0o755, False), (0o775, True), (0o757, True), (0o1777, False)):
+            team.chmod(mode)
+            for path in (team / "alice" / "bin", team / "alice" / "bin" / "new"):
+                done = self.check_install_dir(path)
+                self.assertEqual(
+                    done.returncode != 0,
+                    refused,
+                    f"{path} under mode {mode:o}: " + done.stdout + done.stderr,
+                )
+                if refused:
+                    self.assertIn("without the sticky bit", done.stderr)
+        team.chmod(0o755)
+
+    def test_a_parent_owned_by_another_account_is_refused(self) -> None:
+        # The stand-in stat answers another account for the directory above
+        # the install directory only.
+        team = self.base / "team"
+        (team / "bin").mkdir(parents=True, mode=0o755)
+        other = os.getuid() + 1
+        prelude = (
+            f'team="{team}"\n'
+            'stat() { if [ "$3" = "$team" ]; then printf "755 %s\\n" '
+            f'"{other}"; else command stat "$@"; fi; }}\n'
+        )
+        done = self.check_install_dir(team / "bin", prelude)
+        self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(f"{team} is owned by another account", done.stderr)
+
     def test_a_link_is_judged_by_the_directory_it_names(self) -> None:
         # BSD stat reports a link itself as 755 and GNU stat as 777, so only the
         # directory the link names gives the mode the binary is written under.
