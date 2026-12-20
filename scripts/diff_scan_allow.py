@@ -3,7 +3,7 @@
 
 A code owner allows a finding by commenting on the pull request:
 
-    /diff-scan allow <rule-id> <reason>
+    /diff-scan allow <rule-id> <head-sha> <reason>
 
 An allowance counts only when all of these hold:
 
@@ -12,6 +12,10 @@ An allowance counts only when all of these hold:
   never counts;
 - it names the rule id of the finding on a line of its own. A reason is
   required, and "all" is not a rule id;
+- it names the full 40-character head commit it judged, and that commit is the
+  pull request's head. A push that lands between reading a scan log and posting
+  the comment makes a new head, so the comment does not allow it. A prefix is
+  not accepted: a commit with a chosen short prefix is cheap to make;
 - it was created after the head commit's latest run of the workflow. GitHub
   records that time, so a new push voids every earlier allowance, also a push
   that brings back a commit which ran before. A re-run of a job keeps the time
@@ -24,13 +28,15 @@ text is read as data and compared with rule ids. It is never run.
 Usage:
 
     python3 scripts/diff_scan_allow.py --findings scan.json \
-        --codeowners .github/CODEOWNERS --comments comments.json --runs runs.txt
+        --codeowners .github/CODEOWNERS --comments comments.json --runs runs.txt \
+        --head-sha <sha>
 
 Inputs:
   --findings    the scanner's --json output
   --codeowners  the CODEOWNERS file of the base branch
   --comments    the pull request's comments, as gh api --paginate prints them
   --runs        the created_at time of each run of the head commit, one per line
+  --head-sha    the pull request's head commit; empty on a push, so nothing is allowed
 
 Exit codes: 0 no finding at or above --fail-on is left unallowed, 1 one is,
 2 an input could not be read.
@@ -47,7 +53,7 @@ from pathlib import Path
 
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-ALLOW = re.compile(r"/diff-scan allow ([a-z0-9][a-z0-9-]*) (\S.*)")
+ALLOW = re.compile(r"/diff-scan allow ([a-z0-9][a-z0-9-]*) ([0-9a-fA-F]{40}) (\S.*)")
 NOT_A_RULE = ("all",)
 
 
@@ -95,10 +101,10 @@ def latest_run(text: str) -> datetime | None:
     return max(times) if times else None
 
 
-def allowances(comments: list[dict], owners: set[str], pushed_at: datetime | None) -> dict[str, str]:
+def allowances(comments: list[dict], owners: set[str], pushed_at: datetime | None, head_sha: str) -> dict[str, str]:
     """Each rule id that a valid comment allows, mapped to the login that allowed it."""
     allowed: dict[str, str] = {}
-    if pushed_at is None:
+    if pushed_at is None or not head_sha:
         return allowed
     for comment in comments:
         user = comment.get("user") or {}
@@ -111,12 +117,12 @@ def allowances(comments: list[dict], owners: set[str], pushed_at: datetime | Non
             continue
         for line in (comment.get("body") or "").splitlines():
             match = ALLOW.fullmatch(line.strip())
-            if match and match.group(1) not in NOT_A_RULE:
+            if match and match.group(1) not in NOT_A_RULE and match.group(2).lower() == head_sha.lower():
                 allowed.setdefault(match.group(1), login)
     return allowed
 
 
-def report(hits: list[dict], allowed: dict[str, str], fail_on: str) -> int:
+def report(hits: list[dict], allowed: dict[str, str], fail_on: str, head_sha: str) -> int:
     """Prints every finding. Returns 1 when a finding at or above fail_on is not allowed."""
     floor = SEVERITIES.index(fail_on)
     failing = 0
@@ -129,6 +135,8 @@ def report(hits: list[dict], allowed: dict[str, str], fail_on: str) -> int:
             failing += 1
     if failing:
         print(f"FAIL: {failing} finding(s) at or above {fail_on} are not allowed.")
+        if head_sha:
+            print(f"A code owner who reviewed them can comment: /diff-scan allow <rule-id> {head_sha} <reason>")
         return 1
     print(f"PASS: no finding at or above {fail_on} is left unallowed.")
     return 0
@@ -140,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--codeowners", required=True, type=Path)
     parser.add_argument("--comments", required=True, type=Path)
     parser.add_argument("--runs", required=True, type=Path)
+    parser.add_argument("--head-sha", required=True)
     parser.add_argument("--fail-on", default="high", choices=SEVERITIES)
     args = parser.parse_args(argv)
     try:
@@ -150,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"::error::cannot read the scan inputs: {error}", file=sys.stderr)
         return 2
-    return report(hits, allowances(comments, owners, pushed_at), args.fail_on)
+    return report(hits, allowances(comments, owners, pushed_at, args.head_sha), args.fail_on, args.head_sha)
 
 
 if __name__ == "__main__":

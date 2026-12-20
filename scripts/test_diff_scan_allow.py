@@ -21,7 +21,9 @@ OWNERS = "# Policy files\n/deny.toml                 @heyaibi\n/.github/CODEOWNE
 PUSHED = "2026-12-20T19:00:00Z"
 EARLIER = "2026-12-20T18:50:00Z"
 LATER = "2026-12-20T19:10:00Z"
-ALLOW_TAMPER = "/diff-scan allow codeowners-tamper reviewed the CODEOWNERS change"
+HEAD = "3eec0301a5b6c7d8e9f00112233445566778899a"
+EARLIER_HEAD = "481f87d0a5b6c7d8e9f00112233445566778899b"
+ALLOW_TAMPER = f"/diff-scan allow codeowners-tamper {HEAD} reviewed the CODEOWNERS change"
 TAMPER = {
     "rule": "codeowners-tamper",
     "severity": "high",
@@ -40,7 +42,7 @@ def comment(body, login="heyaibi", created=LATER, updated=None, kind="User"):
     }
 
 
-def run(comments, hits=(TAMPER,), owners=OWNERS, runs=PUSHED + "\n", fail_on="high"):
+def run(comments, hits=(TAMPER,), owners=OWNERS, runs=PUSHED + "\n", fail_on="high", head=HEAD):
     """Returns the exit code and the printed report of one run of main()."""
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
@@ -54,6 +56,7 @@ def run(comments, hits=(TAMPER,), owners=OWNERS, runs=PUSHED + "\n", fail_on="hi
             "--comments", str(base / "comments.json"),
             "--runs", str(base / "runs.txt"),
             "--fail-on", fail_on,
+            "--head-sha", head,
         ]
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -137,13 +140,45 @@ class StaleAndEditedAreIgnored(unittest.TestCase):
         self.assertEqual(code, 1)
 
     def test_push_event_with_no_comments_allows_nothing(self):
-        code, _ = run([], runs="")
+        code, _ = run([], runs="", head="")
         self.assertEqual(code, 1)
+
+
+class BoundToTheHeadCommit(unittest.TestCase):
+    def test_comment_naming_an_earlier_commit_does_not_allow_the_head(self):
+        # The owner read the scan log of EARLIER_HEAD; HEAD was pushed before the
+        # comment was posted, so its run is older than the comment. The comment
+        # judged other code and must not allow HEAD (#1092).
+        body = f"/diff-scan allow codeowners-tamper {EARLIER_HEAD} reviewed the CODEOWNERS change"
+        code, out = run([comment(body)])
+        self.assertEqual(code, 1)
+        self.assertNotIn("allowed by", out)
+
+    def test_comment_without_a_commit_does_not_allow(self):
+        code, _ = run([comment("/diff-scan allow codeowners-tamper reviewed the CODEOWNERS change")])
+        self.assertEqual(code, 1)
+
+    def test_a_short_prefix_of_the_head_does_not_allow(self):
+        code, _ = run([comment(f"/diff-scan allow codeowners-tamper {HEAD[:12]} reviewed it")])
+        self.assertEqual(code, 1)
+
+    def test_upper_case_head_allows(self):
+        code, _ = run([comment(f"/diff-scan allow codeowners-tamper {HEAD.upper()} reviewed it")])
+        self.assertEqual(code, 0)
+
+    def test_no_head_commit_allows_nothing(self):
+        code, _ = run([comment(ALLOW_TAMPER)], head="")
+        self.assertEqual(code, 1)
+
+    def test_failure_prints_the_command_with_the_head_commit(self):
+        code, out = run([])
+        self.assertEqual(code, 1)
+        self.assertIn(f"/diff-scan allow <rule-id> {HEAD} <reason>", out)
 
 
 class CommandShapeIsChecked(unittest.TestCase):
     def test_wrong_rule_is_ignored(self):
-        code, _ = run([comment("/diff-scan allow curl-pipe-shell reviewed")])
+        code, _ = run([comment(f"/diff-scan allow curl-pipe-shell {HEAD} reviewed")])
         self.assertEqual(code, 1)
 
     def test_one_rule_does_not_allow_another(self):
@@ -152,13 +187,13 @@ class CommandShapeIsChecked(unittest.TestCase):
         self.assertIn("curl-pipe-shell (README.md)", out)
 
     def test_all_is_not_a_rule(self):
-        code, _ = run([comment("/diff-scan allow all because the tree is fine")])
+        code, _ = run([comment(f"/diff-scan allow all {HEAD} because the tree is fine")])
         self.assertEqual(code, 1)
 
     def test_reason_is_required(self):
-        code, _ = run([comment("/diff-scan allow codeowners-tamper")])
+        code, _ = run([comment(f"/diff-scan allow codeowners-tamper {HEAD}")])
         self.assertEqual(code, 1)
-        code, _ = run([comment("/diff-scan allow codeowners-tamper    ")])
+        code, _ = run([comment(f"/diff-scan allow codeowners-tamper {HEAD}    ")])
         self.assertEqual(code, 1)
 
     def test_quoted_line_is_not_a_command(self):
@@ -170,7 +205,7 @@ class CommandShapeIsChecked(unittest.TestCase):
         self.assertEqual(code, 0)
 
     def test_reason_is_data_and_never_run(self):
-        code, _ = run([comment("/diff-scan allow codeowners-tamper $(touch x) && rm -rf ~")])
+        code, _ = run([comment(f"/diff-scan allow codeowners-tamper {HEAD} $(touch x) && rm -rf ~")])
         self.assertEqual(code, 0)
 
 
@@ -187,7 +222,7 @@ class ThresholdAndInputs(unittest.TestCase):
     def test_unreadable_input_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             missing = str(Path(tmp) / "missing.json")
-            code = f.main(["--findings", missing, "--codeowners", missing, "--comments", missing, "--runs", missing])
+            code = f.main(["--findings", missing, "--codeowners", missing, "--comments", missing, "--runs", missing, "--head-sha", HEAD])
         self.assertEqual(code, 2)
 
 
