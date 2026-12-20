@@ -32,18 +32,23 @@ pub const MAX_SNAPSHOT_VALUES: usize = 64 * 1024;
 /// The JSON object `text` holds, or `None` when it holds another value or no
 /// JSON.
 ///
-/// Only text that starts with `{` is parsed, and only after its value count is
-/// judged, so text that cannot become a snapshot never builds a value tree.
+/// Only text that starts with `{` after JSON whitespace is parsed, and only
+/// after its value count is judged, so text that cannot become a snapshot never
+/// builds a value tree. Text past the bound that is not valid JSON is prose,
+/// as before; that is judged by a parse that builds nothing.
 ///
 /// # Errors
-/// `InvalidArgument` when the object holds more than [`MAX_SNAPSHOT_VALUES`]
-/// values. `field` names the argument in the message.
+/// `InvalidArgument` when the text is a JSON value holding more than
+/// [`MAX_SNAPSHOT_VALUES`] values. `field` names the argument in the message.
 pub fn snapshot_object(field: &str, text: &str) -> Result<Option<Map<String, Value>>, AmError> {
-    let text = text.trim_start();
+    let text = text.trim_start_matches([' ', '\t', '\n', '\r']);
     if !text.starts_with('{') {
         return Ok(None);
     }
     if json_value_bound(text.as_bytes()) > MAX_SNAPSHOT_VALUES {
+        if serde_json::from_str::<serde::de::IgnoredAny>(text).is_err() {
+            return Ok(None);
+        }
         return Err(AmError::new(
             ErrorCode::InvalidArgument,
             format!(

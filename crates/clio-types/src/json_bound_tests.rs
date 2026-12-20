@@ -52,6 +52,20 @@ fn snapshot_object_parses_only_an_object_within_the_bound() {
         snapshot_object("new_value", "{ not json").expect("broken"),
         None
     );
+    // Only JSON whitespace may lead the object, as for the parse itself.
+    assert_eq!(
+        snapshot_object("new_value", "\u{a0}{\"a\":1}").expect("nbsp"),
+        None
+    );
+}
+
+#[test]
+fn snapshot_object_reads_prose_past_the_bound_as_prose() {
+    let commas = ",".repeat(MAX_SNAPSHOT_VALUES + 1);
+    assert_eq!(
+        snapshot_object("new_value", &format!("{{ log {commas}")).expect("prose"),
+        None
+    );
 }
 
 #[test]

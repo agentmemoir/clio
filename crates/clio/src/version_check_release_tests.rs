@@ -44,7 +44,8 @@ fn one_request_is_made_and_the_body_is_read() {
 }
 
 /// The tag is read from a body whose other fields hold many values: they are
-/// skipped, not built into a value tree.
+/// skipped, not built into a value tree. The value tree is not observable here,
+/// so this case guards the typed read, not the memory it saves.
 #[test]
 fn the_tag_is_read_past_large_other_fields() {
     let zeros = vec!["0"; 200_000].join(",");
