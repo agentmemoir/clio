@@ -29,7 +29,8 @@
 use crate::batch_tools::Staged;
 use crate::runtime::{BatchSignals, McpState, StderrSinks};
 use crate::write_tools::{
-    admission_policy, build_candidate, build_item, opt_context, opt_num, opt_str, req_str,
+    admission_policy, build_candidate, build_item, opt_context, opt_num, opt_str, recorded_source,
+    req_str,
 };
 use clio_admission::gated::SignalSource;
 use clio_store::{AssocEdgeRecord, AssocKind, BatchWrite};
@@ -161,9 +162,7 @@ fn canonical_preflight(
         category: Some(category),
         episodic_type: None,
         epistemic_kind,
-        source_type: opt_str(params, "source_type")
-            .map(clio_types::SourceType::parse)
-            .transpose()?,
+        source_type: recorded_source(ctx, epistemic_kind, params)?,
         confidence: opt_num(params, "confidence"),
         admission_score: None,
         source_ref: None,

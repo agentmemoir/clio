@@ -31,27 +31,6 @@ fn error_envelope(err: &str) -> Value {
 }
 
 #[test]
-fn remember_belief_without_source_type_is_a_usage_error() {
-    let s = state();
-    let (code, out, err) = run_write_state(
-        "remember",
-        &["x", "--category", "persona", "--epistemic-kind", "belief"],
-        &s,
-        false,
-    );
-    assert_eq!(code, ExitCode::from(2), "{out}{err}");
-    let envelope = error_envelope(&err);
-    assert_eq!(envelope["code"], json!("usage"), "{err}");
-    let message = envelope["message"].as_str().expect("message");
-    assert!(message.contains("--epistemic-kind"), "{err}");
-    assert!(message.contains("--source-type"), "{err}");
-    assert!(message.contains("belief"), "{err}");
-    for &value in SOURCE_TYPES {
-        assert!(message.contains(value), "missing {value}: {message}");
-    }
-}
-
-#[test]
 fn remember_fact_with_source_type_is_a_usage_error() {
     let s = state();
     let (code, out, err) = run_write_state(
@@ -99,19 +78,6 @@ fn remember_rejects_unknown_source_type() {
 }
 
 #[test]
-fn admit_shares_the_source_type_pairing() {
-    let s = state();
-    let (code, out, err) = run_write_state(
-        "admit",
-        &["x", "--category", "persona", "--epistemic-kind", "belief"],
-        &s,
-        false,
-    );
-    assert_eq!(code, ExitCode::from(2), "{out}{err}");
-    assert!(err.contains("--source-type"), "{err}");
-}
-
-#[test]
 fn admit_rejects_an_unknown_source_type() {
     let s = state();
     let (code, out, err) = run_write_state(
@@ -132,42 +98,20 @@ fn admit_rejects_an_unknown_source_type() {
     assert!(err.contains("--source-type"), "{err}");
 }
 
-/// Every write verb that takes the two flags applies the same pairing rule, so
-/// the trap is fixed on the whole family and not only on `remember`/`admit`.
+/// The server sets a belief's source type, so no write verb requires the flag.
 #[test]
-fn the_sibling_write_verbs_share_the_pairing_rule() {
+fn a_belief_write_needs_no_source_type() {
     let s = state();
+    let base = ["x", "--category", "persona", "--epistemic-kind", "belief"];
     for (verb, args) in [
+        ("remember", base.to_vec()),
         (
             "triple add",
             vec!["a", "b", "c", "--epistemic-kind", "belief"],
         ),
-        (
-            "canonical put",
-            vec![
-                "k",
-                "v",
-                "--category",
-                "persona",
-                "--epistemic-kind",
-                "belief",
-            ],
-        ),
-        (
-            "shared store",
-            vec![
-                "x",
-                "--epistemic-kind",
-                "belief",
-                "--actor",
-                "agent",
-                "--shared-bank",
-            ],
-        ),
     ] {
         let (code, out, err) = run_write_state(verb, &args, &s, false);
-        assert_eq!(code, ExitCode::from(2), "{verb}: {out}{err}");
-        assert!(err.contains("--source-type"), "{verb}: {err}");
+        assert_eq!(code, ExitCode::SUCCESS, "{verb}: {out}{err}");
     }
 }
 

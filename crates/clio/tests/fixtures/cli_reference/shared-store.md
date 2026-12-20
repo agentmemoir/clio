@@ -11,7 +11,7 @@ clio shared store TEXT --epistemic-kind K [--category C] [--episodic-type T] [--
 
 ## Description
 
---epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is required with belief and must be omitted with fact
+--epistemic-kind and --source-type are a pair: --source-type (user_stated|agent_inferred|third_party) is optional with belief and must be omitted with fact; the server sets it from the actor and lowers a higher claim
 
 ## Arguments
 
@@ -26,7 +26,7 @@ clio shared store TEXT --epistemic-kind K [--category C] [--episodic-type T] [--
 | `--category C` | text |  | `shared_store` forwards the category. |
 | `--episodic-type T` | text |  | `shared_store` forwards the kind. |
 | `--epistemic-kind K` | enum: fact, belief |  | Marks `fact` or `belief`; belief requires `--source-type`. |
-| `--source-type T` | enum: user_stated, agent_inferred, third_party |  | Names belief provenance (`user_stated`, `agent_inferred`, `third_party`); required with belief. |
+| `--source-type T` | enum: user_stated, agent_inferred, third_party |  | Names belief provenance (`user_stated`, `agent_inferred`, `third_party`); belief only, set from the actor when absent. |
 | `--confidence N` | float |  | `parse_unit_f64` bounds the value. |
 | `--evidence-ref E` | text |  | `shared_store` forwards evidence. |
 | `--actor ACTOR` | text |  | `base_args` forwards the identity. |

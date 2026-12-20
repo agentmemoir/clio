@@ -260,7 +260,8 @@ fn t06_invalid_source_type_and_range_rejected() {
 
 #[test]
 fn t08_high_confidence_user_stated_stays_a_belief() {
-    let setup = setup();
+    let mut setup = setup();
+    setup.ctx.actor = Actor::User;
     let env = passing_env();
     let out = belief_observe(
         &setup.store,
@@ -391,4 +392,59 @@ fn t09b_no_sixth_category_or_forged_episodic_type() {
         EpistemicKind::parse("belief").unwrap(),
         EpistemicKind::Belief
     );
+}
+
+/// The server sets a belief's source type from the actor: an agent's claim of
+/// `user_stated` records `agent_inferred`, on the create and on an append.
+#[test]
+fn an_agent_claiming_user_stated_records_agent_inferred() {
+    let setup = setup();
+    let env = passing_env();
+    for as_of in ["2026-06-01T00:00:00Z", "2026-06-02T00:00:00Z"] {
+        let policy = AdmissionPolicy::new(&env);
+        let observed = args(
+            &setup,
+            policy,
+            "user is vegetarian",
+            0.8,
+            "user_stated",
+            Some(as_of),
+        );
+        belief_observe(&setup.store, &EmptySignals, &observed).expect("observe");
+    }
+    let bank = setup.ctx.bank.as_str();
+    let history = belief_history(&setup.store, bank, "user is vegetarian", None).unwrap();
+    assert_eq!(history.entries.len(), 2);
+    for entry in &history.entries {
+        assert_eq!(entry.source_type, SourceType::AgentInferred);
+    }
+    assert_eq!(history.current_source_type, Some(SourceType::AgentInferred));
+}
+
+#[test]
+fn telemetry_reports_the_stored_source_type_not_the_claim() {
+    let setup = setup();
+    let env = passing_env();
+    for confidence in [0.4, 0.6] {
+        belief_observe(
+            &setup.store,
+            &EmptySignals,
+            &args(
+                &setup,
+                AdmissionPolicy::new(&env),
+                "user likes coffee",
+                confidence,
+                "user_stated",
+                None,
+            ),
+        )
+        .expect("observe");
+    }
+    let claimed: Vec<String> = setup
+        .sink
+        .events()
+        .into_iter()
+        .map(|event| event.source_type)
+        .collect();
+    assert_eq!(claimed, ["agent_inferred", "agent_inferred"]);
 }

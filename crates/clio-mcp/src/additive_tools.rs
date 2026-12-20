@@ -28,7 +28,9 @@
 
 use crate::additive_shared_tools::{shared_discard, shared_store};
 use crate::runtime::{McpState, StderrSinks, StoreSignals};
-use crate::write_tools::{admission_policy, opt_bool, opt_context, opt_num, opt_str, req_str};
+use crate::write_tools::{
+    admission_policy, opt_bool, opt_context, opt_num, opt_str, recorded_source, req_str,
+};
 use clio_compliance::{ValidateAction, canonical_get, canonical_subject};
 use clio_types::{AmError, ErrorCode, ItemKind, MemoryItem};
 use serde_json::{Map, Value};
@@ -170,9 +172,7 @@ fn canonical_put(state: &McpState, args: &Value) -> Result<Value, AmError> {
         category: Some(category),
         episodic_type: None,
         epistemic_kind,
-        source_type: opt_str(args, "source_type")
-            .map(clio_types::SourceType::parse)
-            .transpose()?,
+        source_type: recorded_source(&ctx, epistemic_kind, args)?,
         confidence: opt_num(args, "confidence"),
         admission_score: None,
         source_ref: None,

@@ -24,6 +24,7 @@
 
 use crate::compose::{ComposePack, ComposeRequest, Composer, PACK_OVERHEAD_TOKENS, PackSection};
 use crate::fixtures_tests as fx;
+use crate::pack_fence::pack_fence_tests::fenced_fact as fenced;
 use crate::pack_forms::{FormTally, HitForm, REFERENCE_MARKER};
 use crate::render::render_exact;
 use crate::surface::{ReadPolicyResolver, compose_from_json_with_policy};
@@ -53,8 +54,7 @@ fn request(budget: usize, fidelity: PackFidelityDefault) -> ComposeRequest {
 }
 
 /// The stored snapshot whose rendering is large enough that a modest memory
-/// budget cannot hold it, while the fixed marker plus the id costs four
-/// tokens.
+/// budget cannot hold it, while the fenced marked reference costs far less.
 fn wide_snapshot() -> Value {
     json!({ "k": "a".repeat(240) })
 }
@@ -71,7 +71,7 @@ fn exact_channel_contributes_the_rendering_and_the_tally_counts_it() {
         .expect("compose");
     let memory = section(&pack, "memory");
     assert_eq!(memory.hit_forms, [HitForm::Exact], "{memory:?}");
-    assert_eq!(memory.text, render, "the rendering wins over the gist");
+    assert_eq!(memory.text, fenced("A", &render), "the rendering wins");
     assert_eq!(pack.form_tally.exact, 1, "{:?}", pack.form_tally);
     assert_eq!(pack.form_tally.prose, 0, "{:?}", pack.form_tally);
 }
@@ -89,7 +89,7 @@ fn exact_channel_contributes_the_gist_without_a_rendering() {
         .expect("compose");
     let memory = section(&pack, "memory");
     assert_eq!(memory.hit_forms, [HitForm::Prose], "{memory:?}");
-    assert_eq!(memory.text, "shared gist", "{memory:?}");
+    assert_eq!(memory.text, fenced("A", "shared gist"), "{memory:?}");
     assert_eq!(
         pack.form_tally,
         FormTally {
@@ -113,7 +113,8 @@ fn exact_channel_contributes_a_marked_reference_without_either_half() {
         .expect("compose");
     let memory = section(&pack, "memory");
     assert_eq!(memory.hit_forms, [HitForm::Reference], "{memory:?}");
-    assert_eq!(memory.text, format!("{REFERENCE_MARKER}A"), "{memory:?}");
+    let marked = fenced("A", &format!("{REFERENCE_MARKER}A"));
+    assert_eq!(memory.text, marked, "{memory:?}");
     assert_eq!(
         pack.form_tally,
         FormTally {
@@ -131,21 +132,22 @@ fn a_rendering_over_the_remaining_budget_falls_to_the_marked_reference() {
     item.snapshot = Some(wide_snapshot());
     fx::put_lexical(&store, &item, "shared");
     let render = render_exact(item.snapshot.as_ref().expect("snapshot")).expect("render");
-    let reference = estimate_tokens(&format!("{REFERENCE_MARKER}A"));
+    let marked = fenced("A", &format!("{REFERENCE_MARKER}A"));
+    let reference = estimate_tokens(&marked);
     assert!(
         estimate_tokens(&render) > reference,
         "the fixture must make the two costs differ"
     );
-    // One token short of the rendering: the rendering is dropped whole and the
-    // hit still fits as a marked reference.
-    let budget = PACK_OVERHEAD_TOKENS + estimate_tokens(&render) - 1;
+    // One token short of the fenced rendering: the rendering is dropped whole
+    // and the hit still fits as a marked reference.
+    let budget = PACK_OVERHEAD_TOKENS + estimate_tokens(&fenced("A", &render)) - 1;
 
     let pack = composer(&store)
         .compose(&request(budget, PackFidelityDefault::Exact), None)
         .expect("compose");
     let memory = section(&pack, "memory");
     assert_eq!(memory.hit_forms, [HitForm::Reference], "{memory:?}");
-    assert_eq!(memory.text, format!("{REFERENCE_MARKER}A"), "{memory:?}");
+    assert_eq!(memory.text, marked, "{memory:?}");
     assert_eq!(
         pack.form_tally,
         FormTally {
@@ -165,7 +167,7 @@ fn a_rendering_over_the_remaining_budget_falls_to_the_marked_reference() {
         pack.total_tokens
     );
     assert_eq!(pack.total_tokens, PACK_OVERHEAD_TOKENS + reference);
-    assert_ne!(memory.text, render, "the rendering is never shortened");
+    assert_ne!(memory.text, fenced("A", &render), "never shortened");
 }
 
 /// The budget a rendering is measured against is what is left at that hit's
@@ -190,8 +192,8 @@ fn the_budget_a_rendering_is_measured_against_is_what_is_left_at_that_turn() {
         .hits;
     assert_eq!(hits.len(), 2, "both hits carry a rendering");
     let render = render_exact(&wide_snapshot()).expect("render");
-    let reference = estimate_tokens(&format!("{REFERENCE_MARKER}A"));
-    let budget = estimate_tokens(&render) + reference;
+    let reference = estimate_tokens(&fenced("B", &format!("{REFERENCE_MARKER}B")));
+    let budget = estimate_tokens(&fenced("A", &render)) + reference;
 
     let packed = super::pack_memory(&hits, budget, PackFidelityDefault::Exact);
     assert_eq!(
@@ -204,10 +206,15 @@ fn the_budget_a_rendering_is_measured_against_is_what_is_left_at_that_turn() {
     );
     let lines: Vec<&str> = packed.section.text.lines().collect();
     assert_eq!(lines.len(), 2, "{lines:?}");
-    assert_eq!(lines[0], render, "the first hit took its rendering");
+    let ids = &packed.section.item_ids;
+    assert_eq!(
+        lines[0],
+        fenced(&ids[0], &render),
+        "the first took its rendering"
+    );
     assert_eq!(
         lines[1],
-        format!("{REFERENCE_MARKER}{}", packed.section.item_ids[1]),
+        fenced(&ids[1], &format!("{REFERENCE_MARKER}{}", ids[1])),
         "the second hit fell back to the marked reference"
     );
     assert_eq!(packed.tokens, budget, "the pack spends at most its budget");
@@ -222,7 +229,12 @@ fn the_budget_a_rendering_is_measured_against_is_what_is_left_at_that_turn() {
         },
         "a rendering never wins on the flow channel"
     );
-    assert_eq!(flow.section.text, "shared alpha\nshared beta");
+    let flow_text = format!(
+        "{}\n{}",
+        fenced("A", "shared alpha"),
+        fenced("B", "shared beta")
+    );
+    assert_eq!(flow.section.text, flow_text);
     assert!(flow.tokens <= budget, "{}", flow.tokens);
 }
 
@@ -233,13 +245,13 @@ fn the_pack_boundary_sits_between_the_rendering_and_the_reference() {
     item.snapshot = Some(wide_snapshot());
     fx::put_lexical(&store, &item, "shared");
     let render = render_exact(item.snapshot.as_ref().expect("snapshot")).expect("render");
-    let exact_budget = PACK_OVERHEAD_TOKENS + estimate_tokens(&render);
+    let exact_budget = PACK_OVERHEAD_TOKENS + estimate_tokens(&fenced("A", &render));
 
     let fits = composer(&store)
         .compose(&request(exact_budget, PackFidelityDefault::Exact), None)
         .expect("compose");
     assert_eq!(section(&fits, "memory").hit_forms, [HitForm::Exact]);
-    assert_eq!(section(&fits, "memory").text, render);
+    assert_eq!(section(&fits, "memory").text, fenced("A", &render));
     assert!(fits.total_tokens <= exact_budget, "{}", fits.total_tokens);
 
     let one_short = composer(&store)
@@ -251,7 +263,7 @@ fn the_pack_boundary_sits_between_the_rendering_and_the_reference() {
     );
     assert_eq!(
         section(&one_short, "memory").text,
-        format!("{REFERENCE_MARKER}A")
+        fenced("A", &format!("{REFERENCE_MARKER}A"))
     );
     assert!(
         one_short.total_tokens < exact_budget,
@@ -347,7 +359,7 @@ fn an_unknown_channel_is_rejected_instead_of_silently_packing_in_flow() {
     assert_eq!(value["code"], "invalid_argument", "{value}");
 }
 
-/// The `flow` channel is the pre-channel pack, byte for byte. The same input is
+/// The `flow` channel is the channel-less pack, byte for byte. The same input is
 /// composed twice — once naming the channel and once through the arguments that
 /// carry no channel at all — and both must equal the frozen serialization, so
 /// any change to `flow`'s output fails here.
@@ -357,7 +369,9 @@ fn the_flow_channel_pack_is_byte_identical_to_the_channel_less_pack() {
     let item = fx::item("A", "bank", "shared gist");
     fx::put_lexical(&store, &item, "shared");
     let composer = composer(&store);
-    let tokens = estimate_tokens("shared gist");
+    let line = fenced("A", "shared gist");
+    let tokens = estimate_tokens(&line);
+    let text = serde_json::to_string(&line).expect("serialize");
 
     let implicit = compose_from_json_with_policy(
         &composer,
@@ -381,7 +395,7 @@ fn the_flow_channel_pack_is_byte_identical_to_the_channel_less_pack() {
     assert_eq!(implicit, named, "the channel must not change the flow pack");
 
     let expected = format!(
-        r#"{{"ok":true,"sections":[{{"name":"persona","tokens":0,"item_ids":[],"text":"","truncated":false}},{{"name":"memory","tokens":{tokens},"item_ids":["A"],"hit_forms":["prose"],"text":"shared gist","truncated":false}}],"total_tokens":{},"budget_tokens":400,"persona_budget_tokens":392,"memory_budget_tokens":392,"truncated_ids":[],"retrieval_ran":true,"warnings":[],"form_tally":{{"prose":1,"exact":0,"reference":0}}}}"#,
+        r#"{{"ok":true,"sections":[{{"name":"persona","tokens":0,"item_ids":[],"text":"","truncated":false}},{{"name":"memory","tokens":{tokens},"item_ids":["A"],"hit_forms":["prose"],"text":{text},"truncated":false}}],"total_tokens":{},"budget_tokens":400,"persona_budget_tokens":392,"memory_budget_tokens":392,"truncated_ids":[],"retrieval_ran":true,"warnings":[],"form_tally":{{"prose":1,"exact":0,"reference":0}}}}"#,
         PACK_OVERHEAD_TOKENS + tokens
     );
     assert_eq!(implicit, expected, "the flow pack must not drift");

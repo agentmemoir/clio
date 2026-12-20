@@ -23,7 +23,7 @@
 
 use crate::runtime::{McpOpenOptions, McpState};
 use crate::write_tools::dispatch;
-use clio_types::EpistemicKind;
+use clio_types::{EpistemicKind, SourceType};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -224,25 +224,33 @@ fn fact_with_context_stays_fact_and_belief_rules_hold() {
     let rejected = call(&s, "store", bad_fact);
     assert_eq!(rejected["ok"], json!(false), "{rejected}");
 
-    // A belief still requires source_type, with or without context.
-    let mut belief = store_args("itm-belief");
-    belief["epistemic_kind"] = json!("belief");
-    belief["context"] = json!("context on a belief");
-    let missing = call(&s, "store", belief.clone());
-    assert_eq!(missing["ok"], json!(false), "{missing}");
-
-    belief["source_type"] = json!("user_stated");
-    let admitted = call(&s, "store", belief);
-    assert_eq!(admitted["ok"], json!(true), "{admitted}");
-    let stored_belief = s
-        .store
-        .get_memory_item("bank-a", "itm-belief")
-        .expect("read back")
-        .expect("stored");
-    assert_eq!(
-        stored_belief.context.as_deref(),
-        Some("context on a belief")
-    );
+    // The server sets a belief's source type from the actor: an agent's claim
+    // of user_stated records agent_inferred, and a user's own write with no
+    // claim records user_stated.
+    for (id, actor, claim, recorded) in [
+        ("itm-belief", "agent", None, SourceType::AgentInferred),
+        (
+            "itm-claim",
+            "agent",
+            Some("user_stated"),
+            SourceType::AgentInferred,
+        ),
+        ("itm-user", "user", None, SourceType::UserStated),
+    ] {
+        let mut belief = store_args(id);
+        belief["epistemic_kind"] = json!("belief");
+        belief["context"] = json!("context on a belief");
+        belief["actor"] = json!(actor);
+        if let Some(claim) = claim {
+            belief["source_type"] = json!(claim);
+        }
+        let admitted = call(&s, "store", belief);
+        assert_eq!(admitted["ok"], json!(true), "{admitted}");
+        let stored = s.store.get_memory_item("bank-a", id).expect("read back");
+        let stored = stored.expect("stored");
+        assert_eq!(stored.context.as_deref(), Some("context on a belief"));
+        assert_eq!(stored.source_type, Some(recorded), "{id}");
+    }
 }
 
 #[test]
