@@ -157,6 +157,7 @@ mod postgres_triple_asserted;
 mod postgres_triple_read;
 mod postgres_window;
 mod restore_key_swap;
+mod restore_payload_place;
 mod restore_space;
 mod restore_state;
 mod restore_swap;

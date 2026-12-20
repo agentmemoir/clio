@@ -261,7 +261,6 @@ fn a_rename_that_fails_reports_the_target_and_keeps_the_staged_payload() {
 #[test]
 fn the_error_mappers_cover_their_failure_arms() {
     let scratch = Scratch::new("mappers");
-    assert!(file_bytes(&scratch.join("missing.db")).is_err());
     assert!(
         canonical_parent(Path::new("clio.db")).is_err(),
         "a bare name has no directory"

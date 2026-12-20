@@ -54,6 +54,7 @@
 
 use crate::migrate::map_db_err;
 use crate::restore_key_swap::place_staged_key;
+use crate::restore_payload_place::{hold_payload, misplaced_report, place_held_payload};
 use clio_types::{AmError, ErrorCode};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -190,31 +191,33 @@ fn swap_with_stop(request: &SwapRequest, stop: FaultPoint) -> Result<SwapReport,
     // The whole safety argument rests on nothing flushing the old file after
     // the rename, so the count is checked before the first sidecar is touched.
     refuse_open_handles(&request.target, request.key.as_ref())?;
+    // The payload is held open before it is checked, so the placement can
+    // confirm the entry it renamed is the file that was checked.
+    let (held, bytes) = hold_payload(&request.staged_payload)?;
     // The payload must be a real database before anything is replaced; this is
     // the store's own check, called on the staged file.
     crate::sqlite_integrity_ok(&request.staged_payload)?;
     if let Some(key) = &request.key {
         refuse_not_a_key_store(&key.staged)?;
     }
-    let bytes = file_bytes(&request.staged_payload)?;
     let sidecars_removed = remove_sidecars(&request.target)?;
     #[cfg(test)]
     if stop == FaultPoint::AfterSidecars {
         return Err(stopped("before the rename"));
     }
-    std::fs::rename(&request.staged_payload, &request.target).map_err(|error| {
-        map_db_err(
-            &format!(
-                "placing the staged payload over {}",
-                request.target.display()
-            ),
-            error,
-        )
-    })?;
+    let misplaced = place_held_payload(held, &request.staged_payload, &request.target)?;
     let directory_synced = sync_parent(&request.target);
     #[cfg(test)]
     if stop == FaultPoint::AfterRename {
         return Err(stopped("after the rename"));
+    }
+    if let Some(failure) = misplaced {
+        return Ok(misplaced_report(
+            bytes,
+            sidecars_removed,
+            directory_synced,
+            failure,
+        ));
     }
     let (key_replaced, key_failure) = replace_key(request.key.as_ref());
     // The store has already been replaced, so a failure to measure it is
@@ -409,13 +412,6 @@ fn canonical_parent(path: &Path) -> Result<PathBuf, AmError> {
         ));
     };
     Ok(std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf()))
-}
-
-/// The size of a staged file.
-fn file_bytes(path: &Path) -> Result<u64, AmError> {
-    std::fs::metadata(path)
-        .map(|metadata| metadata.len())
-        .map_err(|error| map_db_err(&format!("measuring {}", path.display()), error))
 }
 
 /// Replace the live key store with the staged one, reporting a failure instead
