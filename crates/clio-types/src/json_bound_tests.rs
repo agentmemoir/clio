@@ -7,7 +7,7 @@
 //! string and never falls below the real value count.
 //!
 //! ## Owns
-//! - Behavior coverage for `json_value_bound`
+//! - Behavior coverage for `json_value_bound` and `snapshot_object`
 //!
 //! ## Does not own
 //! - The listener caps that read the bound (`clio-mcp`, `clio-sync`)
@@ -18,7 +18,7 @@
 //!
 //! Keep this module focused on the value bound.
 
-use super::json_value_bound;
+use super::{MAX_SNAPSHOT_VALUES, json_value_bound, snapshot_object};
 
 #[test]
 fn the_value_bound_never_counts_bytes_inside_a_string() {
