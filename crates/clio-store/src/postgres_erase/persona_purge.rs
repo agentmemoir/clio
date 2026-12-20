@@ -150,8 +150,8 @@ fn envelope_entity_kind(envelope_json: &str) -> Option<String> {
 /// only the live persona columns. Two sync structures hold such a copy:
 ///
 /// - `sync_mutations.content_sealed` seals a plaintext persona payload under
-///   `item_subject_id`, which reads only a top-level `subject_id` and defaults
-///   to the literal `sync-journal` for persona payloads — a DEK erasure never
+///   the bank's own key slot (an earlier build used the fixed `sync-journal`
+///   slot) for persona payloads — a slot a subject's erasure never
 ///   destroys, so the sealed context stays decryptable after the erase.
 /// - `sync_dead_letter.envelope_json` stores the whole mutation envelope
 ///   verbatim, including the readable persona context string.

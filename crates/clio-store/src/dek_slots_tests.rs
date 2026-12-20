@@ -181,3 +181,12 @@ fn the_destroyed_probe_creates_no_key() {
     kms.destroy_dek("never-seen").unwrap();
     assert!(kms.dek_destroyed("never-seen").unwrap());
 }
+
+#[test]
+fn forget_removes_a_slot_and_a_later_ensure_starts_over() {
+    let mut store = SlotStore::in_memory().unwrap();
+    store.ensure("s").unwrap();
+    store.forget("s").unwrap();
+    assert!(store.lookup("s").unwrap().is_none());
+    assert_eq!(store.ensure("s").unwrap().0, 1);
+}

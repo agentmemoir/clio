@@ -5,8 +5,7 @@
 //!
 //! This module is responsible for building the durable sync journal row from
 //! a mutation envelope: content sealing under the local node's DEKs (server
-//! role) or verbatim client ciphertext, plus the subject-id extraction used
-//! for journal sealing.
+//! role) or verbatim client ciphertext.
 //!
 //! ## Owns
 //! - `SyncJournalRow` construction from a wire mutation
@@ -31,17 +30,12 @@ use clio_types::{AmError, ErrorCode};
 pub fn journal_row(engine: &ApplyEngine<'_>, m: &SyncMutation) -> Result<SyncJournalRow, AmError> {
     let content_sealed = match (&m.content, engine.kms) {
         (SyncContent::Plain(v), Some(kms)) => {
-            let subject_id = item_subject_id(v);
+            let slot = clio_store::journal_seal_slot(&m.bank, v);
             let bytes = serde_json::to_vec(v).expect("serialize journal content");
             let row_id = clio_store::composite_row_id(&[&m.bank, &m.sync_mutation_id]);
             Some(
-                serde_json::to_string(&kms.encrypt(
-                    "journal.content",
-                    &row_id,
-                    &subject_id,
-                    &bytes,
-                )?)
-                .expect("serialize envelope"),
+                serde_json::to_string(&kms.encrypt("journal.content", &row_id, &slot, &bytes)?)
+                    .expect("serialize envelope"),
             )
         }
         (SyncContent::Plain(_), None) => None,
@@ -67,20 +61,6 @@ pub fn journal_row(engine: &ApplyEngine<'_>, m: &SyncMutation) -> Result<SyncJou
             .map(serde_json::Value::to_string),
         created_at: now_utc(),
     })
-}
-
-/// The data subject whose DEK seals a journal payload: the payload's own
-/// `subject_id`, else its carrier item's (a task or failure payload nests the
-/// subject under `item`), else the node-local journal subject. Sealing under the
-/// data subject's DEK is what lets that subject's erasure shred the copy.
-pub fn item_subject_id(content: &serde_json::Value) -> String {
-    fn subject(v: &serde_json::Value) -> Option<&str> {
-        v.get("subject_id")?.as_str()
-    }
-    subject(content)
-        .or_else(|| content.get("item").and_then(subject))
-        .unwrap_or("sync-journal")
-        .to_owned()
 }
 
 /// Open one server-sealed journal row back into logical content.

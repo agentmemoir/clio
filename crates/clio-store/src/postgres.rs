@@ -88,6 +88,11 @@ impl PostgresStore {
             // Beliefs an earlier build stored under `belief:<proposition>` move
             // to a subject that holds no proposition text.
             crate::belief_subject::move_generated_subjects_postgres(client, kms.as_ref())?;
+            // Journal rows an earlier build sealed under the fixed
+            // `sync-journal` slot or a generated belief subject move to their
+            // payload's slot; then the old subjects' names are removed.
+            crate::journal_seal::reseal_postgres(client, kms.as_ref())?;
+            crate::belief_subject_sweep::sweep_postgres(client, kms.as_ref())?;
             Ok(state)
         })?;
         Ok(Self {

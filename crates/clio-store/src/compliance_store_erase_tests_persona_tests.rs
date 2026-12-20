@@ -77,9 +77,8 @@ fn internal(e: impl std::fmt::Display) -> AmError {
     AmError::new(ErrorCode::Internal, e.to_string())
 }
 
-/// Seal the journal payload the way the append path does: under
-/// `item_subject_id`, which falls back to the literal `sync-journal` for
-/// persona payloads — a DEK erasure never destroys.
+/// Seal the journal payload the way an earlier append path did: under the
+/// fixed `sync-journal` slot, which a subject's erasure never destroys.
 fn sealed_journal_payload(kms: &dyn DekProvider, plaintext: &[u8]) -> String {
     kms.encrypt(
         "test.field",
@@ -241,7 +240,7 @@ fn assert_erasure_clean<S: Store + PersonaStore + SyncStore>(
 /// End to end: erasure destroys every persona-derived copy carrying the
 /// subject's context, not just the live persona rows. A
 /// preference replacement leaves a cipher-free audit row; the sync journal
-/// seals persona payloads under the `sync-journal` DEK erasure never destroys;
+/// seals persona payloads under a slot a subject's erasure never destroys;
 /// the dead-letter quarantine stores the whole persona mutation verbatim.
 #[test]
 fn sqlite_erase_destroys_persona_derived_sync_copies() {

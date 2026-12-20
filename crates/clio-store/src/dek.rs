@@ -29,7 +29,6 @@ use crate::dek_slots::{KeySlot, SlotStore, blind_index_key_missing, lock_store};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use clio_types::{AmError, ErrorCode};
-use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -73,43 +72,8 @@ pub use crate::dek_row::composite_row_id;
 /// under it, and every write and erasure refuses it as a subject id.
 pub(crate) use clio_types::BLIND_INDEX_KEY_SUBJECT;
 
-/// Versioned ciphertext envelope stored in `items.content_ciphertext`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CiphertextEnvelope {
-    /// Data-subject id this ciphertext was sealed under.
-    pub subject_id: String,
-    /// DEK version used at seal time.
-    pub key_version: u32,
-    /// Base64 24-byte nonce.
-    pub nonce_b64: String,
-    /// Base64 ciphertext (includes Poly1305 tag).
-    pub ciphertext_b64: String,
-}
-
-impl CiphertextEnvelope {
-    /// Encode envelope as JSON text for the content column.
-    ///
-    /// # Errors
-    /// Serialization failure (should not happen for this shape).
-    pub fn to_storage_string(&self) -> String {
-        serde_json::to_string(self).expect("CiphertextEnvelope always serializes")
-    }
-
-    /// Decode envelope JSON from the content column.
-    ///
-    /// # Errors
-    /// Malformed envelope JSON. Reported as
-    /// [`clio_types::ErrorCode::UnreadableContent`]: the row's own content is
-    /// unreadable, which is not a backend failure.
-    pub fn from_storage_string(raw: &str) -> Result<Self, AmError> {
-        serde_json::from_str(raw).map_err(|e| {
-            AmError::new(
-                ErrorCode::UnreadableContent,
-                format!("ciphertext envelope decode failed: {e}"),
-            )
-        })
-    }
-}
+/// Versioned ciphertext envelope stored in sealed columns.
+pub use crate::dek_envelope::CiphertextEnvelope;
 
 /// Key-management boundary for content encryption.
 pub trait DekProvider: Send + Sync {
@@ -230,6 +194,18 @@ pub trait DekProvider: Send + Sync {
     /// # Errors
     /// Provider failures.
     fn destroy_dek(&self, subject_id: &str) -> Result<(), AmError>;
+
+    /// Remove a slot whose name must leave the key store, once nothing is
+    /// sealed under it any more. The caller proves that; the slot's key, live
+    /// or destroyed, is gone after this. The default keeps the slot, which
+    /// loses nothing.
+    ///
+    /// # Errors
+    /// Provider failures.
+    fn forget_dek(&self, subject_id: &str) -> Result<(), AmError> {
+        let _ = subject_id;
+        Ok(())
+    }
 
     /// Diagnostic view with DEK material masked.
     fn diagnose_masked(&self, subject_id: &str) -> String;
@@ -420,6 +396,10 @@ impl DekProvider for LocalDevKms {
         store.destroy(subject_id)
     }
 
+    fn forget_dek(&self, subject_id: &str) -> Result<(), AmError> {
+        lock_store(&self.state).forget(subject_id)
+    }
+
     fn diagnose_masked(&self, subject_id: &str) -> String {
         let mut store = lock_store(&self.state);
         match store.lookup(subject_id) {
@@ -443,3 +423,7 @@ impl DekProvider for LocalDevKms {
 #[cfg(test)]
 #[path = "dek_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "dek_forget_tests.rs"]
+mod dek_forget_tests;

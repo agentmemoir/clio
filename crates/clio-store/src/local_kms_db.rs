@@ -217,6 +217,23 @@ impl KmsDb {
         shred_slot(conn, subject_id)
     }
 
+    /// Delete a slot row. An absent store or slot is left as it is, and the
+    /// store's `secure_delete` overwrites the freed bytes.
+    ///
+    /// # Errors
+    /// The store file appeared but cannot be opened or written.
+    pub(crate) fn remove(&mut self, subject_id: &str) -> Result<(), AmError> {
+        let Some(conn) = self.connection()? else {
+            return Ok(());
+        };
+        conn.execute(
+            "DELETE FROM slots WHERE subject_id = ?1",
+            params![subject_id],
+        )
+        .am("remove DEK slot")?;
+        Ok(())
+    }
+
     /// True when the slots live in a file, which is what decides whether the
     /// Clio encryption key is involved at all.
     fn is_file_backed(&self) -> bool {
@@ -334,3 +351,7 @@ mod tests;
 #[cfg(test)]
 #[path = "local_kms_db_envelope_tests.rs"]
 mod local_kms_db_envelope_tests;
+
+#[cfg(test)]
+#[path = "local_kms_db_remove_tests.rs"]
+mod local_kms_db_remove_tests;

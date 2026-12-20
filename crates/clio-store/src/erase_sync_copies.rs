@@ -105,7 +105,12 @@ impl SyncErasure {
         let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
         let subject = Some(self.subject_id.clone());
         match kind {
-            KIND_ITEM | KIND_BELIEF => text(data, "subject_id") == subject,
+            KIND_ITEM => text(data, "subject_id") == subject,
+            // A belief under a generated subject is erased as its keyed form.
+            KIND_BELIEF => {
+                text(data, "subject_id") == subject
+                    || Some(crate::journal_seal::journal_seal_slot(bank_id, data)) == subject
+            }
             KIND_TASK | KIND_FAILURE => {
                 data.get("item").and_then(|item| text(item, "subject_id")) == subject
             }
