@@ -1,1 +1,0 @@
-An open of a Postgres store now restores a dropped trigger, index or foreign key that the schema declares. When existing rows block a foreign key, the open refuses with a message that names it, and no row is deleted.

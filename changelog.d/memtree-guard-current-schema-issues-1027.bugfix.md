@@ -1,1 +1,0 @@
-The Postgres MemTree shape check reads `memtree_nodes` in the schema the store creates its tables in (`current_schema()`), not always in `public`, so a store whose search path names another schema repairs its own table and no longer drops or refuses on `public`'s.

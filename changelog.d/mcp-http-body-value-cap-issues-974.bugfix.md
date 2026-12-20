@@ -1,1 +1,0 @@
-The MCP HTTP listener refuses a request body that holds more than 65 536 JSON values with 413, before it parses the body, so a body of many small values can no longer build a value tree many times its size.

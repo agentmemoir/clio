@@ -1,1 +1,0 @@
-Secret masking covers scalar values inside arrays under a secret name, and extraction requests scrub inline secrets from the schema template and the tool payload before they leave the process. Exports and imports scrub inline secrets inside snapshot values the same way.

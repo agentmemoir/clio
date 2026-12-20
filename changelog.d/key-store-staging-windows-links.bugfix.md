@@ -1,1 +1,0 @@
-On Windows, the key-store staging file a restore writes is created through the store's no-follow open, so a link or junction at its name is refused without relying on how the standard library opens an exclusive create. Windows tests now cover a file link and a junction at the token store's lock path and a junction at the key-store staging path.

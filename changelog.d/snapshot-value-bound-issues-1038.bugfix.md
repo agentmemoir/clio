@@ -1,1 +1,0 @@
-`update` and `correct` now refuse a `new_value` text holding a JSON object of more than 65,536 values, the most a snapshot holds, instead of building it into memory; text that is not an object is no longer parsed at all. `clio version --check` reads only the release tag from the release answer.

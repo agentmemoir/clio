@@ -1,1 +1,0 @@
-A subject erasure now also deletes the subject's beliefs, confidence history, and task and failure records, and replaces every sync journal and dead-letter copy of the erased records with a content-free marker that a pull skips; persona context in a bank that holds only the subject's beliefs is kept.

@@ -1,1 +1,0 @@
-A pull that reaches a stored sync row past the value bound no longer stops at that row. The server withholds the row from the page, records it as an open dead letter, and keeps it in the journal. A client refuses a peer response or an opened payload past the value bound before it parses it.

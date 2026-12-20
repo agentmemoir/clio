@@ -1,1 +1,0 @@
-`clio install` writes the skill package through a directory it opened once without following a link below the home directory, so a directory swapped for a link after the install was planned is refused instead of receiving the assets.
