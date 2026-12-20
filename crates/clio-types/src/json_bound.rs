@@ -8,10 +8,12 @@
 //!
 //! ## Owns
 //! - `json_value_bound`, the one-pass count both network listeners use
+//! - `MAX_BODY_VALUES`, the value cap for a request body, a stdio frame, and
+//!   imported or extracted text
 //! - `snapshot_object`, the bounded parse of a text value into a snapshot
 //!
 //! ## Does not own
-//! - The caps each listener applies (`clio-mcp` HTTP and the sync server)
+//! - The sync server's caps (`clio-sync`)
 //! - The parse itself
 //!
 //! ## Boundary
@@ -59,6 +61,17 @@ pub fn snapshot_object(field: &str, text: &str) -> Result<Option<Map<String, Val
     }
     Ok(serde_json::from_str(text).ok())
 }
+
+/// Maximum JSON values one request body, stdio frame, or imported or extracted
+/// text may hold, 65 536.
+///
+/// The text is parsed into a `serde_json::Value` tree, and every value in it
+/// costs a fixed node (32 bytes, and up to a few times that inside a map) on
+/// top of its text. A text of small values, such as `[0,0,0,...]`, would
+/// otherwise grow to many times its 10 MiB size. With this cap the tree is at
+/// most the text's string bytes plus a few MiB of nodes. A batch call holds at
+/// most 50 operations, so a valid request stays far below it.
+pub const MAX_BODY_VALUES: usize = 64 * 1024;
 
 /// An upper bound on the JSON values `body` parses into, in one pass.
 ///
