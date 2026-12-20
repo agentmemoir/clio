@@ -8,7 +8,9 @@ never reach it.
 
 A harness runs live only when an API key variable is already set in the shell.
 Its login is never copied, read or shared. A harness without that variable is
-marked "not run: no auth in isolation" and makes no model call.
+marked "not run: no auth in isolation" and makes no model call. OpenCode is the
+exception: its cells run through ocl with the real HOME, so its configured provider
+is used, and only the Clio store is throwaway (CLIO_DATA_DIR).
 
 Before and after the job, the real harness config directories are listed. The
 job exits 1 when that listing changes.
@@ -20,6 +22,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -117,6 +120,9 @@ def install_and_seed(clio: pathlib.Path, harness: str, env: dict[str, str], cwd:
 
 
 def cell_status(harness: str, env: dict[str, str], cwd: pathlib.Path) -> str:
+    if harness == "opencode":
+        # No key is read. The session uses the configured provider under the real HOME.
+        return "ready" if OPENCODE_CONFIG.exists() else NOT_RUN_NO_AUTH
     has_key = any(env.get(name) for name in KEY_NAMES[harness])
     if harness == "codex" and not has_key:
         # A status check only. It makes no model call and runs no login flow.
@@ -124,6 +130,54 @@ def cell_status(harness: str, env: dict[str, str], cwd: pathlib.Path) -> str:
     if not has_key:
         return NOT_RUN_NO_AUTH
     return "ready" if harness == "claude" else NOT_RUN_NO_PATH
+
+
+CLIO_DATA_KEY = "CLIO_DATA_DIR"
+OPENCODE_MODEL = "anthropic/claude-haiku-5-5"
+OPENCODE_CONFIG = pathlib.Path.home() / ".config" / "opencode" / "opencode.json"
+
+
+def opencode_store_env(base: pathlib.Path, home: pathlib.Path, tmp: pathlib.Path) -> dict[str, str]:
+    """Environment for Clio commands in an OpenCode cell. Only the Clio store is throwaway."""
+    data = base / "clio-data"
+    data.mkdir(parents=True, exist_ok=True)
+    return {"PATH": os.environ.get("PATH", ""), "HOME": str(home), "TMPDIR": str(tmp),
+            "LANG": "en_US.UTF-8", CLIO_DATA_KEY: str(data)}
+
+
+def seed_only(clio: pathlib.Path, env: dict[str, str], cwd: pathlib.Path) -> None:
+    seed = run([str(clio), "remember", SEED_TEXT, "--category", SEED_CATEGORY, "--output", "json"], env, cwd, 60)
+    if seed.returncode != 0 or clio_items(clio, env, cwd) != 1:
+        raise RuntimeError("opencode: seeding the synthetic preference failed")
+
+
+def run_opencode(name: str, prompt: str, cwd: pathlib.Path, clio_data: str, ocl: pathlib.Path | None) -> dict:
+    """One OpenCode session through ocl. It runs with the real HOME, so the configured provider is used.
+
+    Clio reads its store from CLIO_DATA_DIR, a throwaway directory. OpenCode's own session files
+    under the real HOME are not isolated.
+    """
+    if ocl is None:
+        raise RuntimeError("--ocl is required for OpenCode cells")
+    prompt_file = cwd.parent / f"{name}.prompt"
+    prompt_file.write_text(prompt + "\n")
+    env = dict(os.environ)
+    launch = run([str(ocl), "launch", "--name", name, "--dir", str(cwd), "--model", OPENCODE_MODEL,
+                  "--prompt-file", str(prompt_file), "--clean-env", "--env", f"{CLIO_DATA_KEY}={clio_data}",
+                  "--timeout", "900", "--queue", "900"], env, cwd, 1000)
+    if launch.returncode != 0:
+        return {"rc": f"launch {launch.returncode}", "tools": [], "answer": "", "is_error": True, "log": ""}
+    wait = run([str(ocl), "wait", name, "900"], env, cwd, 1000)
+    found = re.search(r"log (\S+)\s*$", wait.stdout)
+    log_path = found.group(1) if found else ""
+    log_text = pathlib.Path(log_path).read_text(errors="replace") if log_path else ""
+    code = re.search(r"^exit (\d+)$", log_text, re.M)
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", log_text)
+    # The final answer is the text that is not tool trace, session header or exit line.
+    body = "\n".join(line for line in plain.splitlines() if not line.startswith(("ocl: ", "exit ", "> ", "⚙")))
+    tools = sorted({"mcp__clio__" + m.lower() for m in re.findall(r"clio[\w.-]*?(retrieve|store)\b", log_text, re.I)})
+    rc = int(code.group(1)) if code else "no exit line"
+    return {"rc": rc, "tools": tools, "answer": body.replace(prompt, ""), "is_error": rc != 0, "log": log_path}
 
 
 def run_claude(prompt: str, cwd: pathlib.Path, env: dict[str, str]) -> dict:
@@ -178,6 +232,8 @@ def live(args: argparse.Namespace) -> int:
         return 2
     before = snapshot(real_roots())
     print(f"real-config snapshot before: {len(before)} file entries")
+    real_env = {k: v for k, v in os.environ.items() if k != CLIO_DATA_KEY}
+    store_before = clio_items(clio, real_env, scratch)
     job_root = pathlib.Path(tempfile.mkdtemp(prefix="harness-live-", dir=scratch)).resolve()
     records: list[dict] = []
     rows: list[str] = []
@@ -185,7 +241,10 @@ def live(args: argparse.Namespace) -> int:
     for harness in HARNESSES:
         base, home, tmp = new_home(job_root, harness, "probe")
         env = isolated_env(home, tmp, harness)
-        install_and_seed(clio, harness, env, base / "work-a")
+        if harness == "opencode":
+            seed_only(clio, opencode_store_env(base, home, tmp), base / "work-a")
+        else:
+            install_and_seed(clio, harness, env, base / "work-a")
         inside_all = all(inside(path, home) for path in config_paths(home, harness))
         print(f"  {harness} config paths resolve inside throwaway HOME: {inside_all}")
         status = cell_status(harness, env, base / "work-a")
@@ -199,11 +258,19 @@ def live(args: argparse.Namespace) -> int:
                 if calls >= args.max_model_calls:
                     raise RuntimeError("model-call cap reached")
                 rbase, rhome, rtmp = new_home(job_root, harness, f"{prompt_id}-{run_no}")
-                renv = isolated_env(rhome, rtmp, harness)
-                install_and_seed(clio, harness, renv, rbase / "work-a")
+                if harness == "opencode":
+                    renv = opencode_store_env(rbase, rhome, rtmp)
+                    seed_only(clio, renv, rbase / "work-a")
+                else:
+                    renv = isolated_env(rhome, rtmp, harness)
+                    install_and_seed(clio, harness, renv, rbase / "work-a")
                 cwd = rbase / cwd_name
                 items_before = clio_items(clio, renv, rbase / "work-a")
-                result = run_claude(prompt, cwd, renv)
+                if harness == "opencode":
+                    session = f"live-oc-{prompt_id}-{run_no}"
+                    result = run_opencode(session, prompt, cwd, renv[CLIO_DATA_KEY], args.ocl)
+                else:
+                    result = run_claude(prompt, cwd, renv)
                 calls += 1
                 store_delta = clio_items(clio, renv, rbase / "work-a") - items_before
                 record = {
@@ -212,6 +279,7 @@ def live(args: argparse.Namespace) -> int:
                     "retrieve_called": any(t.endswith("__retrieve") for t in result["tools"]),
                     "store_called": any(t.endswith("__store") for t in result["tools"]),
                     "store_delta": store_delta, "is_error": result["is_error"], "answer": result["answer"],
+                    "ocl_log": result.get("log", ""),
                 }
                 record["answer_correct"] = (not record["is_error"]) and judge(check, record)
                 records.append(record)
@@ -236,7 +304,9 @@ def live(args: argparse.Namespace) -> int:
     print(f"model calls used: {calls} (cap {args.max_model_calls})")
     if not args.keep_runs:
         shutil.rmtree(job_root, ignore_errors=True)
-    return 1 if (added or removed) else 0
+    store_after = clio_items(clio, real_env, scratch)
+    print(f"real Clio store items: before {store_before}, after {store_after}")
+    return 1 if (added or removed or store_after != store_before) else 0
 
 
 def dry_run(args: argparse.Namespace) -> int:
@@ -262,6 +332,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--clio", type=pathlib.Path, default=REPO / "target" / "debug" / "clio")
     parser.add_argument("--runs-per-cell", type=int, default=2)
     parser.add_argument("--max-model-calls", type=int, default=30)
+    parser.add_argument("--ocl", type=pathlib.Path, help="the ocl launcher; needed for OpenCode cells")
     parser.add_argument("--keep-runs", action="store_true", help="keep throwaway runs after the job")
     args = parser.parse_args(argv)
     if args.dry_run:
