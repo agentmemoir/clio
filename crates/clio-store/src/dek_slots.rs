@@ -151,6 +151,14 @@ impl SlotStore {
     pub(crate) fn destroy(&mut self, subject_id: &str) -> Result<(), AmError> {
         self.db.shred(subject_id)
     }
+
+    /// Remove a slot, live or destroyed, so its name leaves the store.
+    ///
+    /// # Errors
+    /// The key store cannot be written.
+    pub(crate) fn forget(&mut self, subject_id: &str) -> Result<(), AmError> {
+        self.db.remove(subject_id)
+    }
 }
 
 /// Lock a local KMS slot store, recovering the guard after a holder panicked.

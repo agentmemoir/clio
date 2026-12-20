@@ -212,7 +212,13 @@ impl SqliteStore {
         // Beliefs an earlier build stored under `belief:<proposition>` move to
         // a subject that holds no proposition text.
         crate::belief_subject::move_generated_subjects_sqlite(&tx, kms.as_ref())?;
+        // Journal rows an earlier build sealed under the fixed `sync-journal`
+        // slot or a generated belief subject move to their payload's slot.
+        crate::journal_seal::reseal_sqlite(&tx, kms.as_ref())?;
         tx.commit().am("timestamp backfill commit")?;
+        // Once the move is committed, the old generated subjects' key rows and
+        // key-store slots, which name the proposition, are removed.
+        crate::belief_subject_sweep::sweep_sqlite(&mut conn, kms.as_ref())?;
         crate::sqlite_erase::write_secure_delete(&conn, prior_secure_delete)?;
         Ok(Self {
             conn: Mutex::new(conn),

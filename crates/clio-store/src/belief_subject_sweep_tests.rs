@@ -1,0 +1,304 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for the tests of the old generated belief
+//! subject names: after the move, neither the key store nor any key row or
+//! journal envelope holds `belief:<proposition>`, a slot a journal row is
+//! still sealed under stays, and a belief erased before the move is still
+//! refused under its keyed subject. SQLite and Postgres.
+//!
+//! ## Boundary
+//!
+//! Test-only. Never compiled into production builds.
+
+use crate::belief_store::BeliefStore;
+use crate::belief_store::belief_store_belief_tests::mk_belief;
+use crate::dek::{DekProvider, LocalDevKms};
+use crate::journal_seal::journal_seal_tests::{sealed_row, slot_of};
+use crate::migrate::IntoAmError;
+use crate::postgres::PostgresStore;
+use crate::sqlite::SqliteStore;
+use crate::sync_store::SyncStore;
+use crate::test_unique::{scratch_dir, unique};
+use clio_types::{BeliefObject, proposition_key};
+use serde_json::json;
+use std::sync::Arc;
+
+/// True when the key store holds a slot of that name, live or destroyed.
+fn has_slot(kms: &LocalDevKms, name: &str) -> bool {
+    !kms.diagnose_masked(name).ends_with("status=absent")
+}
+
+/// A belief the way v0.2.3 stored one written without `subject_id`, plus a
+/// journal copy sealed under its generated subject.
+fn write_v0_2_3<S: BeliefStore + SyncStore>(
+    store: &S,
+    kms: &dyn DekProvider,
+    bank: &str,
+) -> BeliefObject {
+    let mut belief = mk_belief(&unique("bel-gen"), bank, "");
+    belief.proposition = format!("{} {}", belief.proposition, unique("n"));
+    belief.subject_id = format!("belief:{}", belief.proposition);
+    store.create_belief(&belief, "agent").unwrap();
+    let payload = json!({"id": belief.id, "subject_id": belief.subject_id, "proposition": belief.proposition});
+    let row = sealed_row(kms, bank, &unique("m-bel"), &belief.subject_id, &payload);
+    store.journal_append(&row).unwrap();
+    belief
+}
+
+fn key_rows(store: &SqliteStore, subject: &str) -> i64 {
+    store
+        .with_conn(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT COUNT(*) FROM subject_keys WHERE subject_id = ?1",
+                    [subject],
+                    |r| r.get(0),
+                )
+                .unwrap())
+        })
+        .unwrap()
+}
+
+fn mark_text_key(store: &SqliteStore, belief: &BeliefObject) {
+    store
+        .test_execute(&format!(
+            "UPDATE beliefs SET proposition_key = '{}' WHERE id = '{}'",
+            proposition_key(&belief.proposition),
+            belief.id
+        ))
+        .unwrap();
+}
+
+#[test]
+fn no_key_store_slot_or_journal_envelope_keeps_the_old_name_after_the_move() {
+    let dir = scratch_dir("bel-sweep");
+    let path = dir.join("clio.db");
+    let kms = Arc::new(LocalDevKms::new());
+    let dyn_kms = Arc::clone(&kms) as Arc<dyn DekProvider>;
+    let bank = unique("bank-sweep");
+    let belief = {
+        let store = SqliteStore::open(&path, Arc::clone(&dyn_kms)).unwrap();
+        let belief = write_v0_2_3(&store, kms.as_ref(), &bank);
+        mark_text_key(&store, &belief);
+        belief
+    };
+    assert!(has_slot(&kms, &belief.subject_id));
+
+    let store = SqliteStore::open(&path, Arc::clone(&dyn_kms)).unwrap();
+    let keyed = format!("belief:{}", belief.id);
+    assert!(
+        !has_slot(&kms, &belief.subject_id),
+        "the key store forgot the old name"
+    );
+    assert_eq!(key_rows(&store, &belief.subject_id), 0);
+    let read = store.get_belief(&bank, &belief.id).unwrap().unwrap();
+    assert_eq!(read.subject_id, keyed);
+    assert_eq!(read.proposition, belief.proposition);
+    let journal = store
+        .with_conn(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT content_sealed FROM sync_mutations WHERE bank_id = ?1",
+                    [&bank],
+                    |r| r.get::<_, String>(0),
+                )
+                .unwrap())
+        })
+        .unwrap();
+    assert_eq!(slot_of(&journal), keyed);
+    drop(store);
+    let file = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+    assert!(
+        !file.contains(&belief.proposition),
+        "no byte of the file holds the text"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_slot_a_journal_row_is_still_sealed_under_stays_marked() {
+    let dir = scratch_dir("bel-sweep-kept");
+    let path = dir.join("clio.db");
+    let kms = Arc::new(LocalDevKms::new());
+    let dyn_kms = Arc::clone(&kms) as Arc<dyn DekProvider>;
+    let bank = unique("bank-sweep-kept");
+    let belief = {
+        let store = SqliteStore::open(&path, Arc::clone(&dyn_kms)).unwrap();
+        let belief = write_v0_2_3(&store, kms.as_ref(), &bank);
+        mark_text_key(&store, &belief);
+        // A row the reseal cannot open still names the old slot.
+        let mut damaged = sealed_row(
+            kms.as_ref(),
+            &bank,
+            "m-damaged",
+            &belief.subject_id,
+            &json!({}),
+        );
+        damaged.content_sealed = Some(format!(
+            r#"{{"subject_id":"{}","key_version":1,"nonce_b64":"","ciphertext_b64":""}}"#,
+            belief.subject_id
+        ));
+        store.journal_append(&damaged).unwrap();
+        belief
+    };
+
+    let store = SqliteStore::open(&path, dyn_kms).unwrap();
+    assert!(
+        has_slot(&kms, &belief.subject_id),
+        "a row still names the slot"
+    );
+    assert_eq!(
+        key_rows(&store, &belief.subject_id),
+        1,
+        "the row stays marked"
+    );
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_belief_erased_before_the_move_stays_refused_under_its_keyed_subject() {
+    let dir = scratch_dir("bel-sweep-erased");
+    let path = dir.join("clio.db");
+    let kms = Arc::new(LocalDevKms::new());
+    let dyn_kms = Arc::clone(&kms) as Arc<dyn DekProvider>;
+    let bank = unique("bank-sweep-erased");
+    let belief = {
+        let store = SqliteStore::open(&path, Arc::clone(&dyn_kms)).unwrap();
+        let belief = write_v0_2_3(&store, kms.as_ref(), &bank);
+        // v0.2.3 destroyed the key, marked the key row and kept the belief.
+        kms.destroy_dek(&belief.subject_id).unwrap();
+        store
+            .test_execute(&format!(
+                "UPDATE subject_keys SET shredded_at = '2026-01-01T00:00:00Z', \
+                 status = 'shredded' WHERE subject_id = '{}'",
+                belief.subject_id
+            ))
+            .unwrap();
+        belief
+    };
+
+    let store = SqliteStore::open(&path, dyn_kms).unwrap();
+    let keyed = format!("belief:{}", belief.id);
+    assert!(
+        !has_slot(&kms, &belief.subject_id),
+        "the destroyed text slot is gone"
+    );
+    assert_eq!(key_rows(&store, &belief.subject_id), 0);
+    assert!(kms.dek_destroyed(&keyed).unwrap());
+    assert!(
+        store.subject_is_shredded(&keyed).unwrap(),
+        "a replayed copy is refused"
+    );
+    assert_eq!(store.restored_subject(&belief).unwrap(), keyed);
+    let mut copy = belief.clone();
+    copy.subject_id = keyed;
+    assert!(
+        store.create_belief(&copy, "agent").is_err(),
+        "an imported copy is refused"
+    );
+    drop(store);
+    let file = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+    assert!(
+        !file.contains(&belief.proposition),
+        "no byte of the file holds the text"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn postgres_no_key_store_slot_or_key_row_keeps_the_old_name_after_the_move() {
+    let _guard = crate::lock_pg_test();
+    let kms = Arc::new(LocalDevKms::new());
+    let dyn_kms = Arc::clone(&kms) as Arc<dyn DekProvider>;
+    let url = crate::db_url::postgres_url_from_env();
+    let bank = unique("pg-bank-sweep");
+    let belief = {
+        let store = PostgresStore::open(url.as_str(), Arc::clone(&dyn_kms)).unwrap();
+        let belief = write_v0_2_3(&store, kms.as_ref(), &bank);
+        let text = proposition_key(&belief.proposition);
+        store
+            .with_client(|c| {
+                c.execute(
+                    "UPDATE beliefs SET proposition_key = $1 WHERE id = $2",
+                    &[&text, &belief.id],
+                )
+                .am("write the v0.2.3 form")
+            })
+            .unwrap();
+        belief
+    };
+
+    let store = PostgresStore::open(url.as_str(), dyn_kms).unwrap();
+    assert!(!has_slot(&kms, &belief.subject_id));
+    let rows: i64 = store
+        .with_client(|c| {
+            c.query_one(
+                "SELECT COUNT(*)::bigint FROM subject_keys WHERE subject_id = $1",
+                &[&belief.subject_id],
+            )
+            .am("read key rows")
+        })
+        .unwrap()
+        .get(0);
+    assert_eq!(rows, 0);
+    let journal: String = store
+        .with_client(|c| {
+            c.query_one(
+                "SELECT content_sealed FROM sync_mutations WHERE bank_id = $1",
+                &[&bank],
+            )
+            .am("read journal")
+        })
+        .unwrap()
+        .get(0);
+    assert_eq!(slot_of(&journal), format!("belief:{}", belief.id));
+}
+
+#[test]
+fn postgres_a_belief_erased_before_the_move_stays_refused_under_its_keyed_subject() {
+    let _guard = crate::lock_pg_test();
+    let kms = Arc::new(LocalDevKms::new());
+    let dyn_kms = Arc::clone(&kms) as Arc<dyn DekProvider>;
+    let url = crate::db_url::postgres_url_from_env();
+    let bank = unique("pg-bank-sweep-erased");
+    let belief = {
+        let store = PostgresStore::open(url.as_str(), Arc::clone(&dyn_kms)).unwrap();
+        let belief = write_v0_2_3(&store, kms.as_ref(), &bank);
+        // v0.2.3 destroyed the key, marked the key row and kept the belief.
+        kms.destroy_dek(&belief.subject_id).unwrap();
+        store
+            .with_client(|c| {
+                c.execute(
+                    "UPDATE subject_keys SET shredded_at = '2026-01-01T00:00:00Z', \
+                     status = 'shredded' WHERE subject_id = $1",
+                    &[&belief.subject_id],
+                )
+                .am("mark erased")
+            })
+            .unwrap();
+        belief
+    };
+
+    let store = PostgresStore::open(url.as_str(), dyn_kms).unwrap();
+    let keyed = format!("belief:{}", belief.id);
+    assert!(!has_slot(&kms, &belief.subject_id));
+    assert!(store.subject_is_shredded(&keyed).unwrap());
+    let journal: String = store
+        .with_client(|c| {
+            c.query_one(
+                "SELECT content_sealed FROM sync_mutations WHERE bank_id = $1",
+                &[&bank],
+            )
+            .am("read journal")
+        })
+        .unwrap()
+        .get(0);
+    assert_eq!(journal, crate::ERASED_SYNC_PAYLOAD);
+    let mut copy = belief.clone();
+    copy.subject_id = keyed;
+    assert!(store.create_belief(&copy, "agent").is_err());
+}

@@ -28,17 +28,22 @@
 //! The pass runs inside one transaction, and
 //! updates a belief only while it still holds the values it read, so a crash
 //! leaves every belief under one of its two subjects and the next open
-//! finishes the work. It destroys no key. A belief whose proposition does not
-//! open, or whose subject is not `belief:` followed by its own proposition,
-//! is left as it is. The key row and the belief rows of a generated subject
-//! that was erased before the move are dropped, because they hold the
-//! proposition text; the destroyed key slot keeps refusing that subject. Erasing the new subject erases the belief and the sync
-//! copies that name it, as for any subject.
+//! finishes the work. It destroys no live key. A belief whose proposition does
+//! not open, or whose subject is not `belief:` followed by its own
+//! proposition, is left as it is. The old subject's key row is marked moved;
+//! once the open has committed, `belief_subject_sweep` removes the row and the
+//! key-store slot of the same name, because both hold the proposition text.
+//! The belief rows of a generated subject that was erased before the move are
+//! dropped for the same reason; the keyed subject of each such belief is
+//! destroyed first, so a replayed or imported copy is still refused. Erasing
+//! the new subject erases the belief and the sync copies that name it, as for
+//! any subject.
 
 use crate::belief_store::{seal_belief_context, seal_proposition};
 use crate::dek::{CiphertextEnvelope, DekProvider};
 use crate::migrate::{IntoAmError, now_iso};
 use clio_types::{AmError, BeliefObject, ErrorCode};
+use std::fmt::Write as _;
 use zeroize::Zeroizing;
 
 /// Prefix of a generated belief subject.
@@ -84,21 +89,58 @@ const PURGE_HISTORY_POSTGRES: &str = "DELETE FROM belief_confidence_entries \
 const PURGE_SQLITE: &str = "DELETE FROM beliefs WHERE subject_id = ?1";
 const PURGE_POSTGRES: &str = "DELETE FROM beliefs WHERE subject_id = $1";
 
-/// Drop such a row once no record names its subject. The destroyed key slot
-/// stays and keeps refusing the subject.
-const DROP_ERASED_SQLITE: &str = "DELETE FROM subject_keys WHERE subject_id = ?1 \
-     AND shredded_at IS NOT NULL \
-     AND NOT EXISTS (SELECT 1 FROM beliefs WHERE subject_id = ?1) \
-     AND NOT EXISTS (SELECT 1 FROM items WHERE subject_id = ?1) \
-     AND NOT EXISTS (SELECT 1 FROM task_records WHERE subject_id = ?1) \
-     AND NOT EXISTS (SELECT 1 FROM failure_records WHERE subject_id = ?1)";
+/// The belief ids under an erased subject, read before the purge.
+const ERASED_IDS_SQLITE: &str = "SELECT id FROM beliefs WHERE subject_id = ?1";
+const ERASED_IDS_POSTGRES: &str = "SELECT id FROM beliefs WHERE subject_id = $1";
 
-const DROP_ERASED_POSTGRES: &str = "DELETE FROM subject_keys WHERE subject_id = $1 \
-     AND shredded_at IS NOT NULL \
-     AND NOT EXISTS (SELECT 1 FROM beliefs WHERE subject_id = $1) \
-     AND NOT EXISTS (SELECT 1 FROM items WHERE subject_id = $1) \
-     AND NOT EXISTS (SELECT 1 FROM task_records WHERE subject_id = $1) \
-     AND NOT EXISTS (SELECT 1 FROM failure_records WHERE subject_id = $1)";
+/// `dek_ref` of a key row whose subject moved. The row and its key-store slot
+/// are removed after the open (`belief_subject_sweep`).
+pub(crate) const MOVED: &str = "moved";
+
+/// SQL that holds when no record names the subject bound to `p`.
+pub(crate) fn unnamed(p: &str) -> String {
+    let mut sql = String::new();
+    for t in ["beliefs", "items", "task_records", "failure_records"] {
+        let _ = write!(
+            sql,
+            " AND NOT EXISTS (SELECT 1 FROM {t} WHERE subject_id = {p})"
+        );
+    }
+    sql
+}
+
+/// Mark the key row of a subject no record names any more as moved:
+/// `shredded` picks an erased or a live row.
+fn mark(p: &str, shredded: bool) -> String {
+    let not = if shredded { "NOT " } else { "" };
+    format!(
+        "UPDATE subject_keys SET dek_ref = '{MOVED}' WHERE subject_id = {p} \
+         AND shredded_at IS {not}NULL{}",
+        unnamed(p)
+    )
+}
+
+/// Drop the key row of an erased subject that had no belief left to keep
+/// refusing. The destroyed key slot stays and keeps refusing the subject.
+fn drop_erased(p: &str) -> String {
+    format!(
+        "DELETE FROM subject_keys WHERE subject_id = {p} AND shredded_at IS NOT NULL{}",
+        unnamed(p)
+    )
+}
+
+/// Destroy the keyed subject of each belief an erased generated subject held,
+/// so the erasure still refuses a copy of the belief once the text form is
+/// gone. Returns `true` when there was one.
+///
+/// # Errors
+/// A key store that cannot be written.
+fn refuse_keyed(kms: &dyn DekProvider, ids: &[String]) -> Result<bool, AmError> {
+    for id in ids {
+        kms.destroy_dek(&format!("{PREFIX}{id}"))?;
+    }
+    Ok(!ids.is_empty())
+}
 
 /// Beliefs under a `belief:` subject that is not yet their own id's.
 const SCAN: &str = "SELECT id, subject_id, proposition_ciphertext, context_cipher \
@@ -121,22 +163,6 @@ const KEY_SQLITE: &str = "INSERT INTO subject_keys (subject_id, dek_ref, status,
 const KEY_POSTGRES: &str = "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at) \
      VALUES ($1, $2, 'active', $3, $3) ON CONFLICT (subject_id) DO UPDATE SET \
      updated_at = EXCLUDED.updated_at WHERE subject_keys.shredded_at IS NULL";
-
-/// Drop the old subject's key row once no record names that subject. The row
-/// holds the proposition text; the key itself stays in the key store.
-const FORGET_SQLITE: &str = "DELETE FROM subject_keys WHERE subject_id = ?1 \
-     AND shredded_at IS NULL \
-     AND NOT EXISTS (SELECT 1 FROM beliefs WHERE subject_id = ?1) \
-     AND NOT EXISTS (SELECT 1 FROM items WHERE subject_id = ?1) \
-     AND NOT EXISTS (SELECT 1 FROM task_records WHERE subject_id = ?1) \
-     AND NOT EXISTS (SELECT 1 FROM failure_records WHERE subject_id = ?1)";
-
-const FORGET_POSTGRES: &str = "DELETE FROM subject_keys WHERE subject_id = $1 \
-     AND shredded_at IS NULL \
-     AND NOT EXISTS (SELECT 1 FROM beliefs WHERE subject_id = $1) \
-     AND NOT EXISTS (SELECT 1 FROM items WHERE subject_id = $1) \
-     AND NOT EXISTS (SELECT 1 FROM task_records WHERE subject_id = $1) \
-     AND NOT EXISTS (SELECT 1 FROM failure_records WHERE subject_id = $1)";
 
 /// One scanned belief row.
 struct Row {
@@ -277,8 +303,8 @@ pub(crate) fn move_generated_subjects_sqlite(
                 ],
             )
             .am("belief subject move")?;
-        tx.execute(FORGET_SQLITE, [&row.subject_id])
-            .am("belief subject forget")?;
+        tx.execute(&mark("?1", false), [&row.subject_id])
+            .am("belief subject mark")?;
     }
     drop_erased_sqlite(tx, kms)?;
     Ok(moved)
@@ -297,10 +323,26 @@ fn drop_erased_sqlite(
     };
     for subject in subjects {
         // A row whose key still waits to be destroyed stays.
-        if kms.dek_destroyed(&subject)? {
-            for sql in [PURGE_HISTORY_SQLITE, PURGE_SQLITE, DROP_ERASED_SQLITE] {
-                tx.execute(sql, [&subject]).am("erased subject drop")?;
-            }
+        if !kms.dek_destroyed(&subject)? {
+            continue;
+        }
+        let ids: Vec<String> = {
+            let mut stmt = tx.prepare(ERASED_IDS_SQLITE).am("erased subject ids")?;
+            let mapped = stmt
+                .query_map([&subject], |r| r.get(0))
+                .am("erased subject ids")?;
+            mapped.collect::<Result<_, _>>().am("erased subject id")?
+        };
+        let last = if refuse_keyed(kms, &ids)? {
+            mark("?1", true)
+        } else {
+            drop_erased("?1")
+        };
+        // No key opens a journal row still sealed under the subject, and its
+        // plain envelope names the proposition.
+        crate::journal_seal::blank_sqlite(tx, &subject)?;
+        for sql in [PURGE_HISTORY_SQLITE, PURGE_SQLITE, last.as_str()] {
+            tx.execute(sql, [&subject]).am("erased subject drop")?;
         }
     }
     Ok(())
@@ -356,17 +398,30 @@ pub(crate) fn move_generated_subjects_postgres(
                 ],
             )
             .am("belief subject move")?;
-        tx.execute(FORGET_POSTGRES, &[&row.subject_id])
-            .am("belief subject forget")?;
+        tx.execute(&mark("$1", false), &[&row.subject_id])
+            .am("belief subject mark")?;
     }
     for row in tx.query(SCAN_ERASED, &[]).am("erased subject scan")? {
         let subject: String = row.get(0);
         crate::postgres_memory::lock_subject_write_tx(&mut tx, &subject)?;
         // A row whose key still waits to be destroyed stays.
-        if kms.dek_destroyed(&subject)? {
-            for sql in [PURGE_HISTORY_POSTGRES, PURGE_POSTGRES, DROP_ERASED_POSTGRES] {
-                tx.execute(sql, &[&subject]).am("erased subject drop")?;
-            }
+        if !kms.dek_destroyed(&subject)? {
+            continue;
+        }
+        let ids: Vec<String> = tx
+            .query(ERASED_IDS_POSTGRES, &[&subject])
+            .am("erased subject ids")?
+            .iter()
+            .map(|r| r.get(0))
+            .collect();
+        let last = if refuse_keyed(kms, &ids)? {
+            mark("$1", true)
+        } else {
+            drop_erased("$1")
+        };
+        crate::journal_seal::blank_postgres(&mut tx, &subject)?;
+        for sql in [PURGE_HISTORY_POSTGRES, PURGE_POSTGRES, last.as_str()] {
+            tx.execute(sql, &[&subject]).am("erased subject drop")?;
         }
     }
     tx.commit().am("belief subject commit")?;

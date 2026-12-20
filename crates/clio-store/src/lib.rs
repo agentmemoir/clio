@@ -57,6 +57,7 @@ mod batch_tests_persona;
 mod belief_key;
 mod belief_store;
 mod belief_subject;
+mod belief_subject_sweep;
 mod belief_tx;
 mod bootstrap;
 mod compliance_store;
@@ -67,6 +68,7 @@ mod copy_inventory;
 mod copy_inventory_converge;
 mod db_url;
 mod dek;
+mod dek_envelope;
 mod dek_row;
 mod dek_slots;
 mod derived_tables;
@@ -262,6 +264,7 @@ pub use erasure_denial::{DenialVerdict, ErasureDenial};
 pub use history_store::HistoryStore;
 pub use hygiene_store::{HygieneLogEntry, HygieneStore};
 pub use index_store::IndexStore;
+pub use journal_seal::journal_seal_slot;
 pub use keyed_digest::{keyed_digest, keyed_digest_hex};
 pub use local_events::{LocalEventIntent, LocalEventState, LocalEventStore, LocalEventView};
 pub use memtree_model::{MemTreeNodeRecord, MemTreeQuery};
@@ -329,6 +332,7 @@ pub use zeroize::Zeroizing;
 mod erase_test_support;
 #[cfg(test)]
 mod index_queue_tests;
+mod journal_seal;
 #[cfg(test)]
 mod pg_fixtures;
 
