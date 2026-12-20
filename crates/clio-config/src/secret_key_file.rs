@@ -35,6 +35,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use clio_types::{AmError, ErrorCode};
 use zeroize::Zeroizing;
@@ -158,9 +159,61 @@ pub fn write_key_file(path: &Path, key: &[u8; KEY_LEN]) -> Result<(), AmError> {
             .map_err(|err| io_error(path, "create the directory for", &err))?;
         crate::sync_key_gate::ensure_owner_only_dir(parent)?;
     }
+    publish_new(path, |file| file.write_all(key))
+}
+
+/// Create `path` owner-only so that its name appears only with its whole content.
+///
+/// The bytes go to a new file beside `path` and are synced, and only then is that
+/// file hard-linked in under `path`. The link fails when `path` exists, so
+/// nothing is ever replaced, and a run that dies part-way leaves at most a stray
+/// file beside the key, never a short key file that every later run would refuse
+/// as damaged. A filesystem without hard links gets the bytes copied into a
+/// direct create instead, which has that window.
+fn publish_new(
+    path: &Path,
+    put_bytes: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> Result<(), AmError> {
+    let (staged, mut file) = create_staged(path)?;
+    let written = put_bytes(&mut file).and_then(|()| file.sync_all());
+    drop(file);
+    let published = match written {
+        Err(err) => Err(io_error(path, "write", &err)),
+        Ok(()) => match fs::hard_link(&staged, path) {
+            Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => copy_in(&staged, path),
+            linked => linked.map_err(|err| io_error(path, "create", &err)),
+        },
+    };
+    let _ = fs::remove_file(&staged);
+    published
+}
+
+/// A new owner-only file beside `path`, named for this process and call so
+/// concurrent runs never share one. A name a dead run left behind is skipped.
+fn create_staged(path: &Path) -> Result<(PathBuf, fs::File), AmError> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(
+            ".{}.{}.new",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let staged = path.with_file_name(name);
+        match open_new_owner_only(&staged) {
+            Ok(file) => return Ok((staged, file)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(io_error(path, "create", &err)),
+        }
+    }
+}
+
+/// The fallback for a filesystem without hard links: a direct create of `path`.
+fn copy_in(staged: &Path, path: &Path) -> Result<(), AmError> {
     let mut file = open_new_owner_only(path).map_err(|err| io_error(path, "create", &err))?;
-    file.write_all(key)
-        .and_then(|()| file.sync_all())
+    fs::File::open(staged)
+        .and_then(|mut bytes| std::io::copy(&mut bytes, &mut file))
+        .and_then(|_| file.sync_all())
         .map_err(|err| io_error(path, "write", &err))
 }
 
