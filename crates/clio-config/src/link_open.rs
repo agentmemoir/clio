@@ -116,3 +116,7 @@ pub(crate) fn is_link_refusal(err: &io::Error) -> bool {
 #[cfg(all(test, windows))]
 #[path = "link_open_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "link_open_unix_tests.rs"]
+mod unix_tests;
