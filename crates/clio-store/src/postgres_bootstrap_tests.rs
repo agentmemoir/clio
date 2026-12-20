@@ -15,6 +15,7 @@
 //! - An open rewriting epoch-millis item timestamps into canonical seconds
 //! - The confirmed space switch recreating the vector table at the new width
 //! - The width-appropriate distance expression, and the pre-`halfvec` refusal
+//! - An open that runs the bootstrap again when a declared table is missing
 //!
 //! ## Does not own
 //! - The bootstrap advisory lock (`postgres_bootstrap_lock_tests`)
@@ -29,7 +30,7 @@
 //! Every case runs in a private schema (`pg_scoped_schema`) so the shared
 //! Compose database is never disturbed, and the schema is dropped on exit.
 
-use super::{apply_vector_ddl_with, distance_expr};
+use super::{apply_vector_ddl_with, bootstrap_tables, declared_tables, distance_expr};
 use crate::embedding_space::EmbeddingSpace;
 use crate::embedding_space::embedding_space_pg_space_tests::{base_url, item};
 use crate::pg_scoped_schema::ScopedSchema;
@@ -122,4 +123,48 @@ fn a_pre_halfvec_pgvector_is_refused_before_the_ddl() {
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::ConfigCorrupt);
     assert!(err.message.contains("0.7.0"), "{err}");
+}
+
+#[test]
+fn an_open_recreates_a_bootstrap_table_missing_under_a_current_stamp() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    let _first = schema.open();
+    schema
+        .execute("DROP TABLE memtree_nodes; DROP TABLE local_events")
+        .unwrap();
+
+    // The stamp is still current; the open must not trust it over the tables.
+    let _reopened = schema.open();
+    for table in ["memtree_nodes", "local_events"] {
+        assert_eq!(
+            schema
+                .query_value(&format!(
+                    "SELECT COUNT(*)::text FROM information_schema.tables
+                     WHERE table_schema = current_schema() AND table_name = '{table}'"
+                ))
+                .unwrap(),
+            Some("1".to_owned()),
+            "{table} is created again"
+        );
+    }
+}
+
+#[test]
+fn the_bootstrap_table_list_reads_every_declared_table() {
+    let tables = bootstrap_tables();
+    for table in [
+        "memtree_nodes",
+        "item_embeddings",
+        "peer_actions",
+        "schema_settings",
+    ] {
+        assert!(tables.contains(&table.to_owned()), "{table} in {tables:?}");
+    }
+    assert_eq!(
+        declared_tables(
+            "-- CREATE TABLE skipped\nCREATE TABLE IF\n  NOT EXISTS a(id INT);\ncreate table \"b\" (x INT);"
+        ),
+        vec!["a".to_owned(), "b".to_owned()]
+    );
 }
