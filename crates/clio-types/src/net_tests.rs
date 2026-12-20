@@ -388,7 +388,7 @@ fn a_password_holding_a_delimiter_is_redacted() {
         assert_eq!(
             redact_url_credentials(&url),
             "postgres://***@db/am",
-            "{url}"
+            "the password in the address must be redacted"
         );
     }
     assert_eq!(
