@@ -8,16 +8,14 @@
 //! generated subject `belief:<proposition as first written>`, so the
 //! proposition text sat readable in `beliefs.subject_id` and
 //! `subject_keys.subject_id`. This pass moves each such belief to the subject
-//! `belief:<identity key>`, which holds the keyed digest the identity column
-//! already holds, and seals its proposition and context again under that
-//! subject's key.
+//! `belief:<belief id>`, which holds no proposition text, and seals its
+//! proposition and context again under that subject's key.
 //!
 //! ## Owns
 //! - Recognizing a generated belief subject, and its keyed replacement
 //! - The move for SQLite and Postgres
 //!
 //! ## Does not own
-//! - The identity key and its open-time rewrite (`belief_key`)
 //! - The belief seal helpers (`belief_store`)
 //!
 //! ## Boundary
@@ -27,7 +25,7 @@
 //!
 //! Keep this module focused on moving generated belief subjects.
 //!
-//! The pass runs after the identity-key rewrite, inside one transaction, and
+//! The pass runs inside one transaction, and
 //! updates a belief only while it still holds the values it read, so a crash
 //! leaves every belief under one of its two subjects and the next open
 //! finishes the work. It destroys no key. A belief whose proposition does not
@@ -35,7 +33,7 @@
 //! is left as it is. Erasing the new subject erases the belief and the sync
 //! copies that name it, as for any subject.
 
-use crate::belief_store::{open_proposition, seal_belief_context, seal_proposition};
+use crate::belief_store::{seal_belief_context, seal_proposition};
 use crate::dek::{CiphertextEnvelope, DekProvider};
 use crate::migrate::{IntoAmError, now_iso};
 use clio_types::{AmError, ErrorCode};
@@ -44,16 +42,18 @@ use zeroize::Zeroizing;
 /// Prefix of a generated belief subject.
 const PREFIX: &str = "belief:";
 
-/// Beliefs under a `belief:` subject whose identity key is already keyed.
-const SCAN: &str = "SELECT id, subject_id, proposition_key, proposition_ciphertext, context_cipher \
+/// Beliefs under a `belief:` subject that is not yet their own id's.
+const SCAN: &str = "SELECT id, subject_id, proposition_ciphertext, context_cipher \
      FROM beliefs WHERE substr(subject_id, 1, 7) = 'belief:' \
-     AND substr(proposition_key, 1, 3) = 'K1:'";
+     AND subject_id <> 'belief:' || id";
 
 const MOVE_SQLITE: &str = "UPDATE beliefs SET subject_id = ?1, proposition_ciphertext = ?2, \
-     context_cipher = ?3 WHERE id = ?4 AND subject_id = ?5 AND proposition_ciphertext = ?6";
+     context_cipher = ?3 WHERE id = ?4 AND subject_id = ?5 AND proposition_ciphertext = ?6 \
+     AND context_cipher IS ?7";
 
 const MOVE_POSTGRES: &str = "UPDATE beliefs SET subject_id = $1, proposition_ciphertext = $2, \
-     context_cipher = $3 WHERE id = $4 AND subject_id = $5 AND proposition_ciphertext = $6";
+     context_cipher = $3 WHERE id = $4 AND subject_id = $5 AND proposition_ciphertext = $6 \
+     AND context_cipher IS NOT DISTINCT FROM $7";
 
 const KEY_SQLITE: &str = "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at) \
      VALUES (?1, ?2, 'active', ?3, ?3) ON CONFLICT (subject_id) DO NOTHING";
@@ -81,7 +81,6 @@ const FORGET_POSTGRES: &str = "DELETE FROM subject_keys WHERE subject_id = $1 \
 struct Row {
     id: String,
     subject_id: String,
-    proposition_key: String,
     proposition_cipher: String,
     context_cipher: Option<String>,
 }
@@ -94,38 +93,58 @@ struct Moved {
     context_cipher: Option<String>,
 }
 
+/// Open one sealed field of a belief, or `None` when it cannot be opened:
+/// a damaged envelope, a destroyed key, or a body that is not UTF-8.
+///
+/// # Errors
+/// A key store that cannot be read.
+fn open(
+    kms: &dyn DekProvider,
+    field: &str,
+    row_id: &str,
+    cipher: &str,
+) -> Result<Option<Zeroizing<String>>, AmError> {
+    let Ok(envelope) = CiphertextEnvelope::from_storage_string(cipher) else {
+        return Ok(None);
+    };
+    match kms.decrypt(field, row_id, &envelope) {
+        Ok(bytes) => Ok(String::from_utf8(bytes).ok().map(Zeroizing::new)),
+        Err(e) if crate::is_unreadable_content(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 impl Row {
     /// The move for a belief under a generated subject, or `None` when the
     /// belief stays as it is.
     ///
+    /// The new subject is `belief:<belief id>`: the id holds no proposition
+    /// text, and every replica of the belief carries the same id, so every
+    /// replica moves it to the same subject.
+    ///
     /// # Errors
     /// A key store that cannot be read or written.
     fn plan(&self, kms: &dyn DekProvider) -> Result<Option<Moved>, AmError> {
-        let subject_id = format!("{PREFIX}{}", self.proposition_key);
-        if self.subject_id == subject_id {
+        let Some(proposition) = open(
+            kms,
+            "belief.proposition",
+            &self.id,
+            &self.proposition_cipher,
+        )?
+        else {
             return Ok(None);
-        }
-        let proposition = match open_proposition(kms, &self.id, &self.proposition_cipher) {
-            Ok(text) => Zeroizing::new(text),
-            Err(e) if crate::is_unreadable_content(&e) => return Ok(None),
-            Err(e) => return Err(e),
         };
         if self.subject_id.strip_prefix(PREFIX) != Some(proposition.as_str()) {
             return Ok(None);
         }
         let context = match self.context_cipher.as_deref().filter(|c| !c.is_empty()) {
             None => None,
-            Some(cipher) => {
-                let envelope = CiphertextEnvelope::from_storage_string(cipher)?;
-                match kms.decrypt("belief.context", &self.id, &envelope) {
-                    Ok(bytes) => Some(Zeroizing::new(String::from_utf8(bytes).map_err(|_| {
-                        AmError::new(ErrorCode::UnreadableContent, "belief context is not UTF-8")
-                    })?)),
-                    Err(e) if crate::is_unreadable_content(&e) => return Ok(None),
-                    Err(e) => return Err(e),
-                }
-            }
+            Some(cipher) => match open(kms, "belief.context", &self.id, cipher)? {
+                Some(text) => Some(text),
+                None => return Ok(None),
+            },
         };
+        let subject_id = format!("{PREFIX}{}", self.id);
         let dek_ref = kms.ensure_dek(&subject_id)?;
         Ok(Some(Moved {
             proposition_cipher: seal_proposition(kms, &self.id, &subject_id, &proposition)?,
@@ -158,9 +177,8 @@ pub(crate) fn move_generated_subjects_sqlite(
                 Ok(Row {
                     id: r.get(0)?,
                     subject_id: r.get(1)?,
-                    proposition_key: r.get(2)?,
-                    proposition_cipher: r.get(3)?,
-                    context_cipher: r.get(4)?,
+                    proposition_cipher: r.get(2)?,
+                    context_cipher: r.get(3)?,
                 })
             })
             .am("belief subject scan")?;
@@ -185,7 +203,8 @@ pub(crate) fn move_generated_subjects_sqlite(
                     to.context_cipher,
                     row.id,
                     row.subject_id,
-                    row.proposition_cipher
+                    row.proposition_cipher,
+                    row.context_cipher
                 ],
             )
             .am("belief subject move")?;
@@ -212,9 +231,8 @@ pub(crate) fn move_generated_subjects_postgres(
         .map(|r| Row {
             id: r.get(0),
             subject_id: r.get(1),
-            proposition_key: r.get(2),
-            proposition_cipher: r.get(3),
-            context_cipher: r.get(4),
+            proposition_cipher: r.get(2),
+            context_cipher: r.get(3),
         })
         .collect();
     let mut moved = 0;
@@ -232,6 +250,7 @@ pub(crate) fn move_generated_subjects_postgres(
                     &row.id,
                     &row.subject_id,
                     &row.proposition_cipher,
+                    &row.context_cipher,
                 ],
             )
             .am("belief subject move")?;

@@ -5,7 +5,7 @@
 //!
 //! This module is responsible for the Postgres test of the generated belief
 //! subject move: a belief v0.2.3 stored without `subject_id` moves at open to
-//! a subject that holds no proposition text, reads back whole, stays
+//! the subject `belief:<belief id>`, which holds no proposition text, reads back whole, stays
 //! erasable, and a second open changes nothing.
 //!
 //! ## Boundary
@@ -85,7 +85,7 @@ fn postgres_a_belief_stored_without_a_subject_moves_to_a_keyed_subject_at_open()
 
     let store = open(&dyn_kms);
     let (subject, key, cipher) = stored(&store, &belief.id);
-    assert_eq!(subject, format!("belief:{key}"));
+    assert_eq!(subject, format!("belief:{}", belief.id));
     assert!(key.starts_with("K1:"), "{key}");
     let envelope = CiphertextEnvelope::from_storage_string(&cipher).unwrap();
     assert_eq!(envelope.subject_id, subject);

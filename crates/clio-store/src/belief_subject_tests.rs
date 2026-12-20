@@ -5,7 +5,7 @@
 //!
 //! This module is responsible for the SQLite tests of the generated belief
 //! subject move: a belief v0.2.3 stored without `subject_id` moves at open to
-//! a subject that holds no proposition text, reads back whole, stays
+//! the subject `belief:<belief id>`, which holds no proposition text, reads back whole, stays
 //! erasable, a second open changes nothing, and a real `belief:` subject
 //! stays as it is.
 //!
@@ -85,7 +85,7 @@ fn a_belief_stored_without_a_subject_moves_to_a_keyed_subject_at_open() {
 
     let store = SqliteStore::open(&path, Arc::clone(&dyn_kms)).unwrap();
     let (subject, key, cipher) = stored(&store, &belief.id);
-    assert_eq!(subject, format!("belief:{key}"));
+    assert_eq!(subject, format!("belief:{}", belief.id));
     assert!(key.starts_with("K1:"), "{key}");
     assert!(!subject.to_lowercase().contains("vegetarian"), "{subject}");
     let envelope = CiphertextEnvelope::from_storage_string(&cipher).unwrap();
@@ -162,6 +162,33 @@ fn a_belief_whose_key_was_destroyed_stays_as_it_is() {
     let (subject, _, cipher) = stored(&store, &belief.id);
     assert_eq!(subject, before.0);
     assert_eq!(cipher, before.2);
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_belief_with_a_damaged_context_does_not_refuse_the_open() {
+    let dir = scratch_dir("bel-damaged");
+    let path = dir.join("clio.db");
+    let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
+    let bank = unique("bank-damaged");
+    let belief = {
+        let store = SqliteStore::open(&path, Arc::clone(&kms)).unwrap();
+        let belief = write_as_v0_2_3(&store, &bank);
+        store
+            .test_execute(&format!(
+                "UPDATE beliefs SET context_cipher = 'not an envelope' WHERE id = '{}'",
+                belief.id
+            ))
+            .unwrap();
+        belief
+    };
+    let store = SqliteStore::open(&path, kms).expect("the store still opens");
+    let (subject, _, _) = stored(&store, &belief.id);
+    assert_eq!(
+        subject, belief.subject_id,
+        "the damaged belief stays as it is"
+    );
     drop(store);
     let _ = std::fs::remove_dir_all(dir);
 }
