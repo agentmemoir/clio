@@ -9,6 +9,7 @@
 //!
 //! ## Owns
 //! - `place_staged_key` and the `KeySwapReport` it returns
+//! - The check that the entry renamed into place is the staged file held open
 //! - The staged-then-swapped sequence for a key that does not already sit
 //!   beside its destination
 //!
@@ -25,6 +26,7 @@
 
 use crate::restore_swap::{refuse_not_a_key_store, remove_sidecars};
 use std::fs::File;
+use std::io::{Seek, SeekFrom};
 use std::path::Path;
 
 /// The outcome of a key-store swap: replaced, or the failure to report.
@@ -64,6 +66,18 @@ pub fn place_staged_key(staged: &Path, destination: &Path) -> KeySwapReport {
             destination.display()
         )),
     };
+    // The staged key is held open as the entry at its name, a link there
+    // refused, and the swap places that held file or nothing: an entry put at
+    // the staged name after this open is caught after the rename.
+    let held = match clio_config::open_read_no_follow(staged) {
+        Ok(file) => file,
+        Err(error) => {
+            return unreplaced(format!(
+                "the staged key store {} could not be opened: {error}",
+                staged.display()
+            ));
+        }
+    };
     if let Err(error) = refuse_not_a_key_store(staged) {
         return unreplaced(error.message);
     }
@@ -74,20 +88,69 @@ pub fn place_staged_key(staged: &Path, destination: &Path) -> KeySwapReport {
     if let Err(error) = remove_sidecars(destination) {
         return unreplaced(error.message);
     }
+    place_held(&held, staged, destination)
+}
+
+/// Rename the staged key over the destination, then confirm the held file is
+/// what landed there.
+///
+/// A rename across filesystems fails, so a staged key that does not already
+/// sit in the destination's directory is copied there from the held file and
+/// renamed from there. On Windows the held handle shares no delete access, so
+/// the rename fails and the key always goes through the copy.
+fn place_held(held: &File, staged: &Path, destination: &Path) -> KeySwapReport {
     match std::fs::rename(staged, destination) {
-        Ok(()) => KeySwapReport {
-            replaced: true,
-            failure: None,
-        },
-        // A rename across filesystems fails, so a staged key that does not
-        // already sit in the destination's directory is copied there first and
-        // renamed from there. The copy is owner-only and removes itself.
-        Err(_) => copy_then_swap(staged, destination),
+        Ok(()) => confirm_placed(held, destination),
+        Err(_) => copy_then_swap(held, destination),
     }
 }
 
-/// Copy the staged key into the destination's directory, then rename it.
-fn copy_then_swap(staged: &Path, destination: &Path) -> KeySwapReport {
+/// Report the swap done when the entry at `destination` is the file `held`
+/// has open. Anything else (a link, or another file put at the staged name
+/// between the checks and the rename) is removed and reported, so it is never
+/// left as the key store.
+fn confirm_placed(held: &File, destination: &Path) -> KeySwapReport {
+    if is_held_entry(held, destination).unwrap_or(false) {
+        return KeySwapReport {
+            replaced: true,
+            failure: None,
+        };
+    }
+    let _ = std::fs::remove_file(destination);
+    KeySwapReport {
+        replaced: false,
+        failure: Some(format!(
+            "the key store at {} was not replaced: the entry renamed into place is not the \
+             staged key store that was checked, so it was removed",
+            destination.display()
+        )),
+    }
+}
+
+/// Whether the entry at `path` itself, not followed, is the file `held` has
+/// open. Windows has no stable file id in the standard library, so there a
+/// regular file at the name is enough: the held handle shares no delete
+/// access, so the staged entry cannot be swapped while it is held.
+fn is_held_entry(held: &File, path: &Path) -> std::io::Result<bool> {
+    let placed = std::fs::symlink_metadata(path)?;
+    if !placed.file_type().is_file() {
+        return Ok(false);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let held = held.metadata()?;
+        Ok(placed.dev() == held.dev() && placed.ino() == held.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = held;
+        Ok(true)
+    }
+}
+
+/// Copy the held staged key into the destination's directory, then rename it.
+fn copy_then_swap(held: &File, destination: &Path) -> KeySwapReport {
     let Some(dir) = destination
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
@@ -104,16 +167,16 @@ fn copy_then_swap(staged: &Path, destination: &Path) -> KeySwapReport {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.subsec_nanos());
     let temp = dir.join(format!(".clio-key-swap-{}-{nanos}", std::process::id()));
-    copy_then_swap_at(staged, destination, &temp)
+    copy_then_swap_at(held, destination, &temp)
 }
 
-/// Copy the staged key to `temp`, then rename `temp` over the destination.
+/// Copy the held staged key to `temp`, then rename `temp` over the destination.
 ///
 /// `temp` is a parameter so a test can plant an entry at the exact path the
 /// staging create will pick. The create, the copy, the cleanup and the rename
 /// all live here, so the exclusive-create rule the swap depends on is exercised
 /// through the swap itself, not only through `create_staging_file`.
-fn copy_then_swap_at(staged: &Path, destination: &Path, temp: &Path) -> KeySwapReport {
+fn copy_then_swap_at(held: &File, destination: &Path, temp: &Path) -> KeySwapReport {
     // `copy_then_swap` refuses a destination with no directory before it calls
     // this; the lookup here only names that directory in a failure.
     let dir = destination
@@ -132,9 +195,13 @@ fn copy_then_swap_at(staged: &Path, destination: &Path, temp: &Path) -> KeySwapR
             };
         }
     };
-    let copied = File::open(staged).and_then(|mut src| std::io::copy(&mut src, &mut staged_copy));
-    drop(staged_copy);
+    // The copy reads the held file from its start, so the bytes are the ones
+    // checked, whatever now sits at the staged name.
+    let copied = (&*held)
+        .seek(SeekFrom::Start(0))
+        .and_then(|_| std::io::copy(&mut &*held, &mut staged_copy));
     if let Err(error) = copied {
+        drop(staged_copy);
         let _ = std::fs::remove_file(temp);
         return KeySwapReport {
             replaced: false,
@@ -145,10 +212,7 @@ fn copy_then_swap_at(staged: &Path, destination: &Path, temp: &Path) -> KeySwapR
         };
     }
     match std::fs::rename(temp, destination) {
-        Ok(()) => KeySwapReport {
-            replaced: true,
-            failure: None,
-        },
+        Ok(()) => confirm_placed(&staged_copy, destination),
         Err(error) => {
             let _ = std::fs::remove_file(temp);
             KeySwapReport {
@@ -182,3 +246,7 @@ fn create_staging_file(path: &Path) -> std::io::Result<File> {
 #[cfg(test)]
 #[path = "restore_key_swap_tests.rs"]
 mod restore_key_swap_tests;
+
+#[cfg(all(test, unix))]
+#[path = "restore_key_swap_held_tests.rs"]
+mod restore_key_swap_held_tests;

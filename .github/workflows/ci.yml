@@ -469,6 +469,11 @@ jobs:
         if: always()
         run: make scripts-check-diff-sentry-filter
 
+      # Whether a code owner's pull request comment allows a malicious-diff scan finding, and only the finding it names. The decision runs from the base branch in the First Defence workflow, so this step is the only place its tests run on every change. Runs no build.
+      - name: Malicious diff scan allowances
+        if: always()
+        run: make scripts-check-diff-scan-allow
+
       # Whether a pull request policy check runs its checker and reads its allow-list from the base branch, and whether the coverage report job reads only the job result. Runs no build.
       - name: Workflow trust check
         if: always()

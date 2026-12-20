@@ -324,7 +324,7 @@ fn refuse_open_handles(target: &Path, key: Option<&KeyPlacement>) -> Result<(), 
 pub fn refuse_not_a_key_store(staged: &Path) -> Result<(), AmError> {
     const MAGIC: &[u8] = b"SQLite format 3\0";
     let mut head = [0u8; 16];
-    let mut file = std::fs::File::open(staged).map_err(|error| {
+    let mut file = clio_config::open_read_no_follow(staged).map_err(|error| {
         map_db_err(
             &format!("opening the staged key store {}", staged.display()),
             error,

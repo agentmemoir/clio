@@ -23,6 +23,7 @@
 //! Test-only. Never compiled into production builds.
 
 use crate::restore_swap::tests::{Scratch, damaged_key, staged_key};
+use std::fs::File;
 use std::path::PathBuf;
 
 use super::*;
@@ -95,7 +96,9 @@ fn a_key_destination_with_no_directory_is_reported() {
     // directory as a side effect.
     let bare = PathBuf::from("clio.kms.json");
 
-    let report = copy_then_swap(&staged, &bare);
+    let held = File::open(&staged).expect("hold the staged key");
+
+    let report = copy_then_swap(&held, &bare);
 
     assert!(report.is_partial());
     assert!(!report.replaced);
@@ -228,7 +231,9 @@ fn a_swap_with_a_planted_file_at_the_staging_path_is_refused() {
     let temp = scratch.fresh(".clio-key-swap-planted");
     std::fs::write(&temp, b"planted bytes").expect("plant the file");
 
-    let report = copy_then_swap_at(&staged, &destination, &temp);
+    let held = File::open(&staged).expect("hold the staged key");
+
+    let report = copy_then_swap_at(&held, &destination, &temp);
 
     assert!(!report.replaced, "{report:?}");
     let failure = report.failure.as_deref().unwrap_or("");
@@ -259,7 +264,9 @@ fn a_swap_with_a_planted_symlink_at_the_staging_path_is_refused() {
     let temp = scratch.fresh(".clio-key-swap-planted");
     symlink(&victim, &temp).expect("plant the symlink");
 
-    let report = copy_then_swap_at(&staged, &destination, &temp);
+    let held = File::open(&staged).expect("hold the staged key");
+
+    let report = copy_then_swap_at(&held, &destination, &temp);
 
     assert!(!report.replaced, "{report:?}");
     let failure = report.failure.as_deref().unwrap_or("");
@@ -288,7 +295,9 @@ fn a_swap_with_an_unused_staging_path_replaces_the_destination() {
     let destination = scratch.join("clio.kms.json");
     let temp = scratch.fresh(".clio-key-swap-free");
 
-    let report = copy_then_swap_at(&staged, &destination, &temp);
+    let held = File::open(&staged).expect("hold the staged key");
+
+    let report = copy_then_swap_at(&held, &destination, &temp);
 
     assert!(!report.is_partial(), "{report:?}");
     assert!(report.replaced);
