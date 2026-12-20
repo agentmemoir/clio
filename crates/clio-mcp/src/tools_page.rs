@@ -329,3 +329,7 @@ impl McpState {
 #[cfg(test)]
 #[path = "tools_page_tests.rs"]
 mod tools_page_tests;
+
+#[cfg(test)]
+#[path = "tools_page_bounds_tests.rs"]
+mod tools_page_bounds_tests;

@@ -38,10 +38,7 @@
 use crate::protocol::{ERR_INVALID_PARAMS, McpHandler, RpcError};
 use crate::runtime::{McpOpenOptions, McpState};
 use crate::tool_snapshot::ToolSnapshot;
-use crate::tools_page::{
-    DEFAULT_PAGE_SIZE, MAX_CURSOR_LEN, MAX_PAGE_SIZE, PAGE_SIZE_KEY, ToolScope, ToolView, page,
-    require_advertised,
-};
+use crate::tools_page::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, PAGE_SIZE_KEY, ToolView, page};
 use base64::Engine;
 use clio_types::ToolPreset;
 use serde_json::{Value, json};
@@ -57,12 +54,12 @@ fn state_with(config: &str) -> Arc<McpState> {
 }
 
 /// The `all` profile, which lists every bound tool.
-fn all_state() -> Arc<McpState> {
+pub(super) fn all_state() -> Arc<McpState> {
     state_with(r#"{"mcp": {"tool_profile": "all"}}"#)
 }
 
 /// Send one `tools/list` and return the whole response.
-fn request(state: &Arc<McpState>, params: &Value) -> Value {
+pub(super) fn request(state: &Arc<McpState>, params: &Value) -> Value {
     McpHandler::new(Arc::clone(state))
         .handle_message(&json!({
             "jsonrpc": "2.0",
@@ -84,13 +81,13 @@ fn tool_names(result: &Value) -> Vec<String> {
 }
 
 /// The tool names one response carries, in the order it carries them.
-fn names(response: &Value) -> Vec<String> {
+pub(super) fn names(response: &Value) -> Vec<String> {
     tool_names(&response["result"])
 }
 
 /// A synthetic catalog of `count` tools, so a page boundary is exercised
 /// without depending on how many tools this build publishes.
-fn synthetic(count: usize) -> Vec<Value> {
+pub(super) fn synthetic(count: usize) -> Vec<Value> {
     (0..count)
         .map(|index| json!({ "name": format!("tool_{index}") }))
         .collect()
@@ -114,7 +111,7 @@ fn preset_page(tools: &[Value], preset: ToolPreset, params: &Value) -> Result<Va
 }
 
 /// One page of a synthetic catalog under the `all` preset.
-fn synthetic_page(tools: &[Value], params: &Value) -> Result<Value, RpcError> {
+pub(super) fn synthetic_page(tools: &[Value], params: &Value) -> Result<Value, RpcError> {
     preset_page(tools, ToolPreset::All, params)
 }
 
@@ -125,13 +122,13 @@ fn cursor(response: &Value) -> Option<&str> {
 
 /// Encode one cursor tuple the way the module does, so a test can forge a
 /// cursor the module must refuse.
-fn encode_raw(fields: &Value) -> String {
+pub(super) fn encode_raw(fields: &Value) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(serde_json::to_vec(fields).expect("a cursor tuple serializes"))
 }
 
 /// The cursor of a first page, for the tests that continue a walk.
-fn first_cursor(tools: &[Value], size: usize) -> String {
+pub(super) fn first_cursor(tools: &[Value], size: usize) -> String {
     let response = synthetic_page(tools, &json!({ "_meta": { PAGE_SIZE_KEY: size } }))
         .expect("a valid first page");
     cursor(&response)
@@ -141,7 +138,7 @@ fn first_cursor(tools: &[Value], size: usize) -> String {
 
 /// Rewrite the offset field of a real cursor, so a test can aim it at a view
 /// position the server never mints.
-fn with_offset(encoded: &str, offset: usize) -> String {
+pub(super) fn with_offset(encoded: &str, offset: usize) -> String {
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(encoded)
         .expect("a real cursor is valid base64url");
@@ -269,53 +266,6 @@ fn a_malformed_cursor_is_refused() {
             .expect_err("a malformed cursor is refused");
         assert_eq!(error.code, ERR_INVALID_PARAMS, "{}", error.message);
     }
-}
-
-/// A cursor longer than any this server writes is refused before it is
-/// decoded, so a request cannot make the server parse a large JSON tree out of
-/// one string value; the longest real cursor stays within the bound.
-#[test]
-fn a_cursor_longer_than_any_written_cursor_is_refused() {
-    let tools = synthetic(60);
-    let longest = with_offset(&first_cursor(&tools, 10), usize::MAX);
-    assert!(longest.len() <= MAX_CURSOR_LEN, "{}", longest.len());
-    let forged = encode_raw(&json!(vec![0; 2000]));
-    assert!(forged.len() > MAX_CURSOR_LEN);
-    let error = synthetic_page(&tools, &json!({ "cursor": forged }))
-        .expect_err("an oversized cursor is refused");
-    assert_eq!(error.code, ERR_INVALID_PARAMS);
-    assert!(error.message.contains("longer"), "{}", error.message);
-}
-
-/// Each malformed field of a well-formed tuple is refused by name.
-#[test]
-fn a_cursor_with_a_malformed_field_is_refused() {
-    let tools = synthetic(60);
-    for (fields, expected) in [
-        (json!([1, 5, 10, 0]), "digest is not a string"),
-        (json!([1, "digest", 0, 0]), "page size out of range"),
-        (json!([1, "digest", 10, "ten"]), "non-integer field"),
-    ] {
-        let error = synthetic_page(&tools, &json!({ "cursor": encode_raw(&fields) }))
-            .expect_err("a malformed field is refused");
-        assert_eq!(error.code, ERR_INVALID_PARAMS);
-        assert!(error.message.contains(expected), "{}", error.message);
-    }
-}
-
-/// A client's call is bounded by the advertised view; the command line's is
-/// not, and re-installing an unchanged view reports no change.
-#[test]
-fn only_an_advertised_call_is_bounded_by_the_view() {
-    let state = all_state();
-    let listed = names(&request(&state, &json!({})));
-    let known = listed.first().expect("the all profile lists tools");
-    assert!(require_advertised(&state, known, ToolScope::Advertised).is_ok());
-    let error = require_advertised(&state, "no_such_tool", ToolScope::Advertised)
-        .expect_err("an unadvertised tool is refused");
-    assert!(error.message.contains("no_such_tool"), "{}", error.message);
-    assert!(require_advertised(&state, "no_such_tool", ToolScope::Bound).is_ok());
-    assert!(!state.replace_tool_view(), "the view did not change");
 }
 
 #[test]
