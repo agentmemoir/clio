@@ -38,7 +38,9 @@
 use crate::protocol::{ERR_INVALID_PARAMS, McpHandler, RpcError};
 use crate::runtime::{McpOpenOptions, McpState};
 use crate::tool_snapshot::ToolSnapshot;
-use crate::tools_page::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, PAGE_SIZE_KEY, ToolView, page};
+use crate::tools_page::{
+    DEFAULT_PAGE_SIZE, MAX_CURSOR_LEN, MAX_PAGE_SIZE, PAGE_SIZE_KEY, ToolView, page,
+};
 use base64::Engine;
 use clio_types::ToolPreset;
 use serde_json::{Value, json};
@@ -266,6 +268,22 @@ fn a_malformed_cursor_is_refused() {
             .expect_err("a malformed cursor is refused");
         assert_eq!(error.code, ERR_INVALID_PARAMS, "{}", error.message);
     }
+}
+
+/// A cursor longer than any this server writes is refused before it is
+/// decoded, so a request cannot make the server parse a large JSON tree out of
+/// one string value; the longest real cursor stays within the bound.
+#[test]
+fn a_cursor_longer_than_any_written_cursor_is_refused() {
+    let tools = synthetic(60);
+    let longest = with_offset(&first_cursor(&tools, 10), usize::MAX);
+    assert!(longest.len() <= MAX_CURSOR_LEN, "{}", longest.len());
+    let forged = encode_raw(&json!(vec![0; 2000]));
+    assert!(forged.len() > MAX_CURSOR_LEN);
+    let error = synthetic_page(&tools, &json!({ "cursor": forged }))
+        .expect_err("an oversized cursor is refused");
+    assert_eq!(error.code, ERR_INVALID_PARAMS);
+    assert!(error.message.contains("longer"), "{}", error.message);
 }
 
 #[test]

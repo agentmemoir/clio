@@ -68,7 +68,7 @@ mod server_pull;
 #[path = "server_push.rs"]
 mod server_push;
 #[path = "server_push_decode.rs"]
-mod server_push_decode;
+pub(crate) mod server_push_decode;
 
 pub(crate) use server_pull::handle_pull;
 pub(crate) use server_push::handle_push;

@@ -24,9 +24,13 @@
 //! Keep this module focused on the pull route's transport tests.
 
 use crate::envelope_fixtures::{opened_document, seal_own_content};
+use crate::http::MAX_RESPONSE_VALUES;
+use crate::protocol::SyncContent;
 use crate::protocol::decode_cursor;
+use crate::server::server_push_decode::MAX_PUSH_VALUES;
 use crate::server::server_tests::{http, mutation, push_body, serve};
 use clio_store::{SyncJournalRow, SyncStore};
+use clio_types::json_value_bound;
 use serde_json::json;
 
 #[test]
@@ -235,6 +239,45 @@ fn pull_holds_a_page_within_the_byte_budget_and_resumes_past_it() {
     let rows = page["mutations"].as_array().expect("rows");
     assert_eq!(rows.len(), 3, "small rows must not be dropped: {rows:?}");
     assert_eq!(page["has_more"], json!(false));
+    server.stop();
+}
+
+/// Rows of many small values are held within the push value bound, so a page
+/// stays within the bound a client judges the response by.
+#[test]
+fn pull_holds_a_page_within_the_value_budget() {
+    let (server, store) = serve(&["b1"], Some("t1"), false, None, None);
+    let addr = server.addr().to_owned();
+    for n in 0..3 {
+        let mid = format!("m-many-{n}");
+        let mut m = mutation(&mid, "b1", "2026-01-01T00:00:00Z", "g");
+        m.content = SyncContent::Plain(json!(vec![0; MAX_PUSH_VALUES * 3 / 4]));
+        store
+            .journal_append(&SyncJournalRow {
+                seq: 0,
+                sync_mutation_id: mid.clone(),
+                bank_id: "b1".into(),
+                entity_kind: "item".into(),
+                entity_id: format!("i-many-{n}"),
+                op: "upsert".into(),
+                transaction_time: "2026-01-01T00:00:00Z".into(),
+                device_id: "dev-a".into(),
+                content_hash: format!("hm{n}"),
+                content_sealed: Some(serde_json::to_string(&m).expect("serialize row")),
+                client_encrypted: true,
+                admission_receipt: None,
+                created_at: "2026-01-01T00:00:00Z".into(),
+            })
+            .expect("append row");
+    }
+    let req = json!({ "bank": "b1", "cursor": "", "limit": 10 });
+    let (status, page) = http(&addr, "POST", "/sync/pull", Some("t1"), Some(&req));
+    assert_eq!(status, 200, "pull refused");
+    let rows = page["mutations"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1, "the value budget must stop after one row");
+    assert_eq!(page["has_more"], json!(true));
+    let bytes = serde_json::to_vec(&page).expect("serialize page");
+    assert!(json_value_bound(&bytes) <= MAX_RESPONSE_VALUES);
     server.stop();
 }
 

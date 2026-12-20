@@ -31,7 +31,7 @@
 //! Keep this module focused on HTTP wire framing and its read bounds.
 
 use crate::tls::{Conn, split_remote};
-use clio_types::{AmError, ErrorCode};
+use clio_types::{AmError, ErrorCode, json_value_bound};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
@@ -68,6 +68,18 @@ pub(crate) const READ_SLICE: Duration = Duration::from_secs(5);
 /// page budget always keeps one row: a stored row that big must still be
 /// pullable. Twice the accepted maximum leaves that headroom.
 pub(crate) const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+
+/// Most JSON values one peer response may hold, judged on the bytes before the
+/// parse.
+///
+/// The response is parsed into a `serde_json::Value` tree, so a body of many
+/// small values, such as `[0,0,0,...]`, would grow to many times its size. A
+/// pull page holds rows within a value budget of `MAX_PUSH_VALUES` and always
+/// keeps one row, and one row came from a push body of at most
+/// `MAX_PUSH_VALUES` values, so twice that holds any page plus its envelope.
+/// A push acknowledgement or a denial answer holds far fewer.
+pub(crate) const MAX_RESPONSE_VALUES: usize =
+    2 * crate::server::server_push_decode::MAX_PUSH_VALUES;
 
 /// Why `read_request` did not produce a request. The connection owner maps
 /// these to refusals: oversize head/body to 413, deadline to 408, and plain
@@ -425,6 +437,15 @@ pub(crate) fn post_json_status(
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
     let body_start = text.find("\r\n\r\n").map_or(text.len(), |p| p + 4);
+    if json_value_bound(&text.as_bytes()[body_start..]) > MAX_RESPONSE_VALUES {
+        return Err(AmError::new(
+            ErrorCode::Forbidden,
+            format!(
+                "sync peer at {remote} sent a response holding more than \
+                 {MAX_RESPONSE_VALUES} JSON values; the client refuses it"
+            ),
+        ));
+    }
     let value: serde_json::Value =
         serde_json::from_str(text[body_start..].trim()).map_err(io_bad_response)?;
     Ok((status, value))

@@ -39,12 +39,22 @@
 //! Changes to sidecar transport behavior should normally require changes here.
 //! Changes to retry policy or index pipeline policy should not require changes here.
 
-use clio_types::{AmError, ErrorCode, is_loopback_host};
+use clio_types::{AmError, ErrorCode, is_loopback_host, json_value_bound};
 use serde_json::Value;
 use std::io::Read;
 use std::time::Duration;
 
 const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
+
+/// Most JSON values one 2xx response may hold, judged on the bytes before the
+/// parse into a `serde_json::Value` tree.
+///
+/// The largest response a reader accepts is an embedding batch: a worker batch
+/// of 32 inputs at the 16,000-dimension storage ceiling is about 512 Ki
+/// values. Twice that leaves room for an `OpenAI`-style envelope and a larger
+/// batch, while a body of many small values (`[0,0,0,...]`) is refused before
+/// it builds a tree many times its size.
+const MAX_RESPONSE_VALUES: usize = 1024 * 1024;
 
 /// Parsed `http://` or `https://host[:port][/path]` endpoint.
 #[derive(Debug)]
@@ -400,6 +410,12 @@ fn parse_response_json(code: u16, body: &[u8]) -> Result<Value, AmError> {
         return Err(AmError::new(
             ErrorCode::Internal,
             format!("endpoint returned HTTP {code}"),
+        ));
+    }
+    if json_value_bound(body) > MAX_RESPONSE_VALUES {
+        return Err(AmError::new(
+            ErrorCode::OutOfRange,
+            format!("endpoint response holds more than {MAX_RESPONSE_VALUES} JSON values"),
         ));
     }
     serde_json::from_slice(body).map_err(|e| {

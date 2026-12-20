@@ -51,6 +51,11 @@ pub(crate) const PAGE_SIZE_KEY: &str = "com.agentmemoir/pageSize";
 /// The cursor format version this build writes and accepts.
 const CURSOR_VERSION: u64 = 1;
 
+/// Longest cursor this build accepts. The longest cursor `encode_cursor`
+/// writes (a 24-character digest and two 20-digit integers) is under 80
+/// characters; a longer one is refused before it is decoded and parsed.
+pub(crate) const MAX_CURSOR_LEN: usize = 256;
+
 /// The identity of one visible view, read under one configuration lock.
 ///
 /// One snapshot holds every digest input, so a configuration change between two
@@ -261,6 +266,11 @@ fn encode_cursor(digest: &str, size: usize, offset: usize) -> String {
 /// Decode one cursor, refusing a malformed value, a wrong format version, or a
 /// page size outside the accepted range.
 fn decode_cursor(encoded: &str) -> Result<Cursor, RpcError> {
+    if encoded.len() > MAX_CURSOR_LEN {
+        return Err(invalid_params(
+            "tools/list cursor is longer than any cursor this server writes",
+        ));
+    }
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(encoded)
         .map_err(|_| invalid_params("tools/list cursor is not valid base64url"))?;
