@@ -115,6 +115,9 @@ impl CiphertextEnvelope {
 pub trait DekProvider: Send + Sync {
     /// Ensure an active DEK exists; returns an opaque `dek_ref` (never raw key bytes).
     ///
+    /// `subject_id` names a key slot: a data subject, or a bank's own slot
+    /// ([`clio_types::bank_key_slot`]).
+    ///
     /// # Errors
     /// Provider failures.
     fn ensure_dek(&self, subject_id: &str) -> Result<String, AmError>;
@@ -284,8 +287,8 @@ impl DekProvider for LocalDevKms {
     fn ensure_dek(&self, subject_id: &str) -> Result<String, AmError> {
         // A reserved slot such as the blind-index key is never handed out as
         // a subject's key, and a whitespace id is never given a key no erasure
-        // could later destroy.
-        clio_types::validate_subject_id(subject_id)?;
+        // could later destroy. A bank slot is accepted by its own name.
+        clio_types::validate_key_slot(subject_id)?;
         let mut store = lock_store(&self.state);
         let (version, _) = store.ensure(subject_id)?;
         Ok(Self::dek_ref(subject_id, version))

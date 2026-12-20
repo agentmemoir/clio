@@ -40,7 +40,7 @@ use crate::sqlite_memory::{active_item_id_by_subject_tx, create_memory_item_tx};
 use crate::sqlite_persona::{put_preference_state_tx_audited, put_stable_entry_tx_audited};
 use crate::sqlite_triple::commit_triple_add_tx;
 use crate::sqlite_triple_invalidate::invalidate_item_tx;
-use clio_types::{AmError, ErrorCode};
+use clio_types::{AmError, ErrorCode, bank_key_slot};
 
 impl SqliteStore {
     /// Validate + seal an admitted carrier item (batch prelude).
@@ -233,7 +233,7 @@ fn apply_one(
         BatchWrite::PutStableEntry { entry, actor } => {
             entry.validate()?;
             require_actor(actor)?;
-            let dek_ref = store.kms().ensure_dek(&entry.bank_id)?;
+            let dek_ref = store.kms().ensure_dek(&bank_key_slot(&entry.bank_id))?;
             let id = unique_persona_id("pse", &entry.bank_id, &entry.key);
             let row_id = stable_row_id(&entry.bank_id, &entry.key, &entry.as_of, &id);
             let cipher =
