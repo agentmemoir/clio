@@ -152,7 +152,7 @@ class GateInstallProfileTests(unittest.TestCase):
             self.skipTest("no bash to act as the login shell")
         toolbin = self.base / "gtoolbin"
         toolbin.mkdir()
-        for name in ("chmod", "dirname", "ln", "mkdir", "readlink"):
+        for name in ("chmod", "dirname", "ln", "mkdir", "readlink", "stat"):
             source = shutil.which(name, path=SYSTEM_PATH)
             self.assertIsNotNone(source)
             os.symlink(source, toolbin / name)
@@ -215,7 +215,7 @@ class GateInstallProfileTests(unittest.TestCase):
         # There is no portable profile watchdog: GNU coreutils installs it as `timeout` on Linux and as `gtimeout` on macOS. If neither tool is available, the installer must leave a blocking profile unprobed.
         toolbin = self.base / "toolbin"
         toolbin.mkdir()
-        for name in ("chmod", "dirname", "ln", "mkdir", "readlink"):
+        for name in ("chmod", "dirname", "ln", "mkdir", "readlink", "stat"):
             source = shutil.which(name, path=SYSTEM_PATH)
             self.assertIsNotNone(source)
             os.symlink(source, toolbin / name)
@@ -307,7 +307,7 @@ class GateInstallRunnerCheckTests(unittest.TestCase):
         # script into a branch the test did not ask for.
         self.toolbin = self.base / "toolbin"
         self.toolbin.mkdir()
-        for name in ("chmod", "dirname", "ln", "mkdir", "mktemp", "readlink", "rm", "sh"):
+        for name in ("chmod", "dirname", "ln", "mkdir", "mktemp", "readlink", "rm", "sh", "stat"):
             source = shutil.which(name, path=SYSTEM_PATH)
             self.assertIsNotNone(source, f"the host has no {name} to give the script")
             os.symlink(source, self.toolbin / name)
@@ -348,6 +348,18 @@ class GateInstallRunnerCheckTests(unittest.TestCase):
         self.assertIn("the timeout tool on this host: timeout", output)
         self.assertIn("shim is active", output)
         self.assertIn("the installer behaved as this host requires", output)
+
+    def test_the_check_still_confirms_the_shim_under_umask_002(self) -> None:
+        # The script creates its own destination, and the installer refuses one group or other can write to, so under umask 002 the script must still create a destination the installer accepts.
+        standin = make_timeout_bin(self.base, "timeout")
+        old = os.umask(0o002)
+        try:
+            result = self.run_check(os.pathsep.join((str(standin), str(self.toolbin))))
+        finally:
+            os.umask(old)
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("shim is active", output)
 
     def test_a_host_without_a_timeout_tool_sees_the_installer_refuse_to_probe(self) -> None:
         # A host with no watchdog cannot probe a profile, so the installer must fail and say that profile verification is unavailable. That is a correct outcome, so the script accepts it and the script itself exits zero.

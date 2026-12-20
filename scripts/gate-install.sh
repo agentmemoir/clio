@@ -40,10 +40,81 @@ shim="$repo_root/scripts/gate-shim"
     echo "gate-install: missing $shim" >&2
     exit 1
 }
-mkdir -p "$dest"
+
+# GNU stat and BSD stat disagree on the flag and on the format name for the
+# octal mode, and macOS ships the BSD one. Anything that is not an octal mode
+# is an error rather than a mode of zero.
+dir_mode() {
+    if stat -c '%a' "$1" >/dev/null 2>&1; then
+        mode_line=$(stat -c '%a' "$1")
+    else
+        mode_line=$(stat -f '%Lp' "$1") || return 1
+    fi
+    case "$mode_line" in
+        [0-7]*) printf '%s\n' "$mode_line" ;;
+        *) return 1 ;;
+    esac
+}
+
+# The shims run whenever the developer runs `cargo` or `make`, so a directory
+# another account can write to or owns lets that account replace them. The
+# rule is the one scripts/install.sh applies to its install directory: a
+# directory that does not exist yet is judged by the nearest one that does, and
+# links on the way to it are resolved once, so dest_path names the physical
+# directory and a link retargeted after this check cannot move the links.
+check_dest() {
+    # A `..` after a missing component would be resolved only by `mkdir -p`,
+    # after the check, so the directory judged would not be the one written.
+    case "/$dest/" in
+        */../*)
+            echo "gate-install: $dest has a .. component; name the directory without one" >&2
+            exit 1
+            ;;
+    esac
+    probe=$dest
+    rest=
+    while [ ! -d "$probe" ]; do
+        case "$probe" in
+            */*) rest="/${probe##*/}$rest"; probe=${probe%/*} ;;
+            *) rest="/$probe$rest"; probe=. ;;
+        esac
+        [ -n "$probe" ] || probe=/
+    done
+    probe=$(CDPATH='' cd -P -- "$probe" && pwd -P) || {
+        echo "gate-install: could not resolve $dest to a directory" >&2
+        exit 1
+    }
+    case "$probe" in
+        /) dest_path=${rest:-/} ;;
+        *) dest_path=$probe$rest ;;
+    esac
+    perm=$(dir_mode "$probe") || {
+        echo "gate-install: could not read the permissions of $probe with stat" >&2
+        exit 1
+    }
+    # The leading 0 makes stat's digits parse as the octal mode they are.
+    if [ $((0$perm & 022)) -ne 0 ]; then
+        echo "gate-install: $probe is writable by group or other, so another account could replace the shims; remove that write access (chmod go-w $probe) or choose a directory only you can write to" >&2
+        exit 1
+    fi
+    # test -O needs no `id` on PATH; dash, bash, zsh, ksh and busybox sh have it.
+    # shellcheck disable=SC3067
+    if [ ! -O "$probe" ]; then
+        echo "gate-install: $probe is owned by another account, so that account could replace the shims; choose a directory you own" >&2
+        exit 1
+    fi
+}
+
+dest_path=$dest
+if [ "$mode" = install ]; then
+    check_dest
+    # Created with the caller's umask plus group and other write removed, so a
+    # umask such as 002 cannot leave a directory another account can write to.
+    (umask "$(printf '%o' "$((0$(umask) | 022))")" && mkdir -p "$dest_path")
+fi
 
 for name in cargo make; do
-    link="$dest/$name"
+    link="$dest_path/$name"
     if [ "$mode" = uninstall ]; then
         if [ -L "$link" ] && [ "$(readlink "$link")" = "$shim" ]; then
             rm "$link"

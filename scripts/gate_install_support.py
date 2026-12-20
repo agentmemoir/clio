@@ -55,8 +55,9 @@ BASH = shutil.which("bash")
 ZSH = shutil.which("zsh")
 
 #: The directories that hold the external commands the installer itself calls
-#: (`dirname`, `mkdir`, `ln`, `chmod`, `readlink`). They are kept on PATH so the
-#: controlled PATH does not also hide the tools the script needs to run.
+#: (`dirname`, `mkdir`, `ln`, `chmod`, `readlink`, `stat`). They are kept on
+#: PATH so the controlled PATH does not also hide the tools the script needs to
+#: run.
 SYSTEM_PATH = os.pathsep.join(("/usr/bin", "/bin"))
 
 
@@ -217,7 +218,9 @@ def install_tree(case: InstallerCase) -> tuple[Path, Path, Path, Path]:
     dest = base / "dest"
     earlier = base / "earlier"
     home = base / "home"
-    dest.mkdir()
+    # The installer refuses a destination that group or other can write to, so
+    # the mode is pinned rather than left to the caller's umask.
+    dest.mkdir(mode=0o755)
     earlier.mkdir()
     home.mkdir()
     return base, dest, earlier, home

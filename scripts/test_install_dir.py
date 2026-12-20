@@ -76,6 +76,16 @@ class InstallDirTests(unittest.TestCase):
                 f"mode {mode:o}: " + done.stdout + done.stderr,
             )
 
+    def test_a_parent_component_is_refused(self) -> None:
+        # `missing/..` is resolved only by `mkdir -p`, after the check, so the
+        # check would judge `base` while the binary lands in `shared`.
+        shared = self.base / "shared"
+        shared.mkdir()
+        shared.chmod(0o777)
+        done = self.check_install_dir(self.base / "missing" / ".." / "shared")
+        self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("has a .. component", done.stderr)
+
     def test_stat_output_is_read_as_octal_or_refused(self) -> None:
         # macOS stat has no -c and spells the mode %Lp, so the digits arrive as
         # octal text either way, and output that is not a mode and an owner is
