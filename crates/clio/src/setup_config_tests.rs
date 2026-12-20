@@ -310,10 +310,10 @@ fn write_reports_backup_failure_before_replacing() {
 }
 
 #[test]
-fn write_reports_backup_failure_when_a_file_blocks_the_parent() {
+fn write_refuses_when_a_file_blocks_the_parent() {
     let dir = temp_dir("backup-blocked-parent");
-    // A file occupies the parent directory slot. Opening the config path for
-    // backup fails with "not a directory" before a flush could be attempted.
+    // A file occupies the parent directory slot, so the deployment-file hold
+    // cannot be taken and nothing is read, backed up, or written.
     let blocker = dir.join("blocker");
     std::fs::write(&blocker, "not a directory").expect("blocker");
     let path = blocker.join("deployment.json");
@@ -323,9 +323,8 @@ fn write_reports_backup_failure_when_a_file_blocks_the_parent() {
         &path,
         &[("embed.provider".to_owned(), json!("openai"))],
     )
-    .expect_err("backup fails");
-    assert!(err.contains("backup failed"), "{err}");
-    assert!(err.contains("for backup"), "{err}");
+    .expect_err("the hold fails");
+    assert!(err.contains("failed to create"), "{err}");
     // Nothing was written and no backup was taken (nothing existed).
     assert!(!path.exists());
     assert!(!dir.join("backups").exists());
@@ -343,6 +342,9 @@ fn write_reports_flush_failure_without_replacing() {
     // A writable backups dir lets backup succeed. The read-only parent then
     // blocks the atomic write, which needs a temp file in that parent.
     std::fs::create_dir(dir.join("backups")).expect("backups dir");
+    // The lock file exists before the parent turns read-only, so the hold is
+    // taken and the failure is the write's.
+    std::fs::write(dir.join("deployment.json.lock"), "").expect("lock file");
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
         .expect("read-only parent");
 

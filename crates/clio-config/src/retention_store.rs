@@ -9,7 +9,8 @@
 //!
 //! ## Owns
 //! - `RetentionStore` (in-memory bank/deployment maps) and `ProfileSource`
-//! - Durable load/save of the store file and its path resolution
+//! - Durable load of the store file and its path resolution (the save is in
+//!   `retention_store_save`)
 //! - Lossy load: an unreadable or invalid stored profile degrades to the next level
 //! - The conversion of an older stored profile marker to the current version,
 //!   with the carve-out that leaves a version 1 profile carrying a mission alone
@@ -268,34 +269,6 @@ impl RetentionStore {
             }
         }
         Self { deployment, banks }
-    }
-
-    /// Persist the store as pretty JSON, creating parent directories.
-    ///
-    /// The version each profile holds is what is written, so a store assembled by
-    /// [`RetentionStore::load`] persists its converted markers on the next save.
-    ///
-    /// # Errors
-    /// I/O failures creating the parent directory or writing the file.
-    ///
-    /// # Panics
-    /// Panics if the store fails to serialize (it is `Serialize` by construction).
-    pub fn save(&self, path: &Path) -> Result<(), AmError> {
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            fs::create_dir_all(parent).map_err(|e| {
-                AmError::new(
-                    ErrorCode::Internal,
-                    format!("failed to create {}: {e}", parent.display()),
-                )
-            })?;
-        }
-        let text = serde_json::to_string_pretty(self).expect("retention store serializes");
-        fs::write(path, text).map_err(|e| {
-            AmError::new(
-                ErrorCode::Internal,
-                format!("failed to write retention profiles {}: {e}", path.display()),
-            )
-        })
     }
 }
 

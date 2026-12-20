@@ -45,42 +45,23 @@ impl McpState {
 
     /// Store a validated bank override, persisting it when a path is configured.
     ///
-    /// Returns whether the profile was written to disk. A failed persist rolls
-    /// the in-memory store back, so the caller-visible state never holds the change.
+    /// Returns whether the profile was written to disk. A failed persist leaves
+    /// the in-memory store unchanged.
     ///
     /// # Errors
     /// An empty bank name, an invalid profile, or a persistence failure.
     pub fn set_retention(&self, bank: &str, profile: RetentionProfile) -> Result<bool, AmError> {
-        let mut store = self.retention.lock().expect("retention store poisoned");
-        let previous = store.bank_override(bank).cloned();
-        store.set_bank(bank, profile)?;
-        match persist_locked(self.retention_path.as_deref(), &store) {
-            Ok(persisted) => Ok(persisted),
-            Err(e) => {
-                restore_override(&mut store, bank, previous);
-                Err(e)
-            }
-        }
+        self.update_retention(move |store| store.set_bank(bank, profile.clone()))
     }
 
     /// Store a validated deployment default, persisting it when a path is configured.
     ///
-    /// A failed persist rolls the in-memory store back, so the caller-visible
-    /// state never holds the change.
+    /// A failed persist leaves the in-memory store unchanged.
     ///
     /// # Errors
     /// An invalid profile or a persistence failure.
     pub fn set_retention_deployment(&self, profile: RetentionProfile) -> Result<bool, AmError> {
-        let mut store = self.retention.lock().expect("retention store poisoned");
-        let previous = store.deployment.clone();
-        store.set_deployment(profile)?;
-        match persist_locked(self.retention_path.as_deref(), &store) {
-            Ok(persisted) => Ok(persisted),
-            Err(e) => {
-                store.deployment = previous;
-                Err(e)
-            }
-        }
+        self.update_retention(move |store| store.set_deployment(profile.clone()))
     }
 
     /// Override the durable retention store path (embedders and tests).
@@ -92,27 +73,24 @@ impl McpState {
         self.retention_path = Some(path);
         *self.retention.lock().expect("retention store poisoned") = store;
     }
-}
 
-/// Persist the store when a path is configured; `Ok(false)` when in-memory only.
-fn persist_locked(path: Option<&std::path::Path>, store: &RetentionStore) -> Result<bool, AmError> {
-    match path {
-        Some(path) => {
-            store.save(path)?;
+    /// Apply `change` and persist the store when a path is configured;
+    /// `Ok(false)` when in-memory only.
+    ///
+    /// With a path, the change is made to the store as it is on disk under the
+    /// store's writer hold, so a `clio retention set` from another process is
+    /// kept, and the in-memory store becomes what was saved.
+    fn update_retention(
+        &self,
+        change: impl Fn(&mut RetentionStore) -> Result<(), AmError>,
+    ) -> Result<bool, AmError> {
+        let mut store = self.retention.lock().expect("retention store poisoned");
+        if let Some(path) = self.retention_path.as_deref() {
+            *store = RetentionStore::update_file(path, change)?;
             Ok(true)
-        }
-        None => Ok(false),
-    }
-}
-
-/// Roll the in-memory bank override back so a failed persist leaves no change.
-fn restore_override(store: &mut RetentionStore, bank: &str, previous: Option<RetentionProfile>) {
-    match previous {
-        Some(profile) => store
-            .set_bank(bank, profile)
-            .expect("rollback profile was validated"),
-        None => {
-            store.clear_bank(bank);
+        } else {
+            change(&mut store)?;
+            Ok(false)
         }
     }
 }

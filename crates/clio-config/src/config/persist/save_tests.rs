@@ -63,7 +63,8 @@ impl Scratch {
     }
 
     /// The entry names in the scratch directory, sorted so the assertion does
-    /// not depend on `read_dir` order.
+    /// not depend on `read_dir` order. The writer hold's lock file stays
+    /// beside the config by design, so it is left out.
     fn entries(&self) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(&self.0)
             .expect("read_dir")
@@ -74,6 +75,7 @@ impl Scratch {
                     .to_string_lossy()
                     .into_owned()
             })
+            .filter(|name| name != "deployment.json.lock")
             .collect();
         names.sort();
         names

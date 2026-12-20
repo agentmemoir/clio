@@ -13,6 +13,8 @@
 //! - The overwrite guard that reads the file once, holds it open, refuses a
 //!   file that no longer loads, and refuses to replace a different entry or a
 //!   symbolic link at the path
+//! - The writer hold on the deployment file, taken before the read and kept
+//!   until the save replaces the file
 //!
 //! ## Does not own
 //! - Sealing values on the way out (see `save`)
@@ -26,6 +28,7 @@
 //!
 //! Keep this module focused on loading and opening the deployment overlay.
 
+use crate::auth_tokens_lock::ExclusiveHold;
 use crate::config::merge::{Overlay, flatten_object};
 use crate::error::{AmError, ErrorCode};
 use crate::secret_seal;
@@ -35,6 +38,10 @@ use std::io::Read;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::time::Duration;
+
+/// How long a deployment-file save waits for another save before it refuses.
+const SAVE_WAIT: Duration = Duration::from_secs(5);
 
 /// Load a flat `{ "dot.path": value, ... }` or nested JSON object into an overlay.
 ///
@@ -61,24 +68,56 @@ pub fn load_overlay_file(path: &Path) -> Result<Overlay, AmError> {
     })
 }
 
+/// Take the writer hold on the deployment file at `path`.
+///
+/// Every deployment-file save takes this hold before it reads the file and
+/// keeps it until its rename, so two saves never build on the same read. The
+/// hold is an advisory lock on `<path>.lock` beside the file. The parent
+/// directory is created first, so the lock file has a place.
+///
+/// # Errors
+/// The parent directory or the lock file cannot be created, or another save
+/// keeps the hold for longer than the wait.
+pub fn lock_deployment_file(path: &Path) -> Result<ExclusiveHold, AmError> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent).map_err(|e| {
+            AmError::new(
+                ErrorCode::Internal,
+                format!("failed to create {}: {e}", parent.display()),
+            )
+        })?;
+    }
+    ExclusiveHold::acquire_for(
+        path,
+        SAVE_WAIT,
+        "deployment config",
+        "Clio run that saves the deployment config",
+    )
+}
+
 /// Refuse to overwrite a deployment file that no longer loads, so a refused
 /// legacy file is never silently replaced by an in-memory overlay that
 /// contains only the newest set. Setup backs the file up before replacing it,
-/// so it keeps calling `save_overlay_file` directly; this gate is only for
-/// `config_set`, which has no backup.
+/// so it keeps calling `save_overlay_file` under its own hold; this gate is
+/// only for `config_set`, which has no backup.
 ///
+/// The writer hold is taken before the read and kept in the returned guard,
+/// so another save cannot replace the file between this read and the rename.
 /// The file is opened once and judged from the bytes read through that open
 /// handle. The handle stays in the returned guard, so the save that follows
 /// can refuse to replace a path that no longer names the file that was
 /// judged.
 ///
 /// # Errors
-/// The existing file cannot be loaded (unsealed secret, bad JSON, unreadable).
+/// The writer hold cannot be taken, or the existing file cannot be loaded
+/// (unsealed secret, bad JSON, unreadable).
 pub(crate) fn check_overwritable(path: &Path) -> Result<CheckedOverwrite, AmError> {
+    let hold = lock_deployment_file(path)?;
     // Only regular files carry prior settings to protect; a directory path
     // falls through to the save, which already fails it as `Internal`.
     if !path.is_file() {
         return Ok(CheckedOverwrite {
+            _hold: hold,
             _file: None,
             identity: None,
             on_disk: Overlay::new(),
@@ -89,6 +128,7 @@ pub(crate) fn check_overwritable(path: &Path) -> Result<CheckedOverwrite, AmErro
     let text = read_text(&mut file, path)?;
     let on_disk = parse_overlay(&text, path)?;
     Ok(CheckedOverwrite {
+        _hold: hold,
         _file: Some(file),
         identity: Some(FileIdentity::from_metadata(&meta)),
         on_disk,
@@ -100,6 +140,9 @@ pub(crate) fn check_overwritable(path: &Path) -> Result<CheckedOverwrite, AmErro
 /// The open handle keeps the judged file alive. `ensure_unchanged` compares
 /// the path with that file just before a rename replaces it.
 pub(crate) struct CheckedOverwrite {
+    /// Keeps other deployment-file saves out until this guard drops, after
+    /// the rename.
+    _hold: ExclusiveHold,
     /// Keeps the judged file open for the life of the guard.
     _file: Option<fs::File>,
     /// `None` means no file sat at the path when the check ran.
@@ -160,6 +203,12 @@ struct FileIdentity {
     dev: u64,
     #[cfg(unix)]
     ino: u64,
+    #[cfg(not(unix))]
+    len: u64,
+    #[cfg(not(unix))]
+    modified: Option<std::time::SystemTime>,
+    #[cfg(not(unix))]
+    created: Option<std::time::SystemTime>,
 }
 
 impl FileIdentity {
@@ -171,12 +220,16 @@ impl FileIdentity {
         }
     }
 
-    /// Other platforms carry no comparison fields, so they cannot tell two
-    /// entries apart. The path-must-still-be-a-file part of the check still
-    /// runs there.
+    /// Other platforms have no inode number in stable Rust, so the file is
+    /// told apart by its size and its write and creation times. A file
+    /// renamed into the path keeps its own creation time, so it differs.
     #[cfg(not(unix))]
-    fn from_metadata(_meta: &fs::Metadata) -> Self {
-        Self {}
+    fn from_metadata(meta: &fs::Metadata) -> Self {
+        Self {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+            created: meta.created().ok(),
+        }
     }
 
     #[cfg(unix)]
@@ -185,8 +238,9 @@ impl FileIdentity {
     }
 
     #[cfg(not(unix))]
-    fn matches(self, _meta: &fs::Metadata) -> bool {
-        true
+    fn matches(self, meta: &fs::Metadata) -> bool {
+        let now = Self::from_metadata(meta);
+        self.len == now.len && self.modified == now.modified && self.created == now.created
     }
 }
 

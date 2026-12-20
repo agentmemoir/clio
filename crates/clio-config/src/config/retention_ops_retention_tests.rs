@@ -143,7 +143,7 @@ fn retention_profile_errors_and_in_memory_only_paths() {
     };
     assert!(!data.persisted);
 
-    // A write to an unwritable store path surfaces the I/O failure.
+    // A store path that is not a readable file is refused before any write.
     let dir = std::env::temp_dir().join(format!(
         "am-retention-dir-{}",
         SystemTime::now()
@@ -159,7 +159,7 @@ fn retention_profile_errors_and_in_memory_only_paths() {
     else {
         panic!("expected save error");
     };
-    assert_eq!(code, ErrorCode::Internal);
+    assert_eq!(code, ErrorCode::ConfigCorrupt);
     // A failed persist rolls back: the in-memory store holds no new override.
     let ToolResult::Ok { data, .. } = broken.retention_profile_get("bank-a") else {
         panic!("get after failed persist");
@@ -229,4 +229,35 @@ fn a_request_carrying_an_older_version_is_refused() {
         &serde_json::json!({"bank": "bank-a"}),
     );
     assert_eq!(get["source"], serde_json::json!("builtin"));
+}
+
+#[test]
+fn a_deployment_default_set_keeps_a_bank_another_process_saved() {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("time")
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!("am-retention-stale-{nanos}.json"));
+    let mut rt = Runtime::with_env(&|_| None);
+    rt.set_retention_path(path.clone());
+    // Another process saves bank-b after this runtime loaded the store.
+    let mut other = crate::retention_store::RetentionStore::default();
+    other
+        .set_bank("bank-b", RetentionProfile::default())
+        .expect("bank-b");
+    other.save(&path).expect("other save");
+
+    let ToolResult::Ok { .. } = rt.retention_profile_set_deployment(RetentionProfile::default())
+    else {
+        panic!("set deployment");
+    };
+
+    let on_disk = crate::retention_store::RetentionStore::load(&path).expect("load");
+    assert!(on_disk.deployment.is_some());
+    assert!(
+        on_disk.banks.contains_key("bank-b"),
+        "the other process's bank is kept"
+    );
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(crate::auth_tokens_lock::lock_file_path(&path));
 }

@@ -27,7 +27,7 @@
 //! Keep this module focused on setup's deployment-config persistence.
 
 use clio_config::secret::{mask_secret, value_is_secret};
-use clio_config::{ConfigScope, Runtime, backup_config_file};
+use clio_config::{ConfigScope, Runtime, backup_config_file, lock_deployment_file};
 use clio_types::ToolResult;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -114,6 +114,9 @@ fn masked_display(path: &str, value: &Value) -> String {
 /// Validate every `(field, value)` pair, back up any existing config, then
 /// apply and persist the merged deployment overlay exactly once.
 ///
+/// The overlay is the file as it is under the deployment-file hold, not the
+/// copy read when setup started, so a concurrent edit of another path stays.
+///
 /// A validation failure returns before any write or backup, so the previous
 /// config file is left intact and no half-written config can exist.
 ///
@@ -125,11 +128,37 @@ pub(crate) fn write(
     path: &Path,
     fields: &[(String, Value)],
 ) -> Result<Written, String> {
-    // Stage in memory: `config_set` only persists when a path is set.
+    // Stage once to judge every field before any write, then again over the
+    // file as it is under the hold, so an edit made while setup waited at its
+    // prompts is kept. A file that no longer loads keeps the overlay read at
+    // start; the backup below keeps the file itself.
+    stage(rt, fields)?;
+    let _hold = lock_deployment_file(path).map_err(|e| e.message)?;
+    rt.set_deployment_path(path);
+    let _ = rt.reload_deployment_overlay();
+    stage(rt, fields)?;
+    let backup = backup_config_file(path).map_err(|e| format!("backup failed: {}", e.message))?;
+    rt.set_deployment_path(path);
+    rt.flush_deployment_overlay()
+        .map_err(|e| format!("failed to write {}: {}", path.display(), e.message))?;
+    Ok(Written {
+        path: path.to_path_buf(),
+        backup,
+        fields: fields.len(),
+    })
+}
+
+/// Stage `fields` in memory over the loaded overlay: `config_set` only
+/// persists when a path is set, so the path is cleared first.
+///
+/// A full setup run replaces the previous install type: watched fields the new
+/// plan no longer writes are dropped, so stale credentials never survive a
+/// switch (for example hosted API keys left in an airgapped config).
+///
+/// # Errors
+/// A message naming the first field whose value is refused.
+fn stage(rt: &mut Runtime, fields: &[(String, Value)]) -> Result<(), String> {
     rt.clear_deployment_path();
-    // A full setup run replaces the previous install type: drop watched fields
-    // the new plan no longer writes so stale credentials never survive a
-    // switch (for example hosted API keys left in an airgapped config).
     let kept: Vec<&str> = fields.iter().map(|(field, _)| field.as_str()).collect();
     let stale: Vec<&str> = WATCHED_FIELDS
         .iter()
@@ -144,17 +173,13 @@ pub(crate) fn write(
             return Err(format!("invalid value for {field}: {message}"));
         }
     }
-    let backup = backup_config_file(path).map_err(|e| format!("backup failed: {}", e.message))?;
-    rt.set_deployment_path(path);
-    rt.flush_deployment_overlay()
-        .map_err(|e| format!("failed to write {}: {}", path.display(), e.message))?;
-    Ok(Written {
-        path: path.to_path_buf(),
-        backup,
-        fields: fields.len(),
-    })
+    Ok(())
 }
 
 #[cfg(test)]
 #[path = "setup_config_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "setup_config_reread_tests.rs"]
+mod reread_tests;
