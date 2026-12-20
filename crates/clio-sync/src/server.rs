@@ -53,10 +53,11 @@ use crate::conn_pool::{ConnectionPool, MAX_CONNECTIONS};
 use crate::credential::{AuthOutcome, CredentialStore};
 use crate::crypto::SyncCipherKey;
 use crate::server_conn::{DEFAULT_REQUEST_DEADLINE_SECS, ServeContext, serve_loop, write_json};
+use crate::tls::{Conn, ServerTls, server_config};
 use clio_store::{DekProvider, ErasureDenial, Store, SyncStore};
 use clio_types::{AmError, ErrorCode};
 use std::collections::HashMap;
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -107,6 +108,9 @@ pub struct SyncServerOptions {
     /// with this key before the apply path writes anything; `None` serves sealed
     /// rows exactly as it did before the sealed subject guard existed.
     pub sync_key: Option<Arc<SyncCipherKey>>,
+    /// The certificate and key this server serves TLS with. `None` serves
+    /// plain HTTP, and clients then reach it with a bare `host:port` remote.
+    pub tls: Option<ServerTls>,
 }
 
 /// Per-connection serving options shared with `server_conn` (deadline, auth
@@ -130,6 +134,9 @@ pub(crate) struct ServeOptions {
     /// The sync key this peer serves with, when it holds one: the only way a
     /// sealed mutation's subject can be resolved before it is applied.
     pub(crate) sync_key: Option<Arc<SyncCipherKey>>,
+    /// The TLS config every accepted connection is served with; `None` is
+    /// plain HTTP.
+    pub(crate) tls: Option<Arc<rustls::ServerConfig>>,
     /// One lock per authorized bank. The server runs a worker per accepted
     /// connection, so pushes for the same bank can otherwise interleave inside
     /// the apply path, which is a check-then-act sequence over the item, the
@@ -234,6 +241,7 @@ fn serve(
             "sync_serve requires auth material outside dev mode (refusing anonymous bind)",
         ));
     }
+    let tls = options.tls.as_ref().map(server_config).transpose()?;
     let listener = TcpListener::bind(&options.bind)
         .map_err(|e| AmError::new(ErrorCode::Internal, format!("bind failed: {e}")))?;
     listener
@@ -253,7 +261,11 @@ fn serve(
             ),
         ));
     }
-    warn_public_bind(local);
+    // Over TLS nothing crosses the network in the clear, so the warning about
+    // what a cleartext bind exposes does not apply.
+    if tls.is_none() {
+        warn_public_bind(local);
+    }
     let addr = local.to_string();
     let stop = Arc::new(AtomicBool::new(false));
     let ctx = ServeContext {
@@ -275,6 +287,7 @@ fn serve(
             device_id: options.device_id,
             denial,
             sync_key: options.sync_key,
+            tls,
             bank_locks: BankLocks::default(),
         }),
         ttl_secs: options.ttl_secs.unwrap_or(crate::SERVE_TTL_DEFAULT_SECS),
@@ -299,7 +312,7 @@ pub(crate) fn bank_authorized(options: &ServeOptions, auth: &AuthOutcome, bank: 
 
 pub(crate) fn handle_status(
     options: &ServeOptions,
-    stream: TcpStream,
+    stream: Conn,
     auth: &AuthOutcome,
 ) -> Result<(), AmError> {
     let mut banks = Vec::new();
@@ -348,3 +361,6 @@ pub(crate) mod server_scope_tests;
 #[cfg(test)]
 #[path = "server_tests.rs"]
 pub(crate) mod server_tests;
+#[cfg(test)]
+#[path = "server_tls_tests.rs"]
+mod server_tls_tests;

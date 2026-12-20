@@ -312,6 +312,7 @@ fn canonical_put_help_exits_zero() {
     let (code, out, err) = run_write_resolved("canonical put", &["--help"]);
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     assert!(out.contains("canonical put KEY VALUE"), "{out}");
+    assert!(out.contains("65536 UTF-8 bytes"), "{out}");
 }
 
 #[test]

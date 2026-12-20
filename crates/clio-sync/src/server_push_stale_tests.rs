@@ -60,6 +60,7 @@ fn serve_with_window(bank: &str) -> (SyncServer, Arc<SqliteStore>) {
         max_envelope_skew_secs: Some(WINDOW),
         device_id: "srv-1".into(),
         sync_key: None,
+        tls: None,
     })
     .expect("serve");
     server.keep_token_store(scratch);

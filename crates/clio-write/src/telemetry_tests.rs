@@ -27,6 +27,15 @@ use super::{VerifyEvent, VerifySink, VerifyVecSink, redact_preview};
 use serde_json::json;
 
 #[test]
+fn redact_preview_scrubs_inline_secrets_inside_json_values() {
+    let snapshot = json!({"entity": "api_key: sk-live-SECRET"});
+    let diagnostic = json!({"found": ["password: hunter2"]});
+    let preview = redact_preview(Some(&snapshot), None, Some(&diagnostic)).to_string();
+    assert!(!preview.contains("sk-live-SECRET"), "{preview}");
+    assert!(!preview.contains("hunter2"), "{preview}");
+}
+
+#[test]
 fn sink_records_events() {
     let sink = VerifyVecSink::default();
     sink.emit(VerifyEvent {

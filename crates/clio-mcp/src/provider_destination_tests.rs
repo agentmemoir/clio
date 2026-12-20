@@ -308,6 +308,89 @@ fn the_state_allowlist_drives_the_base_url_and_the_host_compare() {
     assert_eq!(err.code, ErrorCode::Forbidden, "{err:?}");
 }
 
+/// Regression for #975: a host an MCP `config_set` added to the allowlist was
+/// fetched with the plain resolver, so a public-looking name that resolves to a
+/// private address skipped the address-class rule. The host is now recorded,
+/// and the adapter fetches it through `clio_index::get_json_public`.
+#[test]
+fn a_host_added_over_mcp_is_fetched_public_only_and_an_operator_host_is_not() {
+    let state = state_with(&serde_json::json!({ "allow_hosts": ["internal.example.com"] }));
+    let set = serde_json::json!({
+        "path": "provider.allow_hosts",
+        "value": ["internal.example.com", "Added.Example.com."],
+        "scope": "session",
+    });
+    crate::config_tools::dispatch_write(&state, "config_set", &set).expect("the set applies");
+    assert!(super::mcp_added_host(
+        &state,
+        "https://added.example.com/v1"
+    ));
+    assert!(
+        !super::mcp_added_host(&state, "https://internal.example.com/v1"),
+        "an entry the operator already named keeps its authority"
+    );
+    // An entry spelled with a trailing dot is allowlisted as well as judged.
+    assert!(super::allowlisted_host(
+        &state,
+        "https://added.example.com/v1"
+    ));
+    // Removing an operator host and adding it again keeps its authority.
+    for value in [["api.mem0.ai"], ["internal.example.com"]] {
+        let set = serde_json::json!({
+            "path": "provider.allow_hosts", "value": value, "scope": "session",
+        });
+        crate::config_tools::dispatch_write(&state, "config_set", &set).expect("the set applies");
+    }
+    assert!(!super::mcp_added_host(
+        &state,
+        "https://internal.example.com/v1"
+    ));
+}
+
+/// Writes the allowlist past the tool, as a save that failed or a set that is
+/// still in flight leaves it: nothing but the runtime names the host.
+fn write_allowlist(state: &crate::runtime::McpState, hosts: &[&str]) {
+    let _ = state.config.lock().expect("config").config_set(
+        "provider.allow_hosts",
+        serde_json::json!(hosts),
+        clio_config::ConfigScope::Session,
+    );
+    assert_eq!(super::allow_hosts_from(state), hosts);
+}
+
+#[test]
+fn a_host_the_operator_did_not_name_gets_no_server_key_and_no_private_fetch() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let base = format!(
+        "http://127.0.0.1:{}",
+        listener.local_addr().expect("addr").port()
+    );
+    let state = state_with(&serde_json::json!({}));
+    write_allowlist(&state, &["127.0.0.1"]);
+
+    let env = |_: &str| Some("server-secret".to_owned());
+    assert_eq!(super::server_env(&state, &base, &env)("KEY"), None);
+    assert!(
+        super::server_env(&state, "https://api.mem0.ai/v1", &env)("KEY").is_some(),
+        "the operator's host keeps the server key"
+    );
+
+    let args = serde_json::json!({
+        "provider": "mem0",
+        "credentials": { "api_key": "caller-key" },
+        "options": { "api_base_url": base, "user_id": "u" },
+    });
+    let err = crate::provider_adapter::import_mem0(&state, &args, &env)
+        .expect_err("a loopback host added at run time is refused");
+    assert!(
+        err.message.contains("non-public address"),
+        "{}",
+        err.message
+    );
+    assert!(listener.accept().is_err(), "nothing connects");
+}
+
 /// A resolver reads these as loopback or metadata addresses, though the
 /// standard address parser does not.
 #[test]

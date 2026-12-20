@@ -44,7 +44,7 @@ use crate::postgres_memory::{
 use crate::postgres_persona::{put_preference_state_tx_audited, put_stable_entry_tx_audited};
 use crate::postgres_triple::commit_triple_add_tx;
 use crate::postgres_triple_read::invalidate_item_tx;
-use clio_types::{AmError, ErrorCode, MemoryItem, proposition_key};
+use clio_types::{AmError, ErrorCode, MemoryItem};
 
 impl PostgresStore {
     /// Validate + seal an admitted carrier item (batch prelude).
@@ -344,7 +344,7 @@ fn apply_one(
                 &belief.subject_id,
                 belief.context.as_deref(),
             )?;
-            let key = proposition_key(&belief.proposition);
+            let key = crate::belief_key::stored_key(store.kms().as_ref(), &belief.proposition)?;
             create_belief_postgres_tx(
                 tx,
                 belief,

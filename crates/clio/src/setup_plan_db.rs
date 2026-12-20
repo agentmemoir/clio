@@ -300,7 +300,10 @@ pub(crate) fn typed_address(
 /// local socket", which is a connection to a database nobody named.
 fn check_openable(address: &str) -> Result<(), String> {
     crate::setup_validate::check_connection(address).map_err(|reason| {
-        format!("these answers do not make a usable address ({reason}): {address}")
+        format!(
+            "these answers do not make a usable address ({reason}): {}",
+            clio_ops::redact_credentials(address)
+        )
     })
 }
 

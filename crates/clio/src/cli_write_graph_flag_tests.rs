@@ -250,6 +250,8 @@ fn belief_dry_run_redacts_a_secret_shaped_context() {
         "e",
         "--source",
         "user_stated",
+        "--subject-id",
+        "subj-belief",
         "--context",
         "api_key: supersecret",
         "--dry-run",
@@ -269,4 +271,23 @@ fn belief_dry_run_redacts_a_secret_shaped_context() {
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     assert!(!text.contains("supersecret"), "{text}");
     assert!(!err.contains("supersecret"), "{err}");
+}
+
+/// A belief always names its data subject, so erasing that subject erases the
+/// belief: a call without `--subject-id` is refused as a usage error.
+#[test]
+fn belief_observe_requires_a_subject_id() {
+    let s = state();
+    let args = [
+        "prop",
+        "--confidence",
+        "0.5",
+        "--evidence",
+        "e",
+        "--source",
+        "user_stated",
+    ];
+    let (code, _out, err) = run_write_state("belief observe", &args, &s, false);
+    assert_eq!(code, ExitCode::from(2));
+    assert!(err.contains("--subject-id"), "{err}");
 }

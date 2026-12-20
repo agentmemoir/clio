@@ -28,6 +28,7 @@
 use super::{content_length, header_value, parse_route, post_json, read_request};
 use crate::http::{BODY_CAP_BYTES, HEAD_CAP_BYTES, ReadRequestError};
 use crate::protocol::{PullResponse, PushAck};
+use crate::tls::Conn;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread;
@@ -100,46 +101,47 @@ fn post_json_decodes_a_valid_response_for_both_shapes() {
         "HTTP/1.1 200 OK\r\nContent-Length: 46\r\n\r\n\
          {\"cursor\":\"c1\",\"accepted\":[],\"rejected\":[]}",
     );
-    let ack: PushAck = post_json(&addr, "/sync/push", None, &body()).expect("push ack");
+    let ack: PushAck = post_json(&addr, None, "/sync/push", None, &body()).expect("push ack");
     assert_eq!(ack.cursor, "c1");
 
     let addr = respond_once(
         "HTTP/1.1 200 OK\r\nContent-Length: 49\r\n\r\n\
          {\"mutations\":[],\"next_cursor\":\"n1\",\"has_more\":false}",
     );
-    let page: PullResponse = post_json(&addr, "/sync/pull", Some("tok"), &body()).expect("page");
+    let page: PullResponse =
+        post_json(&addr, None, "/sync/pull", Some("tok"), &body()).expect("page");
     assert_eq!(page.next_cursor, "n1");
     assert!(!page.has_more);
 }
 
 #[test]
 fn post_json_refuses_a_dead_endpoint_for_both_shapes() {
-    let cmd = post_json::<PushAck>("127.0.0.1:1", "/sync/push", None, &body());
+    let cmd = post_json::<PushAck>("127.0.0.1:1", None, "/sync/push", None, &body());
     assert!(cmd.is_err());
-    let page = post_json::<PullResponse>("127.0.0.1:1", "/sync/pull", None, &body());
+    let page = post_json::<PullResponse>("127.0.0.1:1", None, "/sync/pull", None, &body());
     assert!(page.is_err());
 }
 
 #[test]
 fn post_json_rejects_a_malformed_response_body() {
     let addr = respond_once("HTTP/1.1 200 OK\r\n\r\nnot-json{");
-    assert!(post_json::<PushAck>(&addr, "/sync/push", None, &body()).is_err());
+    assert!(post_json::<PushAck>(&addr, None, "/sync/push", None, &body()).is_err());
     let addr = respond_once("HTTP/1.1 200 OK\r\n\r\nnot-json{");
-    assert!(post_json::<PullResponse>(&addr, "/sync/pull", None, &body()).is_err());
+    assert!(post_json::<PullResponse>(&addr, None, "/sync/pull", None, &body()).is_err());
 }
 
 #[test]
 fn post_json_rejects_a_wrong_response_shape() {
     let addr = respond_once("HTTP/1.1 200 OK\r\n\r\n{\"ok\":true}");
-    assert!(post_json::<PushAck>(&addr, "/sync/push", None, &body()).is_err());
+    assert!(post_json::<PushAck>(&addr, None, "/sync/push", None, &body()).is_err());
     let addr = respond_once("HTTP/1.1 200 OK\r\n\r\n{\"ok\":true}");
-    assert!(post_json::<PullResponse>(&addr, "/sync/pull", None, &body()).is_err());
+    assert!(post_json::<PullResponse>(&addr, None, "/sync/pull", None, &body()).is_err());
 }
 
 #[test]
 fn post_json_rejects_a_non_200_status() {
     let addr = respond_once("HTTP/1.1 403 Forbidden\r\n\r\n{\"message\":\"no\"}");
-    let err = post_json::<PushAck>(&addr, "/sync/push", None, &body()).expect_err("403");
+    let err = post_json::<PushAck>(&addr, None, "/sync/push", None, &body()).expect_err("403");
     assert!(err.message.contains("403"));
 }
 
@@ -149,7 +151,7 @@ fn post_json_rejects_a_non_200_status() {
 #[test]
 fn post_json_does_not_repeat_a_foreign_refusal_body() {
     let addr = respond_once("HTTP/1.1 400 Bad Request\r\n\r\n{\"leak\":\"INTERNAL_JSON_BODY\"}");
-    let err = post_json::<PushAck>(&addr, "/sync/pull", None, &body()).expect_err("400");
+    let err = post_json::<PushAck>(&addr, None, "/sync/pull", None, &body()).expect_err("400");
     assert_eq!(err.message, "remote rejected (400)", "{err:?}");
 }
 
@@ -159,7 +161,7 @@ fn post_json_repeats_a_sync_refusal_code_and_a_short_message() {
     let addr = respond_once(
         "HTTP/1.1 403 Forbidden\r\n\r\n{\"ok\":false,\"code\":\"forbidden\",\"message\":\"unauthorized\"}",
     );
-    let err = post_json::<PushAck>(&addr, "/sync/push", None, &body()).expect_err("403");
+    let err = post_json::<PushAck>(&addr, None, "/sync/push", None, &body()).expect_err("403");
     assert_eq!(
         err.message,
         "remote rejected (403): forbidden: unauthorized"
@@ -171,8 +173,8 @@ fn post_json_repeats_a_sync_refusal_code_and_a_short_message() {
         )
         .into_boxed_str(),
     );
-    let err =
-        post_json::<PushAck>(&respond_once(long), "/sync/push", None, &body()).expect_err("403");
+    let err = post_json::<PushAck>(&respond_once(long), None, "/sync/push", None, &body())
+        .expect_err("403");
     let expected = format!("remote rejected (403): forbidden: {}", "x".repeat(200));
     assert_eq!(
         err.message, expected,
@@ -181,7 +183,7 @@ fn post_json_repeats_a_sync_refusal_code_and_a_short_message() {
     let addr = respond_once(
         "HTTP/1.1 403 Forbidden\r\n\r\n{\"ok\":false,\"code\":\"Not Snake\",\"message\":\"m\"}",
     );
-    let err = post_json::<PushAck>(&addr, "/sync/push", None, &body()).expect_err("403");
+    let err = post_json::<PushAck>(&addr, None, "/sync/push", None, &body()).expect_err("403");
     assert_eq!(
         err.message, "remote rejected (403)",
         "a code that is not a sync code"
@@ -199,7 +201,7 @@ fn read_request_parses_route_auth_and_body() {
             .expect("write");
         client.flush().expect("flush");
     });
-    let (mut stream, _) = listener.accept().expect("accept");
+    let mut stream = Conn::from(listener.accept().expect("accept").0);
     let request = read_request(&mut stream, far_deadline()).expect("read request");
     assert!(matches!(request.route, Some(super::Route::Push)));
     assert_eq!(request.authorization.as_deref(), Some("Bearer t1"));
@@ -220,7 +222,7 @@ fn read_request_assembles_a_body_split_across_reads() {
         client.write_all(b"hello").expect("body");
         client.flush().expect("flush");
     });
-    let (mut stream, _) = listener.accept().expect("accept");
+    let mut stream = Conn::from(listener.accept().expect("accept").0);
     let request = read_request(&mut stream, far_deadline()).expect("read request");
     assert!(matches!(request.route, Some(super::Route::Pull)));
     assert_eq!(request.body, "hello");
@@ -240,7 +242,7 @@ fn read_request_refuses_a_header_block_over_the_head_cap() {
         let _ = client.write_all(head.as_bytes());
         let _ = client.flush();
     });
-    let (mut stream, _) = listener.accept().expect("accept");
+    let mut stream = Conn::from(listener.accept().expect("accept").0);
     assert!(
         matches!(
             read_request(&mut stream, far_deadline()),
@@ -266,7 +268,7 @@ fn read_request_refuses_a_declared_body_over_the_body_cap() {
         // Keep the socket open briefly: the refusal must not wait for a body.
         thread::sleep(Duration::from_millis(100));
     });
-    let (mut stream, _) = listener.accept().expect("accept");
+    let mut stream = Conn::from(listener.accept().expect("accept").0);
     assert!(
         matches!(
             read_request(&mut stream, far_deadline()),
@@ -287,7 +289,7 @@ fn read_request_refuses_an_already_expired_deadline() {
         thread::sleep(Duration::from_millis(50));
         drop(client);
     });
-    let (mut stream, _) = listener.accept().expect("accept");
+    let mut stream = Conn::from(listener.accept().expect("accept").0);
     let expired = Instant::now()
         .checked_sub(Duration::from_secs(1))
         .expect("a past instant");
@@ -337,7 +339,7 @@ fn read_request_refuses_a_head_two_readers_could_read_differently() {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
         let mut client =
             std::net::TcpStream::connect(listener.local_addr().expect("addr")).expect("connect");
-        let (mut stream, _) = listener.accept().expect("accept");
+        let mut stream = Conn::from(listener.accept().expect("accept").0);
         std::io::Write::write_all(
             &mut client,
             format!("POST /sync/push HTTP/1.1\r\n{lines}\r\n").as_bytes(),

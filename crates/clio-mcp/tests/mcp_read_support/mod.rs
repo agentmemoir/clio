@@ -98,7 +98,7 @@ pub fn seed(state: &McpState) {
         ),
         (
             "belief_observe",
-            json!({"proposition": "Friday deploys are risky", "confidence": 0.7, "evidence_ref": "ev-1", "source_type": "user_stated", "timestamp": TS}),
+            json!({"subject_id": "subj-belief", "proposition": "Friday deploys are risky", "confidence": 0.7, "evidence_ref": "ev-1", "source_type": "user_stated", "timestamp": TS}),
         ),
         (
             "graph_link",

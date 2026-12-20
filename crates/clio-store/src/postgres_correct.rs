@@ -24,7 +24,7 @@
 
 use crate::audit_model::{CorrectionOutcome, CorrectionSpec};
 use crate::item_persist::{require_actor, seal_dual};
-use crate::migrate::{IntoAmError, close_stamp};
+use crate::migrate::{IntoAmError, close_stamp, refuse_close_before_start};
 use crate::postgres::PostgresStore;
 use crate::postgres_memory::lock_subject_write_tx;
 use clio_types::{AmError, ErrorCode, MemoryItem};
@@ -74,7 +74,7 @@ impl PostgresStore {
             lock_subject_write_tx(&mut tx, &spec.new_item.subject_id)?;
             let prior = tx
                 .query_opt(
-                    "SELECT discarded_at, tx_until, subject_id, tx_from FROM items \
+                    "SELECT discarded_at, tx_until, subject_id, tx_from, valid_from FROM items \
                      WHERE id = $1 AND bank_id = $2",
                     &[&spec.prior_item_id, &spec.bank_id],
                 )
@@ -109,6 +109,7 @@ impl PostgresStore {
                     &spec.prior_item_id,
                 ));
             }
+            refuse_close_before_start(&spec.prior_item_id, row.get(4), &spec.timestamp)?;
             let close = close_stamp(&prior_from, &spec.timestamp);
             let n = tx
                 .execute(

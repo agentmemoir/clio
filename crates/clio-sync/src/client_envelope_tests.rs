@@ -120,6 +120,7 @@ fn sealed(bank: &str, id: &str, op: &str, key: &SyncCipherKey) -> SyncMutation {
 pub(crate) fn hand_push(addr: &str, payload_bank: &str, mutation: SyncMutation) {
     let ack: PushAck = post_json(
         addr,
+        None,
         "/sync/push",
         Some(TOKEN),
         &serde_json::to_value(&SyncPayload {

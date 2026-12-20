@@ -18,7 +18,9 @@
 //! Changes to Postgres triple read/end SQL should normally require changes here.
 
 use crate::item_persist::open_context;
-use crate::migrate::{IntoAmError, canonical_stamp, close_stamp, now_iso};
+use crate::migrate::{
+    IntoAmError, canonical_stamp, close_stamp, now_iso, refuse_close_before_start,
+};
 use crate::postgres::PostgresStore;
 use crate::triple_map::{filter_triples, map_triple_row, query_where_clause};
 use clio_types::{AmError, ErrorCode, TripleEndOutcome, TripleQuery, TripleRecord};
@@ -208,7 +210,7 @@ impl PostgresStore {
             let mut tx = client.transaction().am("triple_end begin")?;
             let rows = tx
                 .query(
-                    "SELECT id, object_ciphertext, tx_from FROM triples
+                    "SELECT id, object_ciphertext, tx_from, valid_from, valid_until FROM triples
                      WHERE bank_id = $1 AND subject = $2 AND predicate = $3
                        AND tx_until IS NULL
                      FOR UPDATE",
@@ -231,6 +233,9 @@ impl PostgresStore {
                     )? != wanted
                 {
                     continue;
+                }
+                if r.get::<_, Option<String>>(4).is_none() {
+                    refuse_close_before_start(&id, r.get(3), valid_until)?;
                 }
                 closed.push((id, tx_from));
             }
@@ -318,7 +323,7 @@ pub(crate) fn invalidate_item_tx(
     let ts = now_iso();
     let row = tx
         .query_opt(
-            "SELECT valid_until, tx_until, category, epistemic_kind, tx_from
+            "SELECT valid_until, tx_until, category, epistemic_kind, tx_from, valid_from
              FROM items WHERE id = $1 AND bank_id = $2",
             &[&item_id, &bank_id],
         )
@@ -341,6 +346,7 @@ pub(crate) fn invalidate_item_tx(
             replacement_id: replacement_id.map(str::to_owned),
         });
     }
+    refuse_close_before_start(item_id, r.get(5), valid_until)?;
     let tx_until = canonical_stamp(tx_until).unwrap_or_else(|| tx_until.to_owned());
     let tx_close = close_stamp(&row_tx_from, &tx_until);
     let n = tx

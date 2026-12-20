@@ -401,3 +401,38 @@ fn blank_gist_candidate_is_skipped() {
         "blank gist must not overwrite"
     );
 }
+
+/// Records the source text the extractor was handed.
+#[derive(Debug, Default)]
+struct CapturingExtractor(std::sync::Mutex<String>);
+
+impl Extractor for CapturingExtractor {
+    fn extract(&self, req: &ExtractRequest) -> Result<ExtractCandidate, AmError> {
+        self.0.lock().unwrap().clone_from(&req.source_text);
+        RegenExtractor.extract(req)
+    }
+}
+
+#[test]
+fn a_snapshot_secret_field_is_masked_in_the_source_text() {
+    let s = state();
+    store_item(&s, "bank-a", "itm-secret", true);
+    let mut item = s
+        .store
+        .get_memory_item("bank-a", "itm-secret")
+        .unwrap()
+        .unwrap();
+    item.snapshot = Some(json!({"entity": "dark mode", "password": "hunter2"}));
+    s.store.update_memory_item(&item, "agent").unwrap();
+    let extractor = CapturingExtractor::default();
+
+    call_summarize(
+        &s,
+        json!({"scope": "itm-secret", "bank": "bank-a"}),
+        &extractor,
+    );
+
+    let sent = extractor.0.lock().unwrap().clone();
+    assert!(sent.contains("dark mode"), "{sent}");
+    assert!(!sent.contains("hunter2"), "{sent}");
+}

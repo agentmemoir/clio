@@ -135,7 +135,8 @@ fn postgres_a_revision_appends_and_keeps_the_earlier_list() {
 
     let mut second = r.clone();
     second.revision = 2;
-    second.distilled_at = "1767312000000".to_owned();
+    // Later than the first revision's start, which the close requires.
+    second.distilled_at = "1782864000000".to_owned();
     second.record_evidence(
         vec![
             EvidenceEntry::new(s1.clone(), Some("1767225600000")).unwrap(),

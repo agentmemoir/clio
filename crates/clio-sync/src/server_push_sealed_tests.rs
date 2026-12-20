@@ -86,6 +86,7 @@ fn serve_sealed() -> Sealed {
             max_envelope_skew_secs: None,
             device_id: "srv-1".into(),
             sync_key: Some(Arc::new(paired_key())),
+            tls: None,
         },
         Arc::clone(&denial) as Arc<dyn ErasureDenial>,
     )

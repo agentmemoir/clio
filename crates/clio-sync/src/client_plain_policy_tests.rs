@@ -12,6 +12,7 @@
 //!   sealed and at a keyless node, and the no-effect assertions that go with
 //!   each
 //! - The remedy the keyless refusal names, so an operator can act on it
+//! - The send side: a keyless export is refused before any connection
 //!
 //! ## Does not own
 //! - The envelope binding of a sealed row (`client_envelope_tests`)
@@ -30,7 +31,7 @@
 
 use crate::client::client_envelope_tests::{BANK, Receiver, VICTIM, hand_push, held_key};
 use crate::client::client_tests::{TOKEN, cfg, create_item, serve, sqlite};
-use crate::client::{pull, pull_with_denial};
+use crate::client::{pull, pull_with_denial, push};
 use crate::client_refusal::{PLAINTEXT_REFUSED_KEYLESS_REASON, PLAINTEXT_REFUSED_REASON};
 use crate::credential_fixtures::{Scratch, record_as};
 use crate::crypto::SyncCipherKey;
@@ -123,6 +124,7 @@ fn denial_relay(banks: &[&str]) -> (SyncServer, Arc<FakeDenial>) {
             max_envelope_skew_secs: None,
             device_id: "srv-1".into(),
             sync_key: None,
+            tls: None,
         },
         Arc::clone(&denial) as Arc<dyn ErasureDenial>,
     )
@@ -327,4 +329,17 @@ fn keyless_refusal_reason_names_the_remedy() {
         "the refusal names the discard path: {detail}"
     );
     r.server.stop();
+}
+
+/// The library entry point itself refuses a keyless export: `127.0.0.1:1` has
+/// no listener, so a call that reached the transport would fail differently.
+#[test]
+fn keyless_push_is_refused_before_any_connection() {
+    let a = sqlite();
+    create_item(&a, "bk", "i-1", "never leaves in the clear");
+    let cfg = cfg("dev-keyless", &a, "127.0.0.1:1", Vec::new());
+    let err = push(&cfg, &["bk".to_owned()]).expect_err("a keyless export is refused");
+    assert_eq!(err.code, clio_types::ErrorCode::ConfigCorrupt, "{err:?}");
+    assert!(err.message.contains("no sync key"), "{err}");
+    assert!(err.message.contains("clio sync keygen"), "{err}");
 }

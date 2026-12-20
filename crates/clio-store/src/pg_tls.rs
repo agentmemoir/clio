@@ -268,7 +268,9 @@ pub(crate) fn config_is_local(config: &Config) -> bool {
 /// string. A rejection from the driver is passed through with its own message.
 pub fn parse_connection(url: &str) -> Result<Connection, String> {
     let scheme = url_scheme(url).ok_or_else(|| {
-        format!("database url must start with postgres:// or postgresql://, got `{url}`")
+        // The value is not echoed: with no scheme there is no address shape to
+        // find a password in, so nothing could redact it.
+        "database url must start with postgres:// or postgresql://".to_owned()
     })?;
     if scheme != "postgres" && scheme != "postgresql" {
         return Err(format!(

@@ -185,7 +185,7 @@ fn an_argument_no_handler_acts_on_is_still_refused_by_name() {
             "belief_observe",
             "allow_duplicate",
             json!({
-                "proposition": "p", "confidence": 0.5, "evidence_ref": "e",
+                "subject_id": "subj-belief", "proposition": "p", "confidence": 0.5, "evidence_ref": "e",
                 "source_type": "user_stated", "allow_duplicate": true
             }),
         ),

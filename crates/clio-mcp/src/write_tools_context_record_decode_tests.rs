@@ -81,7 +81,7 @@ fn base_args(tool: &str, tag: &str) -> Value {
             "object": "v1", "epistemic_kind": "fact", "bank": "bank-a"
         }),
         "belief_observe" => json!({
-            "proposition": format!("Proposition {tag} is held"),
+            "subject_id": "subj-belief", "proposition": format!("Proposition {tag} is held"),
             "confidence": 0.8, "evidence_ref": "turn_1",
             "source_type": "agent_inferred", "bank": "bank-a"
         }),

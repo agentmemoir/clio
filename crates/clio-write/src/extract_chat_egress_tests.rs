@@ -162,6 +162,20 @@ fn tool_payload_secrets_are_masked_before_egress() {
 }
 
 #[test]
+fn schema_template_and_payload_prose_secrets_are_scrubbed_before_egress() {
+    let snapshot = json!({"entity": "api_key: sk-live-SECRET"});
+    let req = ExtractRequest {
+        tool_payload: Some(json!({"note": "password: hunter2"})),
+        schema_template: snapshot,
+        ..request("Ada")
+    };
+    let msg = build_user_message(&req);
+    assert!(!msg.contains("sk-live-SECRET"), "{msg}");
+    assert!(!msg.contains("hunter2"), "{msg}");
+    assert!(msg.contains("<schema_template>"), "{msg}");
+}
+
+#[test]
 fn missing_context_emits_no_source_context_section() {
     let msg = build_user_message(&request("Ada likes tea"));
     assert!(!msg.contains("<source_context>"));

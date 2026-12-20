@@ -69,6 +69,7 @@ pub(crate) fn serve(
         max_envelope_skew_secs: None,
         device_id: "srv-1".into(),
         sync_key: None,
+        tls: None,
     })
     .expect("serve");
     if let Some(scratch) = scratch {
@@ -235,6 +236,7 @@ fn t24_04_refuses_anonymous_bind_outside_dev_mode() {
         max_envelope_skew_secs: None,
         device_id: "srv-1".into(),
         sync_key: None,
+        tls: None,
     });
     assert!(err.is_err());
 }
@@ -315,6 +317,7 @@ fn dev_mode_public_bind_without_a_credential_is_refused() {
         max_envelope_skew_secs: None,
         device_id: "srv-1".into(),
         sync_key: None,
+        tls: None,
     })
     .err()
     .expect("a public dev bind without a credential is refused");

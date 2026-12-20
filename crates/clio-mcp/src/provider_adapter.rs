@@ -17,7 +17,7 @@
 //!
 //! ## Does not own
 //! - MCP argument decoding or routing (`portability_tools.rs`)
-//! - Underlying HTTP transport (`clio-index::get_json`)
+//! - Which fetch a page takes and its retries (`provider_http`)
 //! - Gated admission decision logic (`clio-admission`)
 //! - Durable storage SQL (`clio-store`)
 //!
@@ -31,7 +31,6 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration;
 
 use clio_admission::AdmissionPolicy;
 use clio_admission::gated::{GateRequest, gated_create_raw};
@@ -44,13 +43,13 @@ use clio_types::{
 };
 use serde_json::{Value, json};
 
+use crate::provider_http::fetch_with_retry;
 use crate::runtime::{McpState, StderrSinks, StoreSignals};
 use crate::write_tools::{admission_policy, opt_bool, opt_str};
 
 const DEFAULT_MEM0_BASE_URL: &str = "https://api.mem0.ai/v1";
 const DEFAULT_PAGE_SIZE: u64 = 50;
 const DEFAULT_MAX_ITEMS: u64 = 500;
-const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The environment the credential fallback reads, as a seam a test can supply.
 pub(crate) type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -80,7 +79,7 @@ pub(crate) fn import_mem0(
 
     let base_url =
         crate::provider_destination::checked_base_url(state, options, DEFAULT_MEM0_BASE_URL)?;
-    let sanctioned = crate::provider_destination::allowlisted_host(state, base_url);
+    let (sanctioned, env) = crate::provider_destination::key_scope(state, base_url, env);
     let user_id = opt_str(options, "user_id");
     let agent_id = opt_str(options, "agent_id");
     let page_size = options
@@ -94,7 +93,7 @@ pub(crate) fn import_mem0(
         .unwrap_or(DEFAULT_MAX_ITEMS)
         .max(1);
 
-    let auth_header = crate::provider_credentials::authorization(args, env, sanctioned)?;
+    let auth_header = crate::provider_credentials::authorization(args, &env, sanctioned)?;
 
     let policy = admission_policy(state, ctx.bank.as_str());
     let signals = StoreSignals::new(Arc::clone(&state.store), Arc::clone(&state.index));
@@ -111,7 +110,7 @@ pub(crate) fn import_mem0(
 
     loop {
         let url = build_mem0_url(base_url, page, page_size, user_id, agent_id);
-        let resp = fetch_with_retry(&url, auth_header.as_deref())?;
+        let resp = fetch_with_retry(state, &url, auth_header.as_deref())?;
         let items = parse_mem0_items(&resp)?;
         if items.is_empty() {
             break;
@@ -183,7 +182,7 @@ pub(crate) fn import_mem0(
     Ok(json!({
         "ok": true,
         "provider": "mem0",
-        "credentials_masked": crate::provider_credentials::masked_credentials(args, env, sanctioned),
+        "credentials_masked": crate::provider_credentials::masked_credentials(args, &env, sanctioned),
         "report": serde_json::to_value(&report).expect("import report serializes"),
         "writes_performed": if dry_run { 0 } else { would_create },
         "bank": ctx.bank.as_str()
@@ -354,29 +353,6 @@ fn percent_encode(value: &str) -> String {
         }
     }
     out
-}
-
-fn fetch_with_retry(url: &str, auth_header: Option<&str>) -> Result<Value, AmError> {
-    let mut attempts = 0u64;
-    loop {
-        attempts += 1;
-        match clio_index::get_json(url, HTTP_TIMEOUT, auth_header) {
-            Ok(val) => return Ok(val),
-            Err(err) if attempts < 3 && is_retryable_error(&err) => {
-                std::thread::sleep(Duration::from_millis(50 * attempts));
-            }
-            Err(err) => return Err(err),
-        }
-    }
-}
-
-fn is_retryable_error(err: &AmError) -> bool {
-    let text = err.to_string();
-    text.contains("HTTP 429")
-        || text.contains("HTTP 503")
-        || text.contains("sidecar unreachable")
-        || text.contains("timed out")
-        || text.contains("connect failed")
 }
 
 fn parse_mem0_items(resp: &Value) -> Result<Vec<Value>, AmError> {

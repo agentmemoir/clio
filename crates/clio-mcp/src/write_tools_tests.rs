@@ -141,7 +141,7 @@ fn triple_add_gated_and_triple_end_expires() {
         "triple_end",
         json!({
             "subject": "rust", "predicate": "used_by", "object": "agent",
-            "valid_until": "2026-01-01T00:00:00Z", "bank": "bank-a"
+            "valid_until": "2100-01-01T00:00:00Z", "bank": "bank-a"
         }),
     );
     assert_eq!(end["ok"], json!(true), "{end}");
@@ -198,7 +198,7 @@ fn discard_requires_confirm_to_mutate() {
 fn belief_observe_create_then_append() {
     let s = state();
     let args = json!({
-        "proposition": "Deploys on Fridays are risky",
+        "subject_id": "subj-belief", "proposition": "Deploys on Fridays are risky",
         "confidence": 0.7,
         "evidence_ref": "ev-1",
         "source_type": "user_stated",
@@ -210,6 +210,37 @@ fn belief_observe_create_then_append() {
     let append = call(&s, "belief_observe", args);
     assert_eq!(append["ok"], json!(true), "{append}");
     assert_eq!(append["outcome"], json!("appended"));
+}
+
+/// A belief is always written under a caller-named data subject, so erasing
+/// that subject erases it. A call that names none is refused before any write.
+#[test]
+fn belief_observe_without_a_subject_is_refused_before_any_write() {
+    let s = state();
+    let mut args = json!({
+        "proposition": "Deploys on Fridays are risky",
+        "confidence": 0.7,
+        "evidence_ref": "ev-1",
+        "source_type": "user_stated",
+        "bank": "bank-a"
+    });
+    let refused = call(&s, "belief_observe", args.clone());
+    assert_eq!(refused["ok"], json!(false), "{refused}");
+    assert_eq!(refused["code"], json!("invalid_argument"), "{refused}");
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("subject_id"),
+        "{refused}"
+    );
+    args["subject_id"] = json!("subj-belief");
+    let created = call(&s, "belief_observe", args);
+    assert_eq!(
+        created["outcome"],
+        json!("created"),
+        "the refusal wrote nothing: {created}"
+    );
 }
 
 #[test]
@@ -314,7 +345,7 @@ fn triple_end_with_object_filter_and_graph_link_invalid_args() {
         "triple_end",
         json!({
             "subject": "s1", "predicate": "p1", "object": "o1",
-            "valid_until": "2026-01-01T00:00:00Z", "bank": "bank-a"
+            "valid_until": "2100-01-01T00:00:00Z", "bank": "bank-a"
         }),
     );
     assert_eq!(end["ok"], json!(true), "{end}");
@@ -329,7 +360,7 @@ fn triple_end_with_object_filter_and_graph_link_invalid_args() {
         "belief_observe",
         json!({
             "proposition": "p", "evidence_ref": "e", "source_type": "user_stated",
-            "bank": "bank-a"
+            "subject_id": "subj-belief", "bank": "bank-a"
         }),
     );
     assert_eq!(belief["ok"], json!(false), "missing confidence rejected");

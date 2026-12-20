@@ -40,10 +40,10 @@ use crate::denial_guard::CarrierAuthority;
 use crate::protocol::{PushAck, SyncContent, SyncMutation, encode_cursor};
 use crate::server::{ServeOptions, bank_authorized};
 use crate::server_conn::{write_json, write_status_error};
+use crate::tls::Conn;
 use clio_store::DenialVerdict;
 use clio_types::{AmError, ErrorCode};
 use serde_json::Value;
-use std::net::TcpStream;
 
 /// The refusal a served mutation carrying plaintext content gets. It names
 /// what this node stores and the remedy the sending peer can act on: seal the
@@ -289,7 +289,7 @@ fn banks_to_lock(
 
 pub(crate) fn handle_push(
     options: &ServeOptions,
-    stream: TcpStream,
+    stream: Conn,
     body: &str,
     auth: &AuthOutcome,
 ) -> Result<(), AmError> {

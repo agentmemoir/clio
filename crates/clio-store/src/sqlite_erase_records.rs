@@ -121,9 +121,10 @@ pub(crate) fn delete_item_edges(
 /// returns the deleted belief ids.
 ///
 /// A belief's proposition is sealed under the subject DEK, but its
-/// `proposition_key` (the normalized proposition) and its confidence history
-/// (evidence references) are plaintext, so shredding the DEK leaves them
-/// readable. Deleting the rows is what makes the erasure complete.
+/// `proposition_key` (a keyed digest of the normalized proposition, which the
+/// store's key can still match) and its confidence history (evidence
+/// references, plaintext) outlive the DEK. Deleting the rows is what makes the
+/// erasure complete.
 pub(crate) fn purge_beliefs(
     tx: &rusqlite::Transaction<'_>,
     bank_id: &str,

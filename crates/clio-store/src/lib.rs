@@ -53,6 +53,7 @@ mod batch_test_support_tests;
 #[cfg(test)]
 #[path = "batch_tests_persona.rs"]
 mod batch_tests_persona;
+mod belief_key;
 mod belief_store;
 mod belief_tx;
 mod bootstrap;
