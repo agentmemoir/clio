@@ -335,7 +335,7 @@ fn validate(args: &EraseArgs<'_>) -> Result<(), AmError> {
     if args.ctx.bank.as_str().is_empty() {
         return Err(AmError::new(ErrorCode::MissingBank, "bank is required"));
     }
-    clio_types::validate_subject_id(args.subject_id)?;
+    clio_types::validate_erasure_subject_id(args.subject_id)?;
     if args.legal_basis.trim().is_empty() {
         return Err(AmError::new(
             ErrorCode::InvalidArgument,

@@ -10,6 +10,7 @@
 //! - `PersistedSlot` (subject id, version, optional base64 key)
 //! - The `KmsDb` connection modes (in-memory and lazily opened file)
 //! - The schema, pragmas, format-version gate, and `get`/`insert`/`shred`
+//! - The store's random bank-slot tag, kept in `meta`
 //! - The plaintext boundary of `KmsDb`
 //!
 //! ## Does not own
@@ -52,6 +53,9 @@ use std::path::{Path, PathBuf};
 
 /// DEK length in bytes.
 pub(crate) const KEY_LEN: usize = 32;
+
+/// Reads the store's random bank-slot tag, 16 bytes as hex.
+const BANK_TAG_READ: &str = "SELECT value FROM meta WHERE key = 'bank_slot_tag'";
 
 /// SQLite file magic.
 pub(crate) const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
@@ -157,8 +161,8 @@ impl KmsDb {
     /// absent. The reserved lexical blind-index slot names key infrastructure,
     /// not a data subject, so it is not counted (see
     /// [`crate::dek::BLIND_INDEX_KEY_SUBJECT`]), and neither is a bank's own
-    /// slot ([`clio_types::BANK_KEY_SLOT_PREFIX`]): a one-subject store must not
-    /// report two subjects to a backup operator.
+    /// slot, which carries this store's bank-slot tag: a one-subject store must
+    /// not report two subjects to a backup operator.
     ///
     /// # Errors
     /// The store file appeared but cannot be opened or read.
@@ -169,7 +173,9 @@ impl KmsDb {
         let count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM slots WHERE subject_id != ?1 \
-                 AND substr(subject_id, 1, length(?2)) != ?2",
+                 AND NOT EXISTS (SELECT 1 FROM meta WHERE meta.key = 'bank_slot_tag' \
+                 AND substr(slots.subject_id, 1, length(?2) + length(meta.value) + 1) \
+                 = ?2 || meta.value || ':')",
                 params![
                     crate::dek::BLIND_INDEX_KEY_SUBJECT,
                     clio_types::BANK_KEY_SLOT_PREFIX
@@ -232,6 +238,36 @@ impl KmsDb {
         )
         .am("remove DEK slot")?;
         Ok(())
+    }
+
+    /// The store's bank-slot tag; `None` when the store or its tag is absent.
+    ///
+    /// # Errors
+    /// The store file appeared but cannot be opened or read.
+    pub(crate) fn bank_tag(&mut self) -> Result<Option<String>, AmError> {
+        let Some(conn) = self.connection()? else {
+            return Ok(None);
+        };
+        conn.query_row(BANK_TAG_READ, [], |row| row.get(0))
+            .optional()
+            .am("read bank-slot tag")
+    }
+
+    /// The store's bank-slot tag, creating the store and the tag when missing.
+    ///
+    /// # Errors
+    /// The store cannot be created, written, or read.
+    pub(crate) fn ensure_bank_tag(&mut self) -> Result<String, AmError> {
+        let conn = self.connection_creating()?;
+        // Conflict-safe, so two writers agree on one tag.
+        let fresh = crate::sqlite_snapshot::hex(&rand::random::<[u8; 16]>());
+        conn.execute(
+            "INSERT OR IGNORE INTO meta (key, value) VALUES ('bank_slot_tag', ?1)",
+            [fresh],
+        )
+        .am("store bank-slot tag")?;
+        conn.query_row(BANK_TAG_READ, [], |row| row.get(0))
+            .am("read bank-slot tag")
     }
 
     /// True when the slots live in a file, which is what decides whether the
@@ -355,3 +391,7 @@ mod local_kms_db_envelope_tests;
 #[cfg(test)]
 #[path = "local_kms_db_remove_tests.rs"]
 mod local_kms_db_remove_tests;
+
+#[cfg(test)]
+#[path = "local_kms_db_bank_tag_tests.rs"]
+mod local_kms_db_bank_tag_tests;

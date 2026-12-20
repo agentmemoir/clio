@@ -60,11 +60,12 @@ fn journal_content_is_bound_to_its_bank() {
 
 #[test]
 fn a_nested_carrier_subject_names_the_sealing_dek() {
+    let kms = clio_store::LocalDevKms::new();
     let task = serde_json::json!({"item": {"subject_id": "subj-t"}, "task": {"task_id": "t"}});
-    assert_eq!(journal_seal_slot("bank-1", &task), "subj-t");
+    assert_eq!(journal_seal_slot(&kms, "bank-1", &task).unwrap(), "subj-t");
     let top = serde_json::json!({"subject_id": "subj-b", "item": {"subject_id": "other"}});
     assert_eq!(
-        journal_seal_slot("bank-1", &top),
+        journal_seal_slot(&kms, "bank-1", &top).unwrap(),
         "subj-b",
         "the payload's own subject wins"
     );
@@ -83,7 +84,10 @@ fn a_payload_without_a_subject_is_sealed_under_the_bank_slot() {
     let row = journal_row(&engine, &persona).expect("row");
     let sealed = row.content_sealed.as_deref().expect("sealed");
     let envelope = clio_store::CiphertextEnvelope::from_storage_string(sealed).expect("envelope");
-    assert_eq!(envelope.subject_id, clio_types::bank_key_slot("bank-1"));
+    assert_eq!(
+        envelope.subject_id,
+        clio_store::bank_slot(&*kms, "bank-1").unwrap()
+    );
     assert!(clio_types::validate_subject_id(&envelope.subject_id).is_err());
 
     kms.destroy_dek("sync-journal")

@@ -19,7 +19,6 @@ use crate::journal_seal::{JOURNAL_FIELD, journal_seal_slot};
 use crate::sqlite::SqliteStore;
 use crate::sync_store::SyncStore;
 use crate::test_unique::{scratch_dir, unique};
-use clio_types::bank_key_slot;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -99,18 +98,17 @@ fn sealed_of(store: &SqliteStore, bank: &str, mutation_id: &str) -> String {
 
 #[test]
 fn the_slot_is_the_payload_subject_its_keyed_form_or_the_bank_slot() {
+    let kms = LocalDevKms::new();
+    let slot = |content: &serde_json::Value| journal_seal_slot(&kms, "bank-a", content).unwrap();
     let generated =
         json!({"id": "bel-1", "subject_id": "belief:likes tea", "proposition": "likes tea"});
-    assert_eq!(journal_seal_slot("bank-a", &generated), "belief:bel-1");
+    assert_eq!(slot(&generated), "belief:bel-1");
     let real = json!({"id": "bel-2", "subject_id": "belief:tea", "proposition": "likes tea"});
-    assert_eq!(journal_seal_slot("bank-a", &real), "belief:tea");
+    assert_eq!(slot(&real), "belief:tea");
     let nested = json!({"item": {"subject_id": "alice"}});
-    assert_eq!(journal_seal_slot("bank-a", &nested), "alice");
+    assert_eq!(slot(&nested), "alice");
     let persona = json!({"attr_key": "tone"});
-    assert_eq!(
-        journal_seal_slot("bank-a", &persona),
-        bank_key_slot("bank-a")
-    );
+    assert_eq!(slot(&persona), crate::bank_slot(&kms, "bank-a").unwrap());
 }
 
 #[test]
@@ -132,7 +130,10 @@ fn a_row_without_a_subject_moves_off_the_fixed_slot_at_open() {
 
     let store = SqliteStore::open(&path, Arc::clone(&dyn_kms)).unwrap();
     let moved = sealed_of(&store, &bank, "m-persona");
-    assert_eq!(slot_of(&moved), bank_key_slot(&bank));
+    assert_eq!(
+        slot_of(&moved),
+        crate::bank_slot(kms.as_ref(), &bank).unwrap()
+    );
     let kept = sealed_of(&store, &bank, "m-named");
     assert_eq!(slot_of(&kept), "sync-journal", "a subject's own row stays");
     // Erasing the subject named `sync-journal` leaves the bank's copy readable.

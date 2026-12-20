@@ -36,7 +36,7 @@ use crate::sqlite::SqliteStore;
 pub(crate) use crate::sqlite_persona::tx_write::{
     put_preference_state_tx_audited, put_stable_entry_tx_audited,
 };
-use clio_types::{AmError, PersonaDocument, PersonaPreference, PersonaStableEntry, bank_key_slot};
+use clio_types::{AmError, PersonaDocument, PersonaPreference, PersonaStableEntry};
 use rusqlite::{OptionalExtension, params};
 
 mod tx_write;
@@ -79,7 +79,8 @@ impl PersonaStore for SqliteStore {
         entry.validate()?;
         require_actor(actor)?;
         persona_require_nonempty(&entry.bank_id, "bank_id")?;
-        let dek_ref = self.kms().ensure_dek(&bank_key_slot(&entry.bank_id))?;
+        let slot = crate::bank_slot::bank_slot(self.kms().as_ref(), &entry.bank_id)?;
+        let dek_ref = self.kms().ensure_dek(&slot)?;
         let id = unique_persona_id("pse", &entry.bank_id, &entry.key);
         let row_id = stable_row_id(&entry.bank_id, &entry.key, &entry.as_of, &id);
         let cipher =

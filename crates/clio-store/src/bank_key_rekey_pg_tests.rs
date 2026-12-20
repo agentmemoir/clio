@@ -23,7 +23,6 @@ use crate::persona_store::PersonaStore;
 use crate::postgres::PostgresStore;
 use crate::store::Store;
 use crate::test_unique::unique;
-use clio_types::bank_key_slot;
 use std::sync::Arc;
 
 fn open(kms: &Arc<dyn DekProvider>) -> PostgresStore {
@@ -146,7 +145,9 @@ fn postgres_content_an_earlier_build_sealed_under_the_bank_id_moves_at_open() {
     let store = open(&dyn_kms);
     let moved = slots(&store, &bank);
     assert!(
-        moved.iter().all(|s| *s == bank_key_slot(&bank)),
+        moved
+            .iter()
+            .all(|s| *s == crate::bank_slot(kms.as_ref(), &bank).unwrap()),
         "{moved:?}"
     );
     assert_readable(&store, &bank);

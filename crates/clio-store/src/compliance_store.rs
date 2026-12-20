@@ -81,12 +81,18 @@ impl BankPurge {
 }
 
 /// Validate the shared erasure-input contract before opening a transaction.
-pub(crate) fn validate_spec(spec: &SubjectEraseSpec<'_>) -> Result<(), AmError> {
+pub(crate) fn validate_spec(
+    spec: &SubjectEraseSpec<'_>,
+    kms: &dyn crate::DekProvider,
+) -> Result<(), AmError> {
     if spec.bank_id.is_empty() {
         return Err(AmError::new(ErrorCode::MissingBank, "bank is required"));
     }
     // A reserved key slot is never a subject, so no erasure can destroy one.
-    clio_types::validate_subject_id(spec.subject_id)?;
+    // An id an earlier build stored with the bank-slot prefix stays erasable:
+    // a bank slot carries this key store's tag, which such an id cannot name.
+    clio_types::validate_erasure_subject_id(spec.subject_id)?;
+    crate::bank_slot::refuse_bank_slot(kms, spec.subject_id)?;
     if spec.request_id.trim().is_empty() || spec.legal_basis.trim().is_empty() {
         return Err(AmError::new(
             ErrorCode::InvalidArgument,
@@ -279,3 +285,7 @@ mod compliance_store_subject_shred_guard_tests;
 #[cfg(test)]
 #[path = "compliance_store_subject_id_tests.rs"]
 mod compliance_store_subject_id_tests;
+
+#[cfg(test)]
+#[path = "compliance_store_legacy_subject_tests.rs"]
+mod compliance_store_legacy_subject_tests;

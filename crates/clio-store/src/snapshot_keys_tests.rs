@@ -22,10 +22,9 @@
 use super::*;
 use crate::kms_migrate::install_test_key;
 use crate::local_kms_db::KmsDb;
-use std::path::{Path, PathBuf};
-
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
 
 /// A scratch directory removed when the guard drops.
 ///
@@ -67,7 +66,8 @@ fn key_store_with_subjects(path: &Path, subjects: &[&str]) {
 fn a_bank_key_slot_is_not_counted_as_a_subject() {
     let scratch = Scratch::new("bank-slot");
     let path = scratch.join("clio.db.kms.json");
-    let bank_slot = clio_types::bank_key_slot("bank-a");
+    let tag = KmsDb::open(path.clone()).and_then(|mut keys| keys.ensure_bank_tag());
+    let bank_slot = clio_types::bank_key_slot(&tag.expect("the bank-slot tag"), "bank-a");
     key_store_with_subjects(&path, &["subject-a", &bank_slot]);
 
     let member = key_member_source(Some(&path))

@@ -81,8 +81,8 @@ pub use persona::{
 };
 pub use read::{RetrieveHit, SearchDomain};
 pub use subject::{
-    BANK_KEY_SLOT_PREFIX, BLIND_INDEX_KEY_SUBJECT, bank_key_slot, validate_key_slot,
-    validate_subject_id,
+    BANK_KEY_SLOT_PREFIX, BLIND_INDEX_KEY_SUBJECT, bank_key_slot, names_bank_slot,
+    validate_erasure_subject_id, validate_key_slot, validate_subject_id,
 };
 pub use tokens::estimate_tokens;
 pub use triple::{

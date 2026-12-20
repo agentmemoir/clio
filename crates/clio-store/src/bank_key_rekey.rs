@@ -7,7 +7,7 @@
 //! An earlier build sealed persona records and MemTree summary gists under
 //! the key slot the bank id names, which a data subject with the same id
 //! shares. This pass opens each such value and seals it again under the
-//! bank's own slot (`clio_types::bank_key_slot`).
+//! bank's own slot (`crate::bank_slot`).
 //!
 //! ## Owns
 //! - The list of bank-sealed columns and how each column binds its row id
@@ -35,6 +35,17 @@ use crate::migrate::IntoAmError;
 use crate::persona_store::{preference_row_id, stable_row_id};
 use clio_types::{AmError, BANK_KEY_SLOT_PREFIX, ErrorCode, bank_key_slot};
 use zeroize::Zeroizing;
+
+/// The envelope head of a value under this key store's bank slots, which the
+/// scan binds as its one parameter. Before the key store has a tag, no value
+/// is under a tagged slot, so the bare prefix stands in.
+fn own_slot_head(kms: &dyn DekProvider) -> Result<String, AmError> {
+    let prefix = kms.bank_slot_tag()?.map_or_else(
+        || BANK_KEY_SLOT_PREFIX.to_owned(),
+        |tag| bank_key_slot(&tag, ""),
+    );
+    Ok(format!("{{\"subject_id\":\"{prefix}"))
+}
 
 /// One column that holds content sealed under a bank's key.
 struct Column {
@@ -94,11 +105,10 @@ const COLUMNS: [Column; 4] = [
 impl Column {
     /// Rows whose value may still be sealed under the bank id's slot. The
     /// envelope JSON starts with its slot name, so a row already under its own
-    /// bank's slot is skipped in SQL; the decision is made on the parsed
-    /// envelope. The filter names the row's own bank, so a bank whose id
-    /// starts with the prefix is still scanned.
-    fn scan(&self) -> String {
-        let marker = format!("{{\"subject_id\":\"{BANK_KEY_SLOT_PREFIX}");
+    /// bank's slot (`head`, the bound [`own_slot_head`]) is skipped in SQL;
+    /// the decision is made on the parsed envelope. The filter names the row's
+    /// own bank, so a bank whose id starts with the prefix is still scanned.
+    fn scan(&self, head: &str) -> String {
         let parts = if self.parts.is_empty() {
             String::new()
         } else {
@@ -107,10 +117,9 @@ impl Column {
         format!(
             "SELECT {col}, id, bank_id{parts} FROM {table} \
              WHERE {col} IS NOT NULL \
-             AND substr({col}, 1, {len} + length(bank_id) + 1) <> ('{marker}' || bank_id || '\"')",
+             AND substr({col}, 1, length({head}) + length(bank_id) + 1) <> ({head} || bank_id || '\"')",
             col = self.name,
             table = self.table,
-            len = marker.len(),
         )
     }
 
@@ -148,7 +157,8 @@ impl Column {
             Err(e) if crate::is_unreadable_content(&e) => return Ok(None),
             Err(e) => return Err(e),
         };
-        match kms.encrypt(self.field, &row_id, &bank_key_slot(bank_id), &plain) {
+        let slot = crate::bank_slot::bank_slot(kms, bank_id)?;
+        match kms.encrypt(self.field, &row_id, &slot, &plain) {
             Ok(sealed) => Ok(Some(sealed.to_storage_string())),
             Err(e) if crate::is_unreadable_content(&e) => Ok(None),
             Err(e) => Err(e),
@@ -171,13 +181,14 @@ pub(crate) fn rekey_sqlite(
     tx: &rusqlite::Transaction<'_>,
     kms: &dyn DekProvider,
 ) -> Result<usize, AmError> {
+    let head = own_slot_head(kms)?;
     let mut moved = 0;
     for column in &COLUMNS {
         let rows: Vec<Vec<String>> = {
-            let mut stmt = tx.prepare(&column.scan()).am("bank rekey scan")?;
+            let mut stmt = tx.prepare(&column.scan("?1")).am("bank rekey scan")?;
             let width = stmt.column_count();
             let mapped = stmt
-                .query_map([], |r| (0..width).map(|i| r.get(i)).collect())
+                .query_map([&head], |r| (0..width).map(|i| r.get(i)).collect())
                 .am("bank rekey scan")?;
             mapped.collect::<Result<_, _>>().am("bank rekey scan row")?
         };
@@ -202,10 +213,13 @@ pub(crate) fn rekey_postgres(
     client: &mut postgres::Client,
     kms: &dyn DekProvider,
 ) -> Result<usize, AmError> {
+    let head = own_slot_head(kms)?;
     let mut tx = client.transaction().am("bank rekey begin")?;
     let mut moved = 0;
     for column in &COLUMNS {
-        let rows = tx.query(&column.scan(), &[]).am("bank rekey scan")?;
+        let rows = tx
+            .query(&column.scan("$1::text"), &[&head])
+            .am("bank rekey scan")?;
         let update = column.update(["$1", "$2", "$3"]);
         for row in &rows {
             let cipher: String = row.get(0);

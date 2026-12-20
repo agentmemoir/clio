@@ -18,7 +18,6 @@ use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::sync_store::SyncStore;
 use crate::test_unique::unique;
-use clio_types::bank_key_slot;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -66,7 +65,10 @@ fn postgres_journal_rows_move_to_their_payload_slot_at_open() {
 
     let store = open(&dyn_kms);
     let moved = sealed_of(&store, &bank, "m-persona");
-    assert_eq!(slot_of(&moved), bank_key_slot(&bank));
+    assert_eq!(
+        slot_of(&moved),
+        crate::bank_slot(kms.as_ref(), &bank).unwrap()
+    );
     assert_eq!(
         slot_of(&sealed_of(&store, &bank, "m-named")),
         "sync-journal"
