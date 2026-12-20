@@ -28,15 +28,18 @@ text is read as data and compared with rule ids. It is never run.
 Usage:
 
     python3 scripts/diff_scan_allow.py --findings scan.json \
-        --codeowners .github/CODEOWNERS --comments comments.json --runs runs.txt \
-        --head-sha <sha>
+        --codeowners .github/CODEOWNERS --comments comments.json --runs runs.txt
 
 Inputs:
   --findings    the scanner's --json output
   --codeowners  the CODEOWNERS file of the base branch
   --comments    the pull request's comments, as gh api --paginate prints them
   --runs        the created_at time of each run of the head commit, one per line
-  --head-sha    the pull request's head commit; empty on a push, so nothing is allowed
+
+The pull request's head commit is read from the PR_HEAD_SHA environment
+variable, which the workflow step already sets; it is empty on a push, so
+nothing is allowed there. An environment value rather than an argument keeps
+the workflow call the same for this script and the base branch's older copy.
 
 Exit codes: 0 no finding at or above --fail-on is left unallowed, 1 one is,
 2 an input could not be read.
@@ -46,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from datetime import datetime
@@ -148,7 +152,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--codeowners", required=True, type=Path)
     parser.add_argument("--comments", required=True, type=Path)
     parser.add_argument("--runs", required=True, type=Path)
-    parser.add_argument("--head-sha", required=True)
     parser.add_argument("--fail-on", default="high", choices=SEVERITIES)
     args = parser.parse_args(argv)
     try:
@@ -159,7 +162,8 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"::error::cannot read the scan inputs: {error}", file=sys.stderr)
         return 2
-    return report(hits, allowances(comments, owners, pushed_at, args.head_sha), args.fail_on, args.head_sha)
+    head_sha = os.environ.get("PR_HEAD_SHA", "").strip()
+    return report(hits, allowances(comments, owners, pushed_at, head_sha), args.fail_on, head_sha)
 
 
 if __name__ == "__main__":

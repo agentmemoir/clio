@@ -194,8 +194,7 @@ jobs:
             --findings "$RUNNER_TEMP/scan.json" \
             --codeowners ".policy-base/.github/CODEOWNERS" \
             --comments "$RUNNER_TEMP/comments.json" \
-            --runs "$RUNNER_TEMP/runs.txt" \
-            --head-sha "${PR_HEAD_SHA:-}"
+            --runs "$RUNNER_TEMP/runs.txt"
 
   url-check:
     name: New external URL check

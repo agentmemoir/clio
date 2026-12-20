@@ -14,6 +14,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import diff_scan_allow as f
 
@@ -56,10 +57,9 @@ def run(comments, hits=(TAMPER,), owners=OWNERS, runs=PUSHED + "\n", fail_on="hi
             "--comments", str(base / "comments.json"),
             "--runs", str(base / "runs.txt"),
             "--fail-on", fail_on,
-            "--head-sha", head,
         ]
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), mock.patch.dict("os.environ", {"PR_HEAD_SHA": head}):
             code = f.main(argv)
     return code, out.getvalue()
 
@@ -222,7 +222,7 @@ class ThresholdAndInputs(unittest.TestCase):
     def test_unreadable_input_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             missing = str(Path(tmp) / "missing.json")
-            code = f.main(["--findings", missing, "--codeowners", missing, "--comments", missing, "--runs", missing, "--head-sha", HEAD])
+            code = f.main(["--findings", missing, "--codeowners", missing, "--comments", missing, "--runs", missing])
         self.assertEqual(code, 2)
 
 
