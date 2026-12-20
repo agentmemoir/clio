@@ -55,11 +55,14 @@ const MOVE_POSTGRES: &str = "UPDATE beliefs SET subject_id = $1, proposition_cip
      context_cipher = $3 WHERE id = $4 AND subject_id = $5 AND proposition_ciphertext = $6 \
      AND context_cipher IS NOT DISTINCT FROM $7";
 
+/// The new subject's key row; zero rows when that subject was shredded.
 const KEY_SQLITE: &str = "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at) \
-     VALUES (?1, ?2, 'active', ?3, ?3) ON CONFLICT (subject_id) DO NOTHING";
+     VALUES (?1, ?2, 'active', ?3, ?3) ON CONFLICT (subject_id) DO UPDATE SET \
+     updated_at = excluded.updated_at WHERE subject_keys.shredded_at IS NULL";
 
 const KEY_POSTGRES: &str = "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at) \
-     VALUES ($1, $2, 'active', $3, $3) ON CONFLICT (subject_id) DO NOTHING";
+     VALUES ($1, $2, 'active', $3, $3) ON CONFLICT (subject_id) DO UPDATE SET \
+     updated_at = EXCLUDED.updated_at WHERE subject_keys.shredded_at IS NULL";
 
 /// Drop the old subject's key row once no record names that subject. The row
 /// holds the proposition text; the key itself stays in the key store.
@@ -145,18 +148,26 @@ impl Row {
             },
         };
         let subject_id = format!("{PREFIX}{}", self.id);
-        let dek_ref = kms.ensure_dek(&subject_id)?;
-        Ok(Some(Moved {
-            proposition_cipher: seal_proposition(kms, &self.id, &subject_id, &proposition)?,
-            context_cipher: seal_belief_context(
-                kms,
-                &self.id,
-                &subject_id,
-                context.as_deref().map(String::as_str),
-            )?,
-            subject_id,
-            dek_ref,
-        }))
+        // A destroyed key under the new subject refuses the seal: the belief
+        // stays where it is rather than failing the open.
+        let sealed = (|| {
+            Ok::<_, AmError>(Moved {
+                dek_ref: kms.ensure_dek(&subject_id)?,
+                proposition_cipher: seal_proposition(kms, &self.id, &subject_id, &proposition)?,
+                context_cipher: seal_belief_context(
+                    kms,
+                    &self.id,
+                    &subject_id,
+                    context.as_deref().map(String::as_str),
+                )?,
+                subject_id: subject_id.clone(),
+            })
+        })();
+        match sealed {
+            Ok(moved) => Ok(Some(moved)),
+            Err(e) if crate::is_unreadable_content(&e) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -238,8 +249,18 @@ pub(crate) fn move_generated_subjects_postgres(
     let mut moved = 0;
     for row in &rows {
         let Some(to) = row.plan(kms)? else { continue };
-        tx.execute(KEY_POSTGRES, &[&to.subject_id, &to.dek_ref, &now_iso()])
+        // The erasure's lock order: subject locks first, in a fixed order.
+        let mut subjects = [row.subject_id.as_str(), to.subject_id.as_str()];
+        subjects.sort_unstable();
+        for subject in subjects {
+            crate::postgres_memory::lock_subject_write_tx(&mut tx, subject)?;
+        }
+        let key_rows = tx
+            .execute(KEY_POSTGRES, &[&to.subject_id, &to.dek_ref, &now_iso()])
             .am("belief subject key")?;
+        if key_rows == 0 {
+            continue;
+        }
         moved += tx
             .execute(
                 MOVE_POSTGRES,

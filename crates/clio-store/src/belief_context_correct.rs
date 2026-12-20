@@ -133,7 +133,7 @@ impl PostgresStore {
             let row: Option<(String, Option<String>)> = tx
                 .query_opt(
                     "SELECT subject_id, context_cipher
-                     FROM beliefs WHERE id = $1 AND bank_id = $2",
+                     FROM beliefs WHERE id = $1 AND bank_id = $2 FOR UPDATE",
                     &[&belief_id, &bank_id],
                 )
                 .am("belief correct lookup")?

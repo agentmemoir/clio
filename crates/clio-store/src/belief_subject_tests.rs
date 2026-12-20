@@ -192,3 +192,24 @@ fn a_belief_with_a_damaged_context_does_not_refuse_the_open() {
     drop(store);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_shredded_target_subject_does_not_refuse_the_open() {
+    let dir = scratch_dir("bel-target-shred");
+    let path = dir.join("clio.db");
+    let kms = Arc::new(LocalDevKms::new());
+    let dyn_kms = Arc::clone(&kms) as Arc<dyn DekProvider>;
+    let bank = unique("bank-target-shred");
+    let belief = {
+        let store = SqliteStore::open(&path, Arc::clone(&dyn_kms)).unwrap();
+        write_as_v0_2_3(&store, &bank)
+    };
+    let target = format!("belief:{}", belief.id);
+    kms.ensure_dek(&target).unwrap();
+    kms.destroy_dek(&target).unwrap();
+    let store = SqliteStore::open(&path, dyn_kms).expect("the store still opens");
+    let (subject, _, _) = stored(&store, &belief.id);
+    assert_eq!(subject, belief.subject_id, "the belief stays where it is");
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
