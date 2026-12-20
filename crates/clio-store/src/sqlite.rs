@@ -341,7 +341,7 @@ fn switch_sqlite(conn: &mut Connection, space: &EmbeddingSpace) -> Result<u64, A
 #[path = "sqlite_space_tests.rs"]
 mod sqlite_space_tests;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sqlite_open_lock_tests.rs"]
 mod sqlite_open_lock_tests;
 

@@ -89,11 +89,14 @@ fn backup_config_file_with_stamp(path: &Path, stamp: u128) -> Result<Option<Path
         // which the file-type check below then refuses.
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let mut file = match options.open(path) {
+    #[cfg(unix)]
+    let opened = options.open(path);
+    #[cfg(not(unix))]
+    let opened = crate::link_open::open_entry(&mut options, path);
+    let mut file = match opened {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        #[cfg(unix)]
-        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+        Err(e) if crate::link_open::is_link_refusal(&e) => {
             return Err(AmError::new(
                 ErrorCode::Forbidden,
                 format!(

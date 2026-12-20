@@ -50,6 +50,8 @@ pub mod export_path;
 pub mod history_knobs;
 pub mod hygiene_knobs;
 pub mod kms_path;
+// An internal seam: every item in it is `pub(crate)`.
+pub(crate) mod link_open;
 pub mod log;
 pub mod mission_match;
 pub mod profile;

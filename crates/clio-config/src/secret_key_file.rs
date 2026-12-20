@@ -151,10 +151,7 @@ fn open_new_owner_only(path: &Path) -> std::io::Result<fs::File> {
 
 #[cfg(not(unix))]
 fn open_new_owner_only(path: &Path) -> std::io::Result<fs::File> {
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
+    crate::link_open::open_entry(fs::OpenOptions::new().write(true).create_new(true), path)
 }
 
 /// A trimmed, non-empty environment value.

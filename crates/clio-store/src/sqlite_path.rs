@@ -118,6 +118,28 @@ pub(crate) fn set_owner_only(file: &std::fs::File, path: &Path) -> Result<(), Am
         .map_err(|e| refused(e.to_string()))
 }
 
+/// Open options that never act through a link at the final name.
+///
+/// On Unix the open refuses a link (`O_NOFOLLOW`) and creates a missing file
+/// owner-only. On Windows the open names a link or junction itself instead of
+/// its target, and [`refuse_link`] must then judge the handle it returned.
+pub(crate) fn no_follow_options() -> std::fs::OpenOptions {
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .mode(0o600)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    options
+}
+
 /// `O_NOFOLLOW | O_NONBLOCK`: a link at the final name is refused, and a FIFO
 /// does not block the open.
 #[cfg(unix)]

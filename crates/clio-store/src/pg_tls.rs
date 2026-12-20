@@ -220,6 +220,7 @@ fn host_name(host: &Host) -> String {
     // the operator recognises it. `Connection::is_local` reads it as local.
     match host {
         Host::Tcp(name) => name.clone(),
+        #[cfg(unix)]
         Host::Unix(path) => path.to_string_lossy().into_owned(),
     }
 }

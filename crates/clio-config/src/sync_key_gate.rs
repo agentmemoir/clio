@@ -162,7 +162,6 @@ pub(crate) fn effective_uid() -> u32 {
 ///
 /// The open refused the link itself, so the file behind it was never opened and
 /// nothing was read from or written to it.
-#[cfg(unix)]
 fn link_refusal(path: &Path, subject: &str) -> AmError {
     report_refusal(subject, path, "it is a symbolic link");
     AmError::new(
@@ -287,39 +286,52 @@ where
     Ok(Some(file))
 }
 
-/// Non-Unix platforms have no `O_NOFOLLOW` and no `O_NONBLOCK`, so an append
-/// opens the path as it always has; a missing file is still reported as `None`
-/// so the caller creates it once.
+/// Non-Unix platforms have no `O_NOFOLLOW`, so the append opens the entry at
+/// the path and refuses a link or junction there (see
+/// [`crate::link_open::open_entry`]); a missing file is still reported as
+/// `None` so the caller creates it once.
 #[cfg(not(unix))]
 pub(crate) fn open_append_no_follow<F>(
     path: &Path,
-    _subject: &str,
+    subject: &str,
     io_error: F,
 ) -> Result<Option<fs::File>, AmError>
 where
     F: FnOnce(&std::io::Error) -> AmError,
 {
-    match fs::OpenOptions::new().append(true).open(path) {
-        Ok(file) => Ok(Some(file)),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(io_error(&err)),
-    }
+    entry_or_refusal(fs::OpenOptions::new().append(true), path, subject, io_error)
 }
 
-/// Non-Unix platforms have no `O_NOFOLLOW` and no `O_NONBLOCK`, so a read opens
-/// the path as it always has.
+/// Non-Unix platforms have no `O_NOFOLLOW`, so the read opens the entry at the
+/// path and refuses a link or junction there.
 #[cfg(not(unix))]
 pub(crate) fn open_read_no_follow<F>(
     path: &Path,
-    _subject: &str,
+    subject: &str,
     io_error: F,
 ) -> Result<Option<fs::File>, AmError>
 where
     F: FnOnce(&std::io::Error) -> AmError,
 {
-    match fs::File::open(path) {
+    entry_or_refusal(fs::OpenOptions::new().read(true), path, subject, io_error)
+}
+
+/// The non-Unix open both gates share: `None` for a missing file, the link
+/// refusal for a link or junction.
+#[cfg(not(unix))]
+fn entry_or_refusal<F>(
+    options: &mut fs::OpenOptions,
+    path: &Path,
+    subject: &str,
+    io_error: F,
+) -> Result<Option<fs::File>, AmError>
+where
+    F: FnOnce(&std::io::Error) -> AmError,
+{
+    match crate::link_open::open_entry(options, path) {
         Ok(file) => Ok(Some(file)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) if crate::link_open::is_link_refusal(&err) => Err(link_refusal(path, subject)),
         Err(err) => Err(io_error(&err)),
     }
 }

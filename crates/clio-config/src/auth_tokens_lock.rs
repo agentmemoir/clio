@@ -265,12 +265,14 @@ fn open_lock_owner_only(lock_path: &Path) -> std::io::Result<File> {
 /// the access its directory grants, as the key files do on this platform.
 #[cfg(not(unix))]
 fn open_lock_owner_only(lock_path: &Path) -> std::io::Result<File> {
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(lock_path)
+    crate::link_open::open_entry(
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false),
+        lock_path,
+    )
 }
 
 #[cfg(test)]

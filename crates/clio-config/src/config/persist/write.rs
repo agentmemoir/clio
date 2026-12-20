@@ -170,10 +170,8 @@ pub(super) fn create_new_private(path: &Path, contents: &str) -> std::io::Result
 #[cfg(not(unix))]
 pub(super) fn create_new_private(path: &Path, contents: &str) -> std::io::Result<()> {
     use std::io::Write;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
+    let mut file =
+        crate::link_open::open_entry(fs::OpenOptions::new().write(true).create_new(true), path)?;
     if let Err(e) = file.write_all(contents.as_bytes()) {
         // Only this call can have created `path`, so only this call removes it.
         drop(file);

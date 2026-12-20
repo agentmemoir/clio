@@ -1,0 +1,95 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for opening the entry at a path, never what a
+//! symbolic link or junction at the final name points at, where the platform
+//! has no `O_NOFOLLOW`. On Windows the open names a link or junction itself,
+//! and the handle it returns is then refused, as `O_NOFOLLOW` refuses a link
+//! on macOS and Linux.
+//!
+//! ## Owns
+//! - [`open_entry`], the non-Unix open of the entry at a path
+//! - [`is_link_refusal`], which tells a refused link from other open errors
+//!
+//! ## Does not own
+//! - The Unix opens, which pass `O_NOFOLLOW` at each call site
+//! - What a caller reports for a refused link
+//!
+//! Keep this module focused on the link rule of one open.
+
+use std::io;
+#[cfg(not(unix))]
+use std::{fs, path::Path};
+
+/// The error [`open_entry`] returns for a link or junction at the path.
+#[cfg(not(unix))]
+#[derive(Debug)]
+struct LinkRefused;
+
+#[cfg(not(unix))]
+impl std::fmt::Display for LinkRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("it is a link or junction")
+    }
+}
+
+#[cfg(not(unix))]
+impl std::error::Error for LinkRefused {}
+
+/// Open `path` with `options` as the entry at the path, and refuse a link or
+/// junction there.
+///
+/// On Windows the open carries `FILE_FLAG_OPEN_REPARSE_POINT`, so a link or
+/// junction is opened itself, nothing is created or read through it, and it is
+/// then refused. Other reparse points (a cloud placeholder, a deduplicated
+/// file) are ordinary files, so they are opened again without the flag, which
+/// lets their filter supply the content.
+///
+/// # Errors
+/// What the open reports, or an error [`is_link_refusal`] recognises when the
+/// entry is a link or junction.
+#[cfg(not(unix))]
+pub(crate) fn open_entry(options: &mut fs::OpenOptions, path: &Path) -> io::Result<fs::File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        let file = options
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        let meta = file.metadata()?;
+        // `is_symlink` is true for name-surrogate tags only: links and junctions.
+        if meta.file_type().is_symlink() {
+            return Err(io::Error::other(LinkRefused));
+        }
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            drop(file);
+            return options.custom_flags(0).open(path);
+        }
+        Ok(file)
+    }
+    #[cfg(not(windows))]
+    options.open(path)
+}
+
+/// Whether an open error is a refused link: `ELOOP` from `O_NOFOLLOW` on
+/// Unix, or the refusal of [`open_entry`] elsewhere.
+#[must_use]
+pub(crate) fn is_link_refusal(err: &io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        err.raw_os_error() == Some(libc::ELOOP)
+    }
+    #[cfg(not(unix))]
+    {
+        err.get_ref()
+            .is_some_and(<dyn std::error::Error + Send + Sync>::is::<LinkRefused>)
+    }
+}
+
+#[cfg(all(test, windows))]
+#[path = "link_open_tests.rs"]
+mod tests;

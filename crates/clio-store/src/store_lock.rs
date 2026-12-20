@@ -53,12 +53,12 @@
 //! is not covered.
 
 use crate::migrate::map_db_err;
+use crate::sqlite_path::no_follow_options;
 use crate::store_lock_pids::holder_pids;
 use clio_types::{AmError, ErrorCode};
 use std::collections::HashMap;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -398,23 +398,27 @@ fn open_lock_file(lock_path: &Path, require_writable: bool) -> Result<File, AmEr
     {
         return Err(map_db_err(&context, error));
     }
-    let writable = OpenOptions::new()
+    let writable = no_follow_options()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
         .open(lock_path);
-    match writable {
-        Ok(file) => Ok(file),
-        Err(error) if !require_writable => OpenOptions::new()
+    let file = match writable {
+        Ok(file) => file,
+        Err(error) if !require_writable => no_follow_options()
             .read(true)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
             .open(lock_path)
-            .map_err(|_| map_db_err(&context, error)),
-        Err(error) => Err(map_db_err(&context, error)),
-    }
+            .map_err(|_| map_db_err(&context, error))?,
+        Err(error) => return Err(map_db_err(&context, error)),
+    };
+    // Windows opened a link or junction itself; it is refused here, before
+    // the hold or the pid record can reach its target.
+    #[cfg(windows)]
+    crate::sqlite_path::refuse_link(&file, lock_path).map_err(|error| {
+        AmError::new(ErrorCode::Internal, format!("{context}: {}", error.message))
+    })?;
+    Ok(file)
 }
 
 /// Record this process's pid in the lock file, so a store open refused while
@@ -430,7 +434,7 @@ fn record_pid(file: &File) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "store_lock_tests.rs"]
 mod tests;
 
@@ -440,3 +444,25 @@ mod tests;
 #[cfg(test)]
 #[path = "store_lock_process_tests.rs"]
 mod process_tests;
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    /// Regression for #1001: on Windows the lock file was opened through a
+    /// link, so the hold and the pid record reached the link's target.
+    #[test]
+    fn a_reparse_point_at_the_lock_path_is_refused_and_its_target_is_unchanged() {
+        let dir = crate::test_unique::scratch_dir("clio-store-lock-reparse");
+        let store = dir.join("clio.db");
+        let victim = dir.join("victim");
+        std::fs::write(&victim, b"victim").expect("write the victim file");
+        let lock_path = lock_file_path(&store);
+        std::os::windows::fs::symlink_file(&victim, &lock_path).expect("plant the link");
+        let shared = SharedHold::acquire(&store).expect_err("a linked lock is refused");
+        assert!(shared.message.contains("store lock"), "{}", shared.message);
+        ExclusiveHold::acquire(&store).expect_err("a linked lock is refused");
+        assert_eq!(std::fs::read(&victim).expect("read the victim"), b"victim");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
