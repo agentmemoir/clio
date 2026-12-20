@@ -148,6 +148,9 @@ pub struct HttpConfig {
     /// the blank line. `None` keeps `DEFAULT_HEAD_DEADLINE_SECS` (2 s). The
     /// value has a 1 s floor and is clamped to the total deadline.
     pub head_deadline_secs: Option<u64>,
+    /// Peer addresses the failed-credential lockout does not count, as for a
+    /// loopback peer: a reverse proxy or NAT that many clients share.
+    pub trusted_proxies: Vec<std::net::IpAddr>,
 }
 
 impl Default for HttpConfig {
@@ -160,6 +163,7 @@ impl Default for HttpConfig {
             allowed_origins: vec![],
             deadline_secs: None,
             head_deadline_secs: None,
+            trusted_proxies: vec![],
         }
     }
 }
@@ -429,7 +433,6 @@ fn status_text(status: u16) -> &'static str {
 #[cfg(test)]
 #[path = "http_request_bounds_tests.rs"]
 mod http_request_bounds_tests;
-
 #[cfg(test)]
 #[path = "http_retention_parity_tests.rs"]
 mod http_retention_parity_tests;

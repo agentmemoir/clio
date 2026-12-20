@@ -104,7 +104,7 @@ impl Gate<'_> {
 
     /// The credential gate under the failed-attempt lockout. A listener with no
     /// credential store has nothing to guess, so it counts nothing, and neither
-    /// does a loopback peer.
+    /// does a loopback peer or a peer the operator named as a trusted proxy.
     fn authorize(
         &self,
         req: &HttpRequest,
@@ -115,8 +115,18 @@ impl Gate<'_> {
         // Every client of a reverse proxy or port forward on this machine
         // shares one loopback address, so ten bad tokens from one of them
         // would lock all of them out. Tokens are high-entropy, so a loopback
-        // peer is not counted.
-        if store.is_none() || peer.to_canonical().is_loopback() {
+        // peer is not counted. A proxy or NAT on another host is one address
+        // for all its clients in the same way, so an address the operator
+        // names as a trusted proxy is not counted either.
+        let canonical = peer.to_canonical();
+        if store.is_none()
+            || canonical.is_loopback()
+            || self
+                .cfg
+                .trusted_proxies
+                .iter()
+                .any(|proxy| proxy.to_canonical() == canonical)
+        {
             return authorize_request(store, req.get("authorization")).map_err(empty);
         }
         // One check at a time, from the lockout test to the count, so

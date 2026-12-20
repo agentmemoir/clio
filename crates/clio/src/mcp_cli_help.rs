@@ -82,6 +82,14 @@ where
              Required on every bind unless --insecure-no-auth is given; outside
              loopback that opt-out also needs --insecure-bind-any.
 
+--trusted-proxy ADDR[,ADDR]
+             Peer addresses the failed-credential lockout does not count, as
+             for a loopback peer. Ten wrong credentials from one address lock
+             that address out for up to a minute, so name a reverse proxy or a
+             NAT on another host that many clients share, or one client's
+             wrong token locks out all the others. An entry that is not an IP
+             address refuses the start.
+
 --insecure-no-auth
              Permit a bind with no credential. Without it a credential is
              required everywhere, including loopback: name a --token-file store,

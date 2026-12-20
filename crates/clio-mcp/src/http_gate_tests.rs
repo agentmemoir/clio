@@ -165,6 +165,31 @@ fn a_loopback_peer_is_never_locked_out() {
     }
 }
 
+/// Regression for #988: every client behind one proxy or NAT on another host
+/// shares its address, so one client that sent wrong tokens locked out all
+/// the others. An address the operator names as a trusted proxy is not
+/// counted, in either spelling, and an address it does not name still is.
+#[test]
+fn a_trusted_proxy_peer_is_never_locked_out() {
+    let cfg = HttpConfig {
+        trusted_proxies: vec![REMOTE],
+        ..bound()
+    };
+    let throttle = AuthThrottle::default();
+    for peer in ["192.0.2.10", "::ffff:192.0.2.10"] {
+        let peer: IpAddr = peer.parse().expect("an address");
+        for _ in 0..MAX_FAILURES * 2 {
+            assert_eq!(admit_status(&cfg, &throttle, peer, "wrong"), 401);
+        }
+        assert_eq!(admit_status(&cfg, &throttle, peer, "secret-token"), 200);
+    }
+    let other = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 11));
+    for _ in 0..MAX_FAILURES {
+        admit_status(&cfg, &throttle, other, "wrong");
+    }
+    assert_eq!(admit_status(&cfg, &throttle, other, "secret-token"), 429);
+}
+
 #[test]
 fn concurrent_wrong_credentials_get_no_more_than_the_limit() {
     let cfg = bound();

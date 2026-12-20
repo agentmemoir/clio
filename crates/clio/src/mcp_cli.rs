@@ -35,6 +35,9 @@ use std::process::ExitCode;
 #[path = "mcp_cli_credentials.rs"]
 mod mcp_cli_credentials;
 
+#[path = "mcp_cli_trusted_proxy.rs"]
+mod mcp_cli_trusted_proxy;
+
 #[path = "mcp_cli_help.rs"]
 mod mcp_cli_help;
 
@@ -314,8 +317,16 @@ fn mcp_http(args: impl IntoIterator<Item = String>) -> ExitCode {
                 return ExitCode::from(1);
             }
         };
+    let trusted_proxies = match mcp_cli_trusted_proxy::trusted_proxies(&flags) {
+        Ok(addresses) => addresses,
+        Err(reason) => {
+            eprintln!("mcp http error: {reason}");
+            return ExitCode::from(1);
+        }
+    };
     let mut cfg = http_config(&flags);
     cfg.credentials = credentials;
+    cfg.trusted_proxies = trusted_proxies;
     // As for the stdio transport: the server must outlive one client going away.
     let serving = crate::sigpipe::begin_serving();
     match crate::mcp_tools_flag::open_state(&opts, tool_groups.as_ref(), discovery) {

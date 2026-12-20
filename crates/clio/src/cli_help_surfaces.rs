@@ -185,8 +185,9 @@ const SURFACE_USAGE: &[(&str, &str)] = &[
     (
         "mcp http",
         "clio mcp http [--bind [ADDR]] [--db PATH] [--backend sqlite|postgres] \
-         [--bank BANK] [--token-file PATH] [--insecure-no-auth] \
-         [--insecure-bind-any] [--tools PRESET] [--discovery on|off]",
+         [--bank BANK] [--token-file PATH] [--trusted-proxy ADDR[,ADDR]] \
+         [--insecure-no-auth] [--insecure-bind-any] [--tools PRESET] \
+         [--discovery on|off]",
     ),
     (
         "ops diagnose",
