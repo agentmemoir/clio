@@ -202,8 +202,7 @@ fn the_keystore_entry_hold_is_taken_under_the_test_home() {
     assert!(
         hold.lock_path()
             .starts_with(std::env::temp_dir().join("clio-test-home")),
-        "{}",
-        hold.lock_path().display()
+        "the keystore-entry lock sits under the test home"
     );
     let lock = hold.lock_path().to_path_buf();
     drop(hold);
