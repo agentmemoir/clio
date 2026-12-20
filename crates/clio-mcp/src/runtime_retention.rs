@@ -85,15 +85,12 @@ impl McpState {
         change: impl FnOnce(&mut RetentionStore) -> Result<(), AmError>,
     ) -> Result<bool, AmError> {
         let mut store = self.retention.lock().expect("retention store poisoned");
-        match self.retention_path.as_deref() {
-            Some(path) => {
-                *store = RetentionStore::update_file(path, change)?;
-                Ok(true)
-            }
-            None => {
-                change(&mut store)?;
-                Ok(false)
-            }
+        if let Some(path) = self.retention_path.as_deref() {
+            *store = RetentionStore::update_file(path, change)?;
+            Ok(true)
+        } else {
+            change(&mut store)?;
+            Ok(false)
         }
     }
 }

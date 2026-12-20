@@ -146,15 +146,12 @@ impl Runtime {
         &mut self,
         change: impl FnOnce(&mut RetentionStore) -> Result<(), AmError>,
     ) -> Result<bool, AmError> {
-        match self.retention_path.clone() {
-            Some(path) => {
-                self.retention = RetentionStore::update_file(&path, change)?;
-                Ok(true)
-            }
-            None => {
-                change(&mut self.retention)?;
-                Ok(false)
-            }
+        if let Some(path) = self.retention_path.clone() {
+            self.retention = RetentionStore::update_file(&path, change)?;
+            Ok(true)
+        } else {
+            change(&mut self.retention)?;
+            Ok(false)
         }
     }
 }
