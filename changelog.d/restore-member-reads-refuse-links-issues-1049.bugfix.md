@@ -1,0 +1,1 @@
+A restore reads every extracted or staged archive member through an open that refuses a link at the member's name, including the dump meta, the key member and the Postgres table members, and on Windows the SQLite members are held open while SQLite reads them.

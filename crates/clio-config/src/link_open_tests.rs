@@ -203,3 +203,23 @@ fn a_junction_reparse_point_at_the_key_store_record_is_refused_as_a_link() {
     let err = crate::secret_key_source::read(Some(&record)).expect_err("a junction is refused");
     assert!(err.message.contains("link or junction"), "{}", err.message);
 }
+
+#[test]
+fn a_reparse_point_is_refused_by_the_member_read_and_a_held_member_cannot_be_renamed() {
+    let dir = Scratch::new("member-read");
+    let victim = dir.0.join("victim");
+    fs::write(&victim, b"secret").expect("write the victim");
+    let link = dir.0.join("link");
+    std::os::windows::fs::symlink_file(&victim, &link).expect("plant the link");
+    let err = open_read_no_follow(&link).expect_err("a link is refused");
+    assert!(is_link_refusal(&err), "{err}");
+
+    // While the judged handle is held, the entry cannot be renamed away for a
+    // link to take its name, and a second reader still opens it.
+    let held = open_read_no_follow(&victim).expect("a regular file opens");
+    let moved = dir.0.join("moved");
+    fs::rename(&victim, &moved).expect_err("a held member cannot be renamed");
+    fs::File::open(&victim).expect("a second reader opens the held member");
+    drop(held);
+    fs::rename(&victim, &moved).expect("the member renames once released");
+}

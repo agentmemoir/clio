@@ -158,3 +158,32 @@ fn a_postgres_subject_column_in_another_case_names_its_subject() {
         classified.members
     );
 }
+
+/// The staged dump meta is read through an open that refuses a link at its
+/// name.
+#[cfg(unix)]
+#[test]
+fn a_dump_meta_reached_through_a_link_is_refused() {
+    let scratch = Scratch::new("postgres-meta-link");
+    let salt = deployment_salt(&scratch);
+    let key = empty_key_store(&scratch);
+    let built = build_postgres_archive(
+        &scratch,
+        &[("triples", &["id"], b"triple-1\n")],
+        Some(&key),
+        &salt,
+    );
+    let dir = scratch.join("extracted");
+    std::fs::create_dir_all(&dir).expect("create the extraction directory");
+    let extracted =
+        clio_backup::extract_members(&built.path, &built.manifest, &dir).expect("extract");
+    super::read_dump_meta(&extracted.payload.file).expect("the staged meta reads");
+    let link = scratch.join("linked-meta");
+    std::os::unix::fs::symlink(extracted.payload.file.path(), &link).expect("plant the link");
+    let linked = clio_backup::StagedFile::adopt(link, 0, String::new());
+
+    assert!(
+        super::read_dump_meta(&linked).is_err(),
+        "a link at the dump meta's name is refused"
+    );
+}
