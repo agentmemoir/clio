@@ -15,8 +15,8 @@
 //!   credential cannot widen the list past the address-class refusal
 //! - Recording the hosts an MCP `config_set` added, so a fetch to one of them
 //!   judges the resolved address at connect time
-//! - Refusing an MCP `config_set` that would save a host the operator did not
-//!   name, so a restart cannot give it the operator's authority
+//! - Refusing an MCP `config_set` that would save the allowlist, so a restart
+//!   cannot give an MCP-written entry the operator's authority
 //! - Requiring the judged host to be the fetchable host, by asking for the
 //!   unambiguous split rather than the lenient one
 //!
@@ -166,51 +166,30 @@ pub(crate) fn refuse_private_allow_hosts(path: &str, value: &Value) -> Result<()
     Ok(())
 }
 
-/// Refuse an MCP `deployment`-scope `config_set` of `provider.allow_hosts`
-/// that names a host outside the allowlist the operator had when the process
-/// opened.
+/// Refuse an MCP `deployment`-scope `config_set` of `provider.allow_hosts`.
 ///
 /// A deployment-scope set is saved to the deployment file. After a restart that
 /// file is read as the operator's own list, and an entry in it is fetched with
 /// operator authority: no address-class rule and the server's own key. The
-/// file does not record who wrote an entry, so an MCP caller may save only
-/// hosts the operator already named. A caller adds a host for the life of this
-/// process with a `session`-scope set, where it keeps the public-only fetch.
+/// file does not record who wrote an entry, and it outranks the environment and
+/// profile layers, so a saved list would also keep a host the operator named
+/// only for one run, or shadow a host the operator adds later. An MCP caller
+/// therefore never saves this path; it sets it with `session` scope for the
+/// life of this process, where an added host keeps the public-only fetch.
 ///
 /// # Errors
-/// [`ErrorCode::Forbidden`] naming the first host the operator did not name.
-pub(crate) fn refuse_saved_mcp_hosts(
-    state: &McpState,
-    path: &str,
-    value: &Value,
-    scope: ConfigScope,
-) -> Result<(), AmError> {
+/// [`ErrorCode::Forbidden`] naming the scopes that remain.
+pub(crate) fn refuse_saved_allow_hosts(path: &str, scope: ConfigScope) -> Result<(), AmError> {
     if path != "provider.allow_hosts" || scope != ConfigScope::Deployment {
         return Ok(());
     }
-    let operator: Vec<&str> = state
-        .operator_allow_hosts
-        .iter()
-        .map(String::as_str)
-        .collect();
-    let entries = value.as_array().map(Vec::as_slice).unwrap_or_default();
-    let added = entries
-        .iter()
-        .filter_map(Value::as_str)
-        .map(normalise_host)
-        .find(|host| !host.is_empty() && !host_is_allowlisted(host, &operator));
-    match added {
-        None => Ok(()),
-        Some(host) => Err(AmError::new(
-            ErrorCode::Forbidden,
-            format!(
-                "provider.allow_hosts entry `{host}` is not in the operator allowlist, so an MCP \
-                 caller may not save it at deployment scope; set it with scope `session` for \
-                 this process, or name it in the config file, with `clio config set`, or with \
-                 `CLIO_PROVIDER_ALLOW_HOSTS`"
-            ),
-        )),
-    }
+    Err(AmError::new(
+        ErrorCode::Forbidden,
+        "an MCP caller may not save provider.allow_hosts at deployment scope, because a saved \
+         entry is read as the operator's own after a restart; set it with scope `session` for \
+         this process, or name hosts in the config file, with `clio config set`, or with \
+         `CLIO_PROVIDER_ALLOW_HOSTS`",
+    ))
 }
 
 /// Whether `url`'s host is outside the allowlist the operator had when the

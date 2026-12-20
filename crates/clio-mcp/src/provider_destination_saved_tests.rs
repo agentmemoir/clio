@@ -4,10 +4,10 @@
 //! # Responsibility
 //!
 //! This module tests the refusal of an MCP deployment-scope `config_set` that
-//! would save a provider host the operator did not name.
+//! would save the provider allowlist.
 //!
 //! ## Owns
-//! - Behavior coverage for `refuse_saved_mcp_hosts` through the `config_set`
+//! - Behavior coverage for `refuse_saved_allow_hosts` through the `config_set`
 //!   tool
 //!
 //! ## Does not own
@@ -56,7 +56,7 @@ fn a_deployment_set_that_adds_a_host_is_refused_and_changes_nothing() {
     )
     .expect_err("an added host is not saved");
     assert_eq!(err.code, ErrorCode::Forbidden, "{err:?}");
-    assert!(err.message.contains("added.example.com"), "{}", err.message);
+    assert!(err.message.contains("deployment scope"), "{}", err.message);
     assert_eq!(
         super::allow_hosts_from(&state),
         ["internal.example.com"],
@@ -64,12 +64,15 @@ fn a_deployment_set_that_adds_a_host_is_refused_and_changes_nothing() {
     );
 }
 
-/// A deployment-scope set that names only hosts the operator named, in another
-/// spelling, is saved as before, and a session-scope set still adds a host.
+/// A host the operator named only for this run, through the environment or a
+/// profile, would outlive that run once saved, so an MCP caller cannot save
+/// even an operator host. A session-scope set still adds a host.
 #[test]
-fn operator_hosts_are_saved_and_a_session_set_still_adds_a_host() {
-    let state = state_with(&["internal.example.com", "api.example.com"]);
-    set(&state, &json!(["Internal.Example.com."]), "deployment").expect("operator hosts are saved");
+fn an_operator_host_is_not_saved_and_a_session_set_still_adds_a_host() {
+    let state = state_with(&["internal.example.com"]);
+    let err = set(&state, &json!(["internal.example.com"]), "deployment")
+        .expect_err("an operator host is not saved either");
+    assert_eq!(err.code, ErrorCode::Forbidden, "{err:?}");
     set(&state, &json!(["added.example.com"]), "session").expect("a session set adds a host");
     assert!(super::mcp_added_host(
         &state,
@@ -80,13 +83,11 @@ fn operator_hosts_are_saved_and_a_session_set_still_adds_a_host() {
 /// Another path, and another scope, pass the rule untouched.
 #[test]
 fn the_rule_reads_only_a_deployment_set_of_the_allowlist() {
-    let state = state_with(&["internal.example.com"]);
-    let added = json!(["added.example.com"]);
     for (path, scope) in [
         ("provider.allow_hosts", clio_config::ConfigScope::Session),
         ("provider.allow_hosts", clio_config::ConfigScope::Profile),
         ("log.level", clio_config::ConfigScope::Deployment),
     ] {
-        assert!(super::refuse_saved_mcp_hosts(&state, path, &added, scope).is_ok());
+        assert!(super::refuse_saved_allow_hosts(path, scope).is_ok());
     }
 }
