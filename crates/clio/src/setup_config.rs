@@ -27,7 +27,7 @@
 //! Keep this module focused on setup's deployment-config persistence.
 
 use clio_config::secret::{mask_secret, value_is_secret};
-use clio_config::{ConfigScope, Runtime, backup_config_file};
+use clio_config::{ConfigScope, Runtime, backup_config_file, lock_deployment_file};
 use clio_types::ToolResult;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -114,6 +114,9 @@ fn masked_display(path: &str, value: &Value) -> String {
 /// Validate every `(field, value)` pair, back up any existing config, then
 /// apply and persist the merged deployment overlay exactly once.
 ///
+/// The overlay is the file as it is under the deployment-file hold, not the
+/// copy read when setup started, so a concurrent edit of another path stays.
+///
 /// A validation failure returns before any write or backup, so the previous
 /// config file is left intact and no half-written config can exist.
 ///
@@ -125,6 +128,13 @@ pub(crate) fn write(
     path: &Path,
     fields: &[(String, Value)],
 ) -> Result<Written, String> {
+    // Hold the file from the read below to the write, and read it again under
+    // the hold, so an edit made while setup waited at its prompts is kept. A
+    // file that no longer loads keeps the overlay read at start; the backup
+    // below keeps the file itself.
+    let _hold = lock_deployment_file(path).map_err(|e| e.message)?;
+    rt.set_deployment_path(path);
+    let _ = rt.reload_deployment_overlay();
     // Stage in memory: `config_set` only persists when a path is set.
     rt.clear_deployment_path();
     // A full setup run replaces the previous install type: drop watched fields
@@ -158,3 +168,7 @@ pub(crate) fn write(
 #[cfg(test)]
 #[path = "setup_config_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "setup_config_reread_tests.rs"]
+mod reread_tests;
