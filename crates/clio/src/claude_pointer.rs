@@ -24,7 +24,7 @@
 
 use crate::agent_harness_targets::DirectWriteEnv;
 use crate::agent_harness_write::{WriteError, backup_file, read_json, write_json_atomic};
-use crate::skill_install::write_bytes_atomic;
+use crate::skill_install_dir::PackageDir;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 
@@ -59,12 +59,15 @@ pub(crate) fn install(env: &DirectWriteEnv) -> Result<(), String> {
     );
     let mut root = read_settings(&settings)?.unwrap_or_default();
     let changed = merge(&mut root, &command)?;
-    std::fs::create_dir_all(&skills)
-        .map_err(|error| format!("failed to create {}: {error}", skills.display()))?;
+    // Opened once without following a link below the home, as the skill
+    // install opens its packages, so the pointer goes into the directory that
+    // was opened and not into a link swapped in later.
+    let held = PackageDir::open(env.home(), &skills).map_err(failure)?;
     if changed {
         write_settings(&settings, root)?;
     }
-    write_bytes_atomic(&pointer, paragraph(&skills).as_bytes()).map_err(failure)
+    held.write_atomic(POINTER_FILE, paragraph(&skills).as_bytes())
+        .map_err(failure)
 }
 
 /// The paragraph the hook prints, and the one `OpenCode` loads. It names the three skill files by the absolute path of the skill folder it is given, so it reads the same from any working directory.
@@ -81,17 +84,19 @@ pub(crate) fn paragraph(skills: &Path) -> String {
 /// The settings file cannot be read, backed up, or written, or the pointer file cannot be removed.
 pub(crate) fn uninstall(env: &DirectWriteEnv) -> Result<(), String> {
     let settings = claude_path(env, SETTINGS_FILE)?;
-    let pointer = claude_path(env, SKILLS_DIR)?.join(POINTER_FILE);
+    let skills = claude_path(env, SKILLS_DIR)?;
+    // Opened as the install opens it, so the pointer removed is the one in
+    // the directory that was opened and not one behind a link.
+    let held = PackageDir::open_existing(env.home(), &skills).map_err(failure)?;
     if let Some(mut root) = read_settings(&settings)?
         && remove(&mut root)
     {
         write_settings(&settings, root)?;
     }
-    match std::fs::remove_file(&pointer) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("failed to remove {}: {error}", pointer.display())),
+    if let Some(held) = held {
+        held.remove_if_present(POINTER_FILE).map_err(failure)?;
     }
+    Ok(())
 }
 
 /// A path under the Claude config directory, or the reason it cannot be named.

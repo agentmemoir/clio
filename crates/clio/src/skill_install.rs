@@ -32,19 +32,15 @@
 use crate::agent_harness::{self, HarnessRecord, SkillRoot};
 use crate::agent_harness_targets::{DirectWriteEnv, resolve_skill_root};
 use crate::agent_harness_write::WriteError;
-use crate::skill_install_dir::PackageDir;
-use crate::skill_install_plan::{
-    ConflictReason, InstallPlan, plan_install, scan_package_dir, temp_sibling_name,
-};
+use crate::skill_install_dir::{FileRead, PackageDir};
+use crate::skill_install_plan::{ConflictReason, InstallPlan, plan_install, scan_package_dir};
 use crate::skill_install_text::{
     failure_message, outcome_text, portable_failure_message, portable_outcome_text, refused,
 };
 use crate::skill_marker::{self, SKILL_MARKER_FILE, SkillMarker};
 use crate::skill_packages::PACKAGES;
 use crate::skill_uninstall_guard::ancestor_symlink;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The directory name of the installed skill package. It matches the `name` in the router frontmatter, as the Agent Skills format requires.
 pub(crate) const SKILL_DIR_NAME: &str = "clio-mcp";
@@ -144,7 +140,7 @@ fn write_into_all(
     let mut work = Vec::with_capacity(roots.len());
     let mut conflicts = Vec::new();
     for (package, assets) in resolve_packages(roots, env, missing)? {
-        match plan_package(&package, assets, force, harness)? {
+        match plan_package(env.home(), &package, assets, force, harness)? {
             Ok(plan) => work.push((package, assets, plan)),
             Err(reasons) => conflicts.push(RootConflict {
                 dir: package,
@@ -245,13 +241,19 @@ pub(crate) enum InstalledMarker {
 ///
 /// The expected marker carries the install state too: the recorded state when a marker is there, and otherwise whether this installation must create the package directory plus the `harness` that asked for it.
 fn plan_package(
+    home: Option<&Path>,
     package: &Path,
     assets: &[(&str, &str)],
     force: bool,
     harness: Option<&str>,
 ) -> Result<Result<RootWork, Vec<ConflictReason>>, WriteError> {
-    let on_disk = scan_package_dir(package)?;
-    let marker = match installed_marker(package)? {
+    let held = PackageDir::open_existing(home, package)?;
+    let on_disk = scan_package_dir(held.as_ref())?;
+    let installed = match &held {
+        Some(dir) => installed_marker(dir)?,
+        None => InstalledMarker::Absent,
+    };
+    let marker = match installed {
         InstalledMarker::Absent => None,
         InstalledMarker::Read(marker) => Some(marker),
         InstalledMarker::Unreadable => {
@@ -261,7 +263,7 @@ fn plan_package(
         }
     };
     let expected = SkillMarker::from_assets(assets, &skill_marker::catalog_hash())
-        .with_install_state(marker.as_ref(), harness, package.exists());
+        .with_install_state(marker.as_ref(), harness, held.is_some());
     Ok(
         match plan_install(marker.as_ref(), &expected, &on_disk, force) {
             InstallPlan::Conflict { reasons } => Err(reasons),
@@ -278,20 +280,23 @@ fn plan_package(
     )
 }
 
-/// The marker `package` holds, if any.
-pub(crate) fn installed_marker(package: &Path) -> Result<InstalledMarker, WriteError> {
-    let path = package.join(SKILL_MARKER_FILE);
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(InstalledMarker::Absent);
-        }
-        Err(error) => return Err(io_error("read", &path, &error)),
-    };
-    Ok(match SkillMarker::from_bytes(&bytes) {
-        Ok(marker) => InstalledMarker::Read(marker),
-        Err(_) => InstalledMarker::Unreadable,
-    })
+/// The marker the held `package` holds, if any. A marker that is a link is
+/// absent: a link can name any file, so what it points at is not this
+/// installation's record.
+pub(crate) fn installed_marker(package: &PackageDir) -> Result<InstalledMarker, WriteError> {
+    Ok(marker_of(package.read_file(SKILL_MARKER_FILE)?))
+}
+
+/// The marker one read of its name found. A link at the name is not this
+/// installation's record, so it reads as absent.
+pub(crate) fn marker_of(read: FileRead) -> InstalledMarker {
+    match read {
+        FileRead::Missing | FileRead::Link => InstalledMarker::Absent,
+        FileRead::Bytes(bytes) => match SkillMarker::from_bytes(&bytes) {
+            Ok(marker) => InstalledMarker::Read(marker),
+            Err(_) => InstalledMarker::Unreadable,
+        },
+    }
 }
 
 /// Write the planned files into `package`, the marker last.
@@ -367,50 +372,6 @@ fn refuse_symlinked_path(env: &DirectWriteEnv, package: &Path) -> Result<(), Wri
         Err(_) => Err(WriteError::Io {
             detail: format!("failed to inspect {}", package.display()),
         }),
-    }
-}
-
-/// Replace `path` with `bytes` through a same-directory temp sibling and a rename. No backup is made: the assets are generated from the binary and a re-run restores them. A file whose bytes already match is never rewritten, which is what keeps a repeated install free of timestamp changes.
-pub(crate) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), WriteError> {
-    let tmp = temp_sibling(path);
-    // `create_new` refuses any entry already at the temp name, a symbolic link
-    // included, so the write never follows one. Only an entry this call created
-    // is removed on failure.
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .map_err(|error| io_error("write", &tmp, &error))?;
-    let written = file.write_all(bytes);
-    drop(file);
-    if let Err(error) = written {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(io_error("write", &tmp, &error));
-    }
-    if let Err(error) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(io_error("replace", path, &error));
-    }
-    Ok(())
-}
-
-/// A hidden temp sibling beside `path`, unique across threads and processes. The name comes from `skill_install_plan`, which the package scan reads to leave this program's own leftovers out of a plan.
-fn temp_sibling(path: &Path) -> PathBuf {
-    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("asset");
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos());
-    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    path.with_file_name(temp_sibling_name(name, std::process::id(), nanos, seq))
-}
-
-fn io_error(action: &str, path: &Path, error: &std::io::Error) -> WriteError {
-    WriteError::Io {
-        detail: format!("failed to {action} {}: {error}", path.display()),
     }
 }
 

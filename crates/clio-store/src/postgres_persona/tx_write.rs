@@ -36,7 +36,7 @@ use crate::persona_store::{
     map_persona_insert, open_persona_context, persona_audit_detail, persona_context_action,
     preference_row_id, seal_persona_context, stable_row_id, unique_persona_id,
 };
-use clio_types::{AmError, ErrorCode, PersonaPreference, PersonaStableEntry};
+use clio_types::{AmError, ErrorCode, PersonaPreference, PersonaStableEntry, bank_key_slot};
 use postgres::Transaction;
 
 use super::write_persona_audit;
@@ -180,6 +180,9 @@ pub(crate) fn put_stable_entry_tx(
     context_cipher: Option<&str>,
 ) -> Result<(), AmError> {
     let ts = now_iso();
+    // The bank's own key slot, never the bank id: a subject id may equal a
+    // bank id, and erasing that subject must not shred this row.
+    let slot = bank_key_slot(&entry.bank_id);
     let sk_rows = tx
         .execute(
             "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at)
@@ -190,10 +193,10 @@ pub(crate) fn put_stable_entry_tx(
            shredded_at = NULL,
            updated_at = EXCLUDED.updated_at
            WHERE subject_keys.shredded_at IS NULL",
-            &[&entry.bank_id, &dek_ref, &ts],
+            &[&slot, &dek_ref, &ts],
         )
         .am("subject_keys upsert")?;
-    crate::item_persist::check_subject_reactivation(sk_rows, &entry.bank_id)?;
+    crate::item_persist::check_subject_reactivation(sk_rows, &slot)?;
     close_open_stable(tx, &entry.bank_id, &entry.key, &entry.as_of, &ts)?;
     map_persona_insert(
         tx.execute(

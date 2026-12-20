@@ -200,6 +200,9 @@ impl SqliteStore {
         // Identity keys an earlier build stored as proposition text are
         // rewritten into the keyed form the lookups compare against.
         crate::belief_key::rewrite_text_keys_sqlite(&tx, kms.as_ref())?;
+        // Persona records and summary gists an earlier build sealed under the
+        // bank id's key slot move to the bank's own slot.
+        crate::bank_key_rekey::rekey_sqlite(&tx, kms.as_ref())?;
         // Beliefs an earlier build stored under `belief:<proposition>` move to
         // a subject that holds no proposition text.
         crate::belief_subject::move_generated_subjects_sqlite(&tx, kms.as_ref())?;

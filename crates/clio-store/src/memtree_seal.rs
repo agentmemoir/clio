@@ -25,12 +25,12 @@
 
 use crate::dek::{CiphertextEnvelope, DekProvider};
 use crate::memtree_model::MemTreeNodeRecord;
-use clio_types::AmError;
+use clio_types::{AmError, bank_key_slot};
 
 /// Field role of a sealed summary gist in the envelope AAD.
-const GIST_FIELD: &str = "memtree.summary_gist";
+pub(crate) const GIST_FIELD: &str = "memtree.summary_gist";
 
-/// Seal one node's `summary_gist` for storage under its bank's DEK.
+/// Seal one node's `summary_gist` for storage under its bank's own key slot.
 ///
 /// # Errors
 /// Missing or destroyed key, or AEAD failure.
@@ -41,13 +41,22 @@ pub(crate) fn seal_gist(
     match node.summary_gist.as_deref() {
         None => Ok(None),
         Some(gist) => Ok(Some(
-            kms.encrypt(GIST_FIELD, &node.id, &node.bank_id, gist.as_bytes())?
-                .to_storage_string(),
+            kms.encrypt(
+                GIST_FIELD,
+                &node.id,
+                &bank_key_slot(&node.bank_id),
+                gist.as_bytes(),
+            )?
+            .to_storage_string(),
         )),
     }
 }
 
 /// Open a stored `summary_gist` back into plaintext.
+///
+/// A gist opens under its bank's own slot, or under the bank id's slot an
+/// earlier build sealed it with until the open-time rekey moves it
+/// (`bank_key_rekey`). A gist sealed under any other slot does not open.
 ///
 /// `None` covers three states: no gist, an empty column, or an unreadable body
 /// (for example a crypto-shredded bank). MemTree reads must keep working after
@@ -61,7 +70,7 @@ pub(crate) fn open_gist(
 ) -> Option<String> {
     let stored = stored.filter(|s| !s.is_empty())?;
     let envelope = CiphertextEnvelope::from_storage_string(stored).ok()?;
-    if envelope.subject_id != bank_id {
+    if envelope.subject_id != bank_key_slot(bank_id) && envelope.subject_id != bank_id {
         return None;
     }
     let bytes = kms.decrypt(GIST_FIELD, node_id, &envelope).ok()?;

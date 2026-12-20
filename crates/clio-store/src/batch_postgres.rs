@@ -44,7 +44,7 @@ use crate::postgres_memory::{
 use crate::postgres_persona::{put_preference_state_tx_audited, put_stable_entry_tx_audited};
 use crate::postgres_triple::commit_triple_add_tx;
 use crate::postgres_triple_read::invalidate_item_tx;
-use clio_types::{AmError, ErrorCode, MemoryItem};
+use clio_types::{AmError, ErrorCode, MemoryItem, bank_key_slot};
 
 impl PostgresStore {
     /// Validate + seal an admitted carrier item (batch prelude).
@@ -270,7 +270,7 @@ fn apply_one(
         BatchWrite::PutStableEntry { entry, actor } => {
             entry.validate()?;
             require_actor(actor)?;
-            let dek_ref = store.kms().ensure_dek(&entry.bank_id)?;
+            let dek_ref = store.kms().ensure_dek(&bank_key_slot(&entry.bank_id))?;
             let id = unique_persona_id("pse", &entry.bank_id, &entry.key);
             let row_id = stable_row_id(&entry.bank_id, &entry.key, &entry.as_of, &id);
             let cipher =

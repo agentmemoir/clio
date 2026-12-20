@@ -184,6 +184,23 @@ fn a_symlink_at_the_staging_path_is_refused_and_the_victim_is_untouched() {
     );
 }
 
+/// #1025: std's `create_new` opens with `FILE_FLAG_OPEN_REPARSE_POINT` on
+/// Windows, so a dangling link at the staging name is refused as an existing
+/// entry and nothing is created at its target.
+#[cfg(windows)]
+#[test]
+fn a_dangling_reparse_point_at_the_staging_path_is_refused_and_nothing_is_created() {
+    let scratch = Scratch::new("staging-dangling");
+    let absent = scratch.join("absent-target");
+    let planted = scratch.join("planted-swap");
+    std::os::windows::fs::symlink_file(&absent, &planted).expect("plant the link");
+
+    let error = create_staging_file(&planted).expect_err("a dangling link is refused");
+
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists, "{error:?}");
+    assert!(!absent.exists(), "nothing is created through the link");
+}
+
 #[test]
 fn a_file_already_at_the_staging_path_is_refused_and_its_bytes_survive() {
     let scratch = Scratch::new("staging-existing");

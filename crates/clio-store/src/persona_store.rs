@@ -9,7 +9,8 @@
 //! ## Owns
 //! - The `PersonaStore` trait (stable put / preference upsert+read / document
 //!   read / history)
-//! - Deterministic persona-row ids and DEK seal/open helpers (bank-scoped),
+//! - Deterministic persona-row ids and DEK seal/open helpers (sealed under
+//!   the bank's own key slot, `clio_types::bank_key_slot`),
 //!   including the optional sealed `context` on persona records
 //! - Shared persona write helpers: PII-safe context stats and the
 //!   `audit_events` detail builder for persona writes
@@ -28,7 +29,8 @@
 
 use crate::dek::{CiphertextEnvelope, DekProvider};
 use clio_types::{
-    AmError, ErrorCode, PersonaDocument, PersonaPreference, PersonaStableEntry, validate_context,
+    AmError, ErrorCode, PersonaDocument, PersonaPreference, PersonaStableEntry, bank_key_slot,
+    validate_context,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -44,8 +46,8 @@ static PERSONA_SEQ: AtomicU64 = AtomicU64::new(0);
 /// assembled only from `persona_stable_entries` + `persona_preferences`, so
 /// category-`persona` items cannot bypass the companion token budget.
 ///
-/// Stable values are content-encrypted under the bank's DEK (subject id =
-/// bank id); preferences stay numeric at rest.
+/// Stable values are content-encrypted under the bank's own key slot
+/// ([`clio_types::bank_key_slot`]); preferences stay numeric at rest.
 pub trait PersonaStore: Send + Sync {
     /// Insert one new open stable version; closes the prior open version of the
     /// same `(bank, key)` on both time axes (never deletes invalidation).
@@ -140,7 +142,7 @@ pub(crate) fn preference_row_id(bank_id: &str, key: &str) -> String {
     crate::dek::composite_row_id(&["ppf", bank_id, key])
 }
 
-/// Seal a persona value string under the bank's DEK (subject id = bank id).
+/// Seal a persona value string under the bank's own key slot.
 pub(crate) fn seal_persona_value(
     kms: &dyn DekProvider,
     row_id: &str,
@@ -148,12 +150,16 @@ pub(crate) fn seal_persona_value(
     value: &str,
 ) -> Result<String, AmError> {
     Ok(kms
-        .encrypt("persona.value", row_id, bank_id, value.as_bytes())?
+        .encrypt(
+            "persona.value",
+            row_id,
+            &bank_key_slot(bank_id),
+            value.as_bytes(),
+        )?
         .to_storage_string())
 }
 
-/// Seal an optional persona `context` string under the subject's DEK (for
-/// persona records the subject is the bank id).
+/// Seal an optional persona `context` string under the bank's own key slot.
 ///
 /// `None` yields `None` (nothing written to `context_cipher`); a supplied
 /// value is validated (`validate_context`) and fails closed, so an invalid
@@ -172,8 +178,13 @@ pub(crate) fn seal_persona_context(
         Some(text) => {
             validate_context(text)?;
             Ok(Some(
-                kms.encrypt("persona.context", row_id, bank_id, text.as_bytes())?
-                    .to_storage_string(),
+                kms.encrypt(
+                    "persona.context",
+                    row_id,
+                    &bank_key_slot(bank_id),
+                    text.as_bytes(),
+                )?
+                .to_storage_string(),
             ))
         }
     }

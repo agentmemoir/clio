@@ -49,6 +49,9 @@ use crate::runtime::McpState;
 /// The config path the allowlist is stored at, as the effective document spells it.
 const ALLOW_HOSTS_POINTER: &str = "/provider/allow_hosts";
 
+/// The allowlist as a flattened config path.
+pub(crate) const ALLOW_HOSTS_PATH: &str = "provider.allow_hosts";
+
 /// Accept `url` as a provider destination, or refuse it naming the host and the
 /// rule that refused it.
 ///
@@ -356,7 +359,7 @@ fn host_is_allowlisted(host: &str, allow_hosts: &[&str]) -> bool {
 /// so leaving it on would let a spelling of an allowlisted host slip past the
 /// allowlist and land in the address rules; removing one dot is the most that can
 /// be removed without reacting to a malformed name.
-fn normalise_host(host: &str) -> String {
+pub(crate) fn normalise_host(host: &str) -> String {
     let lowered = host.trim().to_ascii_lowercase();
     lowered.strip_suffix('.').unwrap_or(&lowered).to_owned()
 }

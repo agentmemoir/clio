@@ -11,6 +11,8 @@
 //! - Round-trip and `None` handling for `seal_gist` and `open_gist`
 //! - The binding that rejects a tampered body, another bank, or another node
 //! - The tolerant open, and the intolerant seal, after a bank's DEK is destroyed
+//! - The bank's own key slot: a legacy gist still opens, and erasing a
+//!   subject named like the bank leaves the gist readable
 //!
 //! ## Does not own
 //! - Envelope shape and DEK provider behaviour (see `dek`, `dek_tests`)
@@ -26,6 +28,7 @@
 use super::{open_gist, seal_gist};
 use crate::dek::{CiphertextEnvelope, DekProvider, LocalDevKms};
 use crate::memtree_model::MemTreeNodeRecord;
+use clio_types::bank_key_slot;
 
 const BANK: &str = "bank-seal";
 const NODE: &str = "node-1";
@@ -93,9 +96,9 @@ fn seal_gist_hides_the_plaintext() {
         !stored.contains(GIST),
         "the plaintext gist must not survive into the stored text: {stored}"
     );
-    // The stored form is the usual envelope, bound to the bank as its subject.
+    // The stored form is the usual envelope, sealed under the bank's own slot.
     let envelope = CiphertextEnvelope::from_storage_string(&stored).expect("envelope");
-    assert_eq!(envelope.subject_id, BANK);
+    assert_eq!(envelope.subject_id, bank_key_slot(BANK));
     assert_ne!(envelope.ciphertext_b64, "");
 }
 
@@ -171,7 +174,7 @@ fn open_gist_rejects_another_node() {
 fn a_destroyed_dek_leaves_reads_tolerant_and_writes_failing() {
     let kms = LocalDevKms::new();
     let stored = sealed(&kms, BANK, NODE, GIST);
-    kms.destroy_dek(BANK).expect("shred");
+    kms.destroy_dek(&bank_key_slot(BANK)).expect("shred");
 
     assert_eq!(
         open_gist(&kms, BANK, NODE, Some(&stored)),
@@ -182,4 +185,33 @@ fn a_destroyed_dek_leaves_reads_tolerant_and_writes_failing() {
         seal_gist(&kms, &node(BANK, NODE, Some(GIST))).is_err(),
         "the seal path does not resurrect a destroyed DEK"
     );
+}
+
+#[test]
+fn erasing_a_subject_named_like_the_bank_leaves_the_gist_readable() {
+    let kms = LocalDevKms::new();
+    let stored = sealed(&kms, BANK, NODE, GIST);
+    // A data subject whose id equals the bank id holds its own key.
+    kms.ensure_dek(BANK).expect("subject key");
+    kms.destroy_dek(BANK).expect("erase the subject");
+
+    assert_eq!(
+        open_gist(&kms, BANK, NODE, Some(&stored)).as_deref(),
+        Some(GIST)
+    );
+}
+
+#[test]
+fn a_gist_an_earlier_build_sealed_under_the_bank_id_still_opens() {
+    let kms = LocalDevKms::new();
+    let legacy = kms
+        .encrypt(super::GIST_FIELD, NODE, BANK, GIST.as_bytes())
+        .expect("seal as an earlier build did")
+        .to_storage_string();
+
+    assert_eq!(
+        open_gist(&kms, BANK, NODE, Some(&legacy)).as_deref(),
+        Some(GIST)
+    );
+    assert_eq!(open_gist(&kms, "bank-other", NODE, Some(&legacy)), None);
 }

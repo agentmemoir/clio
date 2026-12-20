@@ -239,6 +239,21 @@ impl Runtime {
         self.deployment_overlay.get(path)
     }
 
+    /// Raw values the operator layers (config file, environment, applied
+    /// profile) set for `path`, lowest first, so a caller can tell a
+    /// deployment-file entry the operator also names elsewhere from one only the
+    /// deployment file holds.
+    pub fn operator_fields(&self, path: &str) -> impl Iterator<Item = &Value> {
+        [
+            &self.file_overlay,
+            &self.env_overlay,
+            &self.profile_bundle,
+            &self.profile_overlay,
+        ]
+        .into_iter()
+        .filter_map(move |overlay| overlay.get(path))
+    }
+
     /// Every flattened dot-path the durable deployment overlay sets, so a caller
     /// can discover (and mask) secrets it does not already know by name.
     pub fn deployment_keys(&self) -> impl Iterator<Item = &str> {

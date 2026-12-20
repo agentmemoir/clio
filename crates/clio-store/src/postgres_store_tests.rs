@@ -125,7 +125,7 @@ fn the_stored_gist_is_an_envelope_and_not_the_plaintext() {
     );
     let envelope =
         CiphertextEnvelope::from_storage_string(&raw).expect("the column holds an envelope");
-    assert_eq!(envelope.subject_id, bank);
+    assert_eq!(envelope.subject_id, clio_types::bank_key_slot(&bank));
     assert_ne!(envelope.ciphertext_b64, "", "the envelope carries a body");
 }
 
@@ -139,7 +139,8 @@ fn a_gist_with_no_usable_dek_reads_as_absent() {
     store
         .upsert_memtree_node(&node(&bank, &id))
         .expect("upsert");
-    kms.destroy_dek(&bank).expect("the bank key is destroyed");
+    kms.destroy_dek(&clio_types::bank_key_slot(&bank))
+        .expect("the bank key is destroyed");
 
     let got = store
         .get_memtree_node(&bank, &id)

@@ -177,6 +177,20 @@ fn parse_response_json_hides_body_for_every_error_status() {
     }
 }
 
+/// A 2xx body of many small values is refused before it is parsed into a
+/// tree, and the largest embedding batch a worker asks for still parses.
+#[test]
+fn parse_response_json_refuses_a_body_past_the_value_bound() {
+    let zeros = format!("[{}]", vec!["0"; MAX_RESPONSE_VALUES].join(","));
+    let err = parse_response_json(200, zeros.as_bytes()).unwrap_err();
+    assert_eq!(err.code, ErrorCode::OutOfRange);
+    assert!(err.message.contains("JSON values"), "{err}");
+    // A worker batch at the 16,000-dimension storage ceiling.
+    let batch = serde_json::json!(vec![vec![0.5_f32; 16_000]; crate::DEFAULT_JOB_BATCH]);
+    let body = serde_json::to_vec(&batch).expect("a batch serializes");
+    assert!(parse_response_json(200, &body).is_ok());
+}
+
 #[test]
 fn parse_response_json_semantics() {
     assert!(parse_response_json(200, b"[[0.1]]").unwrap().is_array());

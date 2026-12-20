@@ -54,12 +54,12 @@ fn state_with(config: &str) -> Arc<McpState> {
 }
 
 /// The `all` profile, which lists every bound tool.
-fn all_state() -> Arc<McpState> {
+pub(super) fn all_state() -> Arc<McpState> {
     state_with(r#"{"mcp": {"tool_profile": "all"}}"#)
 }
 
 /// Send one `tools/list` and return the whole response.
-fn request(state: &Arc<McpState>, params: &Value) -> Value {
+pub(super) fn request(state: &Arc<McpState>, params: &Value) -> Value {
     McpHandler::new(Arc::clone(state))
         .handle_message(&json!({
             "jsonrpc": "2.0",
@@ -81,13 +81,13 @@ fn tool_names(result: &Value) -> Vec<String> {
 }
 
 /// The tool names one response carries, in the order it carries them.
-fn names(response: &Value) -> Vec<String> {
+pub(super) fn names(response: &Value) -> Vec<String> {
     tool_names(&response["result"])
 }
 
 /// A synthetic catalog of `count` tools, so a page boundary is exercised
 /// without depending on how many tools this build publishes.
-fn synthetic(count: usize) -> Vec<Value> {
+pub(super) fn synthetic(count: usize) -> Vec<Value> {
     (0..count)
         .map(|index| json!({ "name": format!("tool_{index}") }))
         .collect()
@@ -111,7 +111,7 @@ fn preset_page(tools: &[Value], preset: ToolPreset, params: &Value) -> Result<Va
 }
 
 /// One page of a synthetic catalog under the `all` preset.
-fn synthetic_page(tools: &[Value], params: &Value) -> Result<Value, RpcError> {
+pub(super) fn synthetic_page(tools: &[Value], params: &Value) -> Result<Value, RpcError> {
     preset_page(tools, ToolPreset::All, params)
 }
 
@@ -122,13 +122,13 @@ fn cursor(response: &Value) -> Option<&str> {
 
 /// Encode one cursor tuple the way the module does, so a test can forge a
 /// cursor the module must refuse.
-fn encode_raw(fields: &Value) -> String {
+pub(super) fn encode_raw(fields: &Value) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(serde_json::to_vec(fields).expect("a cursor tuple serializes"))
 }
 
 /// The cursor of a first page, for the tests that continue a walk.
-fn first_cursor(tools: &[Value], size: usize) -> String {
+pub(super) fn first_cursor(tools: &[Value], size: usize) -> String {
     let response = synthetic_page(tools, &json!({ "_meta": { PAGE_SIZE_KEY: size } }))
         .expect("a valid first page");
     cursor(&response)
@@ -138,7 +138,7 @@ fn first_cursor(tools: &[Value], size: usize) -> String {
 
 /// Rewrite the offset field of a real cursor, so a test can aim it at a view
 /// position the server never mints.
-fn with_offset(encoded: &str, offset: usize) -> String {
+pub(super) fn with_offset(encoded: &str, offset: usize) -> String {
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(encoded)
         .expect("a real cursor is valid base64url");

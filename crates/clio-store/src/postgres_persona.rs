@@ -32,7 +32,7 @@ use crate::persona_store::{
     preference_row_id, seal_persona_context, seal_persona_value, stable_row_id, unique_persona_id,
 };
 use crate::postgres::PostgresStore;
-use clio_types::{AmError, PersonaDocument, PersonaPreference, PersonaStableEntry};
+use clio_types::{AmError, PersonaDocument, PersonaPreference, PersonaStableEntry, bank_key_slot};
 use postgres::Transaction;
 
 mod tx_write;
@@ -81,7 +81,7 @@ impl PostgresStore {
         entry.validate()?;
         require_actor(actor)?;
         persona_require_nonempty(&entry.bank_id, "bank_id")?;
-        let dek_ref = self.kms().ensure_dek(&entry.bank_id)?;
+        let dek_ref = self.kms().ensure_dek(&bank_key_slot(&entry.bank_id))?;
         let id = unique_persona_id("pse", &entry.bank_id, &entry.key);
         let row_id = stable_row_id(&entry.bank_id, &entry.key, &entry.as_of, &id);
         let cipher =

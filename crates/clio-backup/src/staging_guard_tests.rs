@@ -78,3 +78,19 @@ fn a_released_staged_path_survives_the_guard_and_is_removed_by_its_staged_file()
     drop(staged);
     assert!(!path.exists(), "the staged file removes it exactly once");
 }
+
+/// #1025: std's `create_new` opens with `FILE_FLAG_OPEN_REPARSE_POINT` on
+/// Windows, so a dangling link at an owner-only staging name is refused and
+/// nothing is created at its target.
+#[cfg(windows)]
+#[test]
+fn a_dangling_reparse_point_at_an_owner_only_create_is_refused() {
+    let scratch = Scratch::new("staging-dangling");
+    let absent = scratch.path().join("absent-target");
+    let planted = scratch.path().join("planted");
+    std::os::windows::fs::symlink_file(&absent, &planted).expect("plant the link");
+
+    create_owner_only(&planted).expect_err("a dangling link is refused");
+
+    assert!(!absent.exists(), "nothing is created through the link");
+}

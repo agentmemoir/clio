@@ -1,0 +1,1 @@
+A `tools/list` cursor longer than any cursor the server writes is refused before it is decoded, and an embedding, rerank, extraction or provider endpoint response is judged by a JSON value bound before it is parsed, so a body of many small values such as `[0,0,0,...]` is refused instead of building a tree many times its size.
