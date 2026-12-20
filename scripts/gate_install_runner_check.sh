@@ -57,7 +57,9 @@ trap 'exit 1' HUP INT TERM
 
 dest="$work/dest"
 home="$work/home"
-mkdir -p "$dest" "$home"
+# The installer refuses a destination group or other can write to, so the
+# destination is created without that write whatever the caller's umask.
+(umask 022 && mkdir -p "$dest" "$home")
 printf 'export PATH="%s:$PATH"\n' "$dest" > "$home/.profile"
 
 echo "the timeout tool on this host: $tool"

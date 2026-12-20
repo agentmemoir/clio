@@ -220,6 +220,23 @@ class GateInstallTests(unittest.TestCase):
                     self.assertFalse(dest.exists() and dest != writable, output)
             writable.chmod(0o755)
 
+    def test_a_dest_with_a_parent_component_is_refused(self) -> None:
+        # `missing/..` is resolved only by `mkdir -p`, after the check, so the
+        # check would judge `base` while the shims land in `shared`.
+        shared = self.base / "shared"
+        shared.mkdir(mode=0o755)
+        shared.chmod(0o777)
+        dest = self.base / "missing" / ".." / "shared"
+        result = run_installer(
+            dest, os.pathsep.join((str(dest), SYSTEM_PATH)), home=self.home
+        )
+        output = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, output)
+        self.assertIn("has a .. component", output)
+        self.assertFalse((shared / "cargo").is_symlink(), output)
+        self.assertFalse((self.base / "missing").exists(), output)
+        shared.chmod(0o755)
+
 
 if __name__ == "__main__":
     unittest.main()

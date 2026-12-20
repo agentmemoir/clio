@@ -349,6 +349,18 @@ class GateInstallRunnerCheckTests(unittest.TestCase):
         self.assertIn("shim is active", output)
         self.assertIn("the installer behaved as this host requires", output)
 
+    def test_the_check_still_confirms_the_shim_under_umask_002(self) -> None:
+        # The script creates its own destination, and the installer refuses one group or other can write to, so under umask 002 the script must still create a destination the installer accepts.
+        standin = make_timeout_bin(self.base, "timeout")
+        old = os.umask(0o002)
+        try:
+            result = self.run_check(os.pathsep.join((str(standin), str(self.toolbin))))
+        finally:
+            os.umask(old)
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn("shim is active", output)
+
     def test_a_host_without_a_timeout_tool_sees_the_installer_refuse_to_probe(self) -> None:
         # A host with no watchdog cannot probe a profile, so the installer must fail and say that profile verification is unavailable. That is a correct outcome, so the script accepts it and the script itself exits zero.
         result = self.run_check(str(self.toolbin))

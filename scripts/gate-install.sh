@@ -63,6 +63,14 @@ dir_mode() {
 # links on the way to it are resolved once, so dest_path names the physical
 # directory and a link retargeted after this check cannot move the links.
 check_dest() {
+    # A `..` after a missing component would be resolved only by `mkdir -p`,
+    # after the check, so the directory judged would not be the one written.
+    case "/$dest/" in
+        */../*)
+            echo "gate-install: $dest has a .. component; name the directory without one" >&2
+            exit 1
+            ;;
+    esac
     probe=$dest
     rest=
     while [ ! -d "$probe" ]; do
@@ -86,7 +94,7 @@ check_dest() {
     }
     # The leading 0 makes stat's digits parse as the octal mode they are.
     if [ $((0$perm & 022)) -ne 0 ]; then
-        echo "gate-install: $probe is writable by group or other, so another account could replace the shims; choose a directory only you can write to" >&2
+        echo "gate-install: $probe is writable by group or other, so another account could replace the shims; remove that write access (chmod go-w $probe) or choose a directory only you can write to" >&2
         exit 1
     fi
     # test -O needs no `id` on PATH; dash, bash, zsh, ksh and busybox sh have it.

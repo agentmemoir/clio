@@ -219,6 +219,11 @@ dir_mode_owner() {
 # judged is the physical one, and INSTALL_PATH names it with no link in it, so
 # a link retargeted after this check cannot move the write somewhere else.
 check_install_dir() {
+    # A `..` after a missing component would be resolved only by `mkdir -p`,
+    # after this check, so the directory judged would not be the one written.
+    case "/$INSTALL_DIR/" in
+        */../*) die "$INSTALL_DIR has a .. component, so this install cannot check the directory it would write to. Name the directory without one and re-run." ;;
+    esac
     probe="$INSTALL_DIR"
     rest=""
     while [ ! -d "$probe" ]; do
