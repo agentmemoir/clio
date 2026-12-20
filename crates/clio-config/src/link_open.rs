@@ -10,7 +10,7 @@
 //! on macOS and Linux.
 //!
 //! ## Owns
-//! - [`open_entry`], the non-Unix open of the entry at a path
+//! - [`open_entry`], the open of the entry at a path
 //! - [`is_link_refusal`], which tells a refused link from other open errors
 //!
 //! ## Does not own
@@ -20,7 +20,6 @@
 //! Keep this module focused on the link rule of one open.
 
 use std::io;
-#[cfg(not(unix))]
 use std::{fs, path::Path};
 
 /// The error [`open_entry`] returns for a link or junction at the path.
@@ -47,10 +46,11 @@ impl std::error::Error for LinkRefused {}
 /// file) are ordinary files, so they are opened again without the flag, which
 /// lets their filter supply the content.
 ///
+/// On Unix this is the open itself: the caller passes `O_NOFOLLOW`.
+///
 /// # Errors
 /// What the open reports, or an error [`is_link_refusal`] recognises when the
 /// entry is a link or junction.
-#[cfg(not(unix))]
 pub(crate) fn open_entry(options: &mut fs::OpenOptions, path: &Path) -> io::Result<fs::File> {
     #[cfg(windows)]
     {
@@ -72,7 +72,9 @@ pub(crate) fn open_entry(options: &mut fs::OpenOptions, path: &Path) -> io::Resu
         Ok(file)
     }
     #[cfg(not(windows))]
-    options.open(path)
+    {
+        options.open(path)
+    }
 }
 
 /// Whether an open error is a refused link: `ELOOP` from `O_NOFOLLOW` on
