@@ -43,6 +43,7 @@ use crate::belief_store::{seal_belief_context, seal_proposition};
 use crate::dek::{CiphertextEnvelope, DekProvider};
 use crate::migrate::{IntoAmError, now_iso};
 use clio_types::{AmError, BeliefObject, ErrorCode};
+use std::fmt::Write as _;
 use zeroize::Zeroizing;
 
 /// Prefix of a generated belief subject.
@@ -98,10 +99,14 @@ pub(crate) const MOVED: &str = "moved";
 
 /// SQL that holds when no record names the subject bound to `p`.
 pub(crate) fn unnamed(p: &str) -> String {
-    ["beliefs", "items", "task_records", "failure_records"]
-        .iter()
-        .map(|t| format!(" AND NOT EXISTS (SELECT 1 FROM {t} WHERE subject_id = {p})"))
-        .collect()
+    let mut sql = String::new();
+    for t in ["beliefs", "items", "task_records", "failure_records"] {
+        let _ = write!(
+            sql,
+            " AND NOT EXISTS (SELECT 1 FROM {t} WHERE subject_id = {p})"
+        );
+    }
+    sql
 }
 
 /// Mark the key row of a subject no record names any more as moved:
