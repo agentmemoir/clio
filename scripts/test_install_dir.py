@@ -237,6 +237,18 @@ class InstallDirTests(unittest.TestCase):
                 if refused:
                     self.assertIn("access control list entry", done.stderr)
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS ls")
+    def test_a_gnu_ls_first_on_path_does_not_refuse_a_plain_directory(self) -> None:
+        # GNU ls (coreutils first on PATH) has no -e and exits 2; the system
+        # ls then lists the entries, so a mode-755 directory with no ACL entry
+        # is accepted instead of refused as unreadable.
+        plain = self.base / "plain"
+        plain.mkdir(mode=0o755)
+        plain.chmod(0o755)
+        prelude = "ls() { printf \"ls: invalid option -- 'e'\\n\" >&2; return 2; }\n"
+        done = self.check_install_dir(plain, prelude)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
     @unittest.skipUnless(sys.platform == "darwin", "macOS ACLs")
     def test_a_real_macos_acl_entry_that_lets_others_write_is_refused(self) -> None:
         team = self.base / "team"

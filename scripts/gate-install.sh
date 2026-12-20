@@ -79,10 +79,11 @@ dir_mode_owner() {
 # treated like a writable mode. A listing that cannot be read counts as one.
 # "deny" entries take access away, so they pass (macOS gives a home directory
 # "group:everyone deny delete"). Linux needs no extra step: a POSIX ACL keeps
-# its mask in the group mode bits, which the mode check reads.
+# its mask in the group mode bits, which the mode check reads. GNU ls
+# (coreutils first on PATH) has no -e, so the system ls is tried next.
 acl_allows_write() {
     [ "$(uname -s)" = Darwin ] || return 1
-    acl_listing=$(ls -lde "$1") || return 0
+    acl_listing=$(ls -lde "$1" 2>/dev/null || /bin/ls -lde "$1") || return 0
     printf '%s\n' "$acl_listing" | sed '1d' | grep ' allow ' | sed 's/.* allow //' \
         | grep -Eq 'write|append|add_|delete|chown'
 }

@@ -280,6 +280,30 @@ class GateInstallTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0, output)
                     self.assertIn(f"{team} has an access control list entry", output)
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS ls")
+    def test_a_gnu_ls_first_on_path_does_not_refuse_a_plain_dest(self) -> None:
+        # GNU ls (coreutils first on PATH) has no -e and exits 2; the system
+        # ls then lists the entries, so a dest with no ACL entry gets its shims.
+        dest = self.base / "plain" / "bin"
+        dest.mkdir(parents=True)
+        for made in (dest.parent, dest):
+            made.chmod(0o755)
+        fake = self.base / "gnuls"
+        fake.mkdir(mode=0o755)
+        (fake / "ls").write_text(
+            "#!/bin/sh\nprintf \"ls: invalid option -- 'e'\\n\" >&2\nexit 2\n",
+            encoding="utf-8",
+        )
+        (fake / "ls").chmod(0o755)
+        result = run_installer(
+            dest,
+            os.pathsep.join((str(fake), str(dest), SYSTEM_PATH)),
+            home=self.home,
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertTrue((dest / "cargo").is_symlink(), output)
+
     def test_a_dest_with_a_parent_component_is_refused(self) -> None:
         # `missing/..` is resolved only by `mkdir -p`, after the check, so the
         # check would judge `base` while the shims land in `shared`.
