@@ -1,1 +1,0 @@
-A guarded restore classifies the archive in a scratch directory created owner-only (`0700`) whatever the umask, and reads the extracted SQLite payload and key store read-only, refusing a link at a member's name.

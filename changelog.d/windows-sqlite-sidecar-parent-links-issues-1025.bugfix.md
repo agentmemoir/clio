@@ -1,1 +1,0 @@
-On Windows, SQLite opens the store, its journal and every other named sidecar only when no link or junction sits at the name or in a directory above it, and a store whose directory is reached through a junction keeps using the directory resolved at open; a WAL-mode store is refused there, because its shared-memory file cannot be opened the same way.

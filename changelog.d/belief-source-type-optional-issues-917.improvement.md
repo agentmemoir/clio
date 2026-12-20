@@ -1,1 +1,0 @@
-Writing a belief from the CLI no longer requires `--source-type`: the server sets it from the actor. Belief telemetry reports the stored source type, and compose output also shows variation selectors, filler characters and other invisible format characters as references.

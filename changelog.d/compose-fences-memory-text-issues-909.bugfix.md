@@ -1,1 +1,0 @@
-`compose_context` output fences every persona and memory entry as one tagged line (`<persona key="…">` and `<memory id="…" kind="…">`, with `source="…"` on a belief) and escapes its text, so stored text cannot close its fence, start a line of its own, or hide characters that reorder the pack. The persona budget charges the same fenced line.

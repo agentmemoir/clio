@@ -1,1 +1,0 @@
-`clio mcp http` takes `--trusted-proxy ADDR[,ADDR]`: the failed-credential lockout does not count the named peer addresses, as it already does not count a loopback peer. Name a reverse proxy or a NAT on another host that many clients share, so one client that sends wrong tokens no longer locks out the others.

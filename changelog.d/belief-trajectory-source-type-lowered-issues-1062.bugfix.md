@@ -1,1 +1,0 @@
-Opening a store lowers belief trajectory entries that an earlier version stored as `user_stated` although an agent wrote them to `agent_inferred`. Only entries whose audit record shows a write by an actor other than `user` change. Other entries keep their stored value.

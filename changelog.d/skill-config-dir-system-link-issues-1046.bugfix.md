@@ -1,1 +1,0 @@
-A Claude config directory outside the home whose path crosses a system link that only root can change, such as `/tmp` on macOS, is accepted by the skill install, `clio version --check --harness claude` and the Claude pointer install, while any other link on the way is still refused.

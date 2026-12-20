@@ -1,1 +1,0 @@
-The sync server refuses a push body that holds more than 204 928 JSON values, or a push of more than 1 600 mutations, with 413 before it builds the parsed tree, so a body of many small values can no longer take many times its size in memory. The largest batch a client sends stays well inside both limits.

@@ -1,1 +1,0 @@
-The install scripts (`scripts/install.sh` and `scripts/gate-install.sh`) refuse an install directory under a parent that another account owns, or that group or other can write without the sticky bit, since another account could rename the install directory away and put its own in its place.
