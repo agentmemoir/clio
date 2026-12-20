@@ -22,20 +22,21 @@
 //!
 //! Keep this module focused on one flag's parse.
 
+use crate::cli_error::CliError;
 use std::net::IpAddr;
 
 /// The addresses `--trusted-proxy` names, in canonical form.
 ///
 /// The value is a comma-separated list of IP addresses, such as a reverse
 /// proxy or a NAT that many clients share. An empty list when the flag is
-/// absent. An entry that is not an IP address refuses the start, so a typo
-/// never leaves the operator believing an address is exempt.
+/// absent. An entry that is not an IP address refuses the start with a usage
+/// error, so a typo never leaves the operator believing an address is exempt.
 ///
 /// # Errors
-/// The first entry that does not parse as an IP address.
+/// A usage error naming the first entry that does not parse as an IP address.
 pub(crate) fn trusted_proxies(
     flags: &std::collections::HashMap<String, String>,
-) -> Result<Vec<IpAddr>, String> {
+) -> Result<Vec<IpAddr>, CliError> {
     let Some(value) = flags.get("trusted-proxy") else {
         return Ok(Vec::new());
     };
@@ -46,7 +47,12 @@ pub(crate) fn trusted_proxies(
             entry
                 .parse::<IpAddr>()
                 .map(|ip| ip.to_canonical())
-                .map_err(|_| format!("--trusted-proxy entry `{entry}` is not an IP address"))
+                .map_err(|_| {
+                    CliError::usage_hint(
+                        format!("--trusted-proxy entry `{entry}` is not an IP address"),
+                        "name each proxy by its IP address, separated by commas, such as --trusted-proxy 192.0.2.10,2001:db8::1",
+                    )
+                })
         })
         .collect()
 }

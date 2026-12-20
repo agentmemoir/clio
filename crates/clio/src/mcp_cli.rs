@@ -298,6 +298,10 @@ fn mcp_http(args: impl IntoIterator<Item = String>) -> ExitCode {
         Ok(discovery) => discovery,
         Err(error) => return crate::cli_top_level::report_surface_usage_error(&error, &collected),
     };
+    let trusted_proxies = match mcp_cli_trusted_proxy::trusted_proxies(&flags) {
+        Ok(addresses) => addresses,
+        Err(error) => return crate::cli_top_level::report_surface_usage_error(&error, &collected),
+    };
     let opts = match mcp_options(collected.iter().cloned()) {
         Ok(opts) => opts,
         Err(reason) => {
@@ -317,13 +321,6 @@ fn mcp_http(args: impl IntoIterator<Item = String>) -> ExitCode {
                 return ExitCode::from(1);
             }
         };
-    let trusted_proxies = match mcp_cli_trusted_proxy::trusted_proxies(&flags) {
-        Ok(addresses) => addresses,
-        Err(reason) => {
-            eprintln!("mcp http error: {reason}");
-            return ExitCode::from(1);
-        }
-    };
     let mut cfg = http_config(&flags);
     cfg.credentials = credentials;
     cfg.trusted_proxies = trusted_proxies;

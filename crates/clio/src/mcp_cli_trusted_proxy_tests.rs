@@ -22,10 +22,14 @@
 use super::trusted_proxies;
 use crate::mcp_cli::tests::flags_of;
 use std::net::IpAddr;
+use std::process::ExitCode;
 
 #[test]
 fn an_absent_flag_names_no_address() {
-    assert_eq!(trusted_proxies(&flags_of(&[])), Ok(vec![]));
+    assert_eq!(
+        trusted_proxies(&flags_of(&[])).expect("no flag is not an error"),
+        Vec::<IpAddr>::new()
+    );
 }
 
 #[test]
@@ -38,14 +42,23 @@ fn a_list_of_addresses_is_read_in_canonical_form() {
         .iter()
         .map(|ip| ip.parse().expect("an address"))
         .collect();
-    assert_eq!(trusted_proxies(&flags), Ok(expected));
+    assert_eq!(trusted_proxies(&flags).expect("addresses"), expected);
 }
 
 #[test]
-fn an_entry_that_is_not_an_address_refuses_the_start() {
+fn an_entry_that_is_not_an_address_is_a_usage_error() {
     for value in ["proxy.example.com", "192.0.2.10,", "192.0.2.0/24"] {
         let err =
             trusted_proxies(&flags_of(&["--trusted-proxy", value])).expect_err("not an address");
-        assert!(err.contains("--trusted-proxy"), "{err}");
+        assert_eq!(
+            err.exit_code(),
+            ExitCode::from(2),
+            "`{value}` is a usage error"
+        );
+        assert!(
+            err.message().contains("--trusted-proxy"),
+            "{}",
+            err.message()
+        );
     }
 }
