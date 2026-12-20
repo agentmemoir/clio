@@ -44,7 +44,9 @@ impl std::error::Error for LinkRefused {}
 /// junction is opened itself, nothing is created or read through it, and it is
 /// then refused. Other reparse points (a cloud placeholder, a deduplicated
 /// file) are ordinary files, so they are opened again without the flag, which
-/// lets their filter supply the content.
+/// lets their filter supply the content. The first handle shares no delete
+/// access and stays open across that second open, so the entry it judged
+/// cannot be renamed or replaced by a link in between.
 ///
 /// On Unix this is the open itself: the caller passes `O_NOFOLLOW`.
 ///
@@ -57,8 +59,11 @@ pub(crate) fn open_entry(options: &mut fs::OpenOptions, path: &Path) -> io::Resu
         use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
         const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        // `FILE_SHARE_READ | FILE_SHARE_WRITE`, without `FILE_SHARE_DELETE`.
+        const SHARE_READ_WRITE: u32 = 0x1 | 0x2;
         let file = options
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .share_mode(SHARE_READ_WRITE)
             .open(path)?;
         let meta = file.metadata()?;
         // `is_symlink` is true for name-surrogate tags only: links and junctions.
@@ -66,8 +71,12 @@ pub(crate) fn open_entry(options: &mut fs::OpenOptions, path: &Path) -> io::Resu
             return Err(io::Error::other(LinkRefused));
         }
         if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            let reopened = options
+                .custom_flags(0)
+                .share_mode(0x1 | 0x2 | 0x4)
+                .open(path);
             drop(file);
-            return options.custom_flags(0).open(path);
+            return reopened;
         }
         Ok(file)
     }

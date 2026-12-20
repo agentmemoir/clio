@@ -83,7 +83,7 @@ pub(crate) fn check_overwritable(path: &Path) -> Result<CheckedOverwrite, AmErro
             identity: None,
         });
     }
-    let mut file = open_read(path).map_err(|e| read_failure(path, &e))?;
+    let mut file = fs::File::open(path).map_err(|e| read_failure(path, &e))?;
     let meta = file.metadata().map_err(|e| read_failure(path, &e))?;
     let text = read_text(&mut file, path)?;
     parse_overlay(&text, path)?;
@@ -179,20 +179,6 @@ impl FileIdentity {
     }
 }
 
-/// Open the deployment file for reading. Where the platform has no
-/// `O_NOFOLLOW`, the entry at the path is opened and a link or junction there
-/// is refused, so nothing is read through it.
-fn open_read(path: &Path) -> std::io::Result<fs::File> {
-    #[cfg(unix)]
-    {
-        fs::File::open(path)
-    }
-    #[cfg(not(unix))]
-    {
-        crate::link_open::open_entry(fs::OpenOptions::new().read(true), path)
-    }
-}
-
 /// The refusal for a deployment path that is a symbolic link.
 fn symlink_failure(path: &Path) -> AmError {
     AmError::new(
@@ -221,7 +207,7 @@ fn load_overlay_inner(path: &Path) -> Result<Overlay, AmError> {
     if !path.exists() {
         return Ok(Overlay::new());
     }
-    let mut file = open_read(path).map_err(|e| read_failure(path, &e))?;
+    let mut file = fs::File::open(path).map_err(|e| read_failure(path, &e))?;
     let text = read_text(&mut file, path)?;
     parse_overlay(&text, path)
 }
