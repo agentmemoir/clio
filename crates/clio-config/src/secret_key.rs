@@ -225,11 +225,7 @@ fn load_from_file(file: Option<PathBuf>) -> Result<LoadedKey, AmError> {
             ),
         )
     })?;
-    if let Some(key) = read_key_file(&path)? {
-        return Ok(LoadedKey::new(key, KeyLocation::File(path)));
-    }
-    let key = generate();
-    file_store::write_key_file(&path, &key)?;
+    let key = file_store::read_or_create(&path, read_key_file, generate)?;
     Ok(LoadedKey::new(key, KeyLocation::File(path)))
 }
 

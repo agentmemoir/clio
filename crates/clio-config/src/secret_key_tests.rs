@@ -275,3 +275,45 @@ fn a_first_run_that_waited_uses_the_key_another_run_stored() {
         assert_eq!(store.entry(), Some(theirs.to_vec()), "nothing replaced it");
     });
 }
+
+/// Regression for #1099: first runs that raced on one key file all found it
+/// missing, and every create but the first failed with "File exists", or read
+/// the winner's file before its bytes were written. Each run now loads the one
+/// key the winner wrote, and the file keeps its owner-only mode.
+#[test]
+fn first_runs_racing_on_one_key_file_all_load_the_same_key() {
+    const RUNS: usize = 8;
+    for round in 0..20 {
+        let file = key_file(&format!("file-race-{round}"));
+        let start = std::sync::Barrier::new(RUNS);
+        let keys: Vec<[u8; KEY_LEN]> = std::thread::scope(|scope| {
+            let runs: Vec<_> = (0..RUNS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        load_or_create_with(&FakeStore::empty(), Some(file.clone()))
+                    })
+                })
+                .collect();
+            runs.into_iter()
+                .map(|run| {
+                    *run.join()
+                        .expect("the run")
+                        .expect("every run loads a key")
+                        .expose()
+                })
+                .collect()
+        });
+        let written = fs::read(&file).expect("the key file");
+        assert!(
+            keys.iter().all(|key| key[..] == written[..]),
+            "round {round}: one key"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&file).expect("metadata").permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "the key file stays owner-only");
+        }
+    }
+}
