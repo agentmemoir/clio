@@ -246,3 +246,23 @@ fn a_linked_skills_directory_is_refused_and_its_target_stays_empty() {
         "the settings are not written"
     );
 }
+
+/// #1028: uninstall removes the pointer through the held skills directory, so
+/// a link there removes nothing in its target.
+#[test]
+fn uninstall_through_a_linked_skills_directory_removes_nothing() {
+    let home = Scratch::new("claude-pointer-uninstall");
+    let victim = home.root.join("victim");
+    std::fs::create_dir(&victim).expect("create the victim");
+    let planted = victim.join("clio-session-start.txt");
+    std::fs::write(&planted, b"keep").expect("write the victim file");
+    std::fs::create_dir(home.root.join(".claude")).expect("create the claude directory");
+    std::os::unix::fs::symlink(&victim, home.root.join(".claude/skills")).expect("plant the link");
+
+    assert!(uninstall(&env(home.root.as_path())).is_err());
+
+    assert_eq!(
+        std::fs::read(&planted).expect("the victim file stays"),
+        b"keep"
+    );
+}

@@ -259,6 +259,19 @@ impl PackageDir {
         }
     }
 
+    /// Remove the file `name` in this directory without following a link at
+    /// the name. `false` when nothing is there.
+    ///
+    /// # Errors
+    /// The entry cannot be removed for another reason.
+    pub(crate) fn remove_if_present(&self, name: &str) -> Result<bool, WriteError> {
+        match unlinkat(&self.fd, name, AtFlags::empty()) {
+            Ok(()) => Ok(true),
+            Err(Errno::NOENT) => Ok(false),
+            Err(err) => Err(errno_error("remove", &self.shown.join(name), err)),
+        }
+    }
+
     /// Remove the directory at the package-relative `path` when it is empty.
     /// `false` when it holds an entry, is missing, or is not a directory (a
     /// link at the name is left in place).

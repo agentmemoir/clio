@@ -84,17 +84,19 @@ pub(crate) fn paragraph(skills: &Path) -> String {
 /// The settings file cannot be read, backed up, or written, or the pointer file cannot be removed.
 pub(crate) fn uninstall(env: &DirectWriteEnv) -> Result<(), String> {
     let settings = claude_path(env, SETTINGS_FILE)?;
-    let pointer = claude_path(env, SKILLS_DIR)?.join(POINTER_FILE);
+    let skills = claude_path(env, SKILLS_DIR)?;
+    // Opened as the install opens it, so the pointer removed is the one in
+    // the directory that was opened and not one behind a link.
+    let held = PackageDir::open_existing(env.home(), &skills).map_err(failure)?;
     if let Some(mut root) = read_settings(&settings)?
         && remove(&mut root)
     {
         write_settings(&settings, root)?;
     }
-    match std::fs::remove_file(&pointer) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("failed to remove {}: {error}", pointer.display())),
+    if let Some(held) = held {
+        held.remove_if_present(POINTER_FILE).map_err(failure)?;
     }
+    Ok(())
 }
 
 /// A path under the Claude config directory, or the reason it cannot be named.

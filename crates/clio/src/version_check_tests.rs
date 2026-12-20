@@ -362,3 +362,27 @@ fn an_unpaired_or_unknown_flag_is_a_usage_error() {
     );
     assert_eq!(version(&["--frobnicate".to_owned()]), ExitCode::from(2));
 }
+
+/// #1028: the marker is read once through the held package directory, and a
+/// link found there (one swapped in after the path guard) is unreadable, not
+/// absent, so another root's marker cannot stand in for this one.
+#[cfg(unix)]
+#[test]
+fn a_marker_that_is_a_link_in_the_held_package_is_unreadable() {
+    use crate::skill_install::InstalledMarker;
+    let scratch = Scratch::new("held-link");
+    let package = package(scratch.home(), &[".claude", "skills"]);
+    std::fs::create_dir_all(&package).expect("create the package");
+    let elsewhere = scratch.home().join("elsewhere.json");
+    std::fs::write(&elsewhere, b"{}").expect("write the link target");
+    std::os::unix::fs::symlink(&elsewhere, package.join(SKILL_MARKER_FILE))
+        .expect("link the marker");
+
+    let read = super::held_marker(Some(scratch.home()), &package).expect("the package opens");
+
+    assert!(matches!(read, InstalledMarker::Unreadable));
+    assert!(matches!(
+        super::held_marker(Some(scratch.home()), &scratch.home().join("missing")),
+        Ok(InstalledMarker::Absent)
+    ));
+}

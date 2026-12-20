@@ -284,13 +284,19 @@ fn plan_package(
 /// absent: a link can name any file, so what it points at is not this
 /// installation's record.
 pub(crate) fn installed_marker(package: &PackageDir) -> Result<InstalledMarker, WriteError> {
-    Ok(match package.read_file(SKILL_MARKER_FILE)? {
+    Ok(marker_of(package.read_file(SKILL_MARKER_FILE)?))
+}
+
+/// The marker one read of its name found. A link at the name is not this
+/// installation's record, so it reads as absent.
+pub(crate) fn marker_of(read: FileRead) -> InstalledMarker {
+    match read {
         FileRead::Missing | FileRead::Link => InstalledMarker::Absent,
         FileRead::Bytes(bytes) => match SkillMarker::from_bytes(&bytes) {
             Ok(marker) => InstalledMarker::Read(marker),
             Err(_) => InstalledMarker::Unreadable,
         },
-    })
+    }
 }
 
 /// Write the planned files into `package`, the marker last.
