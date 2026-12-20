@@ -36,7 +36,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use crate::secret_key::{KEY_FILE_ENV, KEY_FILE_ONLY_ENV, KEY_LEN};
-use crate::secret_key_file::{keystore_is_bypassed, write_key_file};
+use crate::secret_key_file::{copy_in, keystore_is_bypassed, publish_new, write_key_file};
 use crate::sync_key_test_support::TempDir;
 
 /// The permission bits of `path`, without the file-type bits.
@@ -77,6 +77,43 @@ fn writing_into_a_loose_existing_directory_tightens_it() {
     write_key_file(&key_dir.join("clio.key"), &[9_u8; KEY_LEN]).expect("the key file is written");
 
     assert_eq!(mode_of(&key_dir), 0o700, "the existing directory is 0700");
+}
+
+/// A run that died between creating the key file and writing it left an empty
+/// file under the key's name, and every later run refused it as a damaged key.
+/// The bytes now go to a file beside it, linked in under the key's name only
+/// once they are synced, so a run that dies mid-write leaves no key file.
+#[test]
+fn a_run_that_dies_before_its_key_is_written_leaves_no_key_file() {
+    let dir = TempDir::new("secret-key-dies-mid-write");
+    let key_path = dir.join("clio.key");
+
+    let died = std::panic::catch_unwind(|| {
+        publish_new(&key_path, |_| {
+            panic!("the run dies before its key is written")
+        })
+    });
+
+    assert!(died.is_err(), "the run died");
+    assert!(!key_path.exists(), "no half-written key file is left");
+    write_key_file(&key_path, &[5_u8; KEY_LEN]).expect("a later run creates the key");
+    assert_eq!(fs::read(&key_path).expect("the key"), vec![5_u8; KEY_LEN]);
+    assert_eq!(mode_of(&key_path), 0o600, "the key file is 0600");
+}
+
+#[test]
+fn a_filesystem_without_hard_links_gets_the_key_copied_in() {
+    let dir = TempDir::new("secret-key-no-hard-links");
+    let staged = dir.join("clio.key.staged");
+    let key_path = dir.join("clio.key");
+    fs::write(&staged, [3_u8; KEY_LEN]).expect("the staged key");
+
+    copy_in(&staged, &key_path).expect("the key is copied in");
+
+    assert_eq!(fs::read(&key_path).expect("the key"), vec![3_u8; KEY_LEN]);
+    assert_eq!(mode_of(&key_path), 0o600, "the key file is 0600");
+    let err = copy_in(&staged, &key_path).expect_err("an existing key file is never replaced");
+    assert!(err.message.contains("cannot create"), "{}", err.message);
 }
 
 #[test]
