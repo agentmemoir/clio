@@ -156,7 +156,8 @@ impl KmsDb {
     /// How many data-subject slots this store holds; `0` when the store file is
     /// absent. The reserved lexical blind-index slot names key infrastructure,
     /// not a data subject, so it is not counted (see
-    /// [`crate::dek::BLIND_INDEX_KEY_SUBJECT`]): a one-subject store must not
+    /// [`crate::dek::BLIND_INDEX_KEY_SUBJECT`]), and neither is a bank's own
+    /// slot ([`clio_types::BANK_KEY_SLOT_PREFIX`]): a one-subject store must not
     /// report two subjects to a backup operator.
     ///
     /// # Errors
@@ -167,8 +168,12 @@ impl KmsDb {
         };
         let count: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM slots WHERE subject_id != ?1",
-                params![crate::dek::BLIND_INDEX_KEY_SUBJECT],
+                "SELECT COUNT(*) FROM slots WHERE subject_id != ?1 \
+                 AND substr(subject_id, 1, length(?2)) != ?2",
+                params![
+                    crate::dek::BLIND_INDEX_KEY_SUBJECT,
+                    clio_types::BANK_KEY_SLOT_PREFIX
+                ],
                 |row| row.get(0),
             )
             .am("count DEK slots")?;

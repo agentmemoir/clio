@@ -64,6 +64,20 @@ fn key_store_with_subjects(path: &Path, subjects: &[&str]) {
 }
 
 #[test]
+fn a_bank_key_slot_is_not_counted_as_a_subject() {
+    let scratch = Scratch::new("bank-slot");
+    let path = scratch.join("clio.db.kms.json");
+    let bank_slot = clio_types::bank_key_slot("bank-a");
+    key_store_with_subjects(&path, &["subject-a", &bank_slot]);
+
+    let member = key_member_source(Some(&path))
+        .expect("resolve the key member")
+        .expect("a key store exists");
+
+    assert_eq!(member.subjects, 1);
+}
+
+#[test]
 fn a_store_with_two_subjects_reports_both() {
     let scratch = Scratch::new("two");
     let path = scratch.join("clio.db.kms.json");

@@ -14,7 +14,7 @@
 //! Test-only. Never compiled into production builds.
 
 use super::COLUMNS;
-use super::bank_key_rekey_tests::{GIST, node, preference};
+use super::bank_key_rekey_tests::{GIST, earlier_binding, node, preference};
 use crate::compliance_store::ComplianceStore;
 use crate::dek::{CiphertextEnvelope, DekProvider, LocalDevKms};
 use crate::erase_test_support::{memory_item, persona_with_context, spec};
@@ -31,10 +31,11 @@ fn open(kms: &Arc<dyn DekProvider>) -> PostgresStore {
     PostgresStore::open(url.as_str(), Arc::clone(kms)).unwrap()
 }
 
-/// Every bank-sealed value of one bank as `(column, row id parts, stored)`.
-fn sealed_values(store: &PostgresStore, bank: &str) -> Vec<(&'static str, Vec<String>, String)> {
+/// Every bank-sealed value of one bank as `(index into COLUMNS, row id parts,
+/// stored)`.
+fn sealed_values(store: &PostgresStore, bank: &str) -> Vec<(usize, Vec<String>, String)> {
     let mut out = Vec::new();
-    for column in &COLUMNS {
+    for (index, column) in COLUMNS.iter().enumerate() {
         let parts = if column.parts.is_empty() {
             String::new()
         } else {
@@ -51,7 +52,7 @@ fn sealed_values(store: &PostgresStore, bank: &str) -> Vec<(&'static str, Vec<St
             .unwrap();
         for row in rows {
             let values: Vec<String> = (1..row.len()).map(|i| row.get(i)).collect();
-            out.push((column.name, values, row.get(0)));
+            out.push((index, values, row.get(0)));
         }
     }
     out
@@ -71,14 +72,13 @@ fn slots(store: &PostgresStore, bank: &str) -> Vec<String> {
 /// Seal every bank value of one bank again the way an earlier build did:
 /// under the slot the bank id names, bound to the same field and row.
 fn seal_as_earlier_build(store: &PostgresStore, kms: &dyn DekProvider, bank: &str) {
-    for (i, (_, values, stored)) in sealed_values(store, bank).into_iter().enumerate() {
-        // `sealed_values` lists the columns in `COLUMNS` order, one row each.
-        let column = &COLUMNS[i];
-        let row_id = (column.row_id)(&values);
+    for (index, values, stored) in sealed_values(store, bank) {
+        let column = &COLUMNS[index];
+        let (field, row_id) = earlier_binding(index, &values);
         let envelope = CiphertextEnvelope::from_storage_string(&stored).unwrap();
-        let plain = kms.decrypt(column.field, &row_id, &envelope).unwrap();
+        let plain = kms.decrypt(field, &row_id, &envelope).unwrap();
         let legacy = kms
-            .encrypt(column.field, &row_id, bank, &plain)
+            .encrypt(field, &row_id, bank, &plain)
             .unwrap()
             .to_storage_string();
         let sql = format!(

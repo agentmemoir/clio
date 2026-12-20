@@ -93,8 +93,10 @@ const COLUMNS: [Column; 4] = [
 
 impl Column {
     /// Rows whose value may still be sealed under the bank id's slot. The
-    /// envelope JSON starts with its slot name, so a row already moved is
-    /// skipped in SQL; the decision is made on the parsed envelope.
+    /// envelope JSON starts with its slot name, so a row already under its own
+    /// bank's slot is skipped in SQL; the decision is made on the parsed
+    /// envelope. The filter names the row's own bank, so a bank whose id
+    /// starts with the prefix is still scanned.
     fn scan(&self) -> String {
         let marker = format!("{{\"subject_id\":\"{BANK_KEY_SLOT_PREFIX}");
         let parts = if self.parts.is_empty() {
@@ -104,7 +106,8 @@ impl Column {
         };
         format!(
             "SELECT {col}, id, bank_id{parts} FROM {table} \
-             WHERE {col} IS NOT NULL AND substr({col}, 1, {len}) <> '{marker}'",
+             WHERE {col} IS NOT NULL \
+             AND substr({col}, 1, {len} + length(bank_id) + 1) <> ('{marker}' || bank_id || '\"')",
             col = self.name,
             table = self.table,
             len = marker.len(),
@@ -123,7 +126,8 @@ impl Column {
     /// The value sealed again under the bank's own slot, or `None` when the
     /// row is not sealed under its bank id's slot or cannot be opened.
     ///
-    /// A row that cannot be opened (its key was destroyed, or it is damaged)
+    /// A row that cannot be opened (its key was destroyed, or it is damaged),
+    /// or whose bank slot refuses a seal (a destroyed slot of the same name),
     /// is left as it is. A key store that cannot be read fails the pass.
     fn reseal(
         &self,
@@ -144,8 +148,11 @@ impl Column {
             Err(e) if crate::is_unreadable_content(&e) => return Ok(None),
             Err(e) => return Err(e),
         };
-        let sealed = kms.encrypt(self.field, &row_id, &bank_key_slot(bank_id), &plain)?;
-        Ok(Some(sealed.to_storage_string()))
+        match kms.encrypt(self.field, &row_id, &bank_key_slot(bank_id), &plain) {
+            Ok(sealed) => Ok(Some(sealed.to_storage_string())),
+            Err(e) if crate::is_unreadable_content(&e) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 }
 

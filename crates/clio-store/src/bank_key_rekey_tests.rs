@@ -26,7 +26,7 @@ use crate::store::Store;
 use crate::test_unique::{scratch_dir, unique};
 use clio_types::{AmError, ErrorCode, PersonaPreference, bank_key_slot};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub(super) const GIST: &str = "the bank's summary of the move to Lisbon";
 
@@ -66,13 +66,11 @@ pub(super) fn node(bank: &str, id: &str) -> MemTreeNodeRecord {
     }
 }
 
-/// Every bank-sealed value of one bank as `(column, row id parts, stored)`.
-fn sealed_values(
-    conn: &rusqlite::Connection,
-    bank: &str,
-) -> Vec<(&'static str, Vec<String>, String)> {
+/// Every bank-sealed value of one bank as `(index into COLUMNS, row id parts,
+/// stored)`.
+fn sealed_values(conn: &rusqlite::Connection, bank: &str) -> Vec<(usize, Vec<String>, String)> {
     let mut out = Vec::new();
-    for column in &COLUMNS {
+    for (index, column) in COLUMNS.iter().enumerate() {
         let parts = if column.parts.is_empty() {
             String::new()
         } else {
@@ -93,7 +91,7 @@ fn sealed_values(
             .unwrap();
         for row in rows {
             let (stored, values) = row.split_first().unwrap();
-            out.push((column.name, values.to_vec(), stored.clone()));
+            out.push((index, values.to_vec(), stored.clone()));
         }
     }
     out
@@ -114,28 +112,44 @@ fn slots(store: &SqliteStore, bank: &str) -> Vec<String> {
         .collect()
 }
 
+/// The field role and row id an earlier build bound each bank-sealed column
+/// to, written out here rather than read from `COLUMNS`, so a wrong mapping in
+/// the pass cannot also shape its fixture.
+pub(super) fn earlier_binding(index: usize, v: &[String]) -> (&'static str, String) {
+    use crate::persona_store::{preference_row_id, stable_row_id};
+    match (COLUMNS[index].table, COLUMNS[index].name) {
+        ("persona_stable_entries", "value_cipher") => {
+            ("persona.value", stable_row_id(&v[1], &v[2], &v[3], &v[0]))
+        }
+        ("persona_stable_entries", "context_cipher") => {
+            ("persona.context", stable_row_id(&v[1], &v[2], &v[3], &v[0]))
+        }
+        ("persona_preferences", "context_cipher") => {
+            ("persona.context", preference_row_id(&v[1], &v[2]))
+        }
+        ("memtree_nodes", "summary_gist") => ("memtree.summary_gist", v[0].clone()),
+        other => panic!("no earlier binding for {other:?}"),
+    }
+}
+
 /// Seal every bank value of one bank again the way an earlier build did:
 /// under the slot the bank id names, bound to the same field and row. The
 /// tables and their writes are otherwise unchanged since that build.
 fn seal_as_earlier_build(store: &SqliteStore, kms: &dyn DekProvider, bank: &str) {
     store
         .with_conn(|conn| {
-            for (column_name, values, stored) in sealed_values(conn, bank) {
-                let column = COLUMNS
-                    .iter()
-                    .find(|c| c.name == column_name && stored_in(conn, c, &values[0]))
-                    .unwrap();
-                let row_id = (column.row_id)(&values);
+            for (index, values, stored) in sealed_values(conn, bank) {
+                let (field, row_id) = earlier_binding(index, &values);
                 let envelope = CiphertextEnvelope::from_storage_string(&stored).unwrap();
-                let plain = kms.decrypt(column.field, &row_id, &envelope).unwrap();
+                let plain = kms.decrypt(field, &row_id, &envelope).unwrap();
                 let legacy = kms
-                    .encrypt(column.field, &row_id, bank, &plain)
+                    .encrypt(field, &row_id, bank, &plain)
                     .unwrap()
                     .to_storage_string();
                 conn.execute(
                     &format!(
                         "UPDATE {} SET {} = ?1 WHERE id = ?2",
-                        column.table, column.name
+                        COLUMNS[index].table, COLUMNS[index].name
                     ),
                     rusqlite::params![legacy, values[0]],
                 )
@@ -144,17 +158,6 @@ fn seal_as_earlier_build(store: &SqliteStore, kms: &dyn DekProvider, bank: &str)
             Ok(())
         })
         .unwrap();
-}
-
-/// Whether row `id` lives in `column`'s table (two columns share a name).
-fn stored_in(conn: &rusqlite::Connection, column: &super::Column, id: &str) -> bool {
-    conn.query_row(
-        &format!("SELECT COUNT(*) FROM {} WHERE id = ?1", column.table),
-        [id],
-        |r| r.get::<_, i64>(0),
-    )
-    .unwrap()
-        == 1
 }
 
 /// Write one bank's persona records and a summary gist with this build.
@@ -257,10 +260,12 @@ fn a_value_whose_key_was_destroyed_is_left_as_it_is() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A key store that fails to seal under a bank slot while `fail` is set.
+/// A key store that fails its third seal under a bank slot while `fail` is
+/// set, after the pass has already moved two values.
 struct BankSealFails {
     inner: LocalDevKms,
     fail: AtomicBool,
+    seals: AtomicUsize,
 }
 
 impl DekProvider for BankSealFails {
@@ -285,6 +290,7 @@ impl DekProvider for BankSealFails {
     ) -> Result<CiphertextEnvelope, AmError> {
         if self.fail.load(Ordering::SeqCst)
             && subject_id.starts_with(clio_types::BANK_KEY_SLOT_PREFIX)
+            && self.seals.fetch_add(1, Ordering::SeqCst) == 2
         {
             return Err(AmError::new(ErrorCode::Internal, "key store unavailable"));
         }
@@ -313,6 +319,7 @@ fn a_failed_pass_leaves_every_value_readable_and_the_next_open_finishes() {
     let kms = Arc::new(BankSealFails {
         inner: LocalDevKms::new(),
         fail: AtomicBool::new(false),
+        seals: AtomicUsize::new(0),
     });
     let dyn_kms = Arc::clone(&kms) as Arc<dyn DekProvider>;
     let bank = unique("bank-rekey-fail");
@@ -328,7 +335,19 @@ fn a_failed_pass_leaves_every_value_readable_and_the_next_open_finishes() {
         panic!("the pass fails");
     };
     assert_eq!(err.code, ErrorCode::Internal);
+    assert_eq!(
+        kms.seals.load(Ordering::SeqCst),
+        3,
+        "two values moved first"
+    );
     kms.fail.store(false, Ordering::SeqCst);
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        sealed_values(&raw, &bank),
+        before,
+        "the failed pass rolled back the values it had moved"
+    );
+    drop(raw);
 
     let store = SqliteStore::open(&path, dyn_kms).unwrap();
     let moved = slots(&store, &bank);
@@ -368,4 +387,54 @@ fn erasing_a_subject_whose_id_equals_a_bank_id_leaves_that_bank_usable() {
         .expect("the bank stays writable");
     let doc = store.get_persona_document(&bank).unwrap();
     assert_eq!(doc.stable[0].value, "after the erasure");
+}
+
+#[test]
+fn a_bank_whose_id_starts_with_the_prefix_still_moves() {
+    let dir = scratch_dir("bank-rekey-prefixed");
+    let path = dir.join("clio.db");
+    let kms = Arc::new(LocalDevKms::new());
+    let dyn_kms = Arc::clone(&kms) as Arc<dyn DekProvider>;
+    let bank = format!("{}{}", clio_types::BANK_KEY_SLOT_PREFIX, unique("b"));
+    {
+        let store = SqliteStore::open(&path, Arc::clone(&dyn_kms)).unwrap();
+        write_bank(&store, &bank);
+        seal_as_earlier_build(&store, kms.as_ref(), &bank);
+    }
+    let store = SqliteStore::open(&path, dyn_kms).unwrap();
+    let moved = slots(&store, &bank);
+    assert!(
+        moved.iter().all(|s| *s == bank_key_slot(&bank)),
+        "{moved:?}"
+    );
+    assert_readable(&store, &bank);
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_destroyed_slot_named_like_the_bank_slot_does_not_refuse_the_open() {
+    let dir = scratch_dir("bank-rekey-taken");
+    let path = dir.join("clio.db");
+    let kms = Arc::new(LocalDevKms::new());
+    let dyn_kms = Arc::clone(&kms) as Arc<dyn DekProvider>;
+    let bank = unique("bank-rekey-taken");
+    let before = {
+        let store = SqliteStore::open(&path, Arc::clone(&dyn_kms)).unwrap();
+        write_bank(&store, &bank);
+        seal_as_earlier_build(&store, kms.as_ref(), &bank);
+        store.with_conn(|c| Ok(sealed_values(c, &bank))).unwrap()
+    };
+    // A released build accepted a subject with the bank slot's name, and an
+    // erasure destroyed its key.
+    kms.destroy_dek(&bank_key_slot(&bank)).unwrap();
+
+    let store = SqliteStore::open(&path, dyn_kms).expect("the store still opens");
+    assert_eq!(
+        store.with_conn(|c| Ok(sealed_values(c, &bank))).unwrap(),
+        before,
+        "the values stay under the bank id's slot"
+    );
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
 }
