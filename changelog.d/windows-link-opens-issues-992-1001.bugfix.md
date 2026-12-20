@@ -1,0 +1,1 @@
+On Windows the token store, its lock file, the encryption and sync key files, the deployment config write and its backup source, and the store lock file are opened as the entry at their path, and a symbolic link or junction there is refused, as a link is refused on macOS and Linux.

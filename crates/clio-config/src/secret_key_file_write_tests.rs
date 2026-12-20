@@ -35,8 +35,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use crate::secret_key::KEY_LEN;
-use crate::secret_key_file::write_key_file;
+use crate::secret_key::{KEY_FILE_ENV, KEY_FILE_ONLY_ENV, KEY_LEN};
+use crate::secret_key_file::{keystore_is_bypassed, write_key_file};
 use crate::sync_key_test_support::TempDir;
 
 /// The permission bits of `path`, without the file-type bits.
@@ -77,4 +77,42 @@ fn writing_into_a_loose_existing_directory_tightens_it() {
     write_key_file(&key_dir.join("clio.key"), &[9_u8; KEY_LEN]).expect("the key file is written");
 
     assert_eq!(mode_of(&key_dir), 0o700, "the existing directory is 0700");
+}
+
+#[test]
+fn a_blocked_directory_is_reported_as_a_key_file_failure() {
+    let dir = TempDir::new("blocked-parent");
+    let blocker = dir.path().join("not-a-dir");
+    fs::write(&blocker, b"x").expect("the blocker is written");
+
+    let err = write_key_file(&blocker.join("clio.key"), &[7u8; KEY_LEN])
+        .expect_err("a file where the directory goes is refused");
+
+    assert!(
+        err.message
+            .contains("cannot create the directory for the Clio encryption key file"),
+        "{}",
+        err.message
+    );
+}
+
+#[test]
+fn key_file_only_bypasses_the_keystore_only_when_a_key_file_path_resolves() {
+    let dir = TempDir::new("bypass");
+    let key = dir.path().join("clio.key").to_string_lossy().into_owned();
+    let with_path = |name: &str| match name {
+        n if n == KEY_FILE_ENV => Some(key.clone()),
+        n if n == KEY_FILE_ONLY_ENV => Some("1".to_owned()),
+        _ => None,
+    };
+    assert!(
+        keystore_is_bypassed(&with_path),
+        "a resolved path honours the setting"
+    );
+
+    let no_choice = |name: &str| (name == KEY_FILE_ENV).then(|| key.clone());
+    assert!(
+        !keystore_is_bypassed(&no_choice),
+        "without the setting or a recorded file choice the keystore is read"
+    );
 }

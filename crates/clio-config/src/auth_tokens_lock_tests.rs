@@ -159,3 +159,53 @@ fn a_contended_hold_still_reports_its_lock_path() {
     drop(first);
     let _ = std::fs::remove_file(lock_file_path(&store));
 }
+
+#[test]
+fn the_key_record_hold_creates_a_missing_key_directory() {
+    let dir = tmp("key-record-dir");
+    let record = dir.join("keys").join("keystore-record");
+
+    let hold = ExclusiveHold::for_key_record(&record).expect("the hold is taken");
+
+    assert!(
+        record.parent().expect("parent").is_dir(),
+        "the key directory exists"
+    );
+    assert_eq!(hold.lock_path(), lock_file_path(&record));
+    drop(hold);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_keystore_entry_lock_sits_in_the_default_data_directory() {
+    assert_eq!(keystore_record(None, "acct"), None, "no home, no lock");
+    let record = keystore_record(Some(PathBuf::from("/home/someone")), "acct")
+        .expect("an absolute home places the record");
+    assert!(record.is_absolute());
+    assert!(record.starts_with("/home/someone"), "{}", record.display());
+    assert!(record.ends_with("keystore-acct"), "{}", record.display());
+}
+
+#[test]
+fn the_keystore_entry_hold_is_taken_under_the_test_home() {
+    let account = format!(
+        "lock-test-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos()
+    );
+    let hold = ExclusiveHold::for_keystore_entry(&account)
+        .expect("the hold is taken")
+        .expect("the test home is set");
+
+    assert!(
+        hold.lock_path()
+            .starts_with(std::env::temp_dir().join("clio-test-home")),
+        "{}",
+        hold.lock_path().display()
+    );
+    let lock = hold.lock_path().to_path_buf();
+    drop(hold);
+    let _ = std::fs::remove_file(lock);
+}

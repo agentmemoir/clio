@@ -255,6 +255,16 @@ fn open_marker(path: &Path) -> std::io::Result<fs::File> {
         return Err(std::io::Error::other("it is a link or junction"));
     }
     if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        // Judged again through a handle without `FILE_SHARE_DELETE`, held
+        // across the reopen, so the entry cannot be replaced in between.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .share_mode(0x1 | 0x2)
+            .open(path)?;
+        if held.metadata()?.file_type().is_symlink() {
+            return Err(std::io::Error::other("it is a link or junction"));
+        }
         return fs::File::open(path);
     }
     Ok(file)
@@ -316,10 +326,7 @@ fn open_new_owner_only(path: &Path) -> std::io::Result<fs::File> {
 
 #[cfg(not(unix))]
 fn open_new_owner_only(path: &Path) -> std::io::Result<fs::File> {
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
+    crate::link_open::open_entry(fs::OpenOptions::new().write(true).create_new(true), path)
 }
 
 /// The recorded choice for this machine, creating nothing.
