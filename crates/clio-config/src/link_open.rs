@@ -42,7 +42,10 @@ impl std::error::Error for LinkRefused {}
 ///
 /// On Windows the open carries `FILE_FLAG_OPEN_REPARSE_POINT`, so a link or
 /// junction is opened itself, nothing is created or read through it, and it is
-/// then refused. Other reparse points (a cloud placeholder, a deduplicated
+/// then refused. It also carries `FILE_FLAG_BACKUP_SEMANTICS`, without which a
+/// directory junction cannot be opened at all and would fail as access denied
+/// instead of as a refused link; a plain directory at the path is refused as
+/// one. Other reparse points (a cloud placeholder, a deduplicated
 /// file) are ordinary files, so they are opened again without the flag, which
 /// lets their filter supply the content. The first handle shares no delete
 /// access and stays open across that second open, so the entry it judged
@@ -58,14 +61,21 @@ pub(crate) fn open_entry(options: &mut fs::OpenOptions, path: &Path) -> io::Resu
     {
         use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
         const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
         let file = options
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
             .open(path)?;
         let meta = file.metadata()?;
         // `is_symlink` is true for name-surrogate tags only: links and junctions.
         if meta.file_type().is_symlink() {
             return Err(io::Error::other(LinkRefused));
+        }
+        if meta.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::IsADirectory,
+                "it is a directory, not a file",
+            ));
         }
         if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             // The entry is judged again through a handle that shares no

@@ -7,7 +7,7 @@
 //! the write to its target.
 
 use super::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A scratch directory removed when the guard drops.
 struct Scratch(PathBuf);
@@ -108,4 +108,70 @@ fn a_reparse_point_at_a_sync_key_path_is_refused_for_read_and_append() {
         append.message
     );
     assert_eq!(fs::read(&victim).expect("read the victim"), b"key");
+}
+
+/// A directory junction made with `mklink /J`, which needs no privilege.
+fn junction(link: &Path, target: &Path) {
+    let done = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .expect("run mklink");
+    assert!(done.status.success(), "mklink /J failed: {done:?}");
+}
+
+/// #1025: a junction at a file path is refused as a link, not reported as an
+/// access-denied open, and a plain directory there is refused as a directory.
+#[test]
+fn a_junction_reparse_point_at_a_file_path_is_refused_as_a_link() {
+    let dir = Scratch::new("junction");
+    let target = dir.0.join("target");
+    fs::create_dir(&target).expect("create the junction target");
+    let link = dir.0.join("tokens.json");
+    junction(&link, &target);
+    let err =
+        open_entry(fs::OpenOptions::new().read(true), &link).expect_err("a junction is refused");
+    assert!(
+        is_link_refusal(&err),
+        "a link refusal, not access denied: {err}"
+    );
+    let err = open_entry(fs::OpenOptions::new().read(true), &target)
+        .expect_err("a directory is not a file");
+    assert_eq!(err.kind(), io::ErrorKind::IsADirectory, "{err}");
+    assert!(!is_link_refusal(&err));
+}
+
+/// #1025: the token-store lock opens through `open_entry`, so a dangling link
+/// at the lock path is refused and nothing is created at its target.
+#[test]
+fn a_reparse_point_at_the_token_lock_is_refused_and_nothing_is_created() {
+    let dir = Scratch::new("token-lock");
+    let store = dir.0.join("tokens.json");
+    let lock = crate::auth_tokens_lock::lock_file_path(&store);
+    let absent = dir.0.join("absent");
+    std::os::windows::fs::symlink_file(&absent, &lock).expect("plant the link");
+    crate::auth_tokens_lock::ExclusiveHold::acquire(&store)
+        .expect_err("a linked lock file is refused");
+    assert!(!absent.exists(), "nothing is created through the link");
+}
+
+/// #1025: the config backup opens its source through `open_entry`, so a link
+/// at the source is refused as forbidden and its target is not copied.
+#[test]
+fn a_reparse_point_at_a_backup_source_is_refused() {
+    let dir = Scratch::new("backup-source");
+    let victim = dir.0.join("victim.json");
+    fs::write(&victim, b"{}").expect("write the victim");
+    let source = dir.0.join("config.json");
+    std::os::windows::fs::symlink_file(&victim, &source).expect("plant the link");
+    let err =
+        crate::config::backup_config_file(&source).expect_err("a linked backup source is refused");
+    assert_eq!(
+        err.code,
+        clio_types::ErrorCode::Forbidden,
+        "{}",
+        err.message
+    );
+    assert!(!dir.0.join("backups").exists(), "no backup is written");
 }
