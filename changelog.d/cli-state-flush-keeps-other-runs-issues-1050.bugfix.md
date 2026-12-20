@@ -1,0 +1,1 @@
+Fixed a lost update in the CLI state file: a command that saved one part of the state (the active profile, the profile overlay or the ranking) no longer overwrites a change another command saved to that part while it ran.

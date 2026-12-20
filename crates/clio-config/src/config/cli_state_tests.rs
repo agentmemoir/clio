@@ -22,7 +22,9 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::cli_state_test_support::{Scratch, boot, ranking_of, set_and_flush, theta_patch};
+use super::cli_state_test_support::{
+    Scratch, boot, log_level_of, ranking_of, set_and_flush, theta_patch,
+};
 use super::{Runtime, resolve_cli_state_path, resolve_cli_state_path_with};
 use crate::config::ConfigScope;
 use crate::error::ToolResult;
@@ -237,4 +239,35 @@ fn a_flush_leaves_an_existing_state_directory_mode_unchanged() {
         0o750,
         "an existing state directory keeps its mode, got {mode:o}"
     );
+}
+
+/// Two runs boot from the same file. The ranking run flushes first, then the
+/// overlay run flushes a change to a different part: the later flush keeps the
+/// ranking the first run saved.
+#[test]
+fn a_flush_keeps_a_part_another_run_saved_after_this_run_booted() {
+    let scratch = Scratch::new();
+    let path = scratch.state_file();
+    let mut setup = boot(path.clone());
+    let ToolResult::Ok { .. } = setup.config_profile_apply("coding_local") else {
+        panic!("the profile applies");
+    };
+    setup.flush_cli_state().expect("flush");
+
+    let mut ranking_run = boot(path.clone());
+    let mut overlay_run = boot(path.clone());
+    set_and_flush(&mut ranking_run, 0.61);
+    let ToolResult::Ok { .. } =
+        overlay_run.config_set("log.level", json!("debug"), ConfigScope::Profile)
+    else {
+        panic!("a profile-scoped set applies once a profile is active");
+    };
+    assert!(overlay_run.flush_cli_state().expect("flush").written());
+
+    let later = boot(path);
+    assert!(
+        (ranking_of(&later).theta_admit - 0.61).abs() < 1e-9,
+        "the overlay flush must keep the ranking the other run saved"
+    );
+    assert_eq!(log_level_of(&later), json!("debug"));
 }

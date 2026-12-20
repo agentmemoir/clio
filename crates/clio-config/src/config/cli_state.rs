@@ -19,9 +19,10 @@
 //!   this file is hand-writable and seals nothing
 //! - The boot order they are restored in: profile, then its overlay, then the
 //!   ranking, so an explicit ranking set wins over the profile's own ranking
-//! - Writing the current three-part state owner-only, atomically, into a
-//!   directory this module creates owner-only when it is missing; a directory
-//!   that already exists keeps the mode it had
+//! - Writing the parts a run changed over the file as it is on disk, owner-only
+//!   and atomically, under the writer hold, into a directory this module creates
+//!   owner-only when it is missing; a directory that already exists keeps the
+//!   mode it had
 //! - Reporting which overlay keys a write had to leave out, because the file
 //!   seals nothing and a secret cannot be written there
 //!
@@ -44,6 +45,7 @@ use super::Runtime;
 use super::merge::Overlay;
 use super::persist::{create_private_dir, default_config_dir, write_private_atomic};
 use super::validate::{validate_set_path, validate_set_value};
+use crate::auth_tokens_lock::ExclusiveHold;
 use crate::error::{AmError, ErrorCode};
 use crate::profile::lookup_profile;
 use crate::ranking::RankingEnv;
@@ -52,6 +54,7 @@ use serde_json::{Map, Value};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Durable CLI state file name under the clio config directory.
 pub const CLI_STATE_FILE_NAME: &str = "cli-state.json";
@@ -62,6 +65,8 @@ const RANKING_KEY: &str = "ranking";
 const ACTIVE_PROFILE_KEY: &str = "active_profile";
 /// The flat key/value overlay a previous `config set --scope profile` wrote.
 const PROFILE_OVERLAY_KEY: &str = "profile_overlay";
+/// How long a flush waits for another flush before it refuses.
+const SAVE_WAIT: Duration = Duration::from_secs(5);
 
 /// Resolve the CLI state path: explicit override, else the XDG default under
 /// `$XDG_CONFIG_HOME/clio/` (fallback `$HOME/.config/clio/`), else `None` when
@@ -132,16 +137,16 @@ impl Runtime {
     /// value in place, and a profile name the catalog no longer has is skipped
     /// rather than failing the boot.
     pub(super) fn load_cli_state(&mut self) {
-        let Some(path) = self.cli_state_path.clone() else {
-            return;
-        };
-        let Some(state) = load_state(&path) else {
-            return;
-        };
-        self.restore_profile(state.active_profile.as_deref(), state.profile_overlay);
-        if let Some(ranking) = state.ranking {
-            self.ranking = ranking;
+        if let Some(path) = self.cli_state_path.clone()
+            && let Some(state) = load_state(&path)
+        {
+            self.restore_profile(state.active_profile.as_deref(), state.profile_overlay);
+            if let Some(ranking) = state.ranking {
+                self.ranking = ranking;
+            }
         }
+        // A flush writes only the parts that differ from what this run booted with.
+        self.cli_state_base = self.saved_state().0;
     }
 
     /// Apply the persisted profile the way `config use` does, then put the
@@ -162,8 +167,10 @@ impl Runtime {
         }
     }
 
-    /// Write the active profile, the profile overlay, and the ranking
-    /// environment to the resolved CLI state file, atomically and owner-only.
+    /// Write the parts this run changed to the resolved CLI state file, atomically
+    /// and owner-only. A part this run did not change keeps the value the file
+    /// holds on disk now, so a change another run saved since this one booted is
+    /// kept.
     ///
     /// A file that cannot be written reports itself: an unwritten file has
     /// [`CliStateFlush::written`] false, and every overlay key the unsealed file
@@ -180,7 +187,7 @@ impl Runtime {
         for key in &dropped {
             crate::log::warn("cli state value not saved", &[("key", key)]);
         }
-        save_state(&path, &state)?;
+        save_state(&path, &self.cli_state_base, state)?;
         Ok(CliStateFlush {
             written: true,
             dropped,
@@ -340,9 +347,10 @@ fn checked_overlay_entry(key: &str, value: &Value) -> Result<(), AmError> {
     validate_set_value(key, value)
 }
 
-/// Write `state` as the file's keys, creating a missing parent directory
-/// owner-only.
-fn save_state(path: &Path, state: &CliState) -> Result<(), AmError> {
+/// Write the parts `mine` changed from `base` over the file as it is on disk,
+/// creating a missing parent directory owner-only. The writer hold covers the
+/// read and the rename, so two flushes never build on the same read.
+fn save_state(path: &Path, base: &CliState, mine: CliState) -> Result<(), AmError> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         create_private_dir(parent).map_err(|e| {
             AmError::new(
@@ -351,6 +359,30 @@ fn save_state(path: &Path, state: &CliState) -> Result<(), AmError> {
             )
         })?;
     }
+    let _hold = ExclusiveHold::acquire_for(
+        path,
+        SAVE_WAIT,
+        "CLI state",
+        "Clio run that saves CLI state",
+    )?;
+    let disk = load_state(path).unwrap_or_default();
+    let state = CliState {
+        active_profile: if mine.active_profile == base.active_profile {
+            disk.active_profile
+        } else {
+            mine.active_profile
+        },
+        profile_overlay: if mine.profile_overlay == base.profile_overlay {
+            disk.profile_overlay
+        } else {
+            mine.profile_overlay
+        },
+        ranking: if mine.ranking == base.ranking {
+            disk.ranking
+        } else {
+            mine.ranking
+        },
+    };
     let mut root = Map::new();
     root.insert(
         ACTIVE_PROFILE_KEY.into(),
