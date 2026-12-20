@@ -120,8 +120,16 @@ class StaleAndEditedAreIgnored(unittest.TestCase):
         code, _ = run([comment(ALLOW_TAMPER, updated="2026-12-20T19:20:00Z")])
         self.assertEqual(code, 1)
 
-    def test_a_later_run_of_the_same_commit_does_not_void_the_allowance(self):
+    def test_a_new_run_of_the_same_commit_voids_earlier_comments(self):
+        # The head commit ran at PUSHED, was replaced by other code that the owner
+        # allowed at LATER, and was pushed again at 19:30. The comment judged the
+        # other code, so it must not allow this commit. A re-run of a job keeps
+        # the created_at of its run, so it adds no time here.
         code, _ = run([comment(ALLOW_TAMPER)], runs="2026-12-20T19:30:00Z\n" + PUSHED + "\n")
+        self.assertEqual(code, 1)
+
+    def test_a_comment_after_every_run_of_the_commit_allows(self):
+        code, _ = run([comment(ALLOW_TAMPER, created="2026-12-20T19:40:00Z")], runs="2026-12-20T19:30:00Z\n" + PUSHED + "\n")
         self.assertEqual(code, 0)
 
     def test_no_run_time_means_no_allowance(self):

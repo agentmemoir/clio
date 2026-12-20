@@ -181,7 +181,7 @@ jobs:
           # A finding at or above high fails unless a code owner allows it. The decision is read
           # from the base branch copy, so this pull request cannot allow its own findings. A comment
           # "/diff-scan allow <rule-id> <reason>" counts when it is posted by a CODEOWNERS user after
-          # the head commit ran and is not edited; re-run this job after commenting (CONTRIBUTING.md).
+          # the head commit's latest run and is not edited; re-run this job after commenting (CONTRIBUTING.md).
           if [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "pull_request_target" ]; then
             gh api --paginate "repos/$REPOSITORY/issues/$PR_NUMBER/comments" > "$RUNNER_TEMP/comments.json"
             gh api --paginate "repos/$REPOSITORY/actions/workflows/first-defence.yml/runs?head_sha=$PR_HEAD_SHA&event=pull_request" --jq '.workflow_runs[].created_at' > "$RUNNER_TEMP/runs.txt"

@@ -12,8 +12,10 @@ An allowance counts only when all of these hold:
   never counts;
 - it names the rule id of the finding on a line of its own. A reason is
   required, and "all" is not a rule id;
-- it was created after the head commit's first run of the workflow. GitHub
-  records that time, so a new push voids every earlier allowance;
+- it was created after the head commit's latest run of the workflow. GitHub
+  records that time, so a new push voids every earlier allowance, also a push
+  that brings back a commit which ran before. A re-run of a job keeps the time
+  of its run;
 - it was not edited after it was posted, and its author is not a bot.
 
 An allowed finding is still printed, and it stops failing the scan. The comment
@@ -87,10 +89,10 @@ def comment_list(text: str) -> list[dict]:
     return comments
 
 
-def first_run(text: str) -> datetime | None:
-    """The earliest run time of the head commit. A later run is a re-run or a second event."""
+def latest_run(text: str) -> datetime | None:
+    """The latest run time of the head commit. Each push or reopen makes a new run."""
     times = [datetime.strptime(line.strip(), TIME_FORMAT) for line in text.splitlines() if line.strip()]
-    return min(times) if times else None
+    return max(times) if times else None
 
 
 def allowances(comments: list[dict], owners: set[str], pushed_at: datetime | None) -> dict[str, str]:
@@ -144,7 +146,7 @@ def main(argv: list[str] | None = None) -> int:
         hits = json.loads(args.findings.read_text(encoding="utf-8"))["hits"]
         owners = codeowners(args.codeowners.read_text(encoding="utf-8"))
         comments = comment_list(args.comments.read_text(encoding="utf-8"))
-        pushed_at = first_run(args.runs.read_text(encoding="utf-8"))
+        pushed_at = latest_run(args.runs.read_text(encoding="utf-8"))
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"::error::cannot read the scan inputs: {error}", file=sys.stderr)
         return 2
