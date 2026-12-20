@@ -43,6 +43,22 @@ fn one_request_is_made_and_the_body_is_read() {
     );
 }
 
+/// The tag is read from a body whose other fields hold many values: they are
+/// skipped, not built into a value tree. The value tree is not observable here,
+/// so this case guards the typed read, not the memory it saves.
+#[test]
+fn the_tag_is_read_past_large_other_fields() {
+    let zeros = vec!["0"; 200_000].join(",");
+    let body = format!(r#"{{"assets":[{zeros}],"tag_name":"v7.8.9"}}"#);
+    let server = Server::start(Reply::Bytes(json_reply(&body)));
+    let released = latest_release(&server.url("/latest"));
+    assert_eq!(server.stop_and_count(), 1);
+    assert_eq!(
+        released.map(|version| version.to_string()),
+        Some("7.8.9".to_owned())
+    );
+}
+
 /// A redirect is not followed, so the request count stays at one.
 #[test]
 fn a_redirect_is_not_followed() {

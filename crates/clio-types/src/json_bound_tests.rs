@@ -7,7 +7,7 @@
 //! string and never falls below the real value count.
 //!
 //! ## Owns
-//! - Behavior coverage for `json_value_bound`
+//! - Behavior coverage for `json_value_bound` and `snapshot_object`
 //!
 //! ## Does not own
 //! - The listener caps that read the bound (`clio-mcp`, `clio-sync`)
@@ -18,7 +18,7 @@
 //!
 //! Keep this module focused on the value bound.
 
-use super::json_value_bound;
+use super::{MAX_SNAPSHOT_VALUES, json_value_bound, snapshot_object};
 
 #[test]
 fn the_value_bound_never_counts_bytes_inside_a_string() {
@@ -34,4 +34,50 @@ fn the_value_bound_never_counts_bytes_inside_a_string() {
 fn an_escaped_backslash_ends_the_escape_before_the_closing_quote() {
     // `"\\"` is one string holding one backslash; the comma after it is outside.
     assert_eq!(json_value_bound(br#"["\\",1]"#), 3);
+}
+
+#[test]
+fn snapshot_object_parses_only_an_object_within_the_bound() {
+    let object = snapshot_object("new_value", r#" {"entity":"new"}"#).expect("within");
+    assert_eq!(object.map(|map| map.len()), Some(1));
+    assert_eq!(
+        snapshot_object("new_value", "[0,0,0]").expect("array"),
+        None
+    );
+    assert_eq!(
+        snapshot_object("new_value", "plain prose").expect("prose"),
+        None
+    );
+    assert_eq!(
+        snapshot_object("new_value", "{ not json").expect("broken"),
+        None
+    );
+    // Only JSON whitespace may lead the object, as for the parse itself.
+    assert_eq!(
+        snapshot_object("new_value", "\u{a0}{\"a\":1}").expect("nbsp"),
+        None
+    );
+}
+
+#[test]
+fn snapshot_object_reads_prose_past_the_bound_as_prose() {
+    let commas = ",".repeat(MAX_SNAPSHOT_VALUES + 1);
+    assert_eq!(
+        snapshot_object("new_value", &format!("{{ log {commas}")).expect("prose"),
+        None
+    );
+}
+
+#[test]
+fn snapshot_object_refuses_an_object_past_the_bound() {
+    let zeros = vec!["0"; MAX_SNAPSHOT_VALUES].join(",");
+    let err =
+        snapshot_object("new_value", &format!(r#"{{"v":[{zeros}]}}"#)).expect_err("past the bound");
+    assert_eq!(err.code, crate::ErrorCode::InvalidArgument);
+    assert!(err.message.contains("new_value"), "{}", err.message);
+    // An array past the bound cannot become a snapshot, so it is never judged.
+    assert_eq!(
+        snapshot_object("new_value", &format!("[{zeros}]")).expect("array"),
+        None
+    );
 }

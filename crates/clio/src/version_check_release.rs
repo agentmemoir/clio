@@ -83,8 +83,15 @@ pub(crate) fn latest_release(endpoint: &str) -> Option<Version> {
     }
     let mut body = response.into_body();
     let bytes = read_capped(&mut body)?;
-    let metadata: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    Version::parse(metadata.get("tag_name")?.as_str()?)
+    let release: ReleaseMetadata = serde_json::from_slice(&bytes).ok()?;
+    Version::parse(&release.tag_name)
+}
+
+/// The one field of the release metadata the check reads. Every other field is
+/// skipped as the body is read, so the body never becomes a value tree.
+#[derive(serde::Deserialize)]
+struct ReleaseMetadata {
+    tag_name: String,
 }
 
 /// The whole body, or `None` when it reads past the cap or the read fails. The
