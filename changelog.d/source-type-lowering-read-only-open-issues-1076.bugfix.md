@@ -1,0 +1,1 @@
+Opening a Postgres database with a read-only role no longer fails with `cannot execute UPDATE in a read-only transaction` when no belief needs its source type lowered: the lowering pass now writes only when a row matches.
