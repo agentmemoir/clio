@@ -26,6 +26,45 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Regression for #1023: a deployment-scope set saved the overlay this
+/// process loaded at open, so a concurrent edit of another path by another
+/// process came back. The set now changes only its own path in the file as it
+/// is on disk.
+#[test]
+fn a_deployment_set_keeps_a_concurrent_edit_of_another_path() {
+    let dir = tmp("deploy-concurrent");
+    let path = dir.join("deployment.json");
+    let mut first = Runtime::with_env_and_deployment_file(&|_| None, &path);
+    let _ = first.config_set(
+        "provider.allow_hosts",
+        json!(["internal.example.com", "revoked.example.com"]),
+        ConfigScope::Deployment,
+    );
+    // A running server loads the file with both hosts.
+    let mut server = Runtime::with_env_and_deployment_file(&|_| None, &path);
+    assert_eq!(
+        server.deployment_field("provider.allow_hosts"),
+        Some(&json!(["internal.example.com", "revoked.example.com"]))
+    );
+    // Another process narrows the list.
+    let mut operator = Runtime::with_env_and_deployment_file(&|_| None, &path);
+    let _ = operator.config_set(
+        "provider.allow_hosts",
+        json!(["internal.example.com"]),
+        ConfigScope::Deployment,
+    );
+    // The server then sets another path at deployment scope.
+    let _ = server.config_set("log.level", json!("debug"), ConfigScope::Deployment);
+    let saved = Runtime::with_env_and_deployment_file(&|_| None, &path);
+    assert_eq!(
+        saved.deployment_field("provider.allow_hosts"),
+        Some(&json!(["internal.example.com"])),
+        "the revoked host came back"
+    );
+    assert_eq!(saved.deployment_field("log.level"), Some(&json!("debug")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn tmp(name: &str) -> PathBuf {
     let n = SystemTime::now()
         .duration_since(UNIX_EPOCH)
