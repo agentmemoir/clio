@@ -38,6 +38,7 @@ fn junction(link: &Path, target: &Path) {
 
 /// A store with one table, opened through the guarded open.
 fn store(path: &Path) -> rusqlite::Connection {
+    crate::sqlite_path::ensure_owner_only(path).expect("create the store file");
     let conn = open_sqlite(path, OpenFlags::default()).expect("open the store");
     conn.execute_batch("CREATE TABLE t (x)")
         .expect("create a table");
