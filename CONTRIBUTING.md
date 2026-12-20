@@ -45,6 +45,8 @@ CI is the gate. `.github/workflows/` holds one file per workflow, and each file 
 
 `first-defence.yml`, `cla.yml`, `dco.yml`, and `external-contrib.yml` have no path filter, so they run on every pull request. Nothing about a change is verified until CI says so.
 
+The malicious-diff scan (`first-defence.yml`, job `Malicious diff scan`) fails on a finding at or above `high`. A user listed in `.github/CODEOWNERS` on the base branch can allow one finding by posting a pull request comment of the form `/diff-scan allow <rule-id> <reason>`, where the rule id is the one the scan prints. The comment counts only if it was posted after the head commit's first run of the workflow, and it is not edited afterwards. A new push voids earlier comments. Re-run the failed job after commenting. The allowed finding is still printed. The decision is `scripts/diff_scan_allow.py`, read from the base branch.
+
 What you run before you commit is the cheap half:
 
 ```

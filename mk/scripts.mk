@@ -18,7 +18,8 @@ scripts-check: scripts-check-gate scripts-check-scoped-runner \
 	scripts-check-env-mutation scripts-check-exec-tempdir \
 	scripts-check-lockfile-diff scripts-check-git-hygiene \
 	scripts-check-prompt-surface scripts-check-release-gate \
-	scripts-check-diff-sentry-filter scripts-check-workflow-trust \
+	scripts-check-diff-sentry-filter scripts-check-diff-scan-allow \
+	scripts-check-workflow-trust \
 	scripts-check-policy-checkers
 
 scripts-check-gate:
@@ -139,6 +140,10 @@ scripts-check-release-gate:
 # The malicious-diff scan reads its input through this filter, so the filter and the one installer line it drops have a test of their own.
 scripts-check-diff-sentry-filter:
 	python3 scripts/test_diff_sentry_filter.py
+
+# The malicious-diff scan allowances: which findings a code owner's pull request comment allows, and which stay failures. The scan reads the decision from the base branch, so this suite is the only place its tests run on every change. Runs no build.
+scripts-check-diff-scan-allow:
+	python3 scripts/test_diff_scan_allow.py
 
 # Whether a pull request policy check runs its checker and reads its allow-list from the base branch, and whether the coverage report job takes its verdict from the job result. A pull request can edit the files it is checked by, so a policy read from its checkout passes itself. Reads the workflows; runs no build.
 scripts-check-workflow-trust:

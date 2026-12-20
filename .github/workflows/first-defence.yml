@@ -104,6 +104,11 @@ jobs:
     name: Malicious diff scan
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      # Read only: the scan step lists this pull request's comments and the runs of its head commit.
+      actions: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,6 +142,10 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
@@ -158,7 +167,33 @@ jobs:
 
           git diff --unified=0 "${base}...HEAD" | python3 ".policy-base/scripts/diff_sentry_filter.py" > "$RUNNER_TEMP/added.diff"
           echo "scanning $(wc -l < "$RUNNER_TEMP/added.diff") diff lines"
-          uvx "diff-sentry==0.18.1" scan "$RUNNER_TEMP/added.diff" --fail-on high
+          scan_status=0
+          uvx "diff-sentry==0.18.1" scan --json --fail-on high "$RUNNER_TEMP/added.diff" > "$RUNNER_TEMP/scan.json" || scan_status=$?
+          if [ "$scan_status" -gt 1 ]; then
+            echo "::error::diff-sentry did not finish (exit $scan_status)"
+            exit 1
+          fi
+          if [ "$scan_status" -eq 0 ]; then
+            jq -r '.hits[] | "  [\(.severity)] \(.rule) (\(.location)): \(.title)"' "$RUNNER_TEMP/scan.json"
+            echo "no finding at or above high"
+            exit 0
+          fi
+          # A finding at or above high fails unless a code owner allows it. The decision is read
+          # from the base branch copy, so this pull request cannot allow its own findings. A comment
+          # "/diff-scan allow <rule-id> <reason>" counts when it is posted by a CODEOWNERS user after
+          # the head commit ran and is not edited; re-run this job after commenting (CONTRIBUTING.md).
+          if [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "pull_request_target" ]; then
+            gh api --paginate "repos/$REPOSITORY/issues/$PR_NUMBER/comments" > "$RUNNER_TEMP/comments.json"
+            gh api --paginate "repos/$REPOSITORY/actions/workflows/first-defence.yml/runs?head_sha=$PR_HEAD_SHA&event=pull_request" --jq '.workflow_runs[].created_at' > "$RUNNER_TEMP/runs.txt"
+          else
+            : > "$RUNNER_TEMP/comments.json"
+            : > "$RUNNER_TEMP/runs.txt"
+          fi
+          python3 ".policy-base/scripts/diff_scan_allow.py" \
+            --findings "$RUNNER_TEMP/scan.json" \
+            --codeowners ".policy-base/.github/CODEOWNERS" \
+            --comments "$RUNNER_TEMP/comments.json" \
+            --runs "$RUNNER_TEMP/runs.txt"
 
   url-check:
     name: New external URL check
