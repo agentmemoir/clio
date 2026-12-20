@@ -152,7 +152,7 @@ class GateInstallProfileTests(unittest.TestCase):
             self.skipTest("no bash to act as the login shell")
         toolbin = self.base / "gtoolbin"
         toolbin.mkdir()
-        for name in ("chmod", "dirname", "ln", "mkdir", "readlink"):
+        for name in ("chmod", "dirname", "ln", "mkdir", "readlink", "stat"):
             source = shutil.which(name, path=SYSTEM_PATH)
             self.assertIsNotNone(source)
             os.symlink(source, toolbin / name)
@@ -215,7 +215,7 @@ class GateInstallProfileTests(unittest.TestCase):
         # There is no portable profile watchdog: GNU coreutils installs it as `timeout` on Linux and as `gtimeout` on macOS. If neither tool is available, the installer must leave a blocking profile unprobed.
         toolbin = self.base / "toolbin"
         toolbin.mkdir()
-        for name in ("chmod", "dirname", "ln", "mkdir", "readlink"):
+        for name in ("chmod", "dirname", "ln", "mkdir", "readlink", "stat"):
             source = shutil.which(name, path=SYSTEM_PATH)
             self.assertIsNotNone(source)
             os.symlink(source, toolbin / name)
@@ -307,7 +307,7 @@ class GateInstallRunnerCheckTests(unittest.TestCase):
         # script into a branch the test did not ask for.
         self.toolbin = self.base / "toolbin"
         self.toolbin.mkdir()
-        for name in ("chmod", "dirname", "ln", "mkdir", "mktemp", "readlink", "rm", "sh"):
+        for name in ("chmod", "dirname", "ln", "mkdir", "mktemp", "readlink", "rm", "sh", "stat"):
             source = shutil.which(name, path=SYSTEM_PATH)
             self.assertIsNotNone(source, f"the host has no {name} to give the script")
             os.symlink(source, self.toolbin / name)

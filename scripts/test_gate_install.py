@@ -179,6 +179,47 @@ class GateInstallTests(unittest.TestCase):
         self.assertEqual(foreign.read_text(encoding="utf-8"), content)
         self.assertIn("exists and is not a symlink", output)
 
+    def test_a_missing_dest_is_created_without_group_or_other_write(self) -> None:
+        # Under umask 002 a plain `mkdir -p` creates a group-writable directory,
+        # so another account in the group could replace the shims.
+        dest = self.base / "new" / "bin"
+        old = os.umask(0o002)
+        try:
+            result = run_installer(
+                dest,
+                os.pathsep.join((str(dest), SYSTEM_PATH, str(self.earlier))),
+                home=self.home,
+            )
+        finally:
+            os.umask(old)
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        for created in (dest.parent, dest):
+            self.assertEqual(created.stat().st_mode & 0o777, 0o755, created)
+        self.assertTrue((dest / "cargo").is_symlink(), output)
+
+    def test_a_dest_group_or_other_can_write_is_refused(self) -> None:
+        # Judged directly when it exists, and by its nearest existing parent
+        # when it does not.
+        for writable, dest in (
+            (self.dest, self.dest),
+            (self.earlier, self.earlier / "missing" / "bin"),
+        ):
+            for mode in (0o775, 0o757):
+                with self.subTest(dest=dest, mode=oct(mode)):
+                    writable.chmod(mode)
+                    result = run_installer(
+                        dest,
+                        os.pathsep.join((str(dest), SYSTEM_PATH)),
+                        home=self.home,
+                    )
+                    output = result.stdout + result.stderr
+                    self.assertNotEqual(result.returncode, 0, output)
+                    self.assertIn("writable by group or other", output)
+                    self.assertFalse((dest / "cargo").is_symlink(), output)
+                    self.assertFalse(dest.exists() and dest != writable, output)
+            writable.chmod(0o755)
+
 
 if __name__ == "__main__":
     unittest.main()
