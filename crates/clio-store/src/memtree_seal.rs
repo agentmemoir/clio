@@ -25,7 +25,7 @@
 
 use crate::dek::{CiphertextEnvelope, DekProvider};
 use crate::memtree_model::MemTreeNodeRecord;
-use clio_types::{AmError, bank_key_slot};
+use clio_types::AmError;
 
 /// Field role of a sealed summary gist in the envelope AAD.
 pub(crate) const GIST_FIELD: &str = "memtree.summary_gist";
@@ -44,7 +44,7 @@ pub(crate) fn seal_gist(
             kms.encrypt(
                 GIST_FIELD,
                 &node.id,
-                &bank_key_slot(&node.bank_id),
+                &crate::bank_slot::bank_slot(kms, &node.bank_id)?,
                 gist.as_bytes(),
             )?
             .to_storage_string(),
@@ -70,7 +70,10 @@ pub(crate) fn open_gist(
 ) -> Option<String> {
     let stored = stored.filter(|s| !s.is_empty())?;
     let envelope = CiphertextEnvelope::from_storage_string(stored).ok()?;
-    if envelope.subject_id != bank_key_slot(bank_id) && envelope.subject_id != bank_id {
+    let own = crate::bank_slot::existing_bank_slot(kms, bank_id)
+        .ok()
+        .flatten();
+    if own.as_deref() != Some(envelope.subject_id.as_str()) && envelope.subject_id != bank_id {
         return None;
     }
     let bytes = kms.decrypt(GIST_FIELD, node_id, &envelope).ok()?;

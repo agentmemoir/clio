@@ -135,6 +135,12 @@ impl DekProvider for DestroyWindow {
     fn ensure_blind_index_key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>, AmError> {
         self.inner.ensure_blind_index_key()
     }
+    fn bank_slot_tag(&self) -> Result<Option<String>, AmError> {
+        self.inner.bank_slot_tag()
+    }
+    fn ensure_bank_slot_tag(&self) -> Result<String, AmError> {
+        self.inner.ensure_bank_slot_tag()
+    }
 
     fn encrypt(
         &self,

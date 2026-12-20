@@ -174,6 +174,12 @@ impl DekProvider for FailOpenKms {
     fn ensure_blind_index_key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>, AmError> {
         Ok(zeroize::Zeroizing::new([0x7b; 32]))
     }
+    fn bank_slot_tag(&self) -> Result<Option<String>, AmError> {
+        Ok(Some("fixed-tag".to_owned()))
+    }
+    fn ensure_bank_slot_tag(&self) -> Result<String, AmError> {
+        Ok("fixed-tag".to_owned())
+    }
 }
 
 fn open_sqlite() -> crate::sqlite::SqliteStore {

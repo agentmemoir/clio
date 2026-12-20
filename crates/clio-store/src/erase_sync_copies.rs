@@ -109,7 +109,7 @@ impl SyncErasure {
             // A belief under a generated subject is erased as its keyed form.
             KIND_BELIEF => {
                 text(data, "subject_id") == subject
-                    || Some(crate::journal_seal::journal_seal_slot(bank_id, data)) == subject
+                    || crate::journal_seal::journal_subject(data) == subject
             }
             KIND_TASK | KIND_FAILURE => {
                 data.get("item").and_then(|item| text(item, "subject_id")) == subject

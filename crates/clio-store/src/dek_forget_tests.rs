@@ -48,6 +48,12 @@ impl DekProvider for Keeps {
     fn ensure_blind_index_key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>, AmError> {
         self.0.ensure_blind_index_key()
     }
+    fn bank_slot_tag(&self) -> Result<Option<String>, AmError> {
+        self.0.bank_slot_tag()
+    }
+    fn ensure_bank_slot_tag(&self) -> Result<String, AmError> {
+        self.0.ensure_bank_slot_tag()
+    }
     fn encrypt(&self, f: &str, r: &str, s: &str, p: &[u8]) -> Result<CiphertextEnvelope, AmError> {
         self.0.encrypt(f, r, s, p)
     }

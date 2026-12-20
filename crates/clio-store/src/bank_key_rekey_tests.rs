@@ -24,7 +24,7 @@ use crate::persona_store::PersonaStore;
 use crate::sqlite::SqliteStore;
 use crate::store::Store;
 use crate::test_unique::{scratch_dir, unique};
-use clio_types::{AmError, ErrorCode, PersonaPreference, bank_key_slot};
+use clio_types::{AmError, ErrorCode, PersonaPreference};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -213,11 +213,7 @@ fn content_an_earlier_build_sealed_under_the_bank_id_moves_at_open() {
     }
 
     let store = SqliteStore::open(&path, Arc::clone(&dyn_kms)).unwrap();
-    let moved = slots(&store, &bank);
-    assert!(
-        moved.iter().all(|s| *s == bank_key_slot(&bank)),
-        "{moved:?}"
-    );
+    assert_under_bank_slot(&store, kms.as_ref(), &bank);
     assert_readable(&store, &bank);
     let after_first = store.with_conn(|c| Ok(sealed_values(c, &bank))).unwrap();
     drop(store);
@@ -268,6 +264,13 @@ struct BankSealFails {
     seals: AtomicUsize,
 }
 
+/// Every bank-sealed value of `bank` is under the bank's own slot.
+fn assert_under_bank_slot(store: &SqliteStore, kms: &dyn DekProvider, bank: &str) {
+    let moved = slots(store, bank);
+    let own = crate::bank_slot(kms, bank).unwrap();
+    assert!(moved.iter().all(|s| *s == own), "{moved:?}");
+}
+
 impl DekProvider for BankSealFails {
     fn ensure_dek(&self, subject_id: &str) -> Result<String, AmError> {
         self.inner.ensure_dek(subject_id)
@@ -280,6 +283,12 @@ impl DekProvider for BankSealFails {
     }
     fn ensure_blind_index_key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>, AmError> {
         self.inner.ensure_blind_index_key()
+    }
+    fn bank_slot_tag(&self) -> Result<Option<String>, AmError> {
+        self.inner.bank_slot_tag()
+    }
+    fn ensure_bank_slot_tag(&self) -> Result<String, AmError> {
+        self.inner.ensure_bank_slot_tag()
     }
     fn encrypt(
         &self,
@@ -350,11 +359,7 @@ fn a_failed_pass_leaves_every_value_readable_and_the_next_open_finishes() {
     drop(raw);
 
     let store = SqliteStore::open(&path, dyn_kms).unwrap();
-    let moved = slots(&store, &bank);
-    assert!(
-        moved.iter().all(|s| *s == bank_key_slot(&bank)),
-        "{moved:?}"
-    );
+    assert_under_bank_slot(&store, kms.as_ref(), &bank);
     assert_ne!(
         store.with_conn(|c| Ok(sealed_values(c, &bank))).unwrap(),
         before
@@ -402,11 +407,7 @@ fn a_bank_whose_id_starts_with_the_prefix_still_moves() {
         seal_as_earlier_build(&store, kms.as_ref(), &bank);
     }
     let store = SqliteStore::open(&path, dyn_kms).unwrap();
-    let moved = slots(&store, &bank);
-    assert!(
-        moved.iter().all(|s| *s == bank_key_slot(&bank)),
-        "{moved:?}"
-    );
+    assert_under_bank_slot(&store, kms.as_ref(), &bank);
     assert_readable(&store, &bank);
     drop(store);
     let _ = std::fs::remove_dir_all(dir);
@@ -425,9 +426,9 @@ fn a_destroyed_slot_named_like_the_bank_slot_does_not_refuse_the_open() {
         seal_as_earlier_build(&store, kms.as_ref(), &bank);
         store.with_conn(|c| Ok(sealed_values(c, &bank))).unwrap()
     };
-    // A released build accepted a subject with the bank slot's name, and an
-    // erasure destroyed its key.
-    kms.destroy_dek(&bank_key_slot(&bank)).unwrap();
+    // The slot the values would move to is destroyed.
+    kms.destroy_dek(&crate::bank_slot(kms.as_ref(), &bank).unwrap())
+        .unwrap();
 
     let store = SqliteStore::open(&path, dyn_kms).expect("the store still opens");
     assert_eq!(

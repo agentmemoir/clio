@@ -310,7 +310,7 @@ fn persona_context_parity_sqlite_vs_postgres() {
     }
 
     // Shredded DEK: preference reads still succeed with `context: None`.
-    kms.destroy_dek(&clio_types::bank_key_slot(&bank))
+    kms.destroy_dek(&crate::bank_slot(kms.as_ref(), &bank).unwrap())
         .expect("shred dek");
     for store in [&lite as &dyn PersonaStore, &pg] {
         let pref = store

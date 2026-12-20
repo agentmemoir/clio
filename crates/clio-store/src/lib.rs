@@ -46,6 +46,7 @@ mod attribute_map;
 mod audit_model;
 mod bank_key_rekey;
 mod bank_registration;
+mod bank_slot;
 mod batch_model;
 mod batch_postgres;
 mod batch_sqlite;
@@ -232,6 +233,7 @@ pub use audit_model::{
     AuditTrailEntry, BeliefConfidencePoint, CorrectionOutcome, CorrectionSpec, ItemAuditTrail,
     ItemRevision,
 };
+pub use bank_slot::bank_slot;
 pub use batch_model::{BatchStore, BatchWrite, MAX_BATCH_OPS};
 pub use belief_store::BeliefStore;
 pub use belief_subject::keyed_generated_subject;

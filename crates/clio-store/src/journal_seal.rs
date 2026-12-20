@@ -35,7 +35,7 @@
 use crate::belief_subject::keyed_generated_subject;
 use crate::dek::{CiphertextEnvelope, DekProvider, composite_row_id};
 use crate::migrate::IntoAmError;
-use clio_types::{AmError, bank_key_slot};
+use clio_types::AmError;
 use serde_json::Value;
 use zeroize::Zeroizing;
 
@@ -48,28 +48,37 @@ const OLD_FIXED_HEAD: &str = r#"{"subject_id":"sync-journal","#;
 /// Envelope head of a row sealed under a `belief:` subject.
 pub(crate) const BELIEF_HEAD: &str = r#"{"subject_id":"belief:"#;
 
-/// The key slot that seals a plain journal payload of `bank_id`.
+/// The subject a plain journal payload is sealed under, or `None` when it
+/// names none.
 ///
 /// The payload's own `subject_id`, else its carrier item's (a task or failure
 /// payload nests the subject under `item`), so the subject's erasure shreds
 /// the copy. A belief under a generated `belief:<proposition>` subject is
-/// sealed under its keyed form, so no slot name holds the proposition. A
-/// payload that names no subject (a persona record, say) is bank content and
-/// is sealed under the bank's own slot, which no subject id can name.
-#[must_use]
-pub fn journal_seal_slot(bank_id: &str, content: &Value) -> String {
+/// sealed under its keyed form, so no slot name holds the proposition.
+pub(crate) fn journal_subject(content: &Value) -> Option<String> {
     let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
-    let Some(subject) = text(content, "subject_id")
-        .or_else(|| content.get("item").and_then(|i| text(i, "subject_id")))
-    else {
-        return bank_key_slot(bank_id);
-    };
+    let subject = text(content, "subject_id")
+        .or_else(|| content.get("item").and_then(|i| text(i, "subject_id")))?;
     match (text(content, "proposition"), text(content, "id")) {
         (Some(proposition), Some(id)) => {
-            keyed_generated_subject(&subject, &proposition, &id).unwrap_or(subject)
+            keyed_generated_subject(&subject, &proposition, &id).or(Some(subject))
         }
-        _ => subject,
+        _ => Some(subject),
     }
+}
+
+/// The key slot that seals a plain journal payload of `bank_id`: its subject
+/// ([`journal_subject`]), or, for a payload that names no subject (a persona
+/// record, say), the bank's own slot, which no subject id can name.
+///
+/// # Errors
+/// The key store cannot be created, written, or read.
+pub fn journal_seal_slot(
+    kms: &dyn DekProvider,
+    bank_id: &str,
+    content: &Value,
+) -> Result<String, AmError> {
+    journal_subject(content).map_or_else(|| crate::bank_slot::bank_slot(kms, bank_id), Ok)
 }
 
 /// Server-sealed rows an earlier build may have sealed under another slot.
@@ -110,7 +119,7 @@ fn reseal(
     let Ok(content) = serde_json::from_slice::<Value>(&plain) else {
         return Ok(None);
     };
-    let slot = journal_seal_slot(bank_id, &content);
+    let slot = journal_seal_slot(kms, bank_id, &content)?;
     if slot == envelope.subject_id {
         return Ok(None);
     }

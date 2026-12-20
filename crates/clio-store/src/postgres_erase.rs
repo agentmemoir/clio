@@ -97,7 +97,7 @@ impl ComplianceStore for PostgresStore {
     // allow (the per-step SQL is sequential and each block is small).
     #[allow(clippy::too_many_lines)]
     fn erase_subject(&self, spec: &SubjectEraseSpec<'_>) -> Result<SubjectEraseOutcome, AmError> {
-        validate_spec(spec)?;
+        validate_spec(spec, self.kms().as_ref())?;
         self.with_client(|client| {
             let mut tx = client.transaction().am("erase begin")?;
             crate::postgres_memory::lock_subject_write_tx(&mut tx, spec.subject_id)?;

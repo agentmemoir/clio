@@ -80,7 +80,7 @@ pub trait DekProvider: Send + Sync {
     /// Ensure an active DEK exists; returns an opaque `dek_ref` (never raw key bytes).
     ///
     /// `subject_id` names a key slot: a data subject, or a bank's own slot
-    /// ([`clio_types::bank_key_slot`]).
+    /// ([`crate::bank_slot()`]).
     ///
     /// # Errors
     /// Provider failures.
@@ -134,6 +134,19 @@ pub trait DekProvider: Send + Sync {
     /// # Errors
     /// Provider failures (an unreadable or unwritable key store, for example).
     fn ensure_blind_index_key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>, AmError>;
+
+    /// The key store's random bank-slot tag ([`crate::bank_slot()`]), or `None`
+    /// when it has none yet. Creates nothing.
+    ///
+    /// # Errors
+    /// The key store cannot be read.
+    fn bank_slot_tag(&self) -> Result<Option<String>, AmError>;
+
+    /// The key store's bank-slot tag, creating and persisting it when missing.
+    ///
+    /// # Errors
+    /// The key store cannot be created, written, or read.
+    fn ensure_bank_slot_tag(&self) -> Result<String, AmError>;
 
     /// Seal plaintext under the subject's active DEK, bound to one field of one
     /// row.
@@ -290,6 +303,14 @@ impl DekProvider for LocalDevKms {
         let mut store = lock_store(&self.state);
         let (_, key) = store.ensure(BLIND_INDEX_KEY_SUBJECT)?;
         Ok(key)
+    }
+
+    fn bank_slot_tag(&self) -> Result<Option<String>, AmError> {
+        lock_store(&self.state).bank_tag()
+    }
+
+    fn ensure_bank_slot_tag(&self) -> Result<String, AmError> {
+        lock_store(&self.state).ensure_bank_tag()
     }
 
     fn encrypt(

@@ -152,6 +152,22 @@ impl SlotStore {
         self.db.shred(subject_id)
     }
 
+    /// The key store's bank-slot tag, without creating it.
+    ///
+    /// # Errors
+    /// The key store cannot be read.
+    pub(crate) fn bank_tag(&mut self) -> Result<Option<String>, AmError> {
+        self.db.bank_tag()
+    }
+
+    /// The key store's bank-slot tag, creating it when missing.
+    ///
+    /// # Errors
+    /// The key store cannot be created, written, or read.
+    pub(crate) fn ensure_bank_tag(&mut self) -> Result<String, AmError> {
+        self.db.ensure_bank_tag()
+    }
+
     /// Remove a slot, live or destroyed, so its name leaves the store.
     ///
     /// # Errors

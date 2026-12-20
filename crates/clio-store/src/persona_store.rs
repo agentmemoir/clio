@@ -10,7 +10,7 @@
 //! - The `PersonaStore` trait (stable put / preference upsert+read / document
 //!   read / history)
 //! - Deterministic persona-row ids and DEK seal/open helpers (sealed under
-//!   the bank's own key slot, `clio_types::bank_key_slot`),
+//!   the bank's own key slot, `crate::bank_slot`),
 //!   including the optional sealed `context` on persona records
 //! - Shared persona write helpers: PII-safe context stats and the
 //!   `audit_events` detail builder for persona writes
@@ -29,8 +29,7 @@
 
 use crate::dek::{CiphertextEnvelope, DekProvider};
 use clio_types::{
-    AmError, ErrorCode, PersonaDocument, PersonaPreference, PersonaStableEntry, bank_key_slot,
-    validate_context,
+    AmError, ErrorCode, PersonaDocument, PersonaPreference, PersonaStableEntry, validate_context,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -47,7 +46,7 @@ static PERSONA_SEQ: AtomicU64 = AtomicU64::new(0);
 /// category-`persona` items cannot bypass the companion token budget.
 ///
 /// Stable values are content-encrypted under the bank's own key slot
-/// ([`clio_types::bank_key_slot`]); preferences stay numeric at rest.
+/// ([`crate::bank_slot()`]); preferences stay numeric at rest.
 pub trait PersonaStore: Send + Sync {
     /// Insert one new open stable version; closes the prior open version of the
     /// same `(bank, key)` on both time axes (never deletes invalidation).
@@ -153,7 +152,7 @@ pub(crate) fn seal_persona_value(
         .encrypt(
             "persona.value",
             row_id,
-            &bank_key_slot(bank_id),
+            &crate::bank_slot::bank_slot(kms, bank_id)?,
             value.as_bytes(),
         )?
         .to_storage_string())
@@ -181,7 +180,7 @@ pub(crate) fn seal_persona_context(
                 kms.encrypt(
                     "persona.context",
                     row_id,
-                    &bank_key_slot(bank_id),
+                    &crate::bank_slot::bank_slot(kms, bank_id)?,
                     text.as_bytes(),
                 )?
                 .to_storage_string(),

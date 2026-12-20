@@ -251,6 +251,12 @@ impl DekProvider for FailEncryptKms {
     fn ensure_blind_index_key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>, AmError> {
         Err(AmError::new(ErrorCode::Internal, "inject key failure"))
     }
+    fn bank_slot_tag(&self) -> Result<Option<String>, AmError> {
+        Ok(None)
+    }
+    fn ensure_bank_slot_tag(&self) -> Result<String, AmError> {
+        Err(AmError::new(ErrorCode::Internal, "inject key failure"))
+    }
     fn destroy_dek(&self, _: &str) -> Result<(), AmError> {
         Ok(())
     }

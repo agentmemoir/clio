@@ -28,7 +28,6 @@
 use super::{open_gist, seal_gist};
 use crate::dek::{CiphertextEnvelope, DekProvider, LocalDevKms};
 use crate::memtree_model::MemTreeNodeRecord;
-use clio_types::bank_key_slot;
 
 const BANK: &str = "bank-seal";
 const NODE: &str = "node-1";
@@ -98,7 +97,7 @@ fn seal_gist_hides_the_plaintext() {
     );
     // The stored form is the usual envelope, sealed under the bank's own slot.
     let envelope = CiphertextEnvelope::from_storage_string(&stored).expect("envelope");
-    assert_eq!(envelope.subject_id, bank_key_slot(BANK));
+    assert_eq!(envelope.subject_id, crate::bank_slot(&kms, BANK).unwrap());
     assert_ne!(envelope.ciphertext_b64, "");
 }
 
@@ -174,7 +173,8 @@ fn open_gist_rejects_another_node() {
 fn a_destroyed_dek_leaves_reads_tolerant_and_writes_failing() {
     let kms = LocalDevKms::new();
     let stored = sealed(&kms, BANK, NODE, GIST);
-    kms.destroy_dek(&bank_key_slot(BANK)).expect("shred");
+    kms.destroy_dek(&crate::bank_slot(&kms, BANK).unwrap())
+        .expect("shred");
 
     assert_eq!(
         open_gist(&kms, BANK, NODE, Some(&stored)),

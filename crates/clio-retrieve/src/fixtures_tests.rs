@@ -56,11 +56,9 @@ impl clio_store::DekProvider for FaultyKms {
     fn dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError> {
         self.inner.dek_destroyed(subject_id)
     }
-
     fn ensure_dek(&self, subject_id: &str) -> Result<String, AmError> {
         self.inner.ensure_dek(subject_id)
     }
-
     fn encrypt(
         &self,
         field: &str,
@@ -70,7 +68,6 @@ impl clio_store::DekProvider for FaultyKms {
     ) -> Result<clio_store::CiphertextEnvelope, AmError> {
         self.inner.encrypt(field, row_id, subject_id, plaintext)
     }
-
     fn decrypt(
         &self,
         field: &str,
@@ -82,21 +79,23 @@ impl clio_store::DekProvider for FaultyKms {
         }
         self.inner.decrypt(field, row_id, envelope)
     }
-
     fn destroy_dek(&self, subject_id: &str) -> Result<(), AmError> {
         self.inner.destroy_dek(subject_id)
     }
-
     fn diagnose_masked(&self, subject_id: &str) -> String {
         self.inner.diagnose_masked(subject_id)
     }
-
     fn blind_index_key(&self) -> Result<clio_store::Zeroizing<[u8; 32]>, AmError> {
         self.inner.blind_index_key()
     }
-
     fn ensure_blind_index_key(&self) -> Result<clio_store::Zeroizing<[u8; 32]>, AmError> {
         self.inner.ensure_blind_index_key()
+    }
+    fn bank_slot_tag(&self) -> Result<Option<String>, AmError> {
+        self.inner.bank_slot_tag()
+    }
+    fn ensure_bank_slot_tag(&self) -> Result<String, AmError> {
+        self.inner.ensure_bank_slot_tag()
     }
 }
 

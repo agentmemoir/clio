@@ -108,7 +108,7 @@ impl ComplianceStore for SqliteStore {
 
     #[allow(clippy::too_many_lines)]
     fn erase_subject(&self, spec: &SubjectEraseSpec<'_>) -> Result<SubjectEraseOutcome, AmError> {
-        validate_spec(spec)?;
+        validate_spec(spec, self.kms().as_ref())?;
         self.with_conn(|conn| {
             // Destroying the DEK makes every sealed body unreadable, but a
             // DELETE only unlinks a row: SQLite leaves the freed pages' bytes in
