@@ -10,8 +10,8 @@
 //! - The three `CommandSpec` records and their usage examples
 //! - The `schema-export` flag-alias pair (`path` is the accepted alias of
 //!   `out`) and both documented spellings the pair names
-//! - The `http` record's `--bind`, `--token-file`, and `--insecure-no-auth`
-//!   flags, and the database trio both transports print
+//! - The `http` record's `--bind`, `--token-file`, `--trusted-proxy`, and
+//!   `--insecure-no-auth` flags, and the database trio both transports print
 //! - The `--tools` flag both transports and the export document, and the
 //!   usage refusal a bad value raises
 //! - The `--discovery` switch both transports document
@@ -69,6 +69,11 @@ const TOKEN_FILE: Flag = Flag::text("token-file", "PATH", "Credential store `mcp
 const INSECURE_NO_AUTH: Flag = Flag::toggle(
     "insecure-no-auth",
     "Serves `mcp_cli` http without a credential.",
+);
+const TRUSTED_PROXY: Flag = Flag::text(
+    "trusted-proxy",
+    "ADDR[,ADDR]",
+    "Peer addresses the failed-credential lockout does not count.",
 );
 const INSECURE_BIND_ANY: Flag = Flag::toggle(
     "insecure-bind-any",
@@ -168,6 +173,7 @@ pub(crate) const MCP_HTTP: CommandSpec = CommandSpec {
         GLOBAL_BACKEND,
         GLOBAL_BANK,
         TOKEN_FILE,
+        TRUSTED_PROXY,
         INSECURE_NO_AUTH,
         INSECURE_BIND_ANY,
         TOOLS,

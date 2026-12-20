@@ -6,7 +6,7 @@ Run the MCP Streamable HTTP transport; with no flag (or a bare --bind) scan 127.
 ## Usage
 
 ```
-clio mcp http [--bind [ADDR]] [--db PATH] [--backend sqlite|postgres] [--bank BANK] [--token-file PATH] [--insecure-no-auth] [--insecure-bind-any] [--tools PRESET] [--discovery on|off]
+clio mcp http [--bind [ADDR]] [--db PATH] [--backend sqlite|postgres] [--bank BANK] [--token-file PATH] [--trusted-proxy ADDR[,ADDR]] [--insecure-no-auth] [--insecure-bind-any] [--tools PRESET] [--discovery on|off]
 ```
 
 ## Options
@@ -18,6 +18,7 @@ clio mcp http [--bind [ADDR]] [--db PATH] [--backend sqlite|postgres] [--bank BA
 | `--backend sqlite\|postgres` | enum: sqlite, postgres |  | Selects the store backend that `db_target::resolve_target` hands to the resolver; config or the address decides it when absent. |
 | `--bank BANK` | text |  | Scopes the command to one bank; `cli_read_args::base_args` passes it to the tool and the write scope defaults to `default`. |
 | `--token-file PATH` | text |  | Credential store `mcp_cli` loads. |
+| `--trusted-proxy ADDR[,ADDR]` | text |  | Peer addresses the failed-credential lockout does not count. |
 | `--insecure-no-auth` |  |  | Serves `mcp_cli` http without a credential. |
 | `--insecure-bind-any` |  |  | Lets `--insecure-no-auth` bind a non-loopback address. |
 | `--tools PRESET` | text |  | Tool groups the server advertises: `minimal`, `read-only`, `coding`, `ops`, `all`, or custom:GROUP[,GROUP] for the minimal set plus the listed groups and what they require. The tools of `read-only` cannot add, change or remove a memory, task, preference or triple; `retrieve` and `compose_context` still update the links between items, and the server's background indexing and maintenance still run. With no --tools the config setting mcp.tool_profile applies; when that is unset the minimal preset is selected. |
