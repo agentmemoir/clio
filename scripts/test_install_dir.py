@@ -94,7 +94,7 @@ class InstallDirTests(unittest.TestCase):
             prelude = (
                 f"mode={mode}\n"
                 'stat() { case "$1" in -c) return 1 ;;'
-                ' -f) printf "%s %s\\n" "$mode" "$(id -u)" ;; esac; }\n'
+                ' -f) printf "0 %s %s\\n" "$mode" "$(id -u)" ;; esac; }\n'
             )
             done = self.check_install_dir(self.base / "directory", prelude)
             self.assertEqual(
@@ -102,6 +102,28 @@ class InstallDirTests(unittest.TestCase):
                 refused,
                 f"stat output {mode!r}: " + done.stdout + done.stderr,
             )
+
+    def test_a_sticky_parent_others_can_write_to_is_accepted_at_mode_1077(self) -> None:
+        # BSD stat spells 1077 as the special-bit digit 1 and the permission
+        # digits 77, which have no leading zero. Joined unpadded they read as
+        # 177, which has no sticky bit, so a parent the sticky bit protects is
+        # refused. The stand-in stat answers for the parent the way BSD stat
+        # does for mode 1077. A real 1077 directory cannot be used: its owner
+        # bits are empty, so the check could not even enter it.
+        team = self.base / "team"
+        team.mkdir(mode=0o755)
+        inst = team / "inst"
+        inst.mkdir(mode=0o700)
+        prelude = (
+            f"team='{team}'\n"
+            "stat() { if [ \"$3\" = \"$team\" ]; then\n"
+            "  [ \"$1\" = -f ] || return 1\n"
+            "  printf '%s\\n' \"$2\" | sed -e 's/%Mp/1/' -e 's/%Lp/77/' -e \"s/%u/$(id -u)/\"\n"
+            "else command stat \"$@\"; fi; }\n"
+        )
+        done = self.check_install_dir(inst, prelude)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.stdout.strip(), str(inst))
 
     def test_a_directory_owned_by_another_account_is_refused(self) -> None:
         # The stand-in id answers an account that does not own the directory.

@@ -202,7 +202,23 @@ dir_mode_owner() {
     if stat -c '%a %u' "$1" >/dev/null 2>&1; then
         stat_line="$(stat -c '%a %u' "$1")"
     else
-        stat_line="$(stat -f '%Mp%Lp %u' "$1")" || return 1
+        # %Lp is not zero-padded, so mode 1077 arrives as 1 and 77. The
+        # permission digits are padded to three before they are joined to the
+        # special-bit digit, or the sticky bit is lost.
+        fields="$(stat -f '%Mp %Lp %u' "$1")" || return 1
+        case "$fields" in
+            [0-7]" "[0-7]*" "[0-9]*) ;;
+            *) return 1 ;;
+        esac
+        special=${fields%% *}
+        perms=${fields#* }
+        perms=${perms%% *}
+        owner=${fields##* }
+        case "$perms" in
+            [0-7]) perms="00$perms" ;;
+            [0-7][0-7]) perms="0$perms" ;;
+        esac
+        stat_line="$special$perms $owner"
     fi
     case "$stat_line" in
         [0-7]*" "[0-9]*) printf '%s\n' "$stat_line" ;;

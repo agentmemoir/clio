@@ -373,6 +373,35 @@ class GateInstallRunnerCheckTests(unittest.TestCase):
         self.assertIn("profile verification is unavailable", output)
         self.assertIn("the installer behaved as this host requires", output)
 
+    def test_a_sticky_parent_others_can_write_to_is_accepted_at_mode_1077(self) -> None:
+        # Same BSD stat spelling as scripts/install.sh: 1077 arrives as 1 and 77,
+        # and the unpadded join read it as 177, which has no sticky bit. The
+        # stand-in stat on PATH answers for the parent only, the way BSD stat
+        # does for mode 1077; the real directory stays searchable by the caller.
+        team = self.base / "team"
+        team.mkdir(mode=0o755)
+        dest = team / "bin"
+        dest.mkdir(mode=0o700)
+        statbin = self.base / "statbin"
+        statbin.mkdir()
+        stat_tool = statbin / "stat"
+        stat_tool.write_text(
+            "#!/bin/sh\n"
+            f"if [ \"$3\" = '{team}' ]; then\n"
+            "  [ \"$1\" = -f ] || exit 1\n"
+            "  printf '%s\\n' \"$2\" | sed -e 's/%Mp/1/' -e 's/%Lp/77/' -e \"s/%u/$(id -u)/\"\n"
+            "  exit 0\n"
+            "fi\n"
+            "exec /usr/bin/stat \"$@\"\n",
+            encoding="utf-8",
+        )
+        stat_tool.chmod(0o755)
+        path = os.pathsep.join((str(statbin), make_controlled_path(self.base)))
+        result = run_installer(dest, path, home=self.home, shell=SH)
+        output = result.stdout + result.stderr
+        self.assertNotIn("without the sticky bit", output)
+        self.assertTrue((dest / "cargo").is_symlink(), output)
+
     def test_an_outcome_the_host_does_not_allow_makes_the_script_fail(self) -> None:
         # The script is only worth running when it rejects an outcome the host does not allow. A timeout tool that always reports a killed probe leaves the shim unconfirmed, so the installer does not say the shim is active and the script must fail.
         fakebin = self.base / "fakebin"
