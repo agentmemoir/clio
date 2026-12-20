@@ -381,7 +381,7 @@ fn history_triple_and_belief_reads() {
         call(
             &s,
             "belief_observe",
-            json!({"bank": "bank-a", "proposition": "Friday deploys are risky", "confidence": 0.7, "evidence_ref": "ev-1", "source_type": "user_stated", "timestamp": ts})
+            json!({"bank": "bank-a", "subject_id": "subj-belief", "proposition": "Friday deploys are risky", "confidence": 0.7, "evidence_ref": "ev-1", "source_type": "user_stated", "timestamp": ts})
         )["ok"],
         json!(true)
     );

@@ -222,7 +222,7 @@ fn correct_routes_belief_targets_to_the_authorized_context_correction() {
         &s,
         "belief_observe",
         json!({
-            "proposition": "The reviewer prefers diffs over prose",
+            "subject_id": "subj-belief", "proposition": "The reviewer prefers diffs over prose",
             "confidence": 0.4,
             "evidence_ref": "turn_1",
             "source_type": "agent_inferred",
@@ -313,7 +313,7 @@ fn correct_belief_target_with_only_a_value_change_stays_rejected() {
         &s,
         "belief_observe",
         json!({
-            "proposition": "The reviewer prefers terse summaries",
+            "subject_id": "subj-belief", "proposition": "The reviewer prefers terse summaries",
             "confidence": 0.4,
             "evidence_ref": "turn_1",
             "source_type": "agent_inferred",
@@ -353,7 +353,7 @@ fn correct_belief_rejects_a_combined_context_and_value_request() {
         &s,
         "belief_observe",
         json!({
-            "proposition": "The reviewer prefers short changelogs",
+            "subject_id": "subj-belief", "proposition": "The reviewer prefers short changelogs",
             "confidence": 0.4,
             "evidence_ref": "turn_1",
             "source_type": "agent_inferred",

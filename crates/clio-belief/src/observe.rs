@@ -60,7 +60,9 @@ pub struct BeliefEvent {
     pub timestamp: String,
     /// Belief id (empty on reject).
     pub belief_id: String,
-    /// Normalized proposition identity key.
+    /// Normalized proposition identity key. In process only: never serialized,
+    /// so a log never keeps text that a subject erasure cannot reach.
+    #[serde(default, skip_serializing)]
     pub proposition_key: String,
     /// Trajectory length after the observe.
     pub entry_count: usize,
@@ -225,7 +227,8 @@ pub fn belief_observe(
     }
     require_nonempty(args.proposition, "proposition")?;
     require_nonempty(args.evidence_ref, "evidence_ref")?;
-    require_nonempty(args.subject_id, "subject_id")?;
+    // Erasure refuses a blank subject, so a blank one could never be erased.
+    require_nonempty(args.subject_id.trim(), "subject_id")?;
     if let Some(context) = args.context {
         validate_context(context)?;
     }
@@ -308,6 +311,10 @@ fn require_nonempty(value: &str, label: &str) -> Result<(), AmError> {
 
 /// Append to an already-resolved belief and emit `appended` telemetry.
 ///
+/// The caller's `subject_id` MUST be the belief's own: evidence from another
+/// data subject would sit under the first one's key, out of reach of its own
+/// erasure.
+///
 /// The supplied `context` MUST be omitted or byte-identical to the
 /// stored item-level value. A differing value (including supplying one when
 /// the belief has none) is a usage error: nothing is written, the prior
@@ -327,13 +334,24 @@ fn append_to_existing(
     entry: &ConfidenceEntry,
     source_type: SourceType,
 ) -> Result<BeliefObserveOutcome, AmError> {
-    if let Some(supplied) = args.context
-        && existing.context.as_deref() != Some(supplied)
+    let refusal = if existing.subject_id != args.subject_id {
+        Some(
+            "this proposition is held under another data subject; observe it under \
+             that subject or erase that subject first (a belief stored before \
+             subject_id was required is under `belief:<proposition as first written>`)",
+        )
+    } else if args
+        .context
+        .is_some_and(|supplied| existing.context.as_deref() != Some(supplied))
     {
-        let reason = "belief context differs from the stored value; changing a \
-                          belief's context requires the authorized correction path \
-                          (correct_belief_context)"
-            .to_owned();
+        Some(
+            "belief context differs from the stored value; changing a belief's context \
+             requires the authorized correction path (correct_belief_context)",
+        )
+    } else {
+        None
+    };
+    if let Some(reason) = refusal.map(str::to_owned) {
         emit(
             args.sink,
             args,
@@ -388,3 +406,7 @@ pub(crate) mod observe_flow_tests;
 #[cfg(test)]
 #[path = "observe_read_tests.rs"]
 mod observe_read_tests;
+
+#[cfg(test)]
+#[path = "observe_subject_tests.rs"]
+mod observe_subject_tests;

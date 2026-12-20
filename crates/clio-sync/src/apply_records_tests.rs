@@ -288,6 +288,24 @@ fn belief_creates_appends_and_redelivery_duplicates() {
     assert_eq!(apply(&store, None, &stale), ApplyOutcome::Duplicate);
 }
 
+#[test]
+fn belief_from_another_subject_is_not_merged() {
+    let (store, _kms) = fixture();
+    store
+        .create_belief(&belief("b-1", "s1", 1), "seed")
+        .expect("seed belief");
+    let m = mut_for(
+        "m-other",
+        "belief",
+        "b-1",
+        "2026-01-02T00:00:00Z",
+        serde_json::to_value(belief("b-1", "s2", 2)).expect("serialize"),
+    );
+    assert_eq!(apply(&store, None, &m), ApplyOutcome::ConflictLoser);
+    let got = store.get_belief("b-rec", "b-1").unwrap().expect("belief");
+    assert_eq!(got.confidence_history.len(), 1);
+}
+
 /// (5): a context-only belief correction (a `LocalAhead` merge with a
 /// differing wire context) returns Applied and is journaled, so it can be
 /// relayed to a third peer — see `apply_records_selfheal_tests`. Persona apply

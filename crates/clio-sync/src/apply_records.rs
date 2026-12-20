@@ -40,8 +40,7 @@ use crate::apply::{ApplyEngine, ApplyOutcome, dead_letter, lww_loser};
 use crate::apply_history::{journal_conflict, reject};
 use crate::protocol::{SyncContent, SyncMutation};
 use clio_types::{
-    AmError, BeliefObject, ConfidenceEntry, ErrorCode, PersonaPreference, PersonaStableEntry,
-    proposition_key,
+    AmError, BeliefObject, ErrorCode, PersonaPreference, PersonaStableEntry, proposition_key,
 };
 
 /// Persona payload discriminator: `stable` = discrete attribute version,
@@ -307,7 +306,7 @@ pub(crate) fn belief_apply(
     };
     // Merge-decides-first: a diverged trajectory loses with its stored
     // context untouched; the correction applies only on an applying outcome.
-    match merge_position(&stored.confidence_history, &belief.confidence_history) {
+    match merge_position(&stored, &belief) {
         Merge::LocalAhead => {
             correct_context(engine, m, &stored, v)?;
             Ok(ApplyOutcome::Applied)
@@ -353,20 +352,21 @@ fn correct_context(
 
 /// History merge outcome between the stored trajectory and the incoming one.
 enum Merge {
-    /// The stored trajectory already contains the incoming one (or it is
-    /// identical): no durable append, but the mutation still applies so the
-    /// journal self-heals (and a differing wire context can land as a
-    /// replicated correction).
+    /// The stored trajectory contains the incoming one: no durable append, but
+    /// the mutation applies so the journal self-heals (and a differing wire
+    /// context can land as a replicated correction).
     LocalAhead,
     /// The stored trajectory is a prefix; append from this index.
     Extends(usize),
-    /// The trajectories diverge: insert-only history cannot merge them.
+    /// Divergent trajectories or subjects: insert-only history cannot merge.
     Diverged,
 }
 
-fn merge_position(stored: &[ConfidenceEntry], incoming: &[ConfidenceEntry]) -> Merge {
+fn merge_position(stored: &BeliefObject, incoming: &BeliefObject) -> Merge {
+    let same_subject = stored.subject_id == incoming.subject_id;
+    let (stored, incoming) = (&stored.confidence_history, &incoming.confidence_history);
     let shared = stored.len().min(incoming.len());
-    if stored[..shared] != incoming[..shared] {
+    if !same_subject || stored[..shared] != incoming[..shared] {
         return Merge::Diverged;
     }
     if incoming.len() > stored.len() {

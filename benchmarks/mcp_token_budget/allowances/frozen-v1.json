@@ -149,6 +149,15 @@
       "candidate_sha256": "475f00feb2c4f1606095c7685d502e261c45173b8228213f9778a296b9990128",
       "max_bytes": 140819,
       "max_tokens": 30189
+    },
+    {
+      "decision_id": "mcp-belief-observe-subject-required-2026-12-20",
+      "date": "2026-12-20",
+      "reason": "belief_observe lists subject_id as required and describes it as the data-subject id for DEK selection and erasure, in place of the proposition-derived default. The canonical tools array measures 140806 bytes and 30188 cl100k_base tokens: 13 bytes and 1 token below master's 140819 bytes and 30189 tokens. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "a172a7fa12f011e1cba2c2009b0afed949e79b2d",
+      "candidate_sha256": "a60374d4de2d19b8d06979f4ba0dba3ef431224b51d03e3b38d045df7f9c431f",
+      "max_bytes": 140806,
+      "max_tokens": 30188
     }
   ]
 }

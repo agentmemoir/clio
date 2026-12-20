@@ -220,7 +220,7 @@ fn supersession_pair_flips_when_the_query_names_the_superseded_item() {
 #[test]
 fn supersession_belief_target_has_no_revisions_and_reports_no_link() {
     let s = state();
-    let args = json!({"proposition": "deploy cadence weekly", "confidence": 0.4, "evidence_ref": "ev-1", "source_type": "user_stated", "bank": "bank-a"});
+    let args = json!({"subject_id": "subj-belief", "proposition": "deploy cadence weekly", "confidence": 0.4, "evidence_ref": "ev-1", "source_type": "user_stated", "bank": "bank-a"});
     let create = dispatch(&s, "belief_observe", &args);
     assert_eq!(create["ok"], json!(true), "{create}");
     let belief_id = create["belief"]["id"].as_str().expect("belief id");

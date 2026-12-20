@@ -27,7 +27,7 @@ use crate::belief_store::{
 };
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
-use clio_types::{AmError, BeliefObject, ConfidenceEntry, ErrorCode, SourceType, proposition_key};
+use clio_types::{AmError, BeliefObject, ConfidenceEntry, ErrorCode, SourceType};
 use rusqlite::{OptionalExtension, params};
 
 impl SqliteStore {
@@ -50,7 +50,7 @@ impl SqliteStore {
             &belief.subject_id,
             belief.context.as_deref(),
         )?;
-        let key = proposition_key(&belief.proposition);
+        let key = crate::belief_key::stored_key(self.kms().as_ref(), &belief.proposition)?;
         self.with_conn(|conn| {
             let tx = conn.transaction().am("belief create begin")?;
             crate::belief_tx::create_belief_sqlite_tx(
@@ -190,10 +190,20 @@ impl SqliteStore {
         bank_id: &str,
         key: &str,
     ) -> Result<Option<BeliefObject>, AmError> {
+        let any_belief = || {
+            self.with_conn(|conn| {
+                conn.query_row("SELECT EXISTS(SELECT 1 FROM beliefs)", [], |r| r.get(0))
+                    .am("belief presence")
+            })
+        };
+        let Some(stored) = crate::belief_key::lookup_key(self.kms().as_ref(), key, any_belief)?
+        else {
+            return Ok(None);
+        };
         let id: Option<String> = self.with_conn(|conn| {
             conn.query_row(
                 "SELECT id FROM beliefs WHERE bank_id = ?1 AND proposition_key = ?2",
-                params![bank_id, key],
+                params![bank_id, stored],
                 |r| r.get(0),
             )
             .optional()

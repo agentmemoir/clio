@@ -370,7 +370,7 @@ fn protocol_output_schema_accepts_confirmed_belief_context_correction() {
         &state,
         "belief_observe",
         &json!({
-            "proposition": "The reviewer prefers short changelogs",
+            "subject_id": "subj-belief", "proposition": "The reviewer prefers short changelogs",
             "confidence": 0.4,
             "evidence_ref": "turn_1",
             "source_type": "agent_inferred",
