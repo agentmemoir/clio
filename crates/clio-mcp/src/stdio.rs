@@ -9,7 +9,7 @@
 //! ## Owns
 //! - Line framing, request loop, and stdout purity (no logs on stdout)
 //! - Answering each frame through the stateless dispatcher
-//! - The per-frame byte cap on each input line
+//! - The per-frame byte cap and the JSON value bound on each input line
 //!
 //! ## Does not own
 //! - The revision's request rules (see `stateless`)
@@ -22,6 +22,7 @@
 //!
 //! Keep this module focused on the stdio transport.
 
+use crate::protocol::{ERR_INVALID_REQUEST, RpcError, error_response};
 use crate::runtime::McpState;
 use serde_json::Value;
 use std::io::{BufRead, Read};
@@ -88,8 +89,22 @@ where
     O: std::io::Write,
 {
     serve_frames(input, output, |frame| {
+        if clio_types::json_value_bound(frame.as_bytes()) > crate::http::MAX_BODY_VALUES {
+            return Some(over_value_bound());
+        }
         crate::stateless::admit_stdio(state, frame)
     })
+}
+
+/// The answer to a frame holding more JSON values than an HTTP body may hold.
+/// It is judged on the bytes, before any parse builds a value tree.
+fn over_value_bound() -> Value {
+    let max = crate::http::MAX_BODY_VALUES;
+    let err = RpcError::new(
+        ERR_INVALID_REQUEST,
+        format!("frame holds more than {max} JSON values"),
+    );
+    error_response(None, &err)
 }
 
 #[cfg(test)]
