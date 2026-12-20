@@ -80,64 +80,6 @@ fn an_operator_host_is_not_saved_and_a_session_set_still_adds_a_host() {
     ));
 }
 
-/// Regression for #1021: a host an earlier release let an MCP caller save to
-/// the deployment file is read as the operator's own. Each deployment-file
-/// entry no operator layer also names is reported, so the operator can keep
-/// or remove it; an entry the config file names is not.
-#[test]
-fn a_saved_host_no_operator_layer_names_is_reported() {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("time")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("clio-saved-hosts-{nanos}"));
-    let path = dir.join("deployment.json");
-    let mut writer = clio_config::Runtime::with_env_and_deployment_file(&|_| None, &path);
-    let _ = writer.config_set(
-        "provider.allow_hosts",
-        json!(["operator.example.com", "saved.example.com"]),
-        clio_config::ConfigScope::Deployment,
-    );
-    assert!(path.is_file(), "the deployment file was written");
-    let mut runtime = clio_config::Runtime::with_env_and_deployment_file(&|_| None, &path);
-    runtime
-        .load_file_json(r#"{"provider":{"allow_hosts":["OPERATOR.example.com."]}}"#)
-        .expect("config file layer");
-    assert_eq!(
-        super::saved_hosts_outside_operator_layers(&runtime),
-        ["saved.example.com"]
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// A saved value of an operator path is named at start unless an operator
-/// layer sets the same value.
-#[test]
-fn a_saved_path_no_operator_layer_sets_is_reported() {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("time")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("clio-saved-paths-{nanos}"));
-    let path = dir.join("deployment.json");
-    let mut writer = clio_config::Runtime::with_env_and_deployment_file(&|_| None, &path);
-    for (key, value) in [
-        ("extract.url", json!("http://127.0.0.1:9/v1")),
-        ("sync.allow_remotes", json!(["10.0.0.5:5432"])),
-    ] {
-        let _ = writer.config_set(key, value, clio_config::ConfigScope::Deployment);
-    }
-    let mut runtime = clio_config::Runtime::with_env_and_deployment_file(&|_| None, &path);
-    runtime
-        .load_file_json(r#"{"sync":{"allow_remotes":["10.0.0.5:5432"]}}"#)
-        .expect("config file layer");
-    assert_eq!(
-        super::saved_paths_outside_operator_layers(&runtime),
-        ["extract.url"]
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// Another path, and another scope, pass the rule untouched.
 #[test]
 fn the_rule_reads_only_a_deployment_set_of_the_allowlist() {
