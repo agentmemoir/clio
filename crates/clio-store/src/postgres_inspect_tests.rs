@@ -202,17 +202,10 @@ fn source_type_filter_counts_and_index_parity() {
     ];
     for store in [&lite as &dyn Store, &pg] {
         for (id, kind, source) in &fixture {
-            // The #1007 pass lowers a user_stated belief that an agent wrote on reopen, so the
-            // user_stated fixture row is written by the user.
-            let actor = if matches!(source, Some(SourceType::UserStated)) {
-                "user"
-            } else {
-                "agent"
-            };
             store
                 .create_memory_item(
                     &item(id, &bank, SemanticCategory::Persona, *kind, *source),
-                    actor,
+                    "user", // #1007 lowers user_stated rows that an agent wrote on reopen
                 )
                 .expect("fixture item");
         }
