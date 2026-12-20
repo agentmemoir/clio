@@ -1,0 +1,19 @@
+# Policy files and checker scripts that gate pull requests.
+# A change to a path listed here needs an approving review from a code owner.
+# CI runs the checkers from the default branch's files.
+
+/deny.toml                                        @heyaibi @rudolfnep
+/scripts/mcp_budget_check.sh                      @heyaibi @rudolfnep
+/benchmarks/mcp_token_budget/budget_check.py      @heyaibi @rudolfnep
+/benchmarks/mcp_token_budget/baseline/            @heyaibi @rudolfnep
+/scripts/dco_check.py                             @heyaibi @rudolfnep
+/scripts/check_new_urls.py                        @heyaibi @rudolfnep
+/.github/domain-allowlist.txt                     @heyaibi @rudolfnep
+/scripts/golden_version_check.py                  @heyaibi @rudolfnep
+/crates/clio/tests/fixtures/golden_cli_help.json  @heyaibi @rudolfnep
+/scripts/lockfile_diff.py                         @heyaibi @rudolfnep
+/scripts/prompt_surface_diff.py                   @heyaibi @rudolfnep
+/scripts/git_hygiene_check.py                     @heyaibi @rudolfnep
+/scripts/workflow_trust_check.py                  @heyaibi @rudolfnep
+/.github/workflows/                               @heyaibi @rudolfnep
+/.github/CODEOWNERS                               @heyaibi @rudolfnep
