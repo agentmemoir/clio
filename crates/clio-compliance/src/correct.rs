@@ -207,7 +207,7 @@ fn route_discrete(args: &CorrectArgs<'_>, masked_reason: &str) -> Result<Correct
         args.context,
         args.new_item_id,
         args.timestamp,
-    );
+    )?;
     let spec = CorrectionSpec {
         bank_id: args.bank_id.to_owned(),
         prior_item_id: args.item_id.to_owned(),
@@ -346,18 +346,21 @@ pub fn correct_belief_context(
 /// is retained otherwise). Create-time admission score and provenance are
 /// carried over untouched — a correction never re-scores (mutators).
 /// Context is carried over unless the caller supplied an explicit replacement.
+///
+/// # Errors
+/// An object value past [`clio_types::MAX_SNAPSHOT_VALUES`].
 fn build_corrected_item(
     prior: &MemoryItem,
     new_value: &str,
     new_context: Option<&str>,
     new_item_id: &str,
     timestamp: &str,
-) -> MemoryItem {
-    let snapshot = match serde_json::from_str::<serde_json::Value>(new_value) {
-        Ok(v) if v.is_object() => Some(v),
-        _ => prior.snapshot.clone(),
+) -> Result<MemoryItem, AmError> {
+    let snapshot = match clio_types::snapshot_object("new_value", new_value)? {
+        Some(object) => Some(serde_json::Value::Object(object)),
+        None => prior.snapshot.clone(),
     };
-    MemoryItem {
+    Ok(MemoryItem {
         id: new_item_id.to_owned(),
         bank_id: prior.bank_id.clone(),
         subject_id: prior.subject_id.clone(),
@@ -378,7 +381,7 @@ fn build_corrected_item(
         tx_until: None,
         created_at: timestamp.to_owned(),
         updated_at: timestamp.to_owned(),
-    }
+    })
 }
 
 /// Parse the observed value at the trust boundary; no silent coercion.
