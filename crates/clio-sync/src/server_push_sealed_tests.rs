@@ -297,7 +297,7 @@ fn a_push_for_an_envelope_bank_the_token_cannot_reach_is_forbidden() {
 /// mutation is read.
 #[test]
 fn a_push_body_that_is_not_json_is_refused_locally() {
-    let err = super::decode_push("{ not json").expect_err("the body does not parse");
+    let err = super::decode_push("{ not json", None).expect_err("the body does not parse");
     assert_eq!(err.code, ErrorCode::InvalidArgument);
     assert!(
         err.message.contains("bad push body"),
@@ -310,7 +310,7 @@ fn a_push_body_that_is_not_json_is_refused_locally() {
 /// malformed row never reaches the apply path.
 #[test]
 fn a_push_mutation_that_does_not_decode_is_refused_locally() {
-    let err = super::decode_push(r#"{"bank":"b-a","mutations":[7]}"#)
+    let err = super::decode_push(r#"{"bank":"b-a","mutations":[7]}"#, None)
         .expect_err("a number is not a mutation");
     assert_eq!(err.code, ErrorCode::InvalidArgument);
     assert!(
