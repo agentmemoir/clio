@@ -62,6 +62,7 @@ pub(crate) fn dispatch_write(state: &McpState, name: &str, args: &Value) -> Resu
             let scope = ConfigScope::parse(scope_of(args))?;
             crate::provider_destination::refuse_private_allow_hosts(path, &value)?;
             crate::provider_destination::refuse_saved_allow_hosts(path, scope)?;
+            refuse_saved_destination(path, scope)?;
             let outcome = tool_result_value(rt.config_set(path, value, scope));
             // The announce reads the same runtime, so the guard must be gone
             // before it runs. A failed set changes no tool view.
@@ -111,6 +112,56 @@ pub(crate) fn dispatch_write(state: &McpState, name: &str, args: &Value) -> Resu
     }
 }
 
+/// Config paths an MCP caller may not save at deployment scope, beyond
+/// `provider.allow_hosts` (see `provider_destination::refuse_saved_allow_hosts`).
+///
+/// A deployment-scope set is saved to the deployment file, and after a restart
+/// every entry in that file is read as the operator's own; the file does not
+/// record who wrote an entry. Each path here decides where the server connects
+/// or what it trusts, so a saved value would hand an MCP caller operator
+/// authority:
+///
+/// - `sync.allow_remotes`: the sync remotes a later call may connect to.
+/// - `extract.url`, `embed.url`, `rerank.url`: the endpoints stored text and the
+///   configured key are sent to.
+/// - `store.database_url`, `store.sqlite_path`: where every stored memory is
+///   written.
+/// - `sync.tls_ca`: the root a sync TLS peer is trusted by.
+///
+/// The `credentials.*` keys stay settable: a key is a value the caller
+/// supplies, and with the endpoints above refused it reaches only an endpoint
+/// the operator named. Every other settable path names no destination and no
+/// trust root.
+const OPERATOR_SAVED_PATHS: &[&str] = &[
+    "sync.allow_remotes",
+    "extract.url",
+    "embed.url",
+    "rerank.url",
+    "store.database_url",
+    "store.sqlite_path",
+    "sync.tls_ca",
+];
+
+/// Refuse an MCP `deployment`-scope `config_set` of an [`OPERATOR_SAVED_PATHS`]
+/// entry. A `session` set still applies for the life of this process.
+///
+/// # Errors
+/// [`ErrorCode::Forbidden`] naming the scopes and operator paths that remain.
+fn refuse_saved_destination(path: &str, scope: ConfigScope) -> Result<(), AmError> {
+    if scope != ConfigScope::Deployment || !OPERATOR_SAVED_PATHS.contains(&path) {
+        return Ok(());
+    }
+    Err(AmError::new(
+        ErrorCode::Forbidden,
+        format!(
+            "an MCP caller may not save {path} at deployment scope, because a saved value is \
+             read as the operator's own after a restart; set it with scope `session` for this \
+             process, or set it in the config file, with `clio config set`, or with its \
+             environment variable"
+        ),
+    ))
+}
+
 /// Optional dotted config path; an omitted or empty path reads the whole
 /// effective document (matching `clio-config` semantics).
 fn path_of(args: &Value) -> Option<&str> {
@@ -130,3 +181,7 @@ mod config_tools_tests;
 #[cfg(test)]
 #[path = "config_tools_trust_tests.rs"]
 mod config_tools_trust_tests;
+
+#[cfg(test)]
+#[path = "config_tools_saved_tests.rs"]
+mod config_tools_saved_tests;

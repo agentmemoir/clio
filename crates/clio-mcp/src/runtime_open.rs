@@ -241,6 +241,7 @@ impl McpState {
             env.clone(),
             AssocPolicy::from_coactivation(&env.coactivation),
         ));
+        crate::provider_destination::warn_saved_hosts(&config);
         let state = Arc::new(Self {
             persona,
             belief,

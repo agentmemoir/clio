@@ -49,6 +49,9 @@ use crate::runtime::McpState;
 /// The config path the allowlist is stored at, as the effective document spells it.
 const ALLOW_HOSTS_POINTER: &str = "/provider/allow_hosts";
 
+/// The allowlist as a flattened config path.
+const ALLOW_HOSTS_PATH: &str = "provider.allow_hosts";
+
 /// Accept `url` as a provider destination, or refuse it naming the host and the
 /// rule that refused it.
 ///
@@ -190,6 +193,69 @@ pub(crate) fn refuse_saved_allow_hosts(path: &str, scope: ConfigScope) -> Result
          this process, or name hosts in the config file, with `clio config set`, or with \
          `CLIO_PROVIDER_ALLOW_HOSTS`",
     ))
+}
+
+/// Deployment-file `provider.allow_hosts` entries no operator layer (config
+/// file, environment, applied profile) also names.
+///
+/// Before #993 an MCP caller could save this list at deployment scope. The file
+/// does not record who wrote an entry, so such an entry is read as the
+/// operator's own: fetched without the address-class check and with the
+/// server's provider key. An entry another operator layer names is the
+/// operator's; the rest cannot be told apart from an operator's
+/// `clio config set --scope deployment`, so each is named at start.
+pub(crate) fn saved_hosts_outside_operator_layers(runtime: &clio_config::Runtime) -> Vec<String> {
+    fn hosts(value: &Value) -> Vec<String> {
+        value
+            .as_array()
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|host| !host.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    let Some(saved) = runtime.deployment_field(ALLOW_HOSTS_PATH) else {
+        return Vec::new();
+    };
+    let operator: Vec<String> = runtime
+        .operator_fields(ALLOW_HOSTS_PATH)
+        .flat_map(hosts)
+        .collect();
+    hosts(saved)
+        .into_iter()
+        .filter(|host| {
+            !operator
+                .iter()
+                .any(|named| named.eq_ignore_ascii_case(host))
+        })
+        .collect()
+}
+
+/// Warn at start about each entry [`saved_hosts_outside_operator_layers`]
+/// returns, naming the host and how to keep or remove it. Trust does not
+/// change: the entry keeps working as before.
+pub(crate) fn warn_saved_hosts(runtime: &clio_config::Runtime) {
+    for host in saved_hosts_outside_operator_layers(runtime) {
+        clio_config::log::warn(
+            "provider.allow_hosts entry is saved only in the deployment file",
+            &[
+                ("host", host.as_str()),
+                (
+                    "detail",
+                    "an earlier release let an MCP caller save this list at deployment scope, and \
+                     the file does not record who wrote an entry; the host is fetched with \
+                     operator authority. To keep it, also name it in the config file or \
+                     CLIO_PROVIDER_ALLOW_HOSTS; to drop it, run `clio config set \
+                     provider.allow_hosts` with --scope deployment",
+                ),
+            ],
+        );
+    }
 }
 
 /// Whether `url`'s host is outside the allowlist the operator had when the

@@ -114,8 +114,13 @@ impl Runtime {
             self.bank_policy =
                 serde_json::from_value(value.clone()).expect("bank.policy after validate");
         }
-        if let Some((path_buf, checked)) = checked {
-            save_overlay_file_checked(&path_buf, &self.deployment_overlay, &checked)?;
+        if let Some((path_buf, mut checked)) = checked {
+            // Save over the file as it is on disk now, not over the copy this
+            // process loaded when it opened, so a concurrent edit of another
+            // path (another process, `clio config set`) is kept.
+            let mut saved = checked.take_on_disk();
+            saved.insert(path.to_owned(), value.clone());
+            save_overlay_file_checked(&path_buf, &saved, &checked)?;
         }
         log::info("config_set", &[("path", path), ("scope", scope.as_str())]);
         let shown = value_as_string(&value);

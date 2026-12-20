@@ -81,15 +81,17 @@ pub(crate) fn check_overwritable(path: &Path) -> Result<CheckedOverwrite, AmErro
         return Ok(CheckedOverwrite {
             _file: None,
             identity: None,
+            on_disk: Overlay::new(),
         });
     }
     let mut file = fs::File::open(path).map_err(|e| read_failure(path, &e))?;
     let meta = file.metadata().map_err(|e| read_failure(path, &e))?;
     let text = read_text(&mut file, path)?;
-    parse_overlay(&text, path)?;
+    let on_disk = parse_overlay(&text, path)?;
     Ok(CheckedOverwrite {
         _file: Some(file),
         identity: Some(FileIdentity::from_metadata(&meta)),
+        on_disk,
     })
 }
 
@@ -102,9 +104,18 @@ pub(crate) struct CheckedOverwrite {
     _file: Option<fs::File>,
     /// `None` means no file sat at the path when the check ran.
     identity: Option<FileIdentity>,
+    /// The overlay the judged file holds, sealed values opened; empty when no
+    /// file sat at the path.
+    on_disk: Overlay,
 }
 
 impl CheckedOverwrite {
+    /// Take the overlay the judged file holds, so a save can change one path
+    /// in the file as it is now rather than in an older copy.
+    pub(crate) fn take_on_disk(&mut self) -> Overlay {
+        std::mem::take(&mut self.on_disk)
+    }
+
     /// Refuse when the path no longer names the file this check judged.
     ///
     /// The check looks at the entry itself, not what it points at, because the
