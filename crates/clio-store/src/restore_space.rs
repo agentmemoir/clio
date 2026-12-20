@@ -32,7 +32,7 @@
 //! # Why `df` and not a syscall
 //!
 //! Free space is not available through the Rust standard library, and the
-//! workspace denies `unsafe` outside the one sqlite-vec registration site. The
+//! workspace denies `unsafe` outside its few SQLite FFI sites. The
 //! POSIX `df -P -k` report is the portable answer: the second line's fourth
 //! column is the available space in 1024-byte blocks, on Linux, on macOS, and in
 //! BusyBox. It is the answer wherever a `df` descriptor can be pinned and
