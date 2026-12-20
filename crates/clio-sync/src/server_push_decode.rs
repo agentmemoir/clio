@@ -9,6 +9,8 @@
 //! ## Owns
 //! - The value bound a push body is judged by before it is parsed
 //! - The mutation bound a parsed push is judged by before any row decodes
+//! - The same value bound on each sealed row this peer opens, judged on the
+//!   opened bytes before any reader parses them
 //! - `decode_push` and its argument refusals
 //!
 //! ## Does not own
@@ -25,7 +27,8 @@
 //! Keep this module focused on push body decoding.
 
 use crate::client_feed::PUSH_KINDS;
-use crate::protocol::SyncMutation;
+use crate::crypto::SyncCipherKey;
+use crate::protocol::{SyncContent, SyncMutation};
 use clio_types::{AmError, ErrorCode, json_value_bound};
 use serde_json::Value;
 
@@ -55,11 +58,21 @@ pub(crate) const MAX_PUSH_VALUES: usize = (MAX_PUSH_MUTATIONS + 1) * VALUES_PER_
 /// small values never builds its tree. Each mutation is moved out of the tree
 /// as it decodes, so the body is never held twice.
 ///
+/// A sealed row is one string on the wire, but a peer that holds `sync_key`
+/// opens it and parses the payload for the subject guard and the apply path.
+/// Each payload this key opens is judged by the same value bound before any
+/// of those parses, so the push is refused whole rather than a row being read
+/// as one this peer cannot open.
+///
 /// # Errors
-/// [`ErrorCode::OutOfRange`] for a body past the value bound or a push past
-/// the mutation bound. [`ErrorCode::InvalidArgument`] for a body that is not
-/// JSON, or a mutation that does not decode as one.
-pub(crate) fn decode_push(body: &str) -> Result<(String, Vec<SyncMutation>), AmError> {
+/// [`ErrorCode::OutOfRange`] for a body past the value bound, a push past the
+/// mutation bound, or a sealed payload past the value bound.
+/// [`ErrorCode::InvalidArgument`] for a body that is not JSON, or a mutation
+/// that does not decode as one.
+pub(crate) fn decode_push(
+    body: &str,
+    sync_key: Option<&SyncCipherKey>,
+) -> Result<(String, Vec<SyncMutation>), AmError> {
     if json_value_bound(body.as_bytes()) > MAX_PUSH_VALUES {
         return Err(AmError::new(
             ErrorCode::OutOfRange,
@@ -87,7 +100,28 @@ pub(crate) fn decode_push(body: &str) -> Result<(String, Vec<SyncMutation>), AmE
         .map(serde_json::from_value)
         .collect::<Result<Vec<SyncMutation>, _>>()
         .map_err(|e| AmError::new(ErrorCode::InvalidArgument, format!("bad mutation: {e}")))?;
+    if let Some(key) = sync_key {
+        mutations
+            .iter()
+            .try_for_each(|m| check_sealed_values(key, m))?;
+    }
     Ok((bank, mutations))
+}
+
+/// Refuse a sealed row whose payload, once `key` opens it, holds more than
+/// [`MAX_PUSH_VALUES`] JSON values. A row this key does not open is left to
+/// the readers, which treat it as before.
+fn check_sealed_values(key: &SyncCipherKey, m: &SyncMutation) -> Result<(), AmError> {
+    let SyncContent::Cipher(cipher) = &m.content else {
+        return Ok(());
+    };
+    match key.open(cipher, &m.execution_view().aad()) {
+        Ok(bytes) if json_value_bound(&bytes) > MAX_PUSH_VALUES => Err(AmError::new(
+            ErrorCode::OutOfRange,
+            format!("sealed payload holds more than {MAX_PUSH_VALUES} JSON values"),
+        )),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]

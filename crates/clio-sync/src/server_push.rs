@@ -269,7 +269,7 @@ pub(crate) fn handle_push(
 ) -> Result<(), AmError> {
     // A push past the parse bounds is answered, so the sender learns the cap
     // instead of seeing the connection close.
-    let (bank, mutations) = match decode_push(body) {
+    let (bank, mutations) = match decode_push(body, options.sync_key.as_deref()) {
         Err(err) if err.code == ErrorCode::OutOfRange => {
             return write_status_error(stream, 413, &err);
         }
