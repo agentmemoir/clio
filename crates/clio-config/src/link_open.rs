@@ -12,6 +12,8 @@
 //! ## Owns
 //! - [`open_entry`], the open of the entry at a path
 //! - [`is_link_refusal`], which tells a refused link from other open errors
+//! - [`open_read_no_follow`], the read-only open of a staged or extracted
+//!   file, re-exported for the crates that read archive members
 //!
 //! ## Does not own
 //! - The Unix opens, which pass `O_NOFOLLOW` at each call site
@@ -96,6 +98,34 @@ pub(crate) fn open_entry(options: &mut fs::OpenOptions, path: &Path) -> io::Resu
     {
         options.open(path)
     }
+}
+
+/// Open the file at `path` for reading, and refuse a link or junction at its
+/// name.
+///
+/// On Unix the open passes `O_NOFOLLOW | O_NONBLOCK`, so a link at the name is
+/// refused and a FIFO does not block the open. On Windows the open goes through
+/// [`open_entry`], and the handle shares no delete access: while it is held,
+/// the entry it judged cannot be renamed or replaced by a link, so a second open
+/// of the same path (SQLite's own) reaches that entry.
+///
+/// # Errors
+/// What the open reports, or a refused link, which [`is_link_refusal`]
+/// recognises.
+pub fn open_read_no_follow(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0x1 | 0x2);
+    }
+    open_entry(&mut options, path)
 }
 
 /// Whether an open error is a refused link: `ELOOP` from `O_NOFOLLOW` on

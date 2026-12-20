@@ -370,9 +370,9 @@ impl DumpMeta {
 }
 
 /// Read one file's bytes for a dump-meta parse, refusing an over-bound file
-/// before any byte is read.
+/// before any byte is read, and a link at the file's name.
 pub(crate) fn read_bounded_meta_bytes(path: &Path) -> Result<Vec<u8>, AmError> {
-    let file = std::fs::File::open(path).map_err(|error| {
+    let file = clio_config::open_read_no_follow(path).map_err(|error| {
         AmError::new(
             ErrorCode::Internal,
             format!("reading the staged {DUMP_META_MEMBER}: {error}"),

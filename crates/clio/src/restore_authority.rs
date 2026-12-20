@@ -33,7 +33,7 @@
 //!
 //! Keep this module focused on classifying one archive against its manifest.
 
-use clio_backup::{BackupManifest, ExtractedMember};
+use clio_backup::{BackupManifest, ExtractedMember, StagedFile};
 use clio_compliance::{ArchiveClaim, MemberFacts, sha256_hex_bytes, tombstone_salt_fingerprint_of};
 use clio_types::{AmError, ErrorCode};
 use std::collections::BTreeSet;
@@ -104,9 +104,7 @@ impl ClassifiedArchive {
     /// carrying no usable key for a denied subject is replaced by a different
     /// one before placement, or the reverse.
     pub fn verify_key_member(&self, key: Option<&ExtractedMember>) -> Result<(), ClassifyRefusal> {
-        let digest = key
-            .map(|member| file_sha256(member.file.path()))
-            .transpose()?;
+        let digest = key.map(|member| member_sha256(&member.file)).transpose()?;
         if digest == self.key_member_sha256 {
             Ok(())
         } else {
@@ -254,7 +252,7 @@ pub fn classify_archive(
     let meta = if manifest.store.backend == "sqlite" {
         None
     } else {
-        Some(read_dump_meta(extracted.payload.file.path())?)
+        Some(read_dump_meta(&extracted.payload.file)?)
     };
     // The subjects whose key slot in the archive still holds a usable key. A
     // reference to one of them is not content-free: restoring the archive would
@@ -271,7 +269,7 @@ pub fn classify_archive(
     let key_member_sha256 = extracted
         .key
         .as_ref()
-        .map(|member| file_sha256(member.file.path()))
+        .map(|member| member_sha256(&member.file))
         .transpose()?;
 
     let mut members = Vec::new();
@@ -371,10 +369,17 @@ pub(super) fn io_error(context: &str, path: &Path, error: &std::io::Error) -> Am
     )
 }
 
-/// The SHA-256 of a file's bytes.
-fn file_sha256(path: &Path) -> Result<String, ClassifyRefusal> {
-    let bytes = std::fs::read(path).map_err(|error| io_error("reading a member", path, &error))?;
-    Ok(sha256_hex_bytes(&bytes))
+/// The SHA-256 of a staged member's bytes.
+fn member_sha256(member: &StagedFile) -> Result<String, ClassifyRefusal> {
+    Ok(sha256_hex_bytes(&read_member(member)?))
+}
+
+/// A staged member's bytes, read through an open that refuses a link at its name.
+pub(super) fn read_member(member: &StagedFile) -> Result<Vec<u8>, ClassifyRefusal> {
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut member.open()?, &mut bytes)
+        .map_err(|error| io_error("reading a member", member.path(), &error))?;
+    Ok(bytes)
 }
 
 /// A private directory for one classification, removed when it drops.

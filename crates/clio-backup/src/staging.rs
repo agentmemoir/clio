@@ -98,12 +98,12 @@ impl StagedFile {
         &self.sha256
     }
 
-    /// Open the staged file for the assembly pass.
+    /// Open the staged file for reading, refusing a link at its name.
     ///
     /// # Errors
-    /// The staged file cannot be reopened.
+    /// The staged file cannot be reopened, or a link is at its name.
     pub fn open(&self) -> Result<std::fs::File, AmError> {
-        match std::fs::File::open(&self.path) {
+        match clio_config::open_read_no_follow(&self.path) {
             Ok(file) => Ok(file),
             Err(error) => Err(io_error("reopening a staged member", &error)),
         }

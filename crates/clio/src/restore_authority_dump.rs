@@ -24,20 +24,18 @@
 
 use super::{
     ClassifyRefusal, ITEMS_TABLE, SUBJECT_ID_COLUMN, SUBJECT_KEYS_TABLE, TOMBSTONE_HASH_COLUMN,
-    TOMBSTONE_TABLE, facts_from_hashes, io_error,
+    TOMBSTONE_TABLE, facts_from_hashes, read_member,
 };
-use clio_backup::ExtractedArchive;
+use clio_backup::{ExtractedArchive, StagedFile};
 use clio_compliance::MemberFacts;
 use clio_store::sha256_hex;
 use std::collections::BTreeSet;
-use std::path::Path;
 
 /// Parse the staged payload as a Postgres dump meta.
 pub(super) fn read_dump_meta(
-    payload: &Path,
+    payload: &StagedFile,
 ) -> Result<clio_backup::dump_meta::DumpMeta, ClassifyRefusal> {
-    let bytes = std::fs::read(payload)
-        .map_err(|error| io_error("reading the dump meta", payload, &error))?;
+    let bytes = read_member(payload)?;
     Ok(clio_backup::dump_meta::DumpMeta::from_json_bytes(&bytes)?)
 }
 

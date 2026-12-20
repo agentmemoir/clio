@@ -298,7 +298,8 @@ fn load_members(
             quote_ident(schema),
             quote_ident(&table.table)
         );
-        let mut source = std::fs::File::open(&table.member_path).map_err(|error| {
+        // The staged member is opened as the entry at its name, never a link's target.
+        let mut source = clio_config::open_read_no_follow(&table.member_path).map_err(|error| {
             AmError::new(
                 ErrorCode::Internal,
                 format!(

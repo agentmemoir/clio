@@ -394,3 +394,18 @@ fn validate_dump_meta_file_refuses_an_over_bound_file() {
     assert_eq!(error.code, ErrorCode::ArchiveCorrupt, "{error}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn validate_dump_meta_file_refuses_a_link_at_the_staged_name() {
+    let dir = std::env::temp_dir().join(format!("clio-dumpmeta-link-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("meta.json");
+    std::fs::write(&target, valid_meta().to_json_bytes()).unwrap();
+    let link = dir.join("staged-meta.json");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    validate_dump_meta_file(&target).expect("the regular file validates");
+    let error = validate_dump_meta_file(&link).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Internal, "{error}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

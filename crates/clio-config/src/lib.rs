@@ -50,7 +50,8 @@ pub mod export_path;
 pub mod history_knobs;
 pub mod hygiene_knobs;
 pub mod kms_path;
-// An internal seam: every item in it is `pub(crate)`.
+// An internal seam: every item in it is `pub(crate)` except
+// `open_read_no_follow`, which is re-exported below.
 pub(crate) mod link_open;
 pub mod log;
 pub mod mission_match;
@@ -123,6 +124,7 @@ pub use export_path::{
     default_export_root, resolve_export_root,
 };
 pub use history_knobs::HistoryKnobs;
+pub use link_open::open_read_no_follow;
 pub use profile::{Profile, ToolImplStatus, ToolInventoryEntry, coding_tool_inventory};
 pub use retention::{
     DuplicateTolerance, INERT_FIELDS_HONORED_BY, PackFidelityDefault, ProvenanceFloorDefault,

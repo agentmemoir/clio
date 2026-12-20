@@ -211,3 +211,39 @@ fn every_refusal_has_its_code_and_message() {
         assert!(refusal.to_string().contains(text), "{refusal}");
     }
 }
+
+/// The key member placed for a restore is read through an open that refuses a
+/// link at its name, so a link to the classified bytes is not accepted as the
+/// classified member.
+#[cfg(unix)]
+#[test]
+fn a_key_member_reached_through_a_link_is_refused() {
+    let scratch = Scratch::new("key-member-link");
+    let salt = deployment_salt(&scratch);
+    let payload = clean_payload(&scratch);
+    let key = key_store_with_slot(&scratch, "keys.kms.db", "subject-1", "'AAAA'");
+    let built = build_sqlite_archive(&scratch, &payload, Some(&key), Some(authority(&salt)), None);
+    let classified = classify_archive(&salt, &built.path, &built.manifest).expect("classify");
+    let dir = scratch.join("extracted");
+    std::fs::create_dir_all(&dir).expect("create the extraction directory");
+    let extracted =
+        clio_backup::extract_members(&built.path, &built.manifest, &dir).expect("extract");
+    let staged = extracted
+        .key
+        .as_ref()
+        .expect("the archive carries a key member");
+    let link = scratch.join("linked-key");
+    std::os::unix::fs::symlink(staged.file.path(), &link).expect("plant the link");
+    let linked = clio_backup::ExtractedMember {
+        member: staged.member.clone(),
+        file: clio_backup::StagedFile::adopt(link, staged.file.bytes(), String::new()),
+    };
+
+    assert!(
+        matches!(
+            classified.verify_key_member(Some(&linked)),
+            Err(ClassifyRefusal::Io(_))
+        ),
+        "a link at the key member's name is refused"
+    );
+}
