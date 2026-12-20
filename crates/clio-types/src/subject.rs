@@ -7,7 +7,8 @@
 //! before anything is written or erased under it.
 //!
 //! ## Owns
-//! - `validate_subject_id` and the reserved key-slot id it refuses
+//! - `validate_subject_id` and the reserved key-slot ids it refuses
+//! - `bank_key_slot`, the key-slot name of a bank's own key
 //!
 //! ## Does not own
 //! - Which records carry a subject id (`item`, `history`, `belief`)
@@ -29,6 +30,39 @@ use crate::{AmError, ErrorCode};
 /// merely share its prefix, and those stay writable and erasable.
 pub const BLIND_INDEX_KEY_SUBJECT: &str = "__clio_lexical_blind_index_v1";
 
+/// Prefix of every bank key-slot name. Bank-scoped content (persona records
+/// and `MemTree` summary gists) is sealed under the slot this prefix and the
+/// bank id name, so a subject id never names a bank's key, and erasing a
+/// subject never destroys one.
+pub const BANK_KEY_SLOT_PREFIX: &str = "__clio_bank_key_v1:";
+
+/// The key-slot name of one bank's own key.
+#[must_use]
+pub fn bank_key_slot(bank_id: &str) -> String {
+    format!("{BANK_KEY_SLOT_PREFIX}{bank_id}")
+}
+
+/// True when `id` starts with [`BANK_KEY_SLOT_PREFIX`] in any letter case, so
+/// no subject id differs from a bank slot name by letter case alone.
+fn has_bank_slot_prefix(id: &str) -> bool {
+    id.get(..BANK_KEY_SLOT_PREFIX.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(BANK_KEY_SLOT_PREFIX))
+}
+
+/// Refuse a key-slot name that is neither a valid subject id nor a bank slot.
+///
+/// A bank slot is the prefix followed by a bank id that is not blank. Every
+/// other name must pass [`validate_subject_id`].
+///
+/// # Errors
+/// [`ErrorCode::InvalidArgument`] when the name is neither.
+pub fn validate_key_slot(slot: &str) -> Result<(), AmError> {
+    match slot.strip_prefix(BANK_KEY_SLOT_PREFIX) {
+        Some(bank_id) if !bank_id.trim().is_empty() => Ok(()),
+        _ => validate_subject_id(slot),
+    }
+}
+
 /// Refuse a subject id that no erasure could later address, or that names a
 /// reserved key slot.
 ///
@@ -37,8 +71,8 @@ pub const BLIND_INDEX_KEY_SUBJECT: &str = "__clio_lexical_blind_index_v1";
 /// is written under it too, so nothing is stored that cannot be erased.
 ///
 /// # Errors
-/// [`ErrorCode::InvalidArgument`] when the id is empty, only whitespace, or
-/// is [`BLIND_INDEX_KEY_SUBJECT`].
+/// [`ErrorCode::InvalidArgument`] when the id is empty, only whitespace, is
+/// [`BLIND_INDEX_KEY_SUBJECT`], or starts with [`BANK_KEY_SLOT_PREFIX`].
 pub fn validate_subject_id(subject_id: &str) -> Result<(), AmError> {
     if subject_id.trim().is_empty() {
         return Err(AmError::new(
@@ -46,7 +80,7 @@ pub fn validate_subject_id(subject_id: &str) -> Result<(), AmError> {
             "subject_id is required",
         ));
     }
-    if subject_id == BLIND_INDEX_KEY_SUBJECT {
+    if subject_id == BLIND_INDEX_KEY_SUBJECT || has_bank_slot_prefix(subject_id) {
         return Err(AmError::new(
             ErrorCode::InvalidArgument,
             "subject_id names a reserved key slot",

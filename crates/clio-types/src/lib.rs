@@ -80,7 +80,10 @@ pub use persona::{
     validate_persona_source,
 };
 pub use read::{RetrieveHit, SearchDomain};
-pub use subject::{BLIND_INDEX_KEY_SUBJECT, validate_subject_id};
+pub use subject::{
+    BANK_KEY_SLOT_PREFIX, BLIND_INDEX_KEY_SUBJECT, bank_key_slot, validate_key_slot,
+    validate_subject_id,
+};
 pub use tokens::estimate_tokens;
 pub use triple::{
     TimeAxis, TripleAddOutcome, TripleEndOutcome, TripleQuery, TripleRecord, UpdateRule,

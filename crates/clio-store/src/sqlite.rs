@@ -195,6 +195,9 @@ impl SqliteStore {
         // Identity keys an earlier build stored as proposition text are
         // rewritten into the keyed form the lookups compare against.
         crate::belief_key::rewrite_text_keys_sqlite(&tx, kms.as_ref())?;
+        // Persona records and summary gists an earlier build sealed under the
+        // bank id's key slot move to the bank's own slot.
+        crate::bank_key_rekey::rekey_sqlite(&tx, kms.as_ref())?;
         tx.commit().am("timestamp backfill commit")?;
         Ok(Self {
             conn: Mutex::new(conn),

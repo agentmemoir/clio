@@ -223,7 +223,8 @@ fn sqlite_unreadable_context_reads_still_succeed() {
     let history = PersonaStore::stable_history(&store, &bank, "style").unwrap();
     assert!(history[0].context.is_none());
     // Crypto-shred the bank's DEK: the preference read still succeeds.
-    kms.destroy_dek(&bank).expect("shred dek");
+    kms.destroy_dek(&clio_types::bank_key_slot(&bank))
+        .expect("shred dek");
     let pref = PersonaStore::get_preference(&store, &bank, "brevity_affinity")
         .unwrap()
         .expect("row survives erasure");
