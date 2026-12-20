@@ -55,6 +55,7 @@ mod batch_test_support_tests;
 mod batch_tests_persona;
 mod belief_key;
 mod belief_store;
+mod belief_subject;
 mod belief_tx;
 mod bootstrap;
 mod compliance_store;
