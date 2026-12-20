@@ -37,9 +37,14 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use clio_types::{AmError, ErrorCode};
+use zeroize::Zeroizing;
 
+use crate::auth_tokens_lock::ExclusiveHold;
 use crate::secret_key::{KEY_FILE_ENV, KEY_FILE_NAME, KEY_FILE_ONLY_ENV, KEY_LEN};
 use crate::secret_key_source::{self, KeySource};
+
+/// The key bytes, scrubbed when they drop.
+type Key = Zeroizing<[u8; KEY_LEN]>;
 
 /// Resolve the key-file path: `CLIO_KEY_FILE` when set, else `<data dir>/clio.key`.
 ///
@@ -91,6 +96,41 @@ where
         .ok()
         .flatten()
         .is_some_and(|source| source == KeySource::File)
+}
+
+/// The key in the file at `path`, or a new key from `generate` written there
+/// when no file exists.
+///
+/// The first read takes no lock, so a run whose key file exists never writes
+/// anything. A run that finds no file, or a file of the wrong length, takes the
+/// hold on the key file and reads again. A run creating the key holds it from
+/// the create until the bytes are synced, so the read under the hold finds
+/// either no file or the whole key: two first runs load one key, never two, and
+/// neither fails on the other's file. A file still short under the hold is
+/// refused as damaged, and the file is never overwritten.
+///
+/// # Errors
+/// The key file cannot be read or is damaged, the hold cannot be taken, or a
+/// new key cannot be written.
+pub(crate) fn read_or_create(
+    path: &Path,
+    read: fn(&Path) -> Result<Option<Key>, AmError>,
+    generate: fn() -> Key,
+) -> Result<Key, AmError> {
+    match read(path) {
+        Ok(Some(key)) => return Ok(key),
+        Ok(None) => {}
+        // A creating run may not have written its bytes yet; judged under the hold.
+        Err(err) if err.code == ErrorCode::ConfigCorrupt => {}
+        Err(err) => return Err(err),
+    }
+    let _hold = ExclusiveHold::for_key_record(path)?;
+    if let Some(key) = read(path)? {
+        return Ok(key);
+    }
+    let key = generate();
+    write_key_file(path, &key)?;
+    Ok(key)
 }
 
 /// Create a key file with owner-only permissions held from the first byte.
