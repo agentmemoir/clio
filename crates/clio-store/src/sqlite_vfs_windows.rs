@@ -3,45 +3,30 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for the Windows SQLite VFS that opens every
-//! named file, the database and its sidecars, with no link or junction at the
-//! name or in the directories above it.
+//! This module is responsible for the Windows half of the guarded SQLite VFS:
+//! its registration, its `xOpen`, and the held opens each named file runs
+//! under.
 //!
 //! ## Owns
-//! - The `clio-nofollow` VFS, a copy of the default Windows VFS whose `xOpen`
-//!   runs under a held, link-free directory chain and entry
-//! - The refusal of WAL files, whose `-shm` partner SQLite opens outside `xOpen`
+//! - Registering `clio-nofollow` as a copy of the default Windows VFS
+//! - The guarded `xOpen` that carries out the plan for each request
+//! - Opening a directory chain and an entry as reparse points, sharing no
+//!   delete access, and refusing a link or junction
 //!
 //! ## Does not own
+//! - The plan for a request and its flag rules (the parent module)
 //! - The database open, its path resolution and its error text
 //!   (`sqlite_path`)
-//! - The link rule for files Clio opens itself (`store_lock`,
-//!   `local_kms_migrate`, `clio-config`'s `link_open`)
 //!
 //! ## Boundary
 //!
-//! Changes to how SQLite's own Windows opens are guarded should normally
-//! require changes here. Changes to which path a store opens should not.
+//! Changes to the Windows calls behind the guarded open should normally
+//! require changes here. Changes to which requests are refused, passed on or
+//! held should not.
 //!
-//! Keep this module focused on the Windows SQLite open guard.
-//!
-//! # Why a VFS
-//!
-//! The default Windows VFS opens the `-journal`, `-wal` and super-journal
-//! files with a plain `CreateFileW`, which follows a link or junction at the
-//! name and in every directory above it. A check before SQLite's open would
-//! leave a window in which the entry could be swapped. This VFS instead opens
-//! each directory of the path and then the entry itself as the reparse point
-//! it is, refuses a link or junction, and holds every handle while the wrapped
-//! VFS opens the same name. The held handles share no delete access, so no
-//! entry on the path can be renamed, removed or replaced until SQLite has its
-//! own handle; the name SQLite opens is the entry that was judged.
-//!
-//! The `-shm` file is opened by the wrapped VFS directly, not through `xOpen`,
-//! so it cannot be guarded here. Clio stores use rollback journals and never
-//! WAL, so a WAL open is refused instead: no `-shm` file is ever opened, and a
-//! `-wal` file planted next to a store cannot be read as committed pages.
+//! Keep this module focused on the Windows VFS and its held opens.
 
+use super::{EntryOpen, Plan, directories, passed_flags, plan};
 use clio_types::{AmError, ErrorCode};
 use rusqlite::ffi;
 use std::ffi::{CStr, c_int};
@@ -117,8 +102,8 @@ fn register() -> Result<(), String> {
     }
 }
 
-/// The guarded `xOpen`: hold the path's directories and entry, refusing a link
-/// or junction, then let the wrapped VFS open the name while they are held.
+/// The guarded `xOpen`: carry out the plan for the request, and for a held
+/// one let the wrapped VFS open the name while the chain and entry are held.
 #[allow(unsafe_code)]
 unsafe extern "C" fn open_guarded(
     _vfs: *mut ffi::sqlite3_vfs,
@@ -128,7 +113,8 @@ unsafe extern "C" fn open_guarded(
     out_flags: *mut c_int,
 ) -> c_int {
     let inner = INNER.load(Ordering::Acquire);
-    if inner.is_null() || flags & ffi::SQLITE_OPEN_WAL != 0 {
+    let plan = plan(flags, !name.is_null());
+    if inner.is_null() || plan == Plan::Refuse {
         return ffi::SQLITE_CANTOPEN;
     }
     // SAFETY: `inner` is the non-null default VFS stored before this VFS was
@@ -136,29 +122,21 @@ unsafe extern "C" fn open_guarded(
     let Some(open) = (unsafe { (*inner).xOpen }) else {
         return ffi::SQLITE_CANTOPEN;
     };
-    // A file with no name is a temporary file in SQLite's temporary directory,
-    // and a delete-on-close open needs delete access the held handles would
-    // refuse; both are SQLite's own scratch files and are passed on unchanged.
-    let mut flags = flags;
-    let held = if name.is_null() || flags & ffi::SQLITE_OPEN_DELETEONCLOSE != 0 {
-        Vec::new()
-    } else {
-        // SAFETY: SQLite passes a NUL-terminated UTF-8 name that stays valid for
-        // the whole call.
-        let name = unsafe { CStr::from_ptr(name) };
-        match std::panic::catch_unwind(|| hold(name, flags)) {
-            Ok(Ok(held)) => held,
-            _ => return ffi::SQLITE_CANTOPEN,
+    let held = match plan {
+        Plan::Hold(entry) => {
+            // SAFETY: `plan` holds only a named request, and SQLite passes a
+            // NUL-terminated UTF-8 name that stays valid for the whole call.
+            let name = unsafe { CStr::from_ptr(name) };
+            match std::panic::catch_unwind(|| hold(name, entry)) {
+                Ok(Ok(held)) => held,
+                _ => return ffi::SQLITE_CANTOPEN,
+            }
         }
+        Plan::Refuse | Plan::PassOn => Vec::new(),
     };
-    if !held.is_empty() {
-        // The held entry was created by `create_new` when SQLite asked for an
-        // exclusive create, so the wrapped open must take the existing file.
-        flags &= !ffi::SQLITE_OPEN_EXCLUSIVE;
-    }
-    // SAFETY: the arguments are SQLite's own and are passed on unchanged, with
-    // the wrapped VFS as its own `pVfs`, as a shim must call the VFS it wraps.
-    let rc = unsafe { open(inner, name, file, flags, out_flags) };
+    // SAFETY: the arguments are SQLite's own and are passed on, with the
+    // wrapped VFS as its own `pVfs`, as a shim must call the VFS it wraps.
+    let rc = unsafe { open(inner, name, file, passed_flags(flags, plan), out_flags) };
     // SQLite's own handle shares no delete access either, so the entry stays
     // the judged one after these handles close.
     drop(held);
@@ -171,44 +149,33 @@ unsafe extern "C" fn open_guarded(
 /// # Errors
 /// The name is not UTF-8, a directory or the entry is a link or junction or
 /// of the wrong kind, or an open fails.
-pub(crate) fn hold(name: &CStr, flags: c_int) -> io::Result<Vec<File>> {
+pub(crate) fn hold(name: &CStr, entry: EntryOpen) -> io::Result<Vec<File>> {
     let path = Path::new(
         name.to_str()
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "the name is not UTF-8"))?,
     );
-    let dirs: Vec<&Path> = path
-        .ancestors()
-        .skip(1)
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .collect();
+    let dirs = directories(path);
     let mut held = Vec::with_capacity(dirs.len() + 1);
-    // From the root down, so each directory is opened inside one already held.
-    for dir in dirs.into_iter().rev() {
+    for dir in dirs {
         held.push(open_entry(OpenOptions::new().read(true), dir, Kind::Dir)?);
     }
-    held.push(open_file(path, flags)?);
+    held.push(open_file(path, entry)?);
     Ok(held)
 }
 
-/// Open the entry as SQLite asked: read-write with its create mode, or read
-/// only. A read-only file that refuses write access is held read-only, so
-/// SQLite's own fallback to a read-only open still works.
-fn open_file(path: &Path, flags: c_int) -> io::Result<File> {
-    if flags & ffi::SQLITE_OPEN_READWRITE == 0 {
-        return open_entry(OpenOptions::new().read(true), path, Kind::File);
-    }
+/// Open the entry as SQLite asked. A read-only file that refuses write access
+/// is held read-only, so SQLite's own fallback to a read-only open still works.
+fn open_file(path: &Path, entry: EntryOpen) -> io::Result<File> {
     let mut options = OpenOptions::new();
-    options.read(true).write(true);
-    if flags & ffi::SQLITE_OPEN_EXCLUSIVE != 0 {
-        options.create_new(true);
-    } else if flags & ffi::SQLITE_OPEN_CREATE != 0 {
-        options.create(true);
-    }
+    options.read(true);
+    match entry {
+        EntryOpen::ReadOnly => return open_entry(&mut options, path, Kind::File),
+        EntryOpen::ReadWrite => options.write(true),
+        EntryOpen::Create => options.write(true).create(true),
+        EntryOpen::CreateNew => options.write(true).create_new(true),
+    };
     match open_entry(&mut options, path, Kind::File) {
-        Err(e)
-            if e.kind() == io::ErrorKind::PermissionDenied
-                && flags & ffi::SQLITE_OPEN_EXCLUSIVE == 0 =>
-        {
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied && entry != EntryOpen::CreateNew => {
             open_entry(OpenOptions::new().read(true), path, Kind::File)
         }
         other => other,
@@ -238,18 +205,14 @@ fn open_entry(options: &mut OpenOptions, path: &Path, kind: Kind) -> io::Result<
             path.display()
         )));
     }
-    let right_kind = match kind {
-        Kind::Dir => meta.is_dir(),
-        Kind::File => meta.is_file(),
+    let (right_kind, what) = match kind {
+        Kind::Dir => (meta.is_dir(), "directory"),
+        Kind::File => (meta.is_file(), "file"),
     };
     if !right_kind {
         return Err(io::Error::other(format!(
-            "`{}` is not a regular {}",
-            path.display(),
-            match kind {
-                Kind::Dir => "directory",
-                Kind::File => "file",
-            }
+            "`{}` is not a regular {what}",
+            path.display()
         )));
     }
     Ok(file)

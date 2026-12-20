@@ -141,8 +141,6 @@ fn c_name(path: &Path) -> CString {
     CString::new(path.to_str().expect("a UTF-8 path")).expect("no NUL in the path")
 }
 
-const READ_WRITE_CREATE: c_int = ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE;
-
 /// The held chain shares no delete access, so a directory above the entry
 /// cannot be renamed while SQLite opens the name.
 #[test]
@@ -151,7 +149,7 @@ fn the_held_chain_stops_a_rename_of_a_parent_reparse_point_guard() {
     let sub = dir.0.join("sub");
     std::fs::create_dir(&sub).expect("create the directory");
     let name = c_name(&resolved_path(&sub.join("clio.db")).expect("resolve"));
-    let held = hold(&name, READ_WRITE_CREATE).expect("hold the chain");
+    let held = hold(&name, EntryOpen::Create).expect("hold the chain");
     let moved = dir.0.join("moved");
     assert!(
         std::fs::rename(&sub, &moved).is_err(),
@@ -173,7 +171,7 @@ fn a_junction_in_the_directory_chain_is_refused_reparse_point() {
     let base = resolved_path(&dir.0.join("x")).expect("resolve");
     let parent = base.parent().expect("a parent");
     let name = c_name(&parent.join("link").join("clio.db"));
-    hold(&name, READ_WRITE_CREATE).expect_err("a junction in the chain is refused");
+    hold(&name, EntryOpen::Create).expect_err("a junction in the chain is refused");
     assert!(
         !real.join("clio.db").exists(),
         "nothing is created through it"
@@ -189,11 +187,8 @@ fn a_link_at_the_entry_is_refused_reparse_point() {
     let absent = parent.join("absent");
     let path = parent.join("clio.db-journal");
     std::os::windows::fs::symlink_file(&absent, &path).expect("plant the link");
-    for flags in [
-        READ_WRITE_CREATE,
-        READ_WRITE_CREATE | ffi::SQLITE_OPEN_EXCLUSIVE,
-    ] {
-        hold(&c_name(&path), flags).expect_err("a link is refused");
+    for entry in [EntryOpen::Create, EntryOpen::CreateNew] {
+        hold(&c_name(&path), entry).expect_err("a link is refused");
     }
     assert!(!absent.exists(), "nothing is created through the link");
 }
