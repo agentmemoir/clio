@@ -372,7 +372,9 @@ CREATE TABLE IF NOT EXISTS beliefs
 CREATE UNIQUE INDEX IF NOT EXISTS beliefs_bank_id_proposition_key_uix
 ON beliefs (bank_id, proposition_key);
 
--- Append-only: no UPDATE/DELETE of historical confidence rows.
+-- Append-only: no UPDATE/DELETE of historical confidence rows. The one exception
+-- is the source_type lowering pass that runs at store open. It changes only the
+-- provenance tag of a row an agent wrote, as its audit record shows.
 CREATE TABLE IF NOT EXISTS belief_confidence_entries
 (
   id                                                                                           text PRIMARY KEY,
