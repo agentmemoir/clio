@@ -303,9 +303,11 @@ impl Planner<'_> {
             if let Some(existing) = args.belief.find_belief_by_proposition(bank, &key)? {
                 // A generated subject also matches the keyed subject the held
                 // belief moved to.
-                let moved = subject_id != belief.subject_id
-                    && existing.subject_id == format!("belief:{}", existing.id);
-                if !moved && existing.subject_id != belief.subject_id {
+                let same_subject = existing.subject_id == belief.subject_id
+                    || existing.subject_id == subject_id
+                    || (subject_id != belief.subject_id
+                        && existing.subject_id == format!("belief:{}", existing.id));
+                if !same_subject {
                     self.reject_reason(Some(
                         "belief proposition is held under another data subject",
                     ));

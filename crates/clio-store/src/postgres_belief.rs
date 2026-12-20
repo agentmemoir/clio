@@ -309,7 +309,7 @@ impl BeliefStore for PostgresStore {
     }
 
     fn restored_subject(&self, belief: &BeliefObject) -> Result<String, AmError> {
-        crate::belief_subject::restored_subject(self.kms(), belief)
+        crate::belief_subject::restored_subject(self.kms().as_ref(), belief)
     }
 
     fn find_belief_by_proposition(

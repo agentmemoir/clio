@@ -8,7 +8,6 @@
 
 use super::admit_subject;
 use crate::apply_fixtures::fixture;
-use clio_store::DekProvider;
 use clio_types::{BeliefObject, ConfidenceEntry, SourceType};
 
 fn replayed() -> BeliefObject {

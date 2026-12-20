@@ -30,9 +30,9 @@
 //! leaves every belief under one of its two subjects and the next open
 //! finishes the work. It destroys no key. A belief whose proposition does not
 //! open, or whose subject is not `belief:` followed by its own proposition,
-//! is left as it is. The key row of a generated subject that was erased
-//! before the move is dropped, because it holds the proposition text; the
-//! destroyed key slot keeps refusing that subject. Erasing the new subject erases the belief and the sync
+//! is left as it is. The key row and the belief rows of a generated subject
+//! that was erased before the move are dropped, because they hold the
+//! proposition text; the destroyed key slot keeps refusing that subject. Erasing the new subject erases the belief and the sync
 //! copies that name it, as for any subject.
 
 use crate::belief_store::{seal_belief_context, seal_proposition};
@@ -74,6 +74,15 @@ pub(crate) fn restored_subject(
 const SCAN_ERASED: &str = "SELECT subject_id FROM subject_keys \
      WHERE shredded_at IS NOT NULL AND substr(subject_id, 1, 7) = 'belief:' \
      AND substr(subject_id, 8, 4) <> 'bel-'";
+
+/// An earlier version's erasure destroyed the key and left the belief rows,
+/// which still name the proposition; they are purged as an erasure purges them.
+const PURGE_HISTORY_SQLITE: &str = "DELETE FROM belief_confidence_entries \
+     WHERE belief_id IN (SELECT id FROM beliefs WHERE subject_id = ?1)";
+const PURGE_HISTORY_POSTGRES: &str = "DELETE FROM belief_confidence_entries \
+     WHERE belief_id IN (SELECT id FROM beliefs WHERE subject_id = $1)";
+const PURGE_SQLITE: &str = "DELETE FROM beliefs WHERE subject_id = ?1";
+const PURGE_POSTGRES: &str = "DELETE FROM beliefs WHERE subject_id = $1";
 
 /// Drop such a row once no record names its subject. The destroyed key slot
 /// stays and keeps refusing the subject.
@@ -289,8 +298,9 @@ fn drop_erased_sqlite(
     for subject in subjects {
         // A row whose key still waits to be destroyed stays.
         if kms.dek_destroyed(&subject)? {
-            tx.execute(DROP_ERASED_SQLITE, [&subject])
-                .am("erased subject drop")?;
+            for sql in [PURGE_HISTORY_SQLITE, PURGE_SQLITE, DROP_ERASED_SQLITE] {
+                tx.execute(sql, [&subject]).am("erased subject drop")?;
+            }
         }
     }
     Ok(())
@@ -354,8 +364,9 @@ pub(crate) fn move_generated_subjects_postgres(
         crate::postgres_memory::lock_subject_write_tx(&mut tx, &subject)?;
         // A row whose key still waits to be destroyed stays.
         if kms.dek_destroyed(&subject)? {
-            tx.execute(DROP_ERASED_POSTGRES, &[&subject])
-                .am("erased subject drop")?;
+            for sql in [PURGE_HISTORY_POSTGRES, PURGE_POSTGRES, DROP_ERASED_POSTGRES] {
+                tx.execute(sql, &[&subject]).am("erased subject drop")?;
+            }
         }
     }
     tx.commit().am("belief subject commit")?;

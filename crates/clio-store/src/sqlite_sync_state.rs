@@ -356,21 +356,20 @@ pub(crate) fn subject_is_shredded_sqlite(
     store: &SqliteStore,
     subject_id: &str,
 ) -> Result<bool, AmError> {
-    // A destroyed key slot refuses its subject even where no key row is left.
-    if !subject_id.is_empty() && store.kms().dek_destroyed(subject_id)? {
-        return Ok(true);
+    let status: Option<String> = store.with_conn(|conn| {
+        conn.query_row(
+            "SELECT status FROM subject_keys WHERE subject_id = ?1",
+            params![subject_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .am("sync shredded probe")
+    })?;
+    // With no key row, a destroyed key slot still refuses its subject.
+    match status {
+        Some(status) => Ok(status == "shredded"),
+        None => Ok(!subject_id.is_empty() && store.kms().dek_destroyed(subject_id)?),
     }
-    store.with_conn(|conn| {
-        let status: Option<String> = conn
-            .query_row(
-                "SELECT status FROM subject_keys WHERE subject_id = ?1",
-                params![subject_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .am("sync shredded probe")?;
-        Ok(status.as_deref() == Some("shredded"))
-    })
 }
 
 /// SQLite body of `SyncStore::persona_context_erased`: the bank-level
