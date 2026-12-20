@@ -115,7 +115,9 @@ class InstallDirTests(unittest.TestCase):
         # directory can rename the install directory away and put its own in
         # its place. The sticky bit stops that rename.
         team = self.base / "team"
-        (team / "alice" / "bin").mkdir(parents=True, mode=0o755)
+        (team / "alice" / "bin").mkdir(parents=True)
+        for made in (team, team / "alice", team / "alice" / "bin"):
+            made.chmod(0o755)
         for mode, refused in ((0o755, False), (0o775, True), (0o757, True), (0o1777, False)):
             team.chmod(mode)
             for path in (team / "alice" / "bin", team / "alice" / "bin" / "new"):
@@ -133,7 +135,9 @@ class InstallDirTests(unittest.TestCase):
         # The stand-in stat answers another account for the directory above
         # the install directory only.
         team = self.base / "team"
-        (team / "bin").mkdir(parents=True, mode=0o755)
+        (team / "bin").mkdir(parents=True)
+        for made in (team, team / "bin"):
+            made.chmod(0o755)
         other = os.getuid() + 1
         prelude = (
             f'team="{team}"\n'

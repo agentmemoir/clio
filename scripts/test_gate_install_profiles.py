@@ -315,6 +315,9 @@ class GateInstallRunnerCheckTests(unittest.TestCase):
         # removes that home on every exit, and the cases check that it did.
         self.tmpdir = self.base / "tmp"
         self.tmpdir.mkdir()
+        # The installer judges every directory above its destination, so the
+        # home the script builds here must not be group-writable under umask 002.
+        self.tmpdir.chmod(0o755)
 
     def run_check(self, path: str) -> subprocess.CompletedProcess[str]:
         """The runner check script, run with the given PATH and a temporary directory of its own.

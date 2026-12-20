@@ -225,7 +225,9 @@ class GateInstallTests(unittest.TestCase):
         # dest away and put its own in its place. The sticky bit stops that.
         team = self.base / "team"
         dest = team / "alice" / "bin"
-        dest.mkdir(parents=True, mode=0o755)
+        dest.mkdir(parents=True)
+        for made in (team, dest.parent, dest):
+            made.chmod(0o755)
         for mode, refused in ((0o775, True), (0o1777, False)):
             with self.subTest(mode=oct(mode)):
                 team.chmod(mode)
