@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "agentmemoir-clio",
+  "owner": {
+    "name": "agentmemoir",
+    "url": "https://github.com/agentmemoir"
+  },
+  "description": "Install Clio as a Claude Code plugin.",
+  "plugins": [
+    {
+      "name": "clio",
+      "source": "./",
+      "description": "Governed long-term memory for AI agents, served over MCP. Requires the clio binary on PATH.",
+      "license": "Apache-2.0",
+      "keywords": [
+        "memory",
+        "mcp",
+        "agents",
+        "long-term-memory"
+      ]
+    }
+  ]
+}

@@ -31,3 +31,6 @@ __pycache__/
 *.sqlite3-wal
 *.sqlite3-shm
 !.gitattributes
+# Claude Code plugin files; the global ignore file hides dot-paths.
+!.claude-plugin
+!.mcp.json
