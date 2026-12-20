@@ -28,8 +28,9 @@ use crate::apply::{ApplyEngine, admission_score, quarantine};
 use crate::client::SyncClientConfig;
 use crate::client_refusal::{PLAINTEXT_REFUSED_REASON, missing_key_reason, open_failed_reason};
 use crate::protocol::{SyncContent, SyncMutation};
+use crate::server::server_push_decode::MAX_PUSH_VALUES;
 use clio_store::DeadLetterStatus;
-use clio_types::AmError;
+use clio_types::{AmError, json_value_bound};
 use serde_json::Value;
 
 /// Decrypt a pulled cipher mutation with the local sync keys before apply,
@@ -116,6 +117,15 @@ pub(crate) fn decrypt_for_apply(
     let Ok(bytes) = key.open(cipher, &m.execution_view().aad()) else {
         return refuse(&m.bank, &open_failed_reason(stamped));
     };
+    // A sealed row is one string on the wire, so the response bound does not
+    // cover its payload: judge the opened bytes by the bound a push payload
+    // meets before they are parsed into a tree.
+    if json_value_bound(&bytes) > MAX_PUSH_VALUES {
+        return refuse(
+            &m.bank,
+            &format!("decrypted sync content holds more than {MAX_PUSH_VALUES} JSON values"),
+        );
+    }
     let Ok(plain) = serde_json::from_slice::<Value>(&bytes) else {
         return refuse(&m.bank, "decrypted sync content was not JSON");
     };

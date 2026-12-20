@@ -29,6 +29,7 @@ use crate::client::client_tests::{cfg, item, sqlite};
 use crate::client_refusal::{PLAINTEXT_REFUSED_KEYLESS_REASON, PLAINTEXT_REFUSED_REASON};
 use crate::crypto::SyncCipherKey;
 use crate::protocol::{SyncContent, SyncMutation};
+use crate::server::server_push_decode::MAX_PUSH_VALUES;
 use base64::Engine as _;
 use clio_store::{DeadLetterStatus, SqliteStore, SyncDeadLetterRow, SyncStore as _};
 use serde_json::{Value, json};
@@ -256,6 +257,26 @@ fn a_ciphertext_that_opens_to_non_json_is_refused() {
     assert_eq!(
         detail_of(&store, "m-raw"),
         "decrypted sync content was not JSON"
+    );
+}
+
+/// A sealed row is one string on the wire, so its opened payload is judged by
+/// the push value bound before it is parsed into a tree.
+#[test]
+fn an_opened_payload_past_the_value_bound_is_refused() {
+    let store = sqlite();
+    let held = key("bound-key");
+    let cfg = cfg("dev-a", &store, "127.0.0.1:1", vec![held.clone()]);
+    let m = sealed(&held, "m-bound", &json!(vec![0; MAX_PUSH_VALUES]));
+    let envelope = serde_json::to_string(&m).expect("envelope");
+    assert!(
+        decrypt_for_apply(&cfg, &m, &envelope)
+            .expect("decrypt")
+            .is_none()
+    );
+    assert_eq!(
+        detail_of(&store, "m-bound"),
+        format!("decrypted sync content holds more than {MAX_PUSH_VALUES} JSON values")
     );
 }
 
