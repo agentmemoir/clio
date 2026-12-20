@@ -119,14 +119,16 @@ fn the_warning_carries_no_secret_and_no_cleartext_field_in_the_sealed_clause() {
 }
 
 /// The bearer token crosses a public bind in the clear, so the warning names
-/// it and its replay, and names a control the plain-HTTP client can use.
+/// it and its replay, and names the two controls the client can use: native TLS
+/// and an encrypted tunnel.
 #[test]
 fn the_warning_names_the_bearer_token_and_a_usable_control() {
     let warning = public_bind_warning(addr("0.0.0.0:34311"));
     for phrase in [
         "bearer token",
         "replay",
-        "plain HTTP only",
+        "`sync.tls_cert`",
+        "`https://` remote",
         "encrypted tunnel",
     ] {
         assert!(

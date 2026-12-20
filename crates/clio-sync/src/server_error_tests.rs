@@ -76,6 +76,7 @@ fn serve_with_kms(
         max_envelope_skew_secs: None,
         device_id: "srv-1".into(),
         sync_key: None,
+        tls: None,
     })
     .expect("serve");
     server.keep_token_store(credentials);
@@ -119,6 +120,7 @@ fn bind_failure_returns_an_error() {
         max_envelope_skew_secs: None,
         device_id: "srv-1".into(),
         sync_key: None,
+        tls: None,
     })
     .err()
     .expect("bad bind address");

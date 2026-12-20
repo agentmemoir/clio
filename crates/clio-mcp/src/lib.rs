@@ -123,6 +123,7 @@ pub mod stdio;
 pub mod store_write;
 pub mod subject_request_tools;
 mod summarize_tools;
+pub mod sync_tls;
 pub mod sync_tools;
 mod tool_listen;
 mod tool_signals;

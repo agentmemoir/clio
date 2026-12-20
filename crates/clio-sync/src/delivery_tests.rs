@@ -72,6 +72,7 @@ fn serve_denied() -> (
             max_envelope_skew_secs: None,
             device_id: "srv-1".into(),
             sync_key: None,
+            tls: None,
         },
         Arc::clone(&denial) as Arc<dyn ErasureDenial>,
     )
@@ -92,6 +93,7 @@ fn client(remote: &str, token: &str) -> SyncClientConfig {
         allow_plaintext: false,
         max_envelope_skew_secs: crate::ENVELOPE_SKEW_DEFAULT_SECS,
         trust_erasure_carriers: false,
+        tls_ca: None,
     }
 }
 
@@ -141,6 +143,7 @@ fn a_delivery_without_a_remote_endpoint_is_input_refused() {
         allow_plaintext: false,
         max_envelope_skew_secs: crate::ENVELOPE_SKEW_DEFAULT_SECS,
         trust_erasure_carriers: false,
+        tls_ca: None,
     };
     let err = deliver_denial(&cfg, &target("fp-1")).expect_err("no remote is the caller's input");
     assert_eq!(err.code, ErrorCode::InvalidArgument);

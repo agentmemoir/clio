@@ -66,6 +66,7 @@ fn serve() -> (crate::server::SyncServer, Arc<SqliteStore>, String, Scratch) {
             max_envelope_skew_secs: None,
             device_id: "srv-1".into(),
             sync_key: Some(Arc::new(paired_key())),
+            tls: None,
         },
         denial,
     )
@@ -108,6 +109,7 @@ fn client(addr: &str, token: &str, trusted: bool) -> SyncClientConfig {
         allow_plaintext: false,
         max_envelope_skew_secs: crate::ENVELOPE_SKEW_DEFAULT_SECS,
         trust_erasure_carriers: trusted,
+        tls_ca: None,
     }
 }
 

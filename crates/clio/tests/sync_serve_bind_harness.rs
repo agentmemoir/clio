@@ -338,6 +338,42 @@ fn an_anonymous_public_bind_outside_dev_mode_is_still_refused() {
     );
 }
 
+/// The CLI serve reads the TLS settings: half a pair refuses the start rather
+/// than serving in the clear.
+#[test]
+fn half_a_tls_pair_refuses_the_cli_serve() {
+    let scratch = NodeDir::new("bind-half-tls");
+    let set = clio(scratch.path())
+        .args([
+            "config",
+            "set",
+            "sync.tls_cert",
+            "/c.pem",
+            "--scope",
+            "deployment",
+        ])
+        .output()
+        .expect("clio config set");
+    assert!(set.status.success(), "{set:?}");
+    let mut child = spawn_serve(
+        &scratch,
+        &[
+            "--bind",
+            "127.0.0.1:0",
+            "--dev",
+            "--ttl-secs",
+            "30",
+            "--db",
+            "sqlite::memory:",
+        ],
+        &[],
+    );
+    let stderr = stderr_until(&mut child, "sync.tls_key");
+    let stdout = kill_and_collect_stdout(child);
+    assert!(stderr.contains("sync.tls_key"), "{stderr:?}");
+    assert!(stdout.is_empty(), "nothing serves: {stdout:?}");
+}
+
 /// A public bind without the operator setting is refused before it serves, and
 /// the refusal names the setting, on stderr, with no answer on stdout. Dev mode
 /// is on so the anonymous-bind refusal cannot stand in for this one.

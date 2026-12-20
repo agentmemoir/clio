@@ -1,7 +1,6 @@
 // Copyright 2026 Agent Memoir (https://agentmemoir.com/)
 // SPDX-License-Identifier: Apache-2.0
 //
-//
 //! # Responsibility
 //!
 //! This module is responsible for validating config set paths, values, and mutation scopes.
@@ -52,6 +51,9 @@ const ALLOWED_SET_PATHS: &[&str] = &[
     "sync.allow_remotes",
     "sync.max_envelope_skew_secs",
     "sync.trust_erasure_carriers",
+    "sync.tls_cert",
+    "sync.tls_key",
+    "sync.tls_ca",
     "store.database_url",
     "store.sqlite_path",
     "extract.provider",
@@ -202,20 +204,6 @@ pub(crate) fn validate_set_value(path: &str, value: &Value) -> Result<(), AmErro
                 ));
             }
         }
-        "bank.fixed" => {
-            let Some(s) = value.as_str() else {
-                return Err(AmError::new(
-                    ErrorCode::InvalidType,
-                    "bank.fixed must be a string",
-                ));
-            };
-            if s.is_empty() {
-                return Err(AmError::new(
-                    ErrorCode::OutOfRange,
-                    "bank.fixed must be non-empty",
-                ));
-            }
-        }
         "bank.policy" => {
             serde_json::from_value::<crate::context::BankDefaultPolicy>(value.clone()).map_err(
                 |e| {
@@ -306,17 +294,18 @@ pub(crate) fn validate_set_value(path: &str, value: &Value) -> Result<(), AmErro
                 ));
             }
         }
-        "store.sqlite_path" => {
+        // A name or a file path: text with something in it.
+        "bank.fixed" | "store.sqlite_path" | "sync.tls_cert" | "sync.tls_key" | "sync.tls_ca" => {
             let Some(s) = value.as_str() else {
                 return Err(AmError::new(
                     ErrorCode::InvalidType,
-                    "store.sqlite_path must be a string",
+                    format!("{path} must be a string"),
                 ));
             };
             if s.is_empty() {
                 return Err(AmError::new(
                     ErrorCode::OutOfRange,
-                    "store.sqlite_path must be non-empty",
+                    format!("{path} must be non-empty"),
                 ));
             }
         }
