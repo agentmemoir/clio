@@ -21,7 +21,10 @@
 //!
 //! Keep this module focused on the record of the choice.
 
-use super::{KeySource, MARKER_NAME, marker_path, read, write};
+use super::{
+    KeySource, MARKER_NAME, SYNC_MARKER_NAME, marker_path, read, record, recorded,
+    sync_marker_path, write,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -199,6 +202,65 @@ fn a_link_at_the_marker_is_refused_and_its_target_is_never_repeated() {
     assert!(read(Some(&dir.marker())).is_err(), "a link is not followed");
 }
 
+/// Regression for #980: on Windows the marker was opened through a link.
+#[cfg(windows)]
+#[test]
+fn a_reparse_point_at_the_marker_is_refused_and_its_target_is_never_repeated() {
+    let dir = TempDir::new("reparse");
+    let target = dir.0.join("victim.txt");
+    fs::write(&target, "keystore\n").expect("the target is written");
+    std::os::windows::fs::symlink_file(&target, dir.marker()).expect("plant the link");
+    let error = read(Some(&dir.marker())).expect_err("a link is not followed");
+    assert!(
+        !error.message.contains("keystore\n"),
+        "the error never repeats the target: {}",
+        error.message
+    );
+}
+
+/// A reparse point that is no link (a cloud placeholder, a deduplicated file)
+/// is an ordinary file. A test tag with no filter behind it cannot be read, so
+/// the normal open reports the system's error, never the link refusal.
+#[cfg(windows)]
+#[test]
+fn a_reparse_point_that_is_no_link_is_not_refused_as_one() {
+    let dir = TempDir::new("reparse-plain");
+    fs::write(dir.marker(), "keystore\n").expect("the marker is written");
+    let set = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            SET_PLAIN_REPARSE_TAG,
+        ])
+        .env("CLIO_TEST_REPARSE", dir.marker())
+        .status()
+        .expect("powershell runs");
+    assert!(set.success(), "the test tag is set");
+    let error = read(Some(&dir.marker())).expect_err("no filter serves the test tag");
+    assert!(
+        !error.message.contains("link or junction"),
+        "not judged as a link: {}",
+        error.message
+    );
+}
+
+/// Sets reparse tag 0x100 (not Microsoft, not a name surrogate) on a file.
+#[cfg(windows)]
+const SET_PLAIN_REPARSE_TAG: &str = r#"
+$ErrorActionPreference = 'Stop'
+$sig = '[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern SafeFileHandle CreateFileW(string n, uint a, uint s, IntPtr p, uint d, uint f, IntPtr t); [DllImport("kernel32.dll", SetLastError = true)] public static extern bool DeviceIoControl(SafeFileHandle h, uint c, byte[] i, int il, IntPtr o, int ol, out int r, IntPtr ov);'
+$k = Add-Type -MemberDefinition $sig -Name K -Namespace W -UsingNamespace Microsoft.Win32.SafeHandles -PassThru
+$h = $k::CreateFileW($env:CLIO_TEST_REPARSE, 0x40000000, 0, [IntPtr]::Zero, 3, 0x02200000, [IntPtr]::Zero)
+$b = New-Object byte[] 28
+[BitConverter]::GetBytes([uint32]0x100).CopyTo($b, 0)
+$b[4] = 4
+[Guid]::NewGuid().ToByteArray().CopyTo($b, 8)
+$r = 0
+if (-not $k::DeviceIoControl($h, 0x900A4, $b, $b.Length, [IntPtr]::Zero, 0, [ref]$r, [IntPtr]::Zero)) { exit 1 }
+$h.Close()
+"#;
+
 #[cfg(unix)]
 #[test]
 fn a_fifo_at_the_marker_is_refused_without_waiting() {
@@ -233,4 +295,45 @@ fn an_oversized_marker_is_refused() {
         read(Some(&dir.marker())).is_err(),
         "a long file is not a record"
     );
+}
+
+#[test]
+fn a_store_displays_as_the_word_its_record_holds() {
+    for source in KeySource::ALL {
+        assert_eq!(source.to_string(), source.as_str());
+    }
+}
+
+#[test]
+fn the_sync_record_sits_beside_the_sync_key_file() {
+    let file = Path::new("/keys/sync.key");
+    assert_eq!(
+        sync_marker_path(Some(file)),
+        Some(PathBuf::from("/keys").join(SYNC_MARKER_NAME))
+    );
+    assert_eq!(sync_marker_path(None), None);
+}
+
+#[test]
+fn a_write_with_no_key_directory_is_refused() {
+    let error = write(None, KeySource::File).expect_err("there is nowhere to write");
+    assert_eq!(error.code, clio_types::ErrorCode::ConfigCorrupt);
+}
+
+#[test]
+fn the_first_record_wins_and_is_read_back() {
+    let dir = TempDir::new("record");
+    let key_file = dir.0.join("clio.key").display().to_string();
+    let get = |name: &str| (name == "CLIO_KEY_FILE").then(|| key_file.clone());
+    assert_eq!(recorded(&get), None, "nothing is recorded yet");
+    assert_eq!(
+        record(&get, KeySource::Keystore).expect("recorded"),
+        KeySource::Keystore
+    );
+    assert_eq!(
+        record(&get, KeySource::File).expect("read back"),
+        KeySource::Keystore,
+        "a second choice does not replace the first"
+    );
+    assert_eq!(recorded(&get), Some(KeySource::Keystore));
 }

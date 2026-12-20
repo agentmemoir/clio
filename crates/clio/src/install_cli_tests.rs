@@ -352,3 +352,17 @@ fn current_exe_names_the_live_process_executable() {
     assert_eq!(exe, std::env::current_exe().expect("resolves"));
     assert!(exe.is_file(), "must name a real file: {}", exe.display());
 }
+
+#[test]
+fn a_relative_codex_home_is_refused_before_any_skill_file_is_written() {
+    let home = std::env::temp_dir().join(format!("clio-relative-codex-{}", std::process::id()));
+    std::fs::create_dir_all(&home).expect("the home can be created");
+    let env = DirectWriteEnv::with(OsLayout::Linux, home.clone(), None, None, None)
+        .with_codex_home(PathBuf::from("relative/codex"));
+    let record = crate::agent_harness::resolve("codex").expect("codex is registered");
+    let result = install_skill_step(record, &env, false);
+    let entries = std::fs::read_dir(&home).expect("readable").count();
+    std::fs::remove_dir_all(&home).expect("the home is removed");
+    assert_eq!(entries, 0, "nothing is written under the home");
+    assert!(result.expect_err("refused").contains("CODEX_HOME"));
+}

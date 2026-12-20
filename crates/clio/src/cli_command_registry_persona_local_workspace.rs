@@ -113,7 +113,7 @@ const SOURCE_TYPE: Flag = Flag::choice(
 const SOURCE_TEXT: Flag = Flag::text(
     "source-text",
     "TEXT",
-    "`canonical_put_call` sets the `source_text`.",
+    "`canonical_put_call` sets the `source_text`. At most 65536 UTF-8 bytes; a longer value is refused.",
 );
 
 /// The `--context C` of `canonical put`.

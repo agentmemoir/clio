@@ -29,6 +29,12 @@ fn usage_error_exits_two_with_usage_code() {
 }
 
 #[test]
+fn a_usage_error_redacts_an_address_password() {
+    let error = CliError::usage("bad value `postgres://u:topsecret@h/db`");
+    assert_eq!(error.message(), "bad value `postgres://***@h/db`");
+}
+
+#[test]
 fn usage_hint_carries_the_hint() {
     let error = CliError::usage_hint("missing query", "try `clio recall QUERY`");
     assert_eq!(error.hint(), Some("try `clio recall QUERY`"));

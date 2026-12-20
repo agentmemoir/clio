@@ -271,9 +271,11 @@ pub fn lexical_text(item: &MemoryItem) -> Option<String> {
     Some(scrub_embed_text(&parts.join(" ")))
 }
 
-/// Compact JSON text of a snapshot (keys + values, identifier-heavy).
+/// Compact JSON text of a snapshot (keys + values, identifier-heavy), with
+/// secret fields masked by name: the inline scrub cannot see a quoted key.
 fn snapshot_text(snapshot: &serde_json::Value) -> String {
-    serde_json::to_string(snapshot).expect("snapshot JSON serializes")
+    serde_json::to_string(&clio_config::secret::scrubbed_clone(snapshot))
+        .expect("snapshot JSON serializes")
 }
 
 /// Best-effort inline secret redaction (full hygiene is owned by hygiene tooling).

@@ -355,3 +355,35 @@ fn an_older_item_payload_loses_last_writer_wins() {
     let got = store.get_memory_item(bank, "i-1").unwrap().expect("item");
     assert_eq!(got.gist.as_deref(), Some("newer"));
 }
+
+/// A peer cannot hide a stored fact by closing it before it began.
+#[test]
+fn a_peer_close_before_the_rows_start_is_dead_lettered() {
+    let (store, _kms) = fixture();
+    let bank = "b-close";
+    let first = upsert("m-first", bank, "2026-06-01T00:00:00Z", "dev-a", "kept");
+    assert_eq!(apply(&store, None, &first), ApplyOutcome::Applied);
+    let before = store.get_memory_item(bank, "i-1").unwrap().unwrap();
+    let mut value = serde_json::to_value(&before).unwrap();
+    value["valid_until"] = json!("2020-01-01T00:00:00Z");
+    value["updated_at"] = json!("2026-07-01T00:00:00Z");
+    let close = env(
+        "m-close",
+        bank,
+        ENTITY_KIND_ITEM,
+        "i-1",
+        OP_UPSERT,
+        "2026-07-01T00:00:00Z",
+        "dev-z",
+        value,
+    );
+
+    let outcome = apply(&store, None, &close);
+
+    assert!(
+        matches!(outcome, ApplyOutcome::DeadLettered { .. }),
+        "{outcome:?}"
+    );
+    let row = store.get_memory_item(bank, "i-1").unwrap().unwrap();
+    assert_eq!(row.valid_until, None);
+}

@@ -24,7 +24,7 @@
 
 use crate::schema_defs::{
     EPISTEMIC_KINDS, SEMANTIC_CATEGORIES, SOURCE_TYPES, ToolDef, b, bank_actor, context_prop, en,
-    num, s,
+    num, s, source_text_prop,
 };
 use serde_json::Value;
 
@@ -122,7 +122,7 @@ pub fn additive_defs() -> Vec<ToolDef> {
                         "description": "Optional authoritative structured snapshot (verified against source_text). It may carry only the non-empty leaves entity, amount, and date; any other non-empty leaf is rejected."
                     }),
                 ),
-                ("source_text", s("Span haystack for snapshot verification; required with a snapshot and rejected without one.")),
+                ("source_text", source_text_prop("Span haystack for snapshot verification; required with a snapshot and rejected without one.")),
                 ("evidence_ref", s("Optional evidence reference.")),
                 ("category", en("Semantic category of the slot value.", SEMANTIC_CATEGORIES)),
                 ("epistemic_kind", en("Fact or belief.", &EPISTEMIC_KINDS)),
@@ -187,7 +187,7 @@ pub fn additive_defs() -> Vec<ToolDef> {
                 ("source_type", en("Provenance source type.", &SOURCE_TYPES)),
                 ("confidence", num("Optional confidence.")),
                 ("evidence_ref", s("Provenance alias.")),
-                ("source_text", s("Span haystack for snapshot verification; required with a snapshot and rejected without one.")),
+                ("source_text", source_text_prop("Span haystack for snapshot verification; required with a snapshot and rejected without one.")),
                 context_prop(),
             ]
             .into_iter()

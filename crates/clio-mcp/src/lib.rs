@@ -32,6 +32,7 @@
 #![allow(clippy::missing_panics_doc)]
 #![allow(clippy::module_name_repetitions)]
 
+mod additive_shared_tools;
 pub mod additive_tools;
 mod arg_contract;
 pub mod batch_preflight;
@@ -66,6 +67,8 @@ pub mod ops_tools;
 pub mod portability_tools;
 mod pressure;
 mod principal;
+#[cfg(test)]
+mod readme_tests;
 
 /// The catalogue one dispatch is bounded by. A caller names the scope it
 /// serves: an MCP client transport advertises, a command-line verb binds.
@@ -80,6 +83,7 @@ pub mod protocol;
 pub mod provider_adapter;
 mod provider_credentials;
 mod provider_destination;
+mod provider_http;
 mod read_compose;
 pub mod read_explain;
 mod read_history;

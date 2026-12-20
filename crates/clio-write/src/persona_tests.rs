@@ -129,6 +129,7 @@ fn adapter_fails_closed() {
         timestamp: "2024-02-01",
         continuous_sink: &sink,
         triple_sink: &crate::triple::TripleVecSink::default(),
+        admission: crate::update::update_tests::gate(),
     })
     .unwrap();
     match out {

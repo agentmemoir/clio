@@ -142,13 +142,22 @@
       "max_tokens": 30104
     },
     {
+      "decision_id": "mcp-source-text-byte-bound-2026-12-20",
+      "date": "2026-12-20",
+      "reason": "The source_text property of the verifying write tools now publishes maxLength 65536 and states the UTF-8 byte maximum, as context does. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "4174594645e134fa12a411da91476f478e547fb7",
+      "candidate_sha256": "475f00feb2c4f1606095c7685d502e261c45173b8228213f9778a296b9990128",
+      "max_bytes": 140819,
+      "max_tokens": 30189
+    },
+    {
       "decision_id": "mcp-source-type-belief-only-wording-2026-12-20",
       "date": "2026-12-20",
-      "reason": "The server sets a belief's source type, so canonical_put and triple_add no longer call source_type required. The shorter wording takes the canonical tools array to 140513 bytes and 30104 cl100k_base tokens. This record covers the new candidate digest at a ceiling below the previous record's 140529 bytes and at the same 30104 tokens.",
-      "base_commit": "4174594645e134fa12a411da91476f478e547fb7",
-      "candidate_sha256": "2693dee05d122d3d5f343a0095c57463a218d77e58fed4a9dc5f888b06768cea",
-      "max_bytes": 140513,
-      "max_tokens": 30104
+      "reason": "The server sets a belief's source type, so canonical_put and triple_add no longer call source_type required. The shorter wording takes the canonical tools array to 140803 bytes and 30189 cl100k_base tokens. This record covers the new candidate digest at a ceiling below the previous record's 140819 bytes and at the same 30189 tokens.",
+      "base_commit": "df5ef5e600117a671f815ad2d958b0b720c1aaf0",
+      "candidate_sha256": "9fdde15b70df3956e1023edcd1a31ab3f8e8300f489ea1487428c543530c692f",
+      "max_bytes": 140803,
+      "max_tokens": 30189
     }
   ]
 }

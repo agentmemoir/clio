@@ -297,10 +297,11 @@ fn read_schema_version(store: &dyn OpsStore, findings: &mut Findings) -> Option<
     version
 }
 
-/// Collapse newlines and cap length so driver error text cannot smuggle
-/// multi-line payloads into operator logs.
+/// Redact address credentials, collapse newlines and cap length so driver
+/// error text cannot leak a password or smuggle multi-line payloads into
+/// operator logs.
 fn sanitize(message: &str) -> String {
-    let flat: String = message
+    let flat: String = crate::finding::redact_credentials(message)
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();

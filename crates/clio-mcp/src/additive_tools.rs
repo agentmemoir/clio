@@ -26,7 +26,8 @@
 //!
 //! Keep this module focused on additive tool dispatch.
 
-use crate::runtime::{McpState, SHARED_BANK, StderrSinks, StoreSignals};
+use crate::additive_shared_tools::{shared_discard, shared_store};
+use crate::runtime::{McpState, StderrSinks, StoreSignals};
 use crate::write_tools::{
     admission_policy, opt_bool, opt_context, opt_num, opt_str, recorded_source, req_str,
 };
@@ -87,7 +88,6 @@ pub(crate) fn dispatch_read(
 ) -> Option<Result<Value, AmError>> {
     let result = match name {
         "canonical_get" => canonical_get_tool(state, args),
-        "shared_retrieve" => shared_retrieve(state, args),
         "stats" => stats_tool(state, args),
         "hygiene_audit" | "hygiene_log_list" => {
             crate::hygiene_tools::dispatch_inner(state, name, args)
@@ -261,65 +261,6 @@ fn canonical_get_tool(state: &McpState, args: &Value) -> Result<Value, AmError> 
     }
 }
 
-/// Shared-surface authorization gate + forced `bank="shared"` routing.
-fn shared_args(state: &McpState, name: &str, args: &Value) -> Result<Value, AmError> {
-    if !state.shared_enabled {
-        return Err(AmError::new(
-            ErrorCode::Forbidden,
-            format!("`{name}` requires the deployment to enable the shared bank surface"),
-        ));
-    }
-    if opt_str(args, "bank").is_some() {
-        return Err(AmError::new(
-            ErrorCode::InvalidArgument,
-            format!("`{name}` routes exclusively to the `{SHARED_BANK}` bank; do not pass `bank`"),
-        ));
-    }
-    if opt_str(args, "actor").is_none() {
-        return Err(AmError::new(
-            ErrorCode::InvalidArgument,
-            format!("`{name}` requires explicit caller attribution (`actor`)"),
-        ));
-    }
-    let mut shared = args.clone();
-    shared["bank"] = Value::from(SHARED_BANK);
-    Ok(shared)
-}
-
-/// `shared_store(...)`: gated write into the dedicated shared bank, dispatched
-/// under the same scope as the call that named `shared_store`.
-fn shared_store(
-    state: &McpState,
-    args: &Value,
-    scope: crate::tools_page::ToolScope,
-) -> Result<Value, AmError> {
-    let shared = shared_args(state, "shared_store", args)?;
-    Ok(crate::write_tools::dispatch_in_scope(
-        state, "store", &shared, scope,
-    ))
-}
-
-/// `shared_retrieve(query, ...)`: hybrid search scoped to the shared bank.
-fn shared_retrieve(state: &McpState, args: &Value) -> Result<Value, AmError> {
-    let shared = shared_args(state, "shared_retrieve", args)?;
-    crate::read_retrieve::dispatch(state, "retrieve", &shared)
-        .expect("retrieve is a bound read tool")
-}
-
-/// `shared_discard(item_id, reason, confirm)`: confirmed ops removal from the
-/// shared bank (telemetry written by the discard path), dispatched under the
-/// same scope as the call that named `shared_discard`.
-fn shared_discard(
-    state: &McpState,
-    args: &Value,
-    scope: crate::tools_page::ToolScope,
-) -> Result<Value, AmError> {
-    let shared = shared_args(state, "shared_discard", args)?;
-    Ok(crate::write_tools::dispatch_in_scope(
-        state, "discard", &shared, scope,
-    ))
-}
-
 /// `validate(item_id, action, note?, new_content?)`: reviewer loop routing.
 fn validate_tool(state: &McpState, args: &Value) -> Result<Value, AmError> {
     let ctx = state.resolve_ctx(args)?;
@@ -438,11 +379,8 @@ fn flag_band_count(state: &McpState, bank: &str, now: &str) -> Option<u64> {
 }
 
 #[cfg(test)]
-#[path = "additive_tools_shared_tests.rs"]
-mod additive_tools_shared_tests;
-#[cfg(test)]
 #[path = "additive_tools_test_support_tests.rs"]
-mod additive_tools_test_support_tests;
+pub(crate) mod additive_tools_test_support_tests;
 #[cfg(test)]
 #[path = "additive_tools_tests.rs"]
 mod additive_tools_tests;

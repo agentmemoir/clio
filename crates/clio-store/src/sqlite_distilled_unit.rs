@@ -33,7 +33,7 @@ use crate::distilled_unit::{
     revision_from_i64,
 };
 use crate::item_persist::{open_dual, require_actor, seal_dual, seal_dual_content};
-use crate::migrate::{IntoAmError, close_stamp};
+use crate::migrate::{IntoAmError, close_stamp, refuse_close_before_start};
 use crate::sqlite::SqliteStore;
 use clio_types::{AmError, ErrorCode, MemoryItem};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -315,15 +315,17 @@ impl SqliteStore {
         let prior_id = revision_prior_id(record)?;
         self.with_conn(|conn| {
             let tx = conn.transaction().am("distilled revision begin")?;
-            let prior_from: Option<String> = tx
+            let (prior_from, prior_valid_from): (String, String) = tx
                 .query_row(
-                    "SELECT tx_from FROM items WHERE id = ?1 AND bank_id = ?2",
+                    "SELECT tx_from, valid_from FROM items WHERE id = ?1 AND bank_id = ?2",
                     params![prior_id, record.bank_id],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()
-                .am("distilled revision prior start")?;
-            let close = close_stamp(prior_from.as_deref().unwrap_or_default(), &ts);
+                .am("distilled revision prior start")?
+                .unwrap_or_default();
+            refuse_close_before_start(&prior_id, &prior_valid_from, &ts)?;
+            let close = close_stamp(&prior_from, &ts);
             let n = tx
                 .execute(
                     "UPDATE items
@@ -338,9 +340,8 @@ impl SqliteStore {
                     format!("prior revision `{prior_id}` is already closed or missing"),
                 ));
             }
-            // The item-create transaction body handles subject keys, the audit
-            // row, and the index enqueue; the lineage column points at the
-            // closed prior, mirroring the correction insert.
+            // The create body handles subject keys, the audit row and the index
+            // enqueue; lineage points at the closed prior, as in a correction.
             crate::sqlite_memory::create_memory_item_tx(&tx, new_item, &cipher, &dek_ref, actor)?;
             tx.execute(
                 "UPDATE items SET corrects_item_id = ?1 WHERE id = ?2 AND bank_id = ?3",
