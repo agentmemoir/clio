@@ -199,11 +199,10 @@ check_key_pin() {
 # octal mode, and macOS ships the BSD one. Anything that is not the two fields
 # this expects is an error rather than a mode of zero.
 dir_mode_owner() {
-    # -L reads the directory a link names, which is where the binary is written.
-    if stat -L -c '%a %u' "$1" >/dev/null 2>&1; then
-        stat_line="$(stat -L -c '%a %u' "$1")"
+    if stat -c '%a %u' "$1" >/dev/null 2>&1; then
+        stat_line="$(stat -c '%a %u' "$1")"
     else
-        stat_line="$(stat -L -f '%Lp %u' "$1")" || return 1
+        stat_line="$(stat -f '%Lp %u' "$1")" || return 1
     fi
     case "$stat_line" in
         [0-7]*" "[0-9]*) printf '%s\n' "$stat_line" ;;
@@ -216,15 +215,25 @@ dir_mode_owner() {
 # created.
 # A directory that does not exist yet is judged by the nearest one that does,
 # because that is the one it will be created inside.
+# Links on the way to that directory are resolved once, here: the directory
+# judged is the physical one, and INSTALL_PATH names it with no link in it, so
+# a link retargeted after this check cannot move the write somewhere else.
 check_install_dir() {
     probe="$INSTALL_DIR"
+    rest=""
     while [ ! -d "$probe" ]; do
         case "$probe" in
-            */*) probe="${probe%/*}" ;;
-            *) probe="." ;;
+            */*) rest="/${probe##*/}$rest"; probe="${probe%/*}" ;;
+            *) rest="/$probe$rest"; probe="." ;;
         esac
         [ -n "$probe" ] || probe="/"
     done
+    probe="$(CDPATH='' cd -P -- "$probe" && pwd -P)" \
+        || die "could not resolve $INSTALL_DIR to a directory, so this install cannot check that it is safe"
+    case "$probe" in
+        /) INSTALL_PATH="${rest:-/}" ;;
+        *) INSTALL_PATH="$probe$rest" ;;
+    esac
 
     info="$(dir_mode_owner "$probe")" \
         || die "could not read the permissions of $probe with stat, so this install cannot check that the directory is safe"
@@ -319,15 +328,15 @@ release is wrong or the transfer was altered."
     # Created with the caller's umask plus group and other write removed, so the
     # check above accepts this directory on the next run and a stricter umask
     # still applies.
-    (umask "$(printf '%o' "$((0$(umask) | 022))")" && mkdir -p "$INSTALL_DIR")
+    (umask "$(printf '%o' "$((0$(umask) | 022))")" && mkdir -p "$INSTALL_PATH")
     # Install to a fresh name in the destination directory and rename, so a
     # download that is interrupted here cannot leave a half-written binary on
     # the user's PATH under the real name. mktemp creates that name itself, so
     # an entry already sitting at a name of this shape is never written through.
-    staging="$(mktemp "$INSTALL_DIR/.$BIN_NAME.new.XXXXXX")"
+    staging="$(mktemp "$INSTALL_PATH/.$BIN_NAME.new.XXXXXX")"
     cp "$workdir/$BIN_NAME-$target/$BIN_NAME" "$staging"
     chmod 755 "$staging"
-    mv "$staging" "$INSTALL_DIR/$BIN_NAME"
+    mv "$staging" "$INSTALL_PATH/$BIN_NAME"
 
     log "installed $INSTALL_DIR/$BIN_NAME"
 
