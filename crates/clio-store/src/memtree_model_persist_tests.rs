@@ -127,11 +127,15 @@ fn a_re_persisted_node_keeps_its_first_created_at() {
     );
 }
 
+/// Regression for #1027: the test opened the shared `public` schema and so
+/// depended on what earlier tests had left there. It now bootstraps a private
+/// schema of its own, so the tables it reads are the ones its open created.
 #[test]
 fn postgres_memtree_parity() {
     let _guard = crate::lock_pg_test();
     let url = crate::db_url::postgres_url_from_env();
-    let store = crate::postgres::PostgresStore::open(&url, Arc::new(LocalDevKms::new())).unwrap();
+    let scoped = crate::pg_scoped_schema::ScopedSchema::new(&url);
+    let store = scoped.open();
     let id = format!("mt-{}", uuid_like());
     let mut node = sample_node("bank-pg", &id);
     node.item_id = Some(format!("item-{id}"));

@@ -103,7 +103,7 @@ fn pg_has_interval(client: &mut postgres::Client) -> Result<bool, AmError> {
         .query_one(
             "SELECT EXISTS (
                 SELECT 1 FROM information_schema.tables
-                WHERE table_schema = 'public' AND table_name = 'memtree_nodes'
+                WHERE table_schema = current_schema() AND table_name = 'memtree_nodes'
              )",
             &[],
         )
@@ -116,7 +116,7 @@ fn pg_has_interval(client: &mut postgres::Client) -> Result<bool, AmError> {
         .query_one(
             "SELECT EXISTS (
                 SELECT 1 FROM information_schema.columns
-                WHERE table_schema = 'public' AND table_name = 'memtree_nodes'
+                WHERE table_schema = current_schema() AND table_name = 'memtree_nodes'
                   AND column_name = 'interval_start'
              )",
             &[],
@@ -132,17 +132,17 @@ pub(crate) fn ensure_memtree_shape_pg(client: &mut postgres::Client) -> Result<(
         return Ok(());
     }
     let rows: i64 = client
-        .query_one("SELECT COUNT(*) FROM public.memtree_nodes", &[])
+        .query_one("SELECT COUNT(*) FROM memtree_nodes", &[])
         .am("pg memtree count")?
         .get(0);
     if rows > 0 {
         return Err(AmError::new(
             clio_types::ErrorCode::ConfigCorrupt,
-            format!("refusing to wipe public.memtree_nodes holding {rows} row(s)"),
+            format!("refusing to wipe memtree_nodes holding {rows} row(s)"),
         ));
     }
     client
-        .batch_execute("DROP TABLE IF EXISTS public.memtree_nodes;")
+        .batch_execute("DROP TABLE IF EXISTS memtree_nodes;")
         .am("drop stale pg memtree")?;
     client
         .batch_execute(MEMTREE_DDL)
@@ -286,6 +286,45 @@ mod tests {
         assert!(pg_has_interval(&mut client).unwrap());
     }
 
+    /// The guard reads the schema an open creates its tables in, so a store on
+    /// a private schema repairs its own table and leaves `public` alone.
+    #[test]
+    fn postgres_guard_reads_the_current_schema() {
+        let _guard = crate::lock_pg_test();
+        let url = crate::db_url::postgres_url_from_env();
+        let mut public = crate::pg_tls::connect(&url).unwrap();
+        public.batch_execute(MEMTREE_DDL).unwrap();
+        let scoped = crate::pg_scoped_schema::ScopedSchema::new(&url);
+        let mut client = crate::pg_tls::connect(scoped.url()).unwrap();
+        client
+            .batch_execute(
+                "CREATE TABLE memtree_nodes (
+                   id text PRIMARY KEY,
+                   bank_id text NOT NULL,
+                   created_at text NOT NULL,
+                   updated_at text NOT NULL
+                 );",
+            )
+            .unwrap();
+        assert!(
+            !pg_has_interval(&mut client).unwrap(),
+            "the stale private table is seen"
+        );
+        ensure_memtree_shape_pg(&mut client).unwrap();
+        assert!(
+            pg_has_interval(&mut client).unwrap(),
+            "the private table is repaired"
+        );
+        let kept: bool = public
+            .query_one(
+                "SELECT to_regclass('public.memtree_nodes') IS NOT NULL",
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        assert!(kept, "public.memtree_nodes is untouched");
+    }
+
     #[test]
     fn postgres_refuse_wipe_with_rows() {
         let _guard = crate::lock_pg_test();
@@ -311,10 +350,20 @@ mod tests {
             .unwrap();
         let err = ensure_memtree_shape_pg(&mut client).unwrap_err();
         assert_eq!(err.code, clio_types::ErrorCode::ConfigCorrupt);
-        // Restore proper shape for other tests sharing the DB.
+        // Restore the current table for other tests sharing the DB. The guard
+        // alone recreates nothing once the table is gone, and the database's
+        // bootstrap stamp stays current, so an open would skip the DDL (#1027).
         client
             .batch_execute("DROP TABLE IF EXISTS public.memtree_nodes;")
             .unwrap();
-        ensure_memtree_shape_pg(&mut client).unwrap();
+        client.batch_execute(MEMTREE_DDL).unwrap();
+        let restored: bool = client
+            .query_one(
+                "SELECT to_regclass('public.memtree_nodes') IS NOT NULL",
+                &[],
+            )
+            .unwrap()
+            .get(0);
+        assert!(restored, "public.memtree_nodes is restored for later opens");
     }
 }
