@@ -88,6 +88,23 @@ fn a_listed_remote_passes_the_rule() {
     assert!(err.message.contains("sync.allow_remotes"), "{err:?}");
 }
 
+/// The TLS form of a listed peer is that peer; the plain form of a TLS entry
+/// is not admitted.
+#[test]
+fn a_listed_host_port_admits_its_tls_form_and_not_the_reverse() {
+    let forbidden = |listed: &str, remote: &str| {
+        let st = bound(&[listed], Actor::Agent);
+        transfer_with(&st, &json!({ "remote": remote }), "push", &|_| None)
+            .expect_err("no key is recorded, so the run stops at custody at the latest")
+            .message
+            .contains("sync.allow_remotes")
+    };
+    assert!(!forbidden("127.0.0.1:1", "https://127.0.0.1:1"));
+    assert!(!forbidden("https://127.0.0.1:1", "https://127.0.0.1:1"));
+    assert!(forbidden("https://127.0.0.1:1", "127.0.0.1:1"));
+    assert!(forbidden("127.0.0.1:1", "https://127.0.0.1:2"));
+}
+
 #[test]
 fn an_administrator_and_the_local_owner_may_name_any_remote() {
     let admin = bound(&[], Actor::Harness);

@@ -52,8 +52,12 @@ pub struct SyncClientConfig {
     pub store: Arc<dyn Store>,
     /// Sync journal / cursors / conflicts / DLQ view of the same backend.
     pub sync: Arc<dyn SyncStore>,
-    /// Remote endpoint `host:port` (push works without any local serve).
+    /// Remote endpoint (push works without any local serve): `host:port` for
+    /// plain HTTP, `https://host:port` for TLS.
     pub remote: Option<String>,
+    /// PEM file of extra roots an `https://` remote may chain to, beside the
+    /// bundled public roots; a self-signed or private-CA server needs it.
+    pub tls_ca: Option<std::path::PathBuf>,
     /// Bearer token for the remote (masked on status).
     pub token: Option<String>,
     /// Optional client-side encryption keys, newest first: content leaves the
@@ -301,6 +305,7 @@ fn pull_bank(
         };
         let response: PullResponse = post_json(
             remote,
+            cfg.tls_ca.as_deref(),
             "/sync/pull",
             cfg.token.as_deref(),
             &serde_json::to_value(&request).expect("serialize pull request"),

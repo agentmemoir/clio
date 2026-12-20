@@ -84,6 +84,8 @@ pub(crate) fn start_serve(
         max_envelope_skew_secs: Some(state.sync_max_envelope_skew_secs()),
         device_id: state.device_id.clone(),
         sync_key: serve_sync_key(env)?,
+        tls: clio_mcp::sync_tls::server_tls(state)
+            .map_err(|error| CliError::from_am_error(&error))?,
     };
     let server = sync_serve_with_denial(options, denial_probe(env)?)
         .map_err(|error| CliError::from_am_error(&error))?;

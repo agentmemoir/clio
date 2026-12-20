@@ -31,7 +31,7 @@ What a credential proves after authentication: the actor and the bank list its r
 Two exposures an operator should know about:
 
 - The token file is the only credential source. No secret is passed on the command line or in the environment, so no secret appears in the process list (`ps`).
-- Neither this transport nor the sync transport terminates TLS. They speak cleartext HTTP and authenticate per request, so the bearer token crosses the network in the clear and an on-path observer can replay it. Publish a port only behind a trusted network boundary. For this transport, a reverse proxy that terminates TLS can front the port, because an MCP client speaks TLS to the proxy. The sync client speaks plain HTTP only, so it cannot use such a proxy: reach a public sync bind through an encrypted tunnel such as an SSH port forward or a VPN.
+- This transport does not terminate TLS. It speaks cleartext HTTP and authenticates per request, so the bearer token crosses the network in the clear and an on-path observer can replay it. Publish a port only behind a trusted network boundary, or front it with a reverse proxy that terminates TLS. The sync transport speaks TLS natively: `sync serve` serves TLS when the operator sets `sync.tls_cert` and `sync.tls_key`, and a client reaches it with an `https://host:port` remote, trusting the bundled public roots plus the roots in `sync.tls_ca`. Without those settings sync is plain HTTP, with the same cleartext token; reach such a public sync bind through an encrypted tunnel such as an SSH port forward or a VPN.
 
 The Clio-managed PostgreSQL setup is unchanged by any of this: loopback-only, no password (`trust`), by design for local development and the Compose flow.
 

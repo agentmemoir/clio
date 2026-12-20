@@ -159,8 +159,10 @@ const ALLOW_REMOTES_POINTER: &str = "/sync/allow_remotes";
 /// name any remote, exactly as the administrative verbs allow. Every other
 /// caller may name only a remote the operator listed in `sync.allow_remotes`;
 /// the compare is the whole `host:port`, case-insensitive, so a listed relay
-/// does not open its neighbours. No remote at all is left to the client, which
-/// refuses it with its own error and connects nowhere.
+/// does not open its neighbours. A listed `host:port` also admits
+/// `https://host:port`, the same peer over TLS; an entry written with
+/// `https://` admits only that form, never plain HTTP. No remote at all is left
+/// to the client, which refuses it with its own error and connects nowhere.
 ///
 /// # Errors
 /// [`ErrorCode::Forbidden`] naming the setting when the remote is not listed.
@@ -168,10 +170,12 @@ fn require_allowed_remote(state: &McpState, remote: Option<&str>) -> Result<(), 
     let Some(remote) = remote.map(str::trim) else {
         return Ok(());
     };
+    let over_tls = remote.strip_prefix("https://");
     if state.authorize_admin().is_ok()
-        || allowed_remotes(state)
-            .iter()
-            .any(|r| r.eq_ignore_ascii_case(remote))
+        || allowed_remotes(state).iter().any(|r| {
+            r.eq_ignore_ascii_case(remote)
+                || over_tls.is_some_and(|peer| r.eq_ignore_ascii_case(peer))
+        })
     {
         return Ok(());
     }

@@ -209,6 +209,7 @@ pub(crate) fn push_bank(
     };
     let response: PushAck = post_json(
         remote,
+        cfg.tls_ca.as_deref(),
         "/sync/push",
         cfg.token.as_deref(),
         &serde_json::to_value(&payload).expect("serialize payload"),
