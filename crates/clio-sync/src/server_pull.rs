@@ -32,7 +32,6 @@
 //!
 //! Keep this module focused on the pull route.
 
-use super::server_push_decode::MAX_PUSH_VALUES;
 use crate::credential::AuthOutcome;
 use crate::protocol::{
     PullRequest, PullResponse, SyncContent, SyncMutation, decode_cursor, encode_cursor,
@@ -41,7 +40,7 @@ use crate::server::{ServeOptions, bank_authorized};
 use crate::server_conn::{write_json, write_status_error};
 use crate::tls::Conn;
 use clio_store::{DekProvider, SyncJournalRow};
-use clio_types::{AmError, ErrorCode, json_value_bound};
+use clio_types::{AmError, ErrorCode};
 
 /// The status a pull refusal answers with: a bank a recorded denial covers is a
 /// `403`; an unreadable authority is the server's own failure (`500`).
@@ -110,13 +109,8 @@ pub(crate) fn handle_pull(
     // a large sealed payload, and the response is serialized whole before it is
     // written. Assemble the page against a byte budget, always keeping the
     // first row so a client makes progress and resumes from its cursor.
-    //
-    // The page is also held within a value budget of one push body's bound, so
-    // a page of rows with many small values stays within the bound a client
-    // judges the response by (`MAX_RESPONSE_VALUES`).
     let mut mutations = Vec::new();
     let mut bytes = 0usize;
-    let mut values = 0usize;
     let mut last_seq = since;
     let mut consumed = 0usize;
     for row in &rows {
@@ -130,18 +124,13 @@ pub(crate) fn handle_pull(
             continue;
         }
         let mutation = journal_row_to_mutation(options.kms.as_ref(), row)?;
-        let encoded = serde_json::to_vec(&mutation)
-            .map_err(|e| AmError::new(ErrorCode::Internal, format!("measure pull row: {e}")))?;
-        let size = encoded.len();
-        let count = json_value_bound(&encoded);
-        if !mutations.is_empty()
-            && (bytes.saturating_add(size) > crate::PULL_RESPONSE_BYTE_BUDGET
-                || values.saturating_add(count) > MAX_PUSH_VALUES)
-        {
+        let size = serde_json::to_vec(&mutation)
+            .map_err(|e| AmError::new(ErrorCode::Internal, format!("measure pull row: {e}")))?
+            .len();
+        if !mutations.is_empty() && bytes.saturating_add(size) > crate::PULL_RESPONSE_BYTE_BUDGET {
             break;
         }
         bytes = bytes.saturating_add(size);
-        values = values.saturating_add(count);
         mutations.push(mutation);
         last_seq = row.seq;
         consumed += 1;

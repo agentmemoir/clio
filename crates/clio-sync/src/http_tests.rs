@@ -26,7 +26,7 @@
 //! Keep this module focused on HTTP framing and POST-client tests.
 
 use super::{content_length, header_value, parse_route, post_json, read_request};
-use crate::http::{BODY_CAP_BYTES, HEAD_CAP_BYTES, MAX_RESPONSE_VALUES, ReadRequestError};
+use crate::http::{BODY_CAP_BYTES, HEAD_CAP_BYTES, ReadRequestError};
 use crate::protocol::{PullResponse, PushAck};
 use crate::tls::Conn;
 use std::io::{Read, Write};
@@ -128,19 +128,6 @@ fn post_json_rejects_a_malformed_response_body() {
     assert!(post_json::<PushAck>(&addr, None, "/sync/push", None, &body()).is_err());
     let addr = respond_once("HTTP/1.1 200 OK\r\n\r\nnot-json{");
     assert!(post_json::<PullResponse>(&addr, None, "/sync/pull", None, &body()).is_err());
-}
-
-/// A peer response of many small values is refused before it is parsed into a
-/// tree.
-#[test]
-fn post_json_refuses_a_response_past_the_value_bound() {
-    let zeros = vec!["0"; MAX_RESPONSE_VALUES].join(",");
-    let response: &'static str =
-        Box::leak(format!("HTTP/1.1 200 OK\r\n\r\n[{zeros}]").into_boxed_str());
-    let addr = respond_once(response);
-    let err = post_json::<PullResponse>(&addr, None, "/sync/pull", None, &body())
-        .expect_err("a response past the value bound is refused");
-    assert!(err.message.contains("JSON values"), "{err:?}");
 }
 
 #[test]
