@@ -42,16 +42,16 @@ shim="$repo_root/scripts/gate-shim"
 }
 
 # GNU stat and BSD stat disagree on the flag and on the format name for the
-# octal mode, and macOS ships the BSD one. Anything that is not an octal mode
-# is an error rather than a mode of zero.
-dir_mode() {
-    if stat -c '%a' "$1" >/dev/null 2>&1; then
-        mode_line=$(stat -c '%a' "$1")
+# octal mode and the owner's uid, and macOS ships the BSD one. Anything that is
+# not the two fields this expects is an error rather than a mode of zero.
+dir_mode_owner() {
+    if stat -c '%a %u' "$1" >/dev/null 2>&1; then
+        mode_line=$(stat -c '%a %u' "$1")
     else
-        mode_line=$(stat -f '%Lp' "$1") || return 1
+        mode_line=$(stat -f '%Mp%Lp %u' "$1") || return 1
     fi
     case "$mode_line" in
-        [0-7]*) printf '%s\n' "$mode_line" ;;
+        [0-7]*" "[0-9]*) printf '%s\n' "$mode_line" ;;
         *) return 1 ;;
     esac
 }
@@ -88,10 +88,11 @@ check_dest() {
         /) dest_path=${rest:-/} ;;
         *) dest_path=$probe$rest ;;
     esac
-    perm=$(dir_mode "$probe") || {
+    info=$(dir_mode_owner "$probe") || {
         echo "gate-install: could not read the permissions of $probe with stat" >&2
         exit 1
     }
+    perm=${info%% *}
     # The leading 0 makes stat's digits parse as the octal mode they are.
     if [ $((0$perm & 022)) -ne 0 ]; then
         echo "gate-install: $probe is writable by group or other, so another account could replace the shims; remove that write access (chmod go-w $probe) or choose a directory only you can write to" >&2
@@ -103,6 +104,29 @@ check_dest() {
         echo "gate-install: $probe is owned by another account, so that account could replace the shims; choose a directory you own" >&2
         exit 1
     fi
+    # A directory above dest that another account can write to or owns lets
+    # that account rename dest away and put its own in its place. The sticky
+    # bit stops a rename by an account that owns neither the directory nor the
+    # entry. probe is physical, so every directory above it is too. The caller
+    # owns probe (checked above), so its uid is the caller's.
+    caller=${info##* }
+    parent=$probe
+    while [ "$parent" != / ]; do
+        parent=${parent%/*}
+        [ -n "$parent" ] || parent=/
+        info=$(dir_mode_owner "$parent") || {
+            echo "gate-install: could not read the permissions of $parent with stat" >&2
+            exit 1
+        }
+        if [ $((0${info%% *} & 022)) -ne 0 ] && [ $((0${info%% *} & 01000)) -eq 0 ]; then
+            echo "gate-install: $parent is writable by group or other without the sticky bit, so another account could replace $probe; choose a directory under ones only you or root can write to" >&2
+            exit 1
+        fi
+        if [ "${info##* }" != "$caller" ] && [ "${info##* }" != 0 ]; then
+            echo "gate-install: $parent is owned by another account, so that account could replace $probe; choose a directory under ones you or root own" >&2
+            exit 1
+        fi
+    done
 }
 
 dest_path=$dest
