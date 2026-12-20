@@ -382,6 +382,11 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     /// Create a unique scratch directory under the system temporary directory.
+    ///
+    /// The directory is created owner-only (`0700`) in the same call, whatever
+    /// the umask, and the create fails on an entry already at the name, so no
+    /// other account can place or swap a member in it. The path is resolved
+    /// once, so the member opens see no link on the way to a member.
     fn new() -> Result<Self, ClassifyRefusal> {
         static SEQUENCE: AtomicU64 = AtomicU64::new(0);
         let nanos = std::time::SystemTime::now()
@@ -398,9 +403,20 @@ impl Scratch {
             "clio-restore-authority-{}-{nanos}-{sequence}",
             std::process::id()
         ));
-        std::fs::create_dir_all(&path)
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder
+            .create(&path)
             .map_err(|error| io_error("creating the scratch directory", &path, &error))?;
-        Ok(Self(path))
+        match std::fs::canonicalize(&path) {
+            Ok(resolved) => Ok(Self(resolved)),
+            Err(error) => {
+                let _ = std::fs::remove_dir(&path);
+                Err(io_error("resolving the scratch directory", &path, &error).into())
+            }
+        }
     }
 
     /// Where the staged members live.

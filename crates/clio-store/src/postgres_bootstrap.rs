@@ -115,18 +115,92 @@ fn settings_exist(client: &mut Client) -> Result<bool, AmError> {
         .map(|row| row.get(0))
 }
 
+/// True when the stamps are current and every table the bootstrap creates
+/// exists. A missing table sends the open through the bootstrap again, which
+/// creates it, so a current stamp never hides a table a write needs.
 fn bootstrap_is_current(client: &mut Client) -> Result<bool, AmError> {
     if !settings_exist(client)? {
         return Ok(false);
     }
-    client
+    let stamped: bool = client
         .query_one(
             "SELECT EXISTS (SELECT 1 FROM schema_settings WHERE key = 'schema_version' AND value = $1)
              AND EXISTS (SELECT 1 FROM schema_settings WHERE key = 'postgres_bootstrap_version' AND value = $2)",
             &[&crate::schema_reshape::SCHEMA_VERSION, &PG_BOOTSTRAP_VERSION],
         )
-        .am("postgres bootstrap version read")
+        .am("postgres bootstrap version read")?
+        .get(0);
+    if !stamped {
+        return Ok(false);
+    }
+    let wanted = bootstrap_tables();
+    let present: Vec<String> = client
+        .query(
+            "SELECT table_name::text FROM information_schema.tables
+             WHERE table_schema = current_schema() AND table_name = ANY($1)",
+            &[&wanted],
+        )
+        .am("postgres bootstrap table probe")?
+        .iter()
         .map(|row| row.get(0))
+        .collect();
+    let missing: Vec<&str> = wanted
+        .iter()
+        .filter(|table| !present.contains(table))
+        .map(String::as_str)
+        .collect();
+    if missing.is_empty() {
+        return Ok(true);
+    }
+    clio_config::log::warn(
+        "postgres bootstrap table missing under a current stamp; running the bootstrap again",
+        &[("tables", &missing.join(","))],
+    );
+    Ok(false)
+}
+
+/// Every table the bootstrap creates: the tables the migrate batch declares,
+/// read from its DDL text so a new table needs no second list, and the vector
+/// table `apply_vector_ddl` declares.
+fn bootstrap_tables() -> Vec<String> {
+    let mut tables = vec!["item_embeddings".to_owned()];
+    for sql in [SQL_CORE, SQL_VECTORS_POSTGRES, SQL_COMPLIANCE_SLOTS] {
+        for name in declared_tables(sql) {
+            if !tables.contains(&name) {
+                tables.push(name);
+            }
+        }
+    }
+    tables
+}
+
+/// The table names `sql` declares with `CREATE TABLE`, comments skipped.
+fn declared_tables(sql: &str) -> Vec<String> {
+    let words: Vec<&str> = sql
+        .lines()
+        .map(|line| line.split("--").next().unwrap_or_default())
+        .flat_map(str::split_whitespace)
+        .collect();
+    let mut names = Vec::new();
+    for (at, pair) in words.windows(2).enumerate() {
+        if !(pair[0].eq_ignore_ascii_case("CREATE") && pair[1].eq_ignore_ascii_case("TABLE")) {
+            continue;
+        }
+        let mut next = at + 2;
+        if words
+            .get(next)
+            .is_some_and(|word| word.eq_ignore_ascii_case("IF"))
+        {
+            next += 3;
+        }
+        if let Some(word) = words.get(next) {
+            let name = word.split('(').next().unwrap_or_default().trim_matches('"');
+            if !name.is_empty() {
+                names.push(name.to_owned());
+            }
+        }
+    }
+    names
 }
 
 /// Distance expression for the active width, honouring the `halfvec` cast.

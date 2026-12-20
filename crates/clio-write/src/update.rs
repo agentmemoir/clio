@@ -297,7 +297,7 @@ fn supersede(args: &UpdateArgs<'_>) -> Result<DiscreteOutcome, AmError> {
         return Err(already_superseded(args.target));
     }
     let timestamp = clio_store::canonical_write_stamp(args.timestamp)?;
-    let replacement = replacement_item(&prior, args.new_value, args.new_item_id, &timestamp);
+    let replacement = replacement_item(&prior, args.new_value, args.new_item_id, &timestamp)?;
     let mut written = None;
     crate::update_gate::admit_replacement(
         &args.admission,
@@ -347,17 +347,18 @@ fn supersede(args: &UpdateArgs<'_>) -> Result<DiscreteOutcome, AmError> {
 /// Taxonomy and context are carried over untouched. The source reference,
 /// admission score and confidence are not: they describe the prior text, so
 /// new text must not report a source or a score the prior revision earned.
+///
+/// # Errors
+/// An object value past [`clio_types::MAX_SNAPSHOT_VALUES`].
 fn replacement_item(
     prior: &MemoryItem,
     new_value: &str,
     new_item_id: &str,
     timestamp: &str,
-) -> MemoryItem {
-    let snapshot = match serde_json::from_str::<serde_json::Value>(new_value) {
-        Ok(v) if v.is_object() => Some(v),
-        _ => None,
-    };
-    MemoryItem {
+) -> Result<MemoryItem, AmError> {
+    let snapshot =
+        clio_types::snapshot_object("new_value", new_value)?.map(serde_json::Value::Object);
+    Ok(MemoryItem {
         id: new_item_id.to_owned(),
         bank_id: prior.bank_id.clone(),
         subject_id: prior.subject_id.clone(),
@@ -378,7 +379,7 @@ fn replacement_item(
         tx_until: None,
         created_at: timestamp.to_owned(),
         updated_at: timestamp.to_owned(),
-    }
+    })
 }
 
 /// Parse the observed value at the trust boundary; no silent coercion.

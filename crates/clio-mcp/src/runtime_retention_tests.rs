@@ -229,3 +229,44 @@ fn successful_persist_keeps_the_stored_change() {
     assert_eq!(s.retention_effective("bank-a").1, ProfileSource::Bank);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_save_keeps_a_bank_another_process_saved_since_the_open() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("time")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("am-mcp-retention-stale-{nanos}"));
+    let path = dir.join("profiles.json");
+    let mut s = McpState::open_with_effective(&McpOpenOptions::default(), &serde_json::json!({}))
+        .expect("state");
+    Arc::get_mut(&mut s)
+        .expect("unique state")
+        .set_retention_path(path.clone());
+    // Another process (`clio retention set`) saves bank-b after the open.
+    let mut other = RetentionStore::default();
+    other
+        .set_bank("bank-b", RetentionProfile::default())
+        .expect("bank-b");
+    other.save(&path).expect("other save");
+    // A hard link to the old file shows whether the save writes into it.
+    let linked = dir.join("linked.json");
+    std::fs::hard_link(&path, &linked).expect("link");
+
+    s.set_retention("bank-a", RetentionProfile::default())
+        .expect("set");
+
+    let on_disk = RetentionStore::load(&path).expect("load");
+    assert!(on_disk.banks.contains_key("bank-a"));
+    assert!(
+        on_disk.banks.contains_key("bank-b"),
+        "the other process's bank is kept"
+    );
+    assert_eq!(s.retention_effective("bank-b").1, ProfileSource::Bank);
+    let old = RetentionStore::load(&linked).expect("load old");
+    assert!(
+        !old.banks.contains_key("bank-a"),
+        "the save replaces the file rather than writing into it"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

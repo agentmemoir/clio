@@ -65,7 +65,7 @@ pub use item::{
     CONTEXT_MAX_BYTES, EpisodicType, EpistemicKind, ItemKind, MemoryItem, SemanticCategory,
     SourceType, validate_context,
 };
-pub use json_bound::json_value_bound;
+pub use json_bound::{MAX_SNAPSHOT_VALUES, json_value_bound, snapshot_object};
 pub use mcp_tool_groups::{
     DEFAULT_PRESET, GROUP_TABLE, GroupSpec, ToolGroup, ToolGroupError, ToolPreset, bound_names,
     closure, custom, group_of, selection,

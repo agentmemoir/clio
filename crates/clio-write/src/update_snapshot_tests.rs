@@ -59,3 +59,24 @@ fn t_discrete_object_value_becomes_the_replacement_snapshot() {
         "the value is also the prose half"
     );
 }
+
+/// An object value past the snapshot bound is refused before any write, and
+/// the prior revision stays the open one.
+#[test]
+fn t_discrete_object_value_past_the_snapshot_bound_is_refused() {
+    let s = store();
+    let bank = unique("b");
+    s.create_memory_item(&item("i1", &bank), "agent").unwrap();
+    let ctx = OpContext::new(Bank::new(&bank), Actor::Agent);
+    let cont = ContinuousVecSink::default();
+    let triple = TripleVecSink::default();
+    let zeros = vec!["0"; clio_types::MAX_SNAPSHOT_VALUES].join(",");
+    let value = format!(r#"{{"v":[{zeros}]}}"#);
+    let a = args(&s, &ctx, "i1", &value, UpdateRule::Discrete, &cont, &triple);
+    let Err(err) = update(&a) else {
+        panic!("an object past the bound must be refused");
+    };
+    assert!(err.message.contains("JSON values"), "{}", err.message);
+    let prior = s.get_memory_item(&bank, "i1").unwrap().unwrap();
+    assert!(prior.tx_until.is_none(), "the prior revision stays open");
+}

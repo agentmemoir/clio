@@ -44,7 +44,7 @@ mod write;
 
 pub use backup::backup_config_file;
 pub(crate) use load::check_overwritable;
-pub use load::load_overlay_file;
+pub use load::{load_overlay_file, lock_deployment_file};
 pub(crate) use path::resolve_deployment_path_with;
 pub use path::{
     DEPLOYMENT_CONFIG_ENV, DEPLOYMENT_CONFIG_FILE_NAME, default_config_dir, resolve_deployment_path,
