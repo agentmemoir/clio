@@ -15,6 +15,7 @@
 //! - An open rewriting epoch-millis item timestamps into canonical seconds
 //! - The confirmed space switch recreating the vector table at the new width
 //! - The width-appropriate distance expression, and the pre-`halfvec` refusal
+//! - An open that runs the bootstrap again when a declared table is missing
 //!
 //! ## Does not own
 //! - The bootstrap advisory lock (`postgres_bootstrap_lock_tests`)
