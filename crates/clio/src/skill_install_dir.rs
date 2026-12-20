@@ -23,16 +23,21 @@
 //! twice, so a component swapped for a link in between sends the write to
 //! another directory. Here every component below the home directory is opened
 //! once, without following a link, relative to the one before it, and every
-//! later step names a bare file in the held directory.
+//! later step names a bare file in the held directory. A package outside the
+//! home is walked from the root, and the one link that walk crosses is a system
+//! link that only root can make or change (`/tmp` on macOS): its target is read
+//! through the held directory and walked the same way.
 //!
 //! Keep this module focused on the held package directory.
 
 use crate::agent_harness_write::WriteError;
 use crate::skill_install_plan::temp_sibling_name;
 use rustix::fs::{
-    AtFlags, Dir, FileType, Mode, OFlags, mkdirat, open, openat, renameat, statat, unlinkat,
+    AtFlags, Dir, FileType, Mode, OFlags, mkdirat, openat, renameat, statat, unlinkat,
 };
 use rustix::io::Errno;
+use skill_install_dir_links::MAX_SYSTEM_LINKS;
+use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
@@ -60,7 +65,8 @@ impl PackageDir {
     /// Open `package`, creating what is missing. `home` is opened as it is,
     /// so a home that is itself a link is not a refusal; every component below
     /// it is opened without following a link, relative to the one before it.
-    /// A package outside `home` is walked from the root.
+    /// A package outside `home` is walked from the root, crossing only a
+    /// system link (see [`Self::system_link`]).
     ///
     /// # Errors
     /// A component is a link or not a directory, or cannot be created or opened.
@@ -83,37 +89,57 @@ impl PackageDir {
     }
 
     fn walk(home: Option<&Path>, package: &Path, create: bool) -> Result<Option<Self>, WriteError> {
-        let (start, relative) = match home.and_then(|home| {
+        let (start, relative, from_root) = match home.and_then(|home| {
             package
                 .strip_prefix(home)
                 .ok()
-                .map(|relative| (home, relative))
+                .map(|relative| (home, relative, false))
         }) {
             Some(split) => split,
-            None => (Path::new("/"), package),
+            None => (Path::new("/"), package, true),
         };
-        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        let fd = match open(start, flags, Mode::empty()) {
-            Ok(fd) => fd,
-            Err(Errno::NOENT) if !create => return Ok(None),
-            Err(err) => return Err(errno_error("open", start, err)),
+        let mut dir = match Self::open_start(start)? {
+            Some(dir) => dir,
+            None if !create => return Ok(None),
+            None => return Err(errno_error("open", start, Errno::NOENT)),
         };
-        let mut dir = Self {
-            fd,
-            shown: start.to_path_buf(),
-        };
+        let mut steps = VecDeque::new();
         for component in relative.components() {
             match component {
-                Component::Normal(name) if create => dir = dir.subdir(name)?,
-                Component::Normal(name) => match dir.existing(name)? {
-                    Some(next) => dir = next,
-                    None => return Ok(None),
-                },
+                Component::Normal(name) => steps.push_back(name.to_os_string()),
                 Component::RootDir | Component::CurDir => {}
                 Component::ParentDir | Component::Prefix(_) => {
                     return Err(WriteError::Io {
                         detail: format!("refusing to install into {}", package.display()),
                     });
+                }
+            }
+        }
+        let mut links = 0;
+        while let Some(name) = steps.pop_front() {
+            if from_root && let Some(target) = dir.system_link(&name)? {
+                links += 1;
+                if links > MAX_SYSTEM_LINKS {
+                    return Err(errno_error("open", package, Errno::LOOP));
+                }
+                if target.has_root() {
+                    dir = Self::root()?;
+                }
+                // A `..` in the target opens the held directory's parent, which
+                // is never a link.
+                for part in target.components().rev() {
+                    if let Component::Normal(_) | Component::ParentDir = part {
+                        steps.push_front(part.as_os_str().to_os_string());
+                    }
+                }
+                continue;
+            }
+            if create {
+                dir = dir.subdir(&name)?;
+            } else {
+                match dir.existing(&name)? {
+                    Some(next) => dir = next,
+                    None => return Ok(None),
                 }
             }
         }
@@ -362,6 +388,10 @@ fn errno_error(action: &str, path: &Path, err: Errno) -> WriteError {
         ),
     }
 }
+
+/// The walk's start, its parent steps, and the system links it may cross.
+#[path = "skill_install_dir_links.rs"]
+mod skill_install_dir_links;
 
 #[cfg(test)]
 #[path = "skill_install_dir_tests.rs"]
