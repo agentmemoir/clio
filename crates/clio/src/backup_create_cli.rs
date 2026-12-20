@@ -58,7 +58,7 @@ mod backup_create_dry_run;
 
 /// The warning a create emits when it records no erasure authority, so a later
 /// restore of the archive refuses until a current journal exists.
-const NO_AUTHORITY_WARNING: &str = "no erasure authority was recorded: the erasure journal is missing or damaged, and a restore of this archive will refuse until a current journal exists";
+const NO_AUTHORITY_WARNING: &str = "no erasure authority was recorded: the erasure journal is damaged, and a restore of this archive will refuse until a current journal exists";
 
 /// Run `clio backup create` against injected streams, env, and cwd.
 pub(crate) fn run(
@@ -114,9 +114,10 @@ pub(crate) fn run(
         Ok(path) => path,
         Err(error) => return fail(io, mode, &CliError::from_am_error(&error)),
     };
-    // Record the deployment's current erasure authority; a missing or damaged
-    // journal records none, and the create warns rather than failing silently.
-    let authority = match current_authority(&journal_path) {
+    // Record the deployment's current erasure authority, starting the journal
+    // of a deployment that has none yet; a damaged journal records none, and
+    // the create warns rather than failing silently.
+    let authority = match create_authority(&journal_path) {
         Ok(authority) => authority,
         Err(error) => return fail(io, mode, &CliError::from_am_error(&error)),
     };
@@ -301,6 +302,31 @@ pub(crate) fn take_snapshot(
             target, backup_dir, label, note, authority,
         ),
     }
+}
+
+/// The authority a create records: the current journal's, after starting a new
+/// empty journal when the deployment has none yet (issue #1097).
+///
+/// A missing journal means no erasure has been recorded under this path, which
+/// is the same state the first denial starts a new deployment from. Starting it
+/// here gives the archive a generation-0 authority the restore guard can check,
+/// so a backup of a fresh store restores. The guard itself is unchanged: an
+/// archive that records no authority, or another deployment's, still refuses.
+/// A damaged journal is never replaced, so it still records no authority.
+///
+/// # Errors
+/// The new journal cannot be written and no other writer created one, or any
+/// error of [`current_authority`].
+fn create_authority(journal_path: &Path) -> Result<Option<ManifestAuthority>, AmError> {
+    if load_journal(journal_path) == JournalState::Missing
+        && let Err(error) = clio_compliance::initialize_new_empty(journal_path)
+        // A concurrent first denial may have created the journal; that one is
+        // the authority, and it is read below.
+        && load_journal(journal_path) == JournalState::Missing
+    {
+        return Err(error);
+    }
+    current_authority(journal_path)
 }
 
 /// The authority the journal records, or `None` for a missing or damaged one.

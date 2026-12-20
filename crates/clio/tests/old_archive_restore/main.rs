@@ -28,6 +28,7 @@
 mod guard_cli;
 mod guard_cli_erase_route;
 mod guard_cli_erasure;
+mod guard_cli_fresh_store;
 mod guard_cli_pg;
 mod guard_cli_placement;
 mod guard_fixtures;
