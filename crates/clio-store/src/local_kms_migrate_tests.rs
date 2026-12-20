@@ -23,6 +23,7 @@
 
 use super::*;
 use crate::local_kms_db::{SQLITE_MAGIC, insert_slot_if_absent};
+use rusqlite::Connection;
 use std::fs;
 use std::io::Read as _;
 

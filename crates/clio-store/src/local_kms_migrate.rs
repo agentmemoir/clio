@@ -33,7 +33,6 @@
 use crate::local_kms_db::{init_schema, seed_format_version};
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
-use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -51,7 +50,7 @@ pub(crate) fn install_empty_store(path: &Path) -> Result<(), AmError> {
     crate::sqlite_path::refuse_uri(path)?;
     let tmp = create_temp(path)?;
     let built = (|| {
-        let conn = Connection::open(&tmp).am("create key store")?;
+        let conn = crate::sqlite_path::open_sqlite(&tmp, rusqlite::OpenFlags::default())?;
         init_schema(&conn)?;
         seed_format_version(&conn)
     })();
@@ -99,11 +98,11 @@ fn create_temp(path: &Path) -> Result<PathBuf, AmError> {
 /// Create an empty file that did not exist, owner-only, without following a
 /// link at its name.
 fn create_new_owner_only(path: &Path) -> std::io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path).map(drop)
+    crate::sqlite_path::no_follow_options()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map(drop)
 }
 
 /// Create the store's parent directory owner-only when it is missing.

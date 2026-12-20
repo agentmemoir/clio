@@ -291,7 +291,7 @@ fn open_ready(path: &Path) -> Result<Connection, AmError> {
     // Judged before SQLite opens the path: a link planted there is refused
     // before any schema is written through it.
     tighten_permissions(path)?;
-    let conn = Connection::open(path).am("open key store")?;
+    let conn = crate::sqlite_path::open_sqlite(path, rusqlite::OpenFlags::default())?;
     init_schema(&conn)?;
     check_format_version(&conn)?;
     Ok(conn)

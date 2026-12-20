@@ -53,8 +53,7 @@ pub fn sqlite_content_digest(path: &Path) -> Result<String, AmError> {
     } else {
         None
     };
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .am("open the store for a content digest")?;
+    let conn = crate::sqlite_path::open_sqlite(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     // A writer in another process holds the write lock while this reads, so
     // the handle waits the store's bounded time instead of failing at once.
     conn.busy_timeout(crate::sqlite::STORE_BUSY_TIMEOUT)

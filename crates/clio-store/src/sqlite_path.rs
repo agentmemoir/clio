@@ -3,6 +3,7 @@
 //! SQLite file-path helpers.
 
 use clio_types::{AmError, ErrorCode};
+use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
 /// Refuse a database path that SQLite reads as a URI.
@@ -140,6 +141,88 @@ pub(crate) fn no_follow_options() -> std::fs::OpenOptions {
     options
 }
 
+/// `path` with its parent directory resolved, so the only name that can still
+/// be a link is the final one.
+///
+/// A connection opened by [`open_sqlite`] carries `SQLITE_OPEN_NOFOLLOW` on
+/// Unix, and SQLite applies it to every file the connection names, so a
+/// `VACUUM INTO` target is passed through here too.
+///
+/// # Errors
+/// The path names no file, or its parent cannot be resolved.
+pub(crate) fn resolved_path(path: &Path) -> Result<std::path::PathBuf, AmError> {
+    #[cfg(unix)]
+    {
+        let refused = |what: String| {
+            AmError::new(
+                ErrorCode::Internal,
+                format!("resolve `{}`: {what}", path.display()),
+            )
+        };
+        let name = path
+            .file_name()
+            .ok_or_else(|| refused("the path names no file".to_owned()))?;
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+        let dir = std::fs::canonicalize(parent.unwrap_or(Path::new(".")))
+            .map_err(|e| refused(e.to_string()))?;
+        Ok(dir.join(name))
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(path.to_path_buf())
+    }
+}
+
+/// Open the SQLite database at `path` so the link rule holds for the file
+/// SQLite itself opens, not only for an earlier check of the path.
+///
+/// On Unix the parent directory is resolved once and SQLite opens the name in
+/// it with `SQLITE_OPEN_NOFOLLOW`: SQLite then refuses a link at the final name,
+/// and its own `open` passes `O_NOFOLLOW`, so a link swapped in after any
+/// earlier check is refused by the open that would have used it.
+///
+/// On Windows the entry at the path is opened first, a link or junction there
+/// is refused, and that handle is held while SQLite opens the path. The held
+/// handle does not share delete access, so the entry cannot be renamed or
+/// replaced until SQLite has its own handle, which does not share it either.
+///
+/// # Errors
+/// The path is a link, the parent cannot be resolved, or SQLite cannot open it.
+pub(crate) fn open_sqlite(path: &Path, flags: OpenFlags) -> Result<Connection, AmError> {
+    let refused = |what: String| {
+        AmError::new(
+            ErrorCode::Internal,
+            format!("open sqlite file `{}`: {what}", path.display()),
+        )
+    };
+    #[cfg(unix)]
+    {
+        Connection::open_with_flags(
+            resolved_path(path)?,
+            flags | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .map_err(|e| refused(e.to_string()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ_WRITE: u32 = 0x1 | 0x2;
+        let held = no_follow_options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ_WRITE)
+            .open(path)
+            .map_err(|e| refused(e.to_string()))?;
+        refuse_link(&held, path)?;
+        let conn = Connection::open_with_flags(path, flags).map_err(|e| refused(e.to_string()));
+        drop(held);
+        conn
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        Connection::open_with_flags(path, flags).map_err(|e| refused(e.to_string()))
+    }
+}
+
 /// `O_NOFOLLOW | O_NONBLOCK`: a link at the final name is refused, and a FIFO
 /// does not block the open.
 #[cfg(unix)]
@@ -221,152 +304,5 @@ pub(crate) fn ensure_owner_only(_path: &Path) -> Result<(), AmError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
-
-    #[test]
-    fn ensure_parent_noop_for_bare_filename() {
-        assert!(ensure_parent(Path::new("bare.db")).is_ok());
-    }
-
-    #[test]
-    fn create_parent_dir_errors_when_path_is_a_file() {
-        let base = std::env::temp_dir().join(format!("am-file-{}", std::process::id()));
-        std::fs::write(&base, b"x").unwrap();
-        let err = create_parent_dir(&base).unwrap_err();
-        assert!(err.message.contains(&base.display().to_string()));
-        let _ = std::fs::remove_file(&base);
-    }
-
-    /// The file's permission bits, on a host that has them.
-    #[cfg(unix)]
-    fn mode_of(path: &Path) -> u32 {
-        std::fs::metadata(path)
-            .expect("stat the database file")
-            .permissions()
-            .mode()
-            & 0o777
-    }
-
-    /// A scratch directory removed when the guard drops.
-    struct Scratch(std::path::PathBuf);
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn scratch(tag: &str) -> Scratch {
-        Scratch(crate::test_unique::scratch_dir(&format!(
-            "clio-store-owner-only-{tag}"
-        )))
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn ensure_owner_only_creates_a_missing_file_at_0600() {
-        let dir = scratch("missing");
-        let path = dir.0.join("clio.db");
-        ensure_owner_only(&path).expect("leave a missing file owner-only");
-        assert!(path.exists(), "the missing file must be created");
-        assert_eq!(mode_of(&path), 0o600, "a created file must be owner-only");
-    }
-
-    /// Regression for #916: the database path was opened and its mode changed
-    /// through a link, so a link at the path moved both to another file.
-    #[cfg(unix)]
-    #[test]
-    fn ensure_owner_only_refuses_a_link_and_leaves_its_target_alone() {
-        let dir = scratch("link");
-        let victim = dir.0.join("victim");
-        std::fs::write(&victim, b"keep").expect("write the victim");
-        std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o644))
-            .expect("victim mode");
-        let path = dir.0.join("clio.db");
-        std::os::unix::fs::symlink(&victim, &path).expect("plant the link");
-        assert!(ensure_owner_only(&path).is_err(), "a link is refused");
-        assert_eq!(mode_of(&victim), 0o644, "the target's mode is unchanged");
-        assert_eq!(std::fs::read(&victim).expect("read victim"), b"keep");
-    }
-
-    /// Regression for #980: on Windows the database path was opened through a
-    /// link, so a link at the path moved the create and the open to its target.
-    #[cfg(windows)]
-    #[test]
-    fn ensure_owner_only_refuses_a_reparse_point_and_leaves_its_target_alone() {
-        let dir = scratch("reparse");
-        let victim = dir.0.join("victim");
-        std::fs::write(&victim, b"keep").expect("write the victim");
-        let path = dir.0.join("clio.db");
-        std::os::windows::fs::symlink_file(&victim, &path).expect("plant the link");
-        assert!(ensure_owner_only(&path).is_err(), "a link is refused");
-        assert_eq!(std::fs::read(&victim).expect("read victim"), b"keep");
-
-        // A dangling link is refused too, and nothing is created at its target.
-        let absent = dir.0.join("absent");
-        let dangling = dir.0.join("dangling.db");
-        std::os::windows::fs::symlink_file(&absent, &dangling).expect("plant the link");
-        assert!(
-            ensure_owner_only(&dangling).is_err(),
-            "a dangling link is refused"
-        );
-        assert!(!absent.exists(), "nothing is created through the link");
-    }
-
-    /// Regression for #916: a new store directory took the umask's 0755.
-    #[cfg(unix)]
-    #[test]
-    fn a_new_parent_directory_is_owner_only() {
-        // A restrictive umask would give 0700 without the explicit mode, so the
-        // assertion runs in a child process with a known umask.
-        const CHILD: &str = "CLIO_TEST_UMASK_SET";
-        if std::env::var_os(CHILD).is_none() {
-            let status = std::process::Command::new("sh")
-                .args(["-c", "umask 022 && exec \"$0\" \"$@\""])
-                .arg(std::env::current_exe().expect("this test binary"))
-                .args([
-                    "--exact",
-                    "sqlite_path::tests::a_new_parent_directory_is_owner_only",
-                ])
-                .env(CHILD, "1")
-                .status()
-                .expect("run the child");
-            assert!(status.success(), "the check under umask 022 failed");
-            return;
-        }
-        let dir = scratch("parent");
-        let parent = dir.0.join("data").join("clio");
-        ensure_parent(&parent.join("clio.db")).expect("create the parent");
-        assert_eq!(mode_of(&parent), 0o700);
-        assert_eq!(mode_of(&dir.0.join("data")), 0o700);
-    }
-
-    /// Regression for #912: SQLite reads a `file:` name as a URI and opens a
-    /// different file than the one the lock, the mode and the key store guard.
-    #[test]
-    fn a_file_uri_is_refused() {
-        for path in ["file:/tmp/clio.db", "FILE:clio.db", "file:clio.db?mode=rwc"] {
-            let err = refuse_uri(Path::new(path)).expect_err(path);
-            assert_eq!(err.code, ErrorCode::InvalidArgument, "{path}");
-        }
-        for path in ["/tmp/clio.db", "clio.db", "./file:clio.db", "files/clio.db"] {
-            assert!(refuse_uri(Path::new(path)).is_ok(), "{path}");
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn ensure_owner_only_tightens_an_existing_world_readable_file() {
-        let dir = scratch("tighten");
-        let path = dir.0.join("clio.db");
-        std::fs::write(&path, b"").expect("write the database file");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
-            .expect("make the file world-readable");
-        ensure_owner_only(&path).expect("tighten the existing file");
-        assert_eq!(mode_of(&path), 0o600, "an existing file must be tightened");
-    }
-}
+#[path = "sqlite_path_tests.rs"]
+mod tests;

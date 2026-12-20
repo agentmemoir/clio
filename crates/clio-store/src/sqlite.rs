@@ -88,8 +88,9 @@ impl SqliteStore {
         // `:memory:` is a valid SQLite path that gives an in-memory database:
         // it has no file a restore could replace, so it takes no hold and
         // leaves no lock file in the working directory. It has no file to keep
-        // owner-only either.
-        let in_memory = path.file_name() == Some(std::ffi::OsStr::new(":memory:"));
+        // owner-only either. SQLite reads only that exact name so; a path
+        // ending in `/:memory:` is a file, and is opened as one.
+        let in_memory = path.as_os_str() == ":memory:";
         let lock = if in_memory {
             None
         } else {
@@ -105,7 +106,11 @@ impl SqliteStore {
             ensure_owner_only(path)?;
             Some(hold)
         };
-        let conn = Connection::open(path).am("sqlite open")?;
+        let conn = if in_memory {
+            Connection::open(path).am("sqlite open")?
+        } else {
+            crate::sqlite_path::open_sqlite(path, rusqlite::OpenFlags::default())?
+        };
         // The handle is registered before bootstrap so a failure inside it
         // releases the count like any other path out of this function.
         let handle = crate::open_handles::register(path);

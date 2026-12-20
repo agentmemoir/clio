@@ -16,6 +16,7 @@
 //! Keep this file focused on `sqlite_integrity`.
 
 use super::*;
+use rusqlite::Connection;
 
 #[test]
 fn a_sound_database_passes_and_a_foreign_or_missing_file_does_not() {

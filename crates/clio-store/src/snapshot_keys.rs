@@ -31,7 +31,7 @@
 use crate::local_kms_db::{KmsDb, SQLITE_MAGIC};
 use crate::migrate::IntoAmError;
 use clio_types::{AmError, ErrorCode};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::OpenFlags;
 use std::path::{Path, PathBuf};
 
 /// Bytes read to recognise a SQLite key-store database.
@@ -108,16 +108,20 @@ pub fn key_member_source(kms_path: Option<&Path>) -> Result<Option<KeyMemberSour
 /// The key store cannot be opened or read in time, `staged` already exists,
 /// or the copy or its digest fails.
 pub fn snapshot_key_store_into(source: &Path, staged: &Path) -> Result<(u64, String), AmError> {
-    let conn = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .am("open the key store read-only for a snapshot")?;
+    let conn = crate::sqlite_path::open_sqlite(source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.busy_timeout(crate::sqlite::STORE_BUSY_TIMEOUT)
         .am("key store snapshot busy timeout")?;
-    crate::sqlite_snapshot::create_staged_target(staged)?;
+    let held = crate::sqlite_snapshot::create_staged_target(staged)?;
     let mut staged_copy = crate::sqlite_snapshot::StagedCopy::new(staged);
+    // Bound after `staged_copy`, so a failure closes the held target before
+    // the cleanup removes it.
+    let held = held;
     // The target is bound, not interpolated, so a quote in the path cannot
     // become SQL.
-    conn.execute("VACUUM INTO ?1", [staged.to_string_lossy().as_ref()])
+    let target = crate::sqlite_path::resolved_path(staged)?;
+    conn.execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()])
         .am("copy the key store into the staged snapshot")?;
+    drop(held);
     drop(conn);
     let digest = crate::sqlite_snapshot::digest_file(staged)?;
     staged_copy.release();
