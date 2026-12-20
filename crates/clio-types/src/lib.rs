@@ -34,6 +34,7 @@ pub mod fence;
 pub mod gist;
 pub mod history;
 pub mod item;
+pub mod json_bound;
 pub mod mcp_tool_groups;
 mod mcp_tool_groups_data;
 pub mod mcp_tools;
@@ -64,6 +65,7 @@ pub use item::{
     CONTEXT_MAX_BYTES, EpisodicType, EpistemicKind, ItemKind, MemoryItem, SemanticCategory,
     SourceType, validate_context,
 };
+pub use json_bound::json_value_bound;
 pub use mcp_tool_groups::{
     DEFAULT_PRESET, GROUP_TABLE, GroupSpec, ToolGroup, ToolGroupError, ToolPreset, bound_names,
     closure, custom, group_of, selection,

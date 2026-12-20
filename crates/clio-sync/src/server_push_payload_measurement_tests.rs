@@ -11,6 +11,7 @@
 //!
 //! ## Owns
 //! - The page-full push payload size measurement against `BODY_CAP_BYTES`
+//!   and the push route's parse bounds
 //!
 //! ## Does not own
 //! - The bound constants and their in-loop enforcement (`http`)
@@ -274,4 +275,11 @@ fn page_full_push_payload_fits_inside_the_body_cap() {
         wire.len(),
         BODY_CAP_BYTES / (1024 * 1024)
     );
+    // The same body passes the push route's parse bounds, each sealed row
+    // opened under the serving peer's key.
+    let text = std::str::from_utf8(&wire).expect("utf-8 body");
+    let key = crate::client::client_tests::paired_key();
+    let (_, decoded) = super::server_push_decode::decode_push(text, Some(&key))
+        .expect("the page-full push decodes under the parse bounds");
+    assert_eq!(decoded.len(), page * 8);
 }

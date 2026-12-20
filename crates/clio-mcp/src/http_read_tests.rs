@@ -21,7 +21,7 @@
 //! normally require changes here. Changes to routing, response writing, or
 //! connection accounting should not require changes here.
 
-use super::{HttpRequest, ReadBound, json_value_bound, read_body, read_head};
+use super::{HttpRequest, ReadBound, read_body, read_head};
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
@@ -227,14 +227,4 @@ fn a_body_at_the_value_cap_is_read() {
         .expect("a body at the cap is read")
         .expect("a request");
     assert_eq!(request.body, body);
-}
-
-#[test]
-fn the_value_bound_never_counts_bytes_inside_a_string() {
-    // One string value whose text holds every counted byte and an escaped quote.
-    assert_eq!(json_value_bound(br#""[,:\"[,:""#), 1);
-    // Four values (the object, `1`, the array, `2`); the comma before the
-    // second key adds one more, so the bound is five.
-    assert_eq!(json_value_bound(br#"{"a":1,"b":[2]}"#), 5);
-    assert!(json_value_bound(b"[1,2,3]") >= 4);
 }

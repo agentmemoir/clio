@@ -7,8 +7,7 @@
 //! gates: a sealed row for a denied subject is quarantined before any write, a
 //! sealed row this peer opens applies while the journal keeps the sealed form,
 //! a sealed denial carrier from a bank token is refused before it records
-//! anything, an envelope bank the token cannot reach answers forbidden, and a
-//! body this route cannot decode is refused with the argument code.
+//! anything, and an envelope bank the token cannot reach answers forbidden.
 //!
 //! ## Owns
 //! - Behavior coverage for `check_sealed_subject` on a serving peer that holds

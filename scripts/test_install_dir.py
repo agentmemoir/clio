@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Tests for the install-directory check in scripts/install.sh.
+
+Why this exists
+---------------
+The installer writes the binary into a directory. When another account can
+write to that directory, or owns it, that account can replace what the
+installer writes, so `check_install_dir` refuses it before anything is
+downloaded. A directory that does not exist yet is judged by the nearest one
+that does. Links on the way there are resolved once, and the installer writes
+through the resolved path (`INSTALL_PATH`), so a link retargeted after the
+check cannot move the write.
+
+Each case sources the installer through the `CLIO_INSTALL_LIB_ONLY=1` seam and
+runs the check on one path, so no release, key or network is involved.
+
+Run:
+    python3 scripts/test_install_dir.py
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+INSTALLER = Path(__file__).resolve().parent / "install.sh"
+SH = shutil.which("sh") or "/bin/sh"
+
+
+class InstallDirTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(prefix="clio-install-dir-")
+        self.addCleanup(tmp.cleanup)
+        # Resolved, so the expected physical paths below match `pwd -P`.
+        self.base = Path(tmp.name).resolve()
+        self.base.chmod(0o700)
+
+    def check_install_dir(
+        self, path: Path, prelude: str = ""
+    ) -> subprocess.CompletedProcess[str]:
+        """Source the installer and run its install-directory check on one path."""
+        script = (
+            f'. "$1"\nINSTALL_DIR="$2"\n{prelude}check_install_dir\n'
+            'printf "%s\\n" "$INSTALL_PATH"\n'
+        )
+        env = dict(os.environ)
+        env["CLIO_INSTALL_LIB_ONLY"] = "1"
+        return subprocess.run(
+            [SH, "-c", script, "sh", str(INSTALLER), str(path)],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+
+    def test_a_mode_other_users_can_write_to_is_refused(self) -> None:
+        cases = (
+            (0o700, False),
+            (0o750, False),
+            (0o755, False),
+            (0o775, True),
+            (0o777, True),
+        )
+        for mode, refused in cases:
+            shared = self.base / f"mode-{mode:o}"
+            shared.mkdir()
+            shared.chmod(mode)
+            done = self.check_install_dir(shared)
+            self.assertEqual(
+                done.returncode != 0,
+                refused,
+                f"mode {mode:o}: " + done.stdout + done.stderr,
+            )
+
+    def test_stat_output_is_read_as_octal_or_refused(self) -> None:
+        # macOS stat has no -c and spells the mode %Lp, so the digits arrive as
+        # octal text either way, and output that is not a mode and an owner is
+        # an error rather than a directory that passes.
+        for mode, refused in (("700", False), ("775", True), ("not-a-mode", True)):
+            prelude = (
+                f"mode={mode}\n"
+                'stat() { case "$1" in -c) return 1 ;;'
+                ' -f) printf "%s %s\\n" "$mode" "$(id -u)" ;; esac; }\n'
+            )
+            done = self.check_install_dir(self.base / "directory", prelude)
+            self.assertEqual(
+                done.returncode != 0,
+                refused,
+                f"stat output {mode!r}: " + done.stdout + done.stderr,
+            )
+
+    def test_a_directory_owned_by_another_account_is_refused(self) -> None:
+        # The stand-in id answers an account that does not own the directory.
+        other = os.getuid() + 1
+        done = self.check_install_dir(self.base, f'id() {{ printf "{other}\\n"; }}\n')
+        self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("is owned by another account", done.stderr)
+
+    def test_a_link_is_judged_by_the_directory_it_names(self) -> None:
+        # BSD stat reports a link itself as 755 and GNU stat as 777, so only the
+        # directory the link names gives the mode the binary is written under.
+        for mode, refused in ((0o700, False), (0o777, True)):
+            target = self.base / f"target-{mode:o}"
+            target.mkdir()
+            target.chmod(mode)
+            link = self.base / f"link-{mode:o}"
+            link.symlink_to(target)
+            for path in (link, link / "bin"):
+                done = self.check_install_dir(path)
+                self.assertEqual(
+                    done.returncode != 0,
+                    refused,
+                    f"{path} to mode {mode:o}: " + done.stdout + done.stderr,
+                )
+
+
+    def test_the_write_goes_to_the_resolved_directory_not_through_the_link(self) -> None:
+        # A link another account controls can be retargeted after the check, so
+        # the installer writes through the physical path the check judged.
+        target = self.base / "target"
+        target.mkdir(mode=0o700)
+        link = self.base / "link"
+        link.symlink_to(target)
+        for path, expected in (
+            (link, target),
+            (link / "bin", target / "bin"),
+            (link / "a" / "bin", target / "a" / "bin"),
+        ):
+            done = self.check_install_dir(path)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual(done.stdout.strip(), str(expected), done.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
