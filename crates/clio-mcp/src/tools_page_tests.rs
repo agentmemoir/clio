@@ -39,7 +39,8 @@ use crate::protocol::{ERR_INVALID_PARAMS, McpHandler, RpcError};
 use crate::runtime::{McpOpenOptions, McpState};
 use crate::tool_snapshot::ToolSnapshot;
 use crate::tools_page::{
-    DEFAULT_PAGE_SIZE, MAX_CURSOR_LEN, MAX_PAGE_SIZE, PAGE_SIZE_KEY, ToolView, page,
+    DEFAULT_PAGE_SIZE, MAX_CURSOR_LEN, MAX_PAGE_SIZE, PAGE_SIZE_KEY, ToolScope, ToolView, page,
+    require_advertised,
 };
 use base64::Engine;
 use clio_types::ToolPreset;
@@ -284,6 +285,37 @@ fn a_cursor_longer_than_any_written_cursor_is_refused() {
         .expect_err("an oversized cursor is refused");
     assert_eq!(error.code, ERR_INVALID_PARAMS);
     assert!(error.message.contains("longer"), "{}", error.message);
+}
+
+/// Each malformed field of a well-formed tuple is refused by name.
+#[test]
+fn a_cursor_with_a_malformed_field_is_refused() {
+    let tools = synthetic(60);
+    for (fields, expected) in [
+        (json!([1, 5, 10, 0]), "digest is not a string"),
+        (json!([1, "digest", 0, 0]), "page size out of range"),
+        (json!([1, "digest", 10, "ten"]), "non-integer field"),
+    ] {
+        let error = synthetic_page(&tools, &json!({ "cursor": encode_raw(&fields) }))
+            .expect_err("a malformed field is refused");
+        assert_eq!(error.code, ERR_INVALID_PARAMS);
+        assert!(error.message.contains(expected), "{}", error.message);
+    }
+}
+
+/// A client's call is bounded by the advertised view; the command line's is
+/// not, and re-installing an unchanged view reports no change.
+#[test]
+fn only_an_advertised_call_is_bounded_by_the_view() {
+    let state = all_state();
+    let listed = names(&request(&state, &json!({})));
+    let known = listed.first().expect("the all profile lists tools");
+    assert!(require_advertised(&state, known, ToolScope::Advertised).is_ok());
+    let error = require_advertised(&state, "no_such_tool", ToolScope::Advertised)
+        .expect_err("an unadvertised tool is refused");
+    assert!(error.message.contains("no_such_tool"), "{}", error.message);
+    assert!(require_advertised(&state, "no_such_tool", ToolScope::Bound).is_ok());
+    assert!(!state.replace_tool_view(), "the view did not change");
 }
 
 #[test]
