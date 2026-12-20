@@ -103,10 +103,9 @@ fn guard_refuses_a_path_swapped_after_the_check() {
 
 #[cfg(not(unix))]
 #[test]
-fn guard_accepts_a_replaced_file_where_identity_is_unavailable() {
-    // This platform has no device and inode numbers, so the guard cannot tell
-    // one regular file from another and accepts a replacement. The refusal of
-    // a symbolic link and of a non-file entry still runs here.
+fn guard_refuses_a_replaced_file_by_its_size_and_times() {
+    // This platform has no device and inode numbers in stable Rust, so the
+    // guard tells the files apart by size, write time and creation time.
     let scratch = Scratch::new("replaced");
     let path = scratch.config();
     fs::write(&path, r#"{"log.level":"info"}"#).expect("seed");
@@ -117,9 +116,10 @@ fn guard_accepts_a_replaced_file_where_identity_is_unavailable() {
     fs::remove_file(&path).expect("remove");
     fs::rename(&other, &path).expect("replace the entry");
 
-    guard
+    let err = guard
         .ensure_unchanged(&path)
-        .expect("a replaced regular file is accepted without file identity");
+        .expect_err("a replaced regular file is refused");
+    assert_eq!(err.code, ErrorCode::ConfigCorrupt);
 }
 
 #[test]

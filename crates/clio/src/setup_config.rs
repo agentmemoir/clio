@@ -128,18 +128,37 @@ pub(crate) fn write(
     path: &Path,
     fields: &[(String, Value)],
 ) -> Result<Written, String> {
-    // Hold the file from the read below to the write, and read it again under
-    // the hold, so an edit made while setup waited at its prompts is kept. A
-    // file that no longer loads keeps the overlay read at start; the backup
-    // below keeps the file itself.
+    // Stage once to judge every field before any write, then again over the
+    // file as it is under the hold, so an edit made while setup waited at its
+    // prompts is kept. A file that no longer loads keeps the overlay read at
+    // start; the backup below keeps the file itself.
+    stage(rt, fields)?;
     let _hold = lock_deployment_file(path).map_err(|e| e.message)?;
     rt.set_deployment_path(path);
     let _ = rt.reload_deployment_overlay();
-    // Stage in memory: `config_set` only persists when a path is set.
+    stage(rt, fields)?;
+    let backup = backup_config_file(path).map_err(|e| format!("backup failed: {}", e.message))?;
+    rt.set_deployment_path(path);
+    rt.flush_deployment_overlay()
+        .map_err(|e| format!("failed to write {}: {}", path.display(), e.message))?;
+    Ok(Written {
+        path: path.to_path_buf(),
+        backup,
+        fields: fields.len(),
+    })
+}
+
+/// Stage `fields` in memory over the loaded overlay: `config_set` only
+/// persists when a path is set, so the path is cleared first.
+///
+/// A full setup run replaces the previous install type: watched fields the new
+/// plan no longer writes are dropped, so stale credentials never survive a
+/// switch (for example hosted API keys left in an airgapped config).
+///
+/// # Errors
+/// A message naming the first field whose value is refused.
+fn stage(rt: &mut Runtime, fields: &[(String, Value)]) -> Result<(), String> {
     rt.clear_deployment_path();
-    // A full setup run replaces the previous install type: drop watched fields
-    // the new plan no longer writes so stale credentials never survive a
-    // switch (for example hosted API keys left in an airgapped config).
     let kept: Vec<&str> = fields.iter().map(|(field, _)| field.as_str()).collect();
     let stale: Vec<&str> = WATCHED_FIELDS
         .iter()
@@ -154,15 +173,7 @@ pub(crate) fn write(
             return Err(format!("invalid value for {field}: {message}"));
         }
     }
-    let backup = backup_config_file(path).map_err(|e| format!("backup failed: {}", e.message))?;
-    rt.set_deployment_path(path);
-    rt.flush_deployment_overlay()
-        .map_err(|e| format!("failed to write {}: {}", path.display(), e.message))?;
-    Ok(Written {
-        path: path.to_path_buf(),
-        backup,
-        fields: fields.len(),
-    })
+    Ok(())
 }
 
 #[cfg(test)]

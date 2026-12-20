@@ -6,9 +6,11 @@
 //! This module is responsible for writing the retention profile store file.
 //!
 //! ## Owns
-//! - The atomic, owner-only save of the whole store
+//! - The atomic, owner-only save of the whole store, written where a link at
+//!   the store path points
 //! - The read-change-save under the store's writer hold, which changes the
-//!   store as it is on disk at the time of the save
+//!   store as it is on disk at the time of the save and refuses a file that no
+//!   longer loads
 //!
 //! ## Does not own
 //! - Loading, resolution, and the stored marker conversions (see
@@ -27,7 +29,7 @@ use crate::config::write_private_atomic;
 use crate::error::{AmError, ErrorCode};
 use crate::retention_store::RetentionStore;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// How long a save waits for another save before it refuses.
@@ -37,7 +39,8 @@ impl RetentionStore {
     /// Persist the store as pretty JSON, creating parent directories.
     ///
     /// The file is replaced atomically (temp file and rename) and owner-only,
-    /// so a crash never leaves a truncated store. The version each profile
+    /// so a crash never leaves a truncated store. A link at `path` is kept: the
+    /// file it points at is the one replaced. The version each profile
     /// holds is what is written, so a store assembled by
     /// [`RetentionStore::load`] persists its converted markers on the next
     /// save.
@@ -48,6 +51,7 @@ impl RetentionStore {
     /// # Panics
     /// Panics if the store fails to serialize (it is `Serialize` by construction).
     pub fn save(&self, path: &Path) -> Result<(), AmError> {
+        let path = &store_file(path);
         create_parent(path)?;
         let text = serde_json::to_string_pretty(self).expect("retention store serializes");
         write_private_atomic(path, &text).map_err(|e| {
@@ -63,16 +67,21 @@ impl RetentionStore {
     ///
     /// The writer hold on `<path>.lock` covers the read, the change, and the
     /// save, so a change another process saved since this one loaded the
-    /// store is kept, and two saves never build on the same read. The file is
-    /// read the way a start-up reads it ([`RetentionStore::load_lossy`]).
+    /// store is kept, and two saves never build on the same read. `change`
+    /// runs once on an empty store first, so a change it refuses takes no hold
+    /// and creates nothing. A file that no longer loads is refused rather than
+    /// replaced by a store that holds only this change; a profile that fails
+    /// validation is dropped, as a start-up drops it.
     ///
     /// # Errors
-    /// The hold cannot be taken, `change` refuses, or the save fails. Nothing
-    /// is written then.
+    /// `change` refuses, the hold cannot be taken, the file on disk does not
+    /// load, or the save fails. Nothing is written then.
     pub fn update_file(
         path: &Path,
-        change: impl FnOnce(&mut Self) -> Result<(), AmError>,
+        change: impl Fn(&mut Self) -> Result<(), AmError>,
     ) -> Result<Self, AmError> {
+        change(&mut Self::default())?;
+        let path = &store_file(path);
         create_parent(path)?;
         let _hold = ExclusiveHold::acquire_for(
             path,
@@ -80,10 +89,33 @@ impl RetentionStore {
             "retention profiles",
             "Clio run that saves retention profiles",
         )?;
-        let mut store = Self::load_lossy(path);
+        let mut store = Self::load(path)
+            .map_err(|e| {
+                AmError::new(
+                    e.code,
+                    format!(
+                        "{}. Clio did not replace {}; fix or remove the file and run again",
+                        e.message,
+                        path.display()
+                    ),
+                )
+            })?
+            .pruned();
         change(&mut store)?;
         store.save(path)?;
         Ok(store)
+    }
+}
+
+/// The file a save writes: the target of a link at `path`, so a store kept
+/// behind a link is updated where it lives and the link stays. A link whose
+/// target cannot be resolved is written as the path itself.
+fn store_file(path: &Path) -> PathBuf {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        }
+        _ => path.to_path_buf(),
     }
 }
 
@@ -99,3 +131,7 @@ fn create_parent(path: &Path) -> Result<(), AmError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "retention_store_save_tests.rs"]
+mod retention_store_save_tests;

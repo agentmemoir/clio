@@ -144,7 +144,7 @@ impl Runtime {
     /// failure leaves the in-memory store as it was.
     fn update_retention(
         &mut self,
-        change: impl FnOnce(&mut RetentionStore) -> Result<(), AmError>,
+        change: impl Fn(&mut RetentionStore) -> Result<(), AmError>,
     ) -> Result<bool, AmError> {
         if let Some(path) = self.retention_path.clone() {
             self.retention = RetentionStore::update_file(&path, change)?;
