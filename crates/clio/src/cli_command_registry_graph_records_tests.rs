@@ -214,7 +214,7 @@ fn the_write_subcommands_carry_their_required_bits() {
     );
     assert_eq!(
         crate::cli_read_args::required_flags("belief observe"),
-        ["confidence", "evidence", "source"]
+        ["confidence", "evidence", "source", "subject-id"]
     );
     assert_eq!(
         crate::cli_read_args::required_flags("graph link"),

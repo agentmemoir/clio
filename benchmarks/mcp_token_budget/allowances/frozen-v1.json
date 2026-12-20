@@ -151,13 +151,22 @@
       "max_tokens": 30189
     },
     {
+      "decision_id": "mcp-belief-observe-subject-required-2026-12-20",
+      "date": "2026-12-20",
+      "reason": "belief_observe lists subject_id as required and describes it as the data-subject id for DEK selection and erasure, in place of the proposition-derived default. The canonical tools array measures 140806 bytes and 30188 cl100k_base tokens: 13 bytes and 1 token below master's 140819 bytes and 30189 tokens. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "a172a7fa12f011e1cba2c2009b0afed949e79b2d",
+      "candidate_sha256": "a60374d4de2d19b8d06979f4ba0dba3ef431224b51d03e3b38d045df7f9c431f",
+      "max_bytes": 140806,
+      "max_tokens": 30188
+    },
+    {
       "decision_id": "mcp-source-type-belief-only-wording-2026-12-20",
       "date": "2026-12-20",
-      "reason": "The server sets a belief's source type, so canonical_put and triple_add no longer call source_type required. The shorter wording takes the canonical tools array to 140803 bytes and 30189 cl100k_base tokens. This record covers the new candidate digest at a ceiling below the previous record's 140819 bytes and at the same 30189 tokens.",
-      "base_commit": "df5ef5e600117a671f815ad2d958b0b720c1aaf0",
-      "candidate_sha256": "9fdde15b70df3956e1023edcd1a31ab3f8e8300f489ea1487428c543530c692f",
-      "max_bytes": 140803,
-      "max_tokens": 30189
+      "reason": "The server sets a belief's source type, so canonical_put and triple_add no longer call source_type required. The shorter wording takes the canonical tools array to 140790 bytes and 30188 cl100k_base tokens. This record covers the new candidate digest at a ceiling no higher than the previous record's 140806 bytes and 30188 tokens.",
+      "base_commit": "e717adde7c0020d6d3d0a35d7a6441034f36155d",
+      "candidate_sha256": "385c0af9d566f64cd2f0427c2cc01e4543d502a8eb4649dd65b1a65e898e5bb5",
+      "max_bytes": 140790,
+      "max_tokens": 30188
     }
   ]
 }

@@ -183,7 +183,13 @@ pub(crate) fn record_defs() -> Vec<ToolDef> {
         ToolDef {
             name: "belief_observe",
             description: "Clio appends a confidence-history entry; creates the belief (gated) when the identity is new.",
-            required: &["proposition", "confidence", "evidence_ref", "source_type"],
+            required: &[
+                "proposition",
+                "confidence",
+                "evidence_ref",
+                "source_type",
+                "subject_id",
+            ],
             props: vec![
                 (
                     "proposition",
@@ -198,7 +204,7 @@ pub(crate) fn record_defs() -> Vec<ToolDef> {
                 ("as_of", s("Optional observation time; defaults to now.")),
                 (
                     "subject_id",
-                    s("Data-subject id for DEK selection; defaults to a proposition-derived id."),
+                    s("Data-subject id for DEK selection and erasure."),
                 ),
                 context_prop(),
             ]

@@ -233,9 +233,9 @@ fn a_moved_verbs_required_bits_and_refusal_match_its_deleted_row() {
         ),
         (
             "belief observe",
-            &["confidence", "evidence", "source"],
-            "`belief observe` requires --confidence, --evidence, --source (3 missing)",
-            "try `clio belief observe ... --confidence VALUE --evidence VALUE --source VALUE`",
+            &["confidence", "evidence", "source", "subject-id"],
+            "`belief observe` requires --confidence, --evidence, --source, --subject-id (4 missing)",
+            "try `clio belief observe ... --confidence VALUE --evidence VALUE --source VALUE --subject-id VALUE`",
         ),
         (
             "graph link",

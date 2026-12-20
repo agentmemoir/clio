@@ -300,6 +300,12 @@ impl Planner<'_> {
         for belief in &self.envelope.entities.beliefs {
             let key = clio_types::proposition_key(&belief.proposition);
             if let Some(existing) = args.belief.find_belief_by_proposition(bank, &key)? {
+                if existing.subject_id != belief.subject_id {
+                    self.reject_reason(Some(
+                        "belief proposition is held under another data subject",
+                    ));
+                    continue;
+                }
                 let mut appended = 0usize;
                 for entry in &belief.confidence_history {
                     let present = existing
