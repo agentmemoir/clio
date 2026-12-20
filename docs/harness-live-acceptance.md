@@ -66,3 +66,27 @@ No outcome is met, partly met or not met, because no live run exists.
 - The Claude Code run path. It is in the runner but was not exercised live.
 - The automated items of issue 870: the instruction block content for each harness, the tool texts, and the empty persona answer. This change checked only that the Claude Code install writes its block into the isolated HOME.
 - The zero-change snapshot result. Other sessions changed 9 paths during the job.
+
+
+## Live run 2026-12-20 (issues #960, #898)
+
+Runner: `scripts/harness-live/run.py --scratch-dir <dir> --clio <installed clio> --ocl <ocl launcher> --runs-per-cell 2`. Clio: the installed `clio` binary, used for seeding and as the MCP server of the session.
+
+OpenCode cells run through `ocl` with model `anthropic/claude-haiku-5-5`. They use the real HOME, so the configured provider is used. The Clio store is a throwaway `CLIO_DATA_DIR` per run, seeded with one synthetic item before each run. No key is read or printed by the runner.
+
+| Harness | Prompt | Runs | Retrieve called | Store called | Answer correct | Status |
+|---|---|---|---|---|---|---|
+| claude | recall, state, provider, recall-other-dir | 0 | - | - | - | not run: no auth in isolation |
+| codex | recall, state, provider, recall-other-dir | 0 | - | - | - | not run: no auth in isolation |
+| opencode | recall | 2 | 2 | 0 | 2 | ready |
+| opencode | state | 2 | 0 | 2 | 2 | ready |
+| opencode | provider | 2 | 0 | 0 | 2 | ready |
+| opencode | recall-other-dir | 2 | 2 | 0 | 2 | ready |
+
+- OpenCode: 8 runs, 8 model calls. Retrieve and store are detected from the Clio calls in the session's code (`tools.clio.retrieve`, `tools.clio.store`); the store count change is checked on the throwaway store.
+- Real Clio store: 28 items before and 28 after the job.
+- Real config snapshot: 338290 file entries; changed: 11 added or modified, 10 removed. The changed paths are under the Claude Code config directory, written by other active sessions. None are under the OpenCode config directory. OpenCode's own session files live under the real HOME and are not listed by the snapshot. The job exits 1 because of the Claude Code session writes, not because of the runner.
+- Codex: 0 of 4 cells run. `codex login status` reports a ChatGPT login that the isolated HOME cannot see, and sharing or copying it is not allowed. No Codex key variable is set. See issue #960.
+- Claude Code: 0 of 4 cells run. No Anthropic key variable is set for the runner.
+
+Not tested: Codex and Claude Code live cells; OpenCode cells with more than two runs per prompt; the instruction block content for each harness.

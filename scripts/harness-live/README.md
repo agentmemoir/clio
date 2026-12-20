@@ -47,6 +47,6 @@ The job exits 0 when the real config listing is unchanged, and 1 when it changed
 ## Limits
 
 - The Claude Code run path sends `claude -p --model haiku` with built-in tools off and only Clio tools allowed. It was not exercised live by the change that added this file.
-- Codex and OpenCode have no run path yet. When a key is set for them, their cells report `not run: no run path in this runner`.
-- OpenCode starts a managed service on a fixed port. The probe found that port already held by another process, so runs cannot be guaranteed to stay isolated.
+- Codex has no run path: its login cannot be used in an isolated HOME without copying or sharing it, which is not allowed. Its cells report `not run: no auth in isolation`.
+- OpenCode runs through `ocl` with the real HOME and a throwaway Clio store (`CLIO_DATA_DIR`). Its own session files are not isolated. `clio install` is not run for OpenCode, because it starts the OpenCode service on a fixed port.
 - The snapshot compares file listings, not file contents. A session that writes to a listed directory while the job runs can change the listing.
