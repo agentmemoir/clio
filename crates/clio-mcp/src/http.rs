@@ -71,15 +71,7 @@ pub mod http_start_guard;
 /// has found a defect.
 pub(crate) const MAX_BODY: usize = 10 * 1024 * 1024;
 
-/// Maximum JSON values one request body may hold, 65 536.
-///
-/// The body is parsed into a `serde_json::Value` tree, and every value in it
-/// costs a fixed node (32 bytes, and up to a few times that inside a map) on
-/// top of its text. A body of small values, such as `[0,0,0,...]`, would
-/// otherwise grow to many times its 10 MiB size. With this cap the tree is at
-/// most the body's string bytes plus a few MiB of nodes. A batch call holds at
-/// most 50 operations, so a valid request stays far below it.
-pub(crate) const MAX_BODY_VALUES: usize = 64 * 1024;
+pub(crate) use clio_types::MAX_BODY_VALUES;
 
 /// Maximum accepted header block, 64 KiB. Guards unbounded header growth: a
 /// client can grow the head one small chunk at a time without ever declaring

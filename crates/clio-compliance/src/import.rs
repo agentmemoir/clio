@@ -35,7 +35,7 @@ mod import_rows;
 use std::io::Read;
 
 use clio_store::MAX_BATCH_OPS;
-use clio_types::{AmError, ErrorCode};
+use clio_types::{AmError, ErrorCode, MAX_BODY_VALUES, json_value_bound};
 use serde::{Deserialize, Serialize};
 
 use crate::bundle::{self, ParsedBundle};
@@ -143,6 +143,10 @@ pub fn import(args: &ImportArgs<'_>) -> Result<ImportReport, AmError> {
         ));
     }
     let raw = read_bundle_source(args.source, MAX_BUNDLE_BYTES)?;
+    // Judged on the bytes, before the parse builds a value tree.
+    if json_value_bound(raw.as_bytes()) > MAX_BODY_VALUES {
+        return Err(source_too_many_values());
+    }
     let value: serde_json::Value = serde_json::from_str(&raw).map_err(|_| source_not_json())?;
     let parsed = bundle::parse_bundle(&value)?;
     verify_checksums(&parsed)?;
@@ -224,6 +228,15 @@ fn source_oversize() -> AmError {
     AmError::new(
         ErrorCode::InvalidArgument,
         "bundle source exceeds the size limit",
+    )
+}
+
+/// The refusal a source holding more JSON values than an HTTP body may hold
+/// reports. It names no cap, as the size refusal does.
+fn source_too_many_values() -> AmError {
+    AmError::new(
+        ErrorCode::InvalidArgument,
+        "bundle source holds too many JSON values",
     )
 }
 
@@ -345,6 +358,10 @@ mod import_round_trip_tests;
 #[cfg(test)]
 #[path = "import_read_bound_tests.rs"]
 mod import_read_bound_tests;
+
+#[cfg(test)]
+#[path = "import_value_bound_tests.rs"]
+mod import_value_bound_tests;
 
 #[cfg(test)]
 #[path = "import_duplicate_skip_tests.rs"]

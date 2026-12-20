@@ -243,6 +243,18 @@ fn an_oversized_gist_is_rejected() {
 }
 
 #[test]
+fn content_holding_too_many_json_values_is_refused_before_parse() {
+    let content = format!("[{}0]", "0,".repeat(clio_types::MAX_BODY_VALUES));
+    let err = parse_chat_response(&chat_response(&content)).expect_err("value cap");
+    assert_eq!(err.code, ErrorCode::OutOfRange);
+    assert!(
+        err.message.contains("JSON values"),
+        "refused by the value count, not the parse: {}",
+        err.message
+    );
+}
+
+#[test]
 fn oversized_content_is_rejected() {
     let content = format!("\"{}\"", "x".repeat(MAX_CONTENT_BYTES + 1));
     let err = parse_chat_response(&chat_response(&content)).expect_err("cap");

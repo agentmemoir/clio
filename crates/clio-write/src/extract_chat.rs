@@ -34,7 +34,7 @@
 
 use crate::extract::{ExtractCandidate, ExtractRequest, Extractor, Transport};
 use clio_config::secret::{scrub_inline_secrets, scrubbed_clone};
-use clio_types::{AmError, ErrorCode, validate_gist};
+use clio_types::{AmError, ErrorCode, MAX_BODY_VALUES, json_value_bound, validate_gist};
 use serde_json::{Value, json};
 
 /// Cap on the assistant-message content the validator will accept.
@@ -266,6 +266,13 @@ pub fn parse_chat_response(resp: &Value) -> Result<ExtractCandidate, AmError> {
         return Err(AmError::new(
             ErrorCode::OutOfRange,
             format!("chat extract content exceeds the {MAX_CONTENT_BYTES} byte cap"),
+        ));
+    }
+    // Judged on the bytes, before the parse builds a value tree.
+    if json_value_bound(content.as_bytes()) > MAX_BODY_VALUES {
+        return Err(AmError::new(
+            ErrorCode::OutOfRange,
+            format!("chat extract content holds more than {MAX_BODY_VALUES} JSON values"),
         ));
     }
     let parsed: Value = serde_json::from_str(content.trim())
