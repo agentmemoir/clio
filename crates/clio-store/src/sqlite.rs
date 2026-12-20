@@ -193,6 +193,11 @@ impl SqliteStore {
         // table half rewritten.
         // Immediate: a concurrent open waits here instead of failing when it
         // upgrades a read lock to write.
+        // The pass rewrites text out of rows; `secure_delete` overwrites the
+        // bytes it frees, as an erasure does.
+        let prior_secure_delete = crate::sqlite_erase::read_secure_delete(&conn)?;
+        conn.execute_batch("PRAGMA secure_delete = ON")
+            .am("open enable secure_delete")?;
         let tx = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .am("timestamp backfill begin")?;
@@ -203,7 +208,11 @@ impl SqliteStore {
         // Persona records and summary gists an earlier build sealed under the
         // bank id's key slot move to the bank's own slot.
         crate::bank_key_rekey::rekey_sqlite(&tx, kms.as_ref())?;
+        // Beliefs an earlier build stored under `belief:<proposition>` move to
+        // a subject that holds no proposition text.
+        crate::belief_subject::move_generated_subjects_sqlite(&tx, kms.as_ref())?;
         tx.commit().am("timestamp backfill commit")?;
+        crate::sqlite_erase::write_secure_delete(&conn, prior_secure_delete)?;
         Ok(Self {
             conn: Mutex::new(conn),
             kms,

@@ -206,7 +206,7 @@ fn fan_out_banks(requested: &str, item_banks: &[String], belief_banks: &[String]
 }
 
 /// Read the connection's current `secure_delete` setting.
-fn read_secure_delete(conn: &Connection) -> Result<bool, AmError> {
+pub(crate) fn read_secure_delete(conn: &Connection) -> Result<bool, AmError> {
     let raw: i64 = conn
         .query_row("PRAGMA secure_delete", [], |r| r.get(0))
         .am("erase read secure_delete")?;
@@ -214,7 +214,7 @@ fn read_secure_delete(conn: &Connection) -> Result<bool, AmError> {
 }
 
 /// Restore a previously read `secure_delete` setting.
-fn write_secure_delete(conn: &Connection, on: bool) -> Result<(), AmError> {
+pub(crate) fn write_secure_delete(conn: &Connection, on: bool) -> Result<(), AmError> {
     conn.execute_batch(if on {
         "PRAGMA secure_delete = ON"
     } else {

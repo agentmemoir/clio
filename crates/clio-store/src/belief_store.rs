@@ -80,6 +80,14 @@ pub trait BeliefStore: Send + Sync {
     /// Crypto (destroyed DEK) or storage failures. `Ok(None)` = missing / wrong bank.
     fn get_belief(&self, bank_id: &str, belief_id: &str) -> Result<Option<BeliefObject>, AmError>;
 
+    /// The subject a belief from an older copy restores under: the keyed form
+    /// of a generated `belief:<proposition>` subject, unless that subject's
+    /// key was destroyed.
+    ///
+    /// # Errors
+    /// A key store that cannot be read.
+    fn restored_subject(&self, belief: &BeliefObject) -> Result<String, AmError>;
+
     /// Resolve a belief by its normalized proposition key, scoped by bank.
     ///
     /// # Errors

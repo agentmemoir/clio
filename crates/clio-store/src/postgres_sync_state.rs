@@ -336,15 +336,19 @@ pub(crate) fn subject_is_shredded_pg(
     store: &PostgresStore,
     subject_id: &str,
 ) -> Result<bool, AmError> {
-    store.with_client(|client| {
-        let row = client
+    let row = store.with_client(|client| {
+        client
             .query_opt(
                 "SELECT status FROM subject_keys WHERE subject_id = $1",
                 &[&subject_id],
             )
-            .am("sync shredded probe")?;
-        Ok(row.is_some_and(|r| r.get::<_, String>(0) == "shredded"))
-    })
+            .am("sync shredded probe")
+    })?;
+    // With no key row, a destroyed key slot still refuses its subject.
+    match row {
+        Some(row) => Ok(row.get::<_, String>(0) == "shredded"),
+        None => Ok(!subject_id.is_empty() && store.kms().dek_destroyed(subject_id)?),
+    }
 }
 
 /// Postgres body of `SyncStore::persona_context_erased`: the bank-level

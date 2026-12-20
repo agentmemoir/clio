@@ -82,6 +82,9 @@ impl PostgresStore {
             // Persona records and summary gists an earlier build sealed under
             // the bank id's key slot move to the bank's own slot.
             crate::bank_key_rekey::rekey_postgres(client, kms.as_ref())?;
+            // Beliefs an earlier build stored under `belief:<proposition>` move
+            // to a subject that holds no proposition text.
+            crate::belief_subject::move_generated_subjects_postgres(client, kms.as_ref())?;
             Ok(state)
         })?;
         Ok(Self {

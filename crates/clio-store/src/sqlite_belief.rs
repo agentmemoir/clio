@@ -330,6 +330,10 @@ impl BeliefStore for SqliteStore {
         self.get_belief_impl(bank_id, belief_id)
     }
 
+    fn restored_subject(&self, belief: &BeliefObject) -> Result<String, AmError> {
+        crate::belief_subject::restored_subject(self.kms().as_ref(), belief)
+    }
+
     fn find_belief_by_proposition(
         &self,
         bank_id: &str,

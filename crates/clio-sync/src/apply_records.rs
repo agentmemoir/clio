@@ -37,6 +37,7 @@
 //! Keep this module focused on the domain-record apply effects.
 
 use crate::apply::{ApplyEngine, ApplyOutcome, dead_letter, lww_loser};
+use crate::apply_belief_subject::admit_subject;
 use crate::apply_history::{journal_conflict, reject};
 use crate::protocol::{SyncContent, SyncMutation};
 use clio_types::{
@@ -246,7 +247,7 @@ pub(crate) fn belief_apply(
     let SyncContent::Plain(v) = &m.content else {
         return Ok(ApplyOutcome::Applied);
     };
-    let belief: BeliefObject = match serde_json::from_value(v.clone()) {
+    let mut belief: BeliefObject = match serde_json::from_value(v.clone()) {
         Ok(belief) => belief,
         Err(e) => return reject(engine, m, envelope_json, "bad belief content", &e),
     };
@@ -272,7 +273,7 @@ pub(crate) fn belief_apply(
             ),
         );
     }
-    if engine.sync.subject_is_shredded(&belief.subject_id)? {
+    if !admit_subject(engine.sync, &mut belief)? {
         return dead_letter(
             engine,
             m,

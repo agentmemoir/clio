@@ -342,7 +342,7 @@ fn append_to_existing(
         Some(
             "this proposition is held under another data subject; observe it under \
              that subject or erase that subject first (a belief stored before \
-             subject_id was required is under `belief:<proposition as first written>`)",
+             subject_id was required is under `belief:<belief id>`, or under `belief:<proposition>` when its key was destroyed)",
         )
     } else if args
         .context

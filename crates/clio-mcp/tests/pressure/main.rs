@@ -388,7 +388,7 @@ impl PersonaStore for ViewDouble<dyn PersonaStore> {
 
 impl BeliefStore for ViewDouble<dyn BeliefStore> {
     view_store! {
-        reads { get_belief(bank_id: &str, belief_id: &str) -> Result<Option<BeliefObject>, AmError>; find_belief_by_proposition(bank_id: &str, proposition_key: &str) -> Result<Option<BeliefObject>, AmError>; belief_history(bank_id: &str, belief_id: &str, as_of: Option<&str>) -> Result<Vec<ConfidenceEntry>, AmError>; inspect_belief_ciphertext(bank_id: &str, belief_id: &str) -> Result<Option<String>, AmError>; list_beliefs(bank_id: &str) -> Result<Vec<BeliefObject>, AmError>; }
+        reads { get_belief(bank_id: &str, belief_id: &str) -> Result<Option<BeliefObject>, AmError>; find_belief_by_proposition(bank_id: &str, proposition_key: &str) -> Result<Option<BeliefObject>, AmError>; restored_subject(belief: &BeliefObject) -> Result<String, AmError>; belief_history(bank_id: &str, belief_id: &str, as_of: Option<&str>) -> Result<Vec<ConfidenceEntry>, AmError>; inspect_belief_ciphertext(bank_id: &str, belief_id: &str) -> Result<Option<String>, AmError>; list_beliefs(bank_id: &str) -> Result<Vec<BeliefObject>, AmError>; }
         writes { create_belief(belief: &BeliefObject, actor: &str) -> Result<(), AmError>; append_confidence(bank_id: &str, belief_id: &str, entry: &ConfidenceEntry, actor: &str) -> Result<(), AmError>; append_confidence_with_context(bank_id: &str, belief_id: &str, entry: &ConfidenceEntry, actor: &str, context: Option<&str>) -> Result<(), AmError>; }
     }
 }
