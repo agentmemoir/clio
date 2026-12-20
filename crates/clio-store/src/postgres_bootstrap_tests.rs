@@ -139,9 +139,12 @@ fn an_open_recreates_a_bootstrap_table_missing_under_a_current_stamp() {
     for table in ["memtree_nodes", "local_events"] {
         assert_eq!(
             schema
-                .query_value(&format!("SELECT to_regclass('{table}')::text"))
+                .query_value(&format!(
+                    "SELECT COUNT(*)::text FROM information_schema.tables
+                     WHERE table_schema = current_schema() AND table_name = '{table}'"
+                ))
                 .unwrap(),
-            Some(table.to_owned()),
+            Some("1".to_owned()),
             "{table} is created again"
         );
     }
