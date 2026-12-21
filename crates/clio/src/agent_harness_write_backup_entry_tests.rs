@@ -15,9 +15,9 @@
 //!   produces the backup its caller is promised
 //!
 //! ## Does not own
-//! - The exclusive-create, dangling-link, regular-file, creation-time mode and
-//!   directory-source tests, which drive `create_backup` / `write_backup` with
-//!   an explicit target (`agent_harness_write_backup_tests`)
+//! - The exclusive-link, dangling-link, regular-file, mode and directory-source
+//!   tests, which drive `write_backup` with an explicit target
+//!   (`agent_harness_write_backup_tests`)
 //! - The clock: `backup_file` still reads it. Only the stamp it reads is
 //!   supplied here, which is the whole point of the seam
 //!

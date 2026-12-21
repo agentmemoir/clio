@@ -141,6 +141,7 @@ mod compose_assets_fs;
 mod compose_cli;
 mod compose_docker;
 mod compose_env;
+
 mod compose_model;
 mod compose_ops;
 mod config_cli;
@@ -148,6 +149,9 @@ mod connection_text;
 mod count_noun;
 mod db_target;
 mod http_bind;
+#[cfg(test)]
+#[path = "in_place_write_guard_tests.rs"]
+mod in_place_write_guard_tests;
 mod install_cli;
 mod install_cli_decide;
 mod install_cli_help;

@@ -44,7 +44,7 @@ use crate::agent_harness_atomic_write::AnchoredTarget;
 mod backup;
 pub(crate) use backup::backup_file;
 #[cfg(all(test, unix))]
-use backup::{backup_file_at, create_backup, write_backup};
+use backup::{backup_file_at, write_backup};
 
 /// Why a config edit did not happen.
 #[derive(Debug)]

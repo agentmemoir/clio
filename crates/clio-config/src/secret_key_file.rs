@@ -213,7 +213,11 @@ pub fn publish_new(
 /// at most a stray file beside it. The caller holds whatever keeps two writers
 /// from replacing `path` at once, because the later rename wins. The sync key
 /// archive is extended here.
-pub(crate) fn publish_replace(
+///
+/// # Errors
+/// The file beside `path` cannot be created, written or synced, or it cannot be
+/// renamed over `path`.
+pub fn publish_replace(
     path: &Path,
     put_bytes: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
     io_error: IoError,

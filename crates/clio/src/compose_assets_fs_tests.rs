@@ -28,7 +28,7 @@ fn a_swapped_name_is_not_the_held_file_and_the_rewrite_refuses() {
     let parent = opened
         .parent(Path::new(""))
         .expect("hold the root directory");
-    let held = Root::hold(parent, OsStr::new("note.txt"), &shown).expect("hold the file");
+    let mut held = Root::hold(parent, OsStr::new("note.txt"), &shown).expect("hold the file");
     assert!(held.still_named(&shown).expect("identity check"));
 
     // Swap the name: the held object moves aside and a different file takes the name.
@@ -51,23 +51,53 @@ fn a_swapped_name_is_not_the_held_file_and_the_rewrite_refuses() {
     );
     assert_eq!(
         std::fs::read(&moved).unwrap(),
-        b"replacement",
-        "the write reached the held object, not the name"
+        b"original",
+        "nothing is written once the name has changed"
     );
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
-fn a_held_new_file_is_reported_as_created() {
+fn a_missing_name_is_held_as_absent_and_nothing_is_created() {
     let root = temp_root("fs-created");
     let shown = root.join("new.txt");
     let opened = Root::open(&root).expect("open the root");
     let parent = opened
         .parent(Path::new(""))
         .expect("hold the root directory");
-    let held = Root::hold(parent, OsStr::new("new.txt"), &shown).expect("create the file");
-    assert!(held.was_created(), "a missing name is created by the hold");
+    let held = Root::hold(parent, OsStr::new("new.txt"), &shown).expect("hold the missing name");
+    assert!(held.was_absent(), "a missing name is held as absent");
+    assert!(!shown.exists(), "holding a missing name creates nothing");
     assert!(held.still_named(&shown).expect("identity check"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rewrite_puts_a_new_entry_under_the_name_instead_of_truncating_the_old() {
+    use std::os::unix::fs::MetadataExt;
+    let root = temp_root("fs-replace");
+    let shown = root.join("note.txt");
+    std::fs::write(&shown, b"original").expect("write the held file");
+    let before = std::fs::metadata(&shown)
+        .expect("inspect the held file")
+        .ino();
+    let opened = Root::open(&root).expect("open the root");
+    let parent = opened
+        .parent(Path::new(""))
+        .expect("hold the root directory");
+    let mut held = Root::hold(parent, OsStr::new("note.txt"), &shown).expect("hold the file");
+
+    assert!(held.rewrite(b"replacement", &shown).expect("rewrite"));
+
+    assert_eq!(std::fs::read(&shown).unwrap(), b"replacement");
+    assert_ne!(
+        std::fs::metadata(&shown)
+            .expect("inspect the rewritten file")
+            .ino(),
+        before,
+        "the rewrite renames a synced file over the name; it does not truncate the old entry"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 

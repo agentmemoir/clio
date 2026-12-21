@@ -1,0 +1,1 @@
+A Clio run that stops while backing up a harness config file, backing up an edited Compose file, rewriting a Compose file, or recording the Compose selection no longer leaves a partial file under its name: each file appears only once its whole content is written and synced, and a stopped run leaves the previous file in place.
