@@ -88,3 +88,22 @@ fn variation_selectors_fillers_and_format_controls_are_shown() {
         assert_eq!(escape(&c.to_string()), format!("&#x{:X};", u32::from(c)));
     }
 }
+
+#[test]
+fn a_read_result_shows_hidden_characters_and_keeps_its_text() {
+    let mut value = serde_json::json!({
+        "gist": "a\u{202E}b\u{200B}c\u{1B}[8m\nnext\tcol <b> & \"q\"",
+        "keys": {"tone\u{2066}x": ["\u{FEFF}lead", 3, null]},
+    });
+    show_hidden_in(&mut value);
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "gist": "a&#x202E;b&#x200B;c&#x1B;[8m\nnext\tcol <b> & \"q\"",
+            "keys": {"tone&#x2066;x": ["&#xFEFF;lead", 3, null]},
+        })
+    );
+    let once = value.clone();
+    show_hidden_in(&mut value);
+    assert_eq!(value, once, "a shown result is a fixed point");
+}

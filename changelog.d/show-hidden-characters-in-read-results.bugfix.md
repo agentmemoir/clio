@@ -1,0 +1,1 @@
+Read tools (`retrieve`, `get`, `get_gist`, `persona_get`, and the other read results) now show bidirectional, zero-width, and control characters in stored text as `&#x...;` references, and `compose_context` escapes item ids and persona keys in `item_ids` and `truncated_ids` the way it escapes the fenced text; line breaks and tabs stay, and `export` stays byte-exact.

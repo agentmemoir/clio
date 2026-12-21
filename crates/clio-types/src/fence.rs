@@ -12,6 +12,8 @@
 //! - `fence`: the one tagged line a pack entry becomes
 //! - `escape`: the escaping of text and attribute values inside a fence
 //! - `persona_line` and `memory_line`: the fenced line of each entry kind
+//! - `show_hidden_in`: the hidden characters of a read result shown as
+//!   references, outside any fence
 //!
 //! ## Does not own
 //! - Which text an entry contributes, and budget accounting (`clio-retrieve`)
@@ -74,6 +76,46 @@ fn escape_with(text: &str, attribute: bool) -> String {
         }
     }
     out
+}
+
+/// Shows the hidden characters of every string in a read result, object keys
+/// included, as numeric character references.
+///
+/// Unlike [`escape`], `&`, `<` and `>` stay: a JSON string is already quoted
+/// data, and entity-escaping it would change exact text for every client. A
+/// line break and a tab stay too, because JSON carries them escaped and stored
+/// text uses them. A result already shown is returned unchanged.
+pub fn show_hidden_in(value: &mut serde_json::Value) {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => show_hidden(text),
+        Value::Array(items) => items.iter_mut().for_each(show_hidden_in),
+        Value::Object(map) => {
+            let shown = std::mem::take(map).into_iter().map(|(mut key, mut child)| {
+                show_hidden(&mut key);
+                show_hidden_in(&mut child);
+                (key, child)
+            });
+            *map = shown.collect();
+        }
+        _ => {}
+    }
+}
+
+fn show_hidden(text: &mut String) {
+    let shown = |c: char| hidden(c) && c != '\n' && c != '\t';
+    if !text.chars().any(shown) {
+        return;
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        if shown(c) {
+            let _ = write!(out, "&#x{:X};", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    *text = out;
 }
 
 /// Whether a character is invisible or changes how text around it is shown.
