@@ -79,3 +79,23 @@ fn an_unclosed_quote_masks_to_the_end_of_the_line() {
     let out = scrubbed(&format!("password: \"{PW} more\nnext line"));
     assert_eq!(out, "password: \"[REDACTED]\nnext line");
 }
+
+#[test]
+fn an_escaped_quote_inside_a_quoted_value_does_not_end_it() {
+    let out = scrubbed(&format!("password: \"ab\\\"cd-{PW}\""));
+    assert_eq!(out, "password: \"[REDACTED]\"");
+    let out = scrubbed(&format!("{{\"password\": \"ab\\\"cd-{PW}\"}}"));
+    assert_eq!(out, "{\"password\": \"[REDACTED]\"}");
+}
+
+#[test]
+fn json_escaped_inside_a_string_is_scrubbed() {
+    let out = scrubbed(&format!("body={{\\\"password\\\":\\\"{PW}\\\"}}"));
+    assert_eq!(out, "body={\\\"password\\\":\\\"[REDACTED]\\\"}");
+}
+
+#[test]
+fn a_backslash_at_the_end_of_a_line_does_not_carry_the_value_over() {
+    let out = scrubbed(&format!("password: \"{PW}\\\nnext line"));
+    assert_eq!(out, "password: \"[REDACTED]\nnext line");
+}

@@ -76,9 +76,7 @@ pub fn scrub_inline_secrets(text: &str) -> String {
 /// gap, the `:` or `=` separator, and the gap after it. `None` when no
 /// separator follows the marker.
 fn value_start(out: &str, mut index: usize) -> Option<usize> {
-    if matches!(next_char(out, index), Some('"' | '\'')) {
-        index += 1;
-    }
+    index += quote_len(out, index);
     index = skip_gaps(out, index);
     matches!(next_char(out, index), Some(':' | '=')).then(|| skip_gaps(out, index + 1))
 }
@@ -102,19 +100,43 @@ fn mask_at(out: &mut String, start: usize, scheme_first: bool) -> usize {
     begin + masked.len()
 }
 
+/// The byte length of the quote at `index`: 1 for `"` or `'`, 2 for a quote
+/// escaped with a backslash, as in JSON written inside a string, 0 for none.
+fn quote_len(out: &str, index: usize) -> usize {
+    match out.as_bytes().get(index..).unwrap_or_default() {
+        [b'"' | b'\'', ..] => 1,
+        [b'\\', b'"' | b'\'', ..] => 2,
+        _ => 0,
+    }
+}
+
 /// The value's byte span: inside its quotes for a quoted value (to the end of
 /// the line when the quote never closes), else up to the next gap or line end.
+///
+/// A plain quote ends at the same quote not escaped with a backslash, so an
+/// escaped quote inside the value does not end it. An escaped quote ends at the
+/// same escaped quote. The scan stops only on ASCII bytes, which are always
+/// character boundaries.
 fn value_span(out: &str, start: usize) -> (usize, usize) {
-    match next_char(out, start) {
-        Some(quote @ ('"' | '\'')) => {
-            let begin = start + 1;
-            let end = out[begin..]
-                .find([quote, '\n'])
-                .map_or(out.len(), |rel| begin + rel);
-            (begin, end)
-        }
-        _ => (start, skip_value(out, start)),
+    let open = quote_len(out, start);
+    if open == 0 {
+        return (start, skip_value(out, start));
     }
+    let bytes = out.as_bytes();
+    let begin = start + open;
+    let quote = bytes[begin - 1];
+    let mut end = begin;
+    while let Some(&byte) = bytes.get(end) {
+        match byte {
+            b'\n' => break,
+            b'\\' if open == 2 && bytes.get(end + 1) == Some(&quote) => break,
+            b'\\' if open == 1 && bytes.get(end + 1) != Some(&b'\n') => end += 1,
+            _ if open == 1 && byte == quote => break,
+            _ => {}
+        }
+        end += 1;
+    }
+    (begin, end.min(bytes.len()))
 }
 
 fn next_char(out: &str, index: usize) -> Option<char> {
