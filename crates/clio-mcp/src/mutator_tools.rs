@@ -78,11 +78,7 @@ fn update(state: &McpState, args: &Value) -> Result<Value, AmError> {
         timestamp: &ts,
         continuous_sink: &StderrSinks,
         triple_sink: &StderrSinks,
-        admission: clio_write::UpdateAdmission {
-            policy: crate::write_tools::admission_policy(state, ctx.bank.as_str()),
-            signal_source: &signals,
-            sink: &StderrSinks,
-        },
+        admission: crate::write_tools::update_admission(state, ctx.bank.as_str(), &signals),
     };
     match clio_write::update(&u_args)? {
         clio_write::UpdateOutcome::Continuous(state) => Ok(
@@ -279,11 +275,7 @@ fn correct(state: &McpState, args: &Value) -> Result<Value, AmError> {
         std::sync::Arc::clone(&state.store),
         std::sync::Arc::clone(&state.index),
     );
-    let admission = clio_write::UpdateAdmission {
-        policy: crate::write_tools::admission_policy(state, ctx.bank.as_str()),
-        signal_source: &signals,
-        sink: &StderrSinks,
-    };
+    let admission = crate::write_tools::update_admission(state, ctx.bank.as_str(), &signals);
     let c_args = clio_compliance::CorrectArgs {
         store: &*state.store,
         continuous: &*state.continuous,

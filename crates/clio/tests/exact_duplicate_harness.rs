@@ -178,7 +178,7 @@ fn seed_identical_row(db: &Path, bank: &str, id: &str, copy_id: &str) {
             .get_memory_item(bank, id)
             .expect("read the stored row")
             .expect("the stored row exists");
-        copy.id = copy_id.to_owned();
+        copy_id.clone_into(&mut copy.id);
         store
             .create_memory_item(&copy, "harness")
             .expect("seed the identical row");

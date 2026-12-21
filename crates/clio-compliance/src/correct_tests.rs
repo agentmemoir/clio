@@ -238,7 +238,13 @@ fn t18_03_discrete_correction_supersedes_on_both_axes() {
         "3pm"
     );
     assert_eq!(active.source_ref, None, "new text cites no prior evidence");
-    assert!(active.admission_score.is_some_and(|score| score != 0.8));
+    assert!(
+        active
+            .admission_score
+            .is_some_and(|score| (score - 0.8).abs() > f64::EPSILON),
+        "the gate scores the new text: {:?}",
+        active.admission_score
+    );
     // Correcting the already-superseded prior fails closed.
     let err = correct(&args(&store, &bank, &id, "x", "again", "item-c", "t3"))
         .expect_err("superseded prior rejected");
