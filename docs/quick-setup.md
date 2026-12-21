@@ -4,7 +4,7 @@ This guide connects Clio to one agent. Do the common steps once, then the steps 
 
 ## Common steps
 
-1. Install Clio: `curl -fsSL https://agentmemoir.com/s/clio/install.sh | sh`. The installer puts `clio` in `~/.local/bin`.
+1. Install Clio: follow step 1 of the [Quick Start](../README.md#1-install-clio) in the README. The installer puts `clio` in `~/.local/bin`.
 2. Set up Clio: run `clio setup`. Choose `sqlite` for the shortest path. It needs no Docker.
 3. Connect your agent: run the command for your agent in the sections below.
 4. Restart the agent.
