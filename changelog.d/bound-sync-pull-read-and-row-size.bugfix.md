@@ -1,1 +1,0 @@
-The sync server now stops a pull read at the page byte budget, refuses a pushed mutation larger than one pull page (413), counts the JSON values of a stored journal row before it parses it, and checks a `sync_ack_skip` bank grant without loading the bank's dead letters.

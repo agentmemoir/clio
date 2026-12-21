@@ -1,1 +1,0 @@
-A bank-scoped credential can now erase a subject only when its banks cover every bank that holds the subject. Both `erase_request` and `subject_request_retry` refuse any other case with one fixed answer before a request row is written, so the answer does not show whether the subject exists in a bank outside the credential.
