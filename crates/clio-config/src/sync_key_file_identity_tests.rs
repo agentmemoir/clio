@@ -25,6 +25,25 @@
 use super::*;
 use crate::sync_key_test_support::TempDir;
 
+/// A key path whose directory is a regular file cannot be opened: that is a
+/// failure naming the key file, never an absent key a caller would replace.
+#[test]
+fn a_key_path_that_cannot_be_opened_is_refused_not_absent() {
+    let dir = TempDir::new("identity-unopenable");
+    std::fs::write(dir.join("blocker"), b"").expect("seed a regular file");
+    let key = dir.join("blocker").join(SYNC_KEY_FILE_NAME);
+
+    let err = read_key_holding(&key).expect_err("the key path cannot be opened");
+    assert!(
+        err.message.contains("cannot read the Clio sync key file"),
+        "{}",
+        err.message
+    );
+
+    let err = read_created(Some(&key)).expect_err("the record path cannot be opened");
+    assert!(err.message.contains("creation record"), "{}", err.message);
+}
+
 #[test]
 fn a_held_read_returns_the_bytes_of_the_file_it_opened() {
     let dir = TempDir::new("identity-bytes");

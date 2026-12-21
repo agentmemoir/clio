@@ -35,9 +35,12 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
+use clio_types::{AmError, ErrorCode};
+use zeroize::Zeroizing;
+
 use crate::secret_key::{KEY_FILE_ENV, KEY_FILE_ONLY_ENV, KEY_LEN};
 use crate::secret_key_file::{
-    copy_in, io_error, keystore_is_bypassed, publish_new, write_key_file,
+    copy_in, io_error, keystore_is_bypassed, publish_new, read_or_create, write_key_file,
 };
 use crate::sync_key_test_support::TempDir;
 
@@ -103,6 +106,79 @@ fn a_run_that_dies_before_its_key_is_written_leaves_no_key_file() {
     write_key_file(&key_path, &[5_u8; KEY_LEN]).expect("a later run creates the key");
     assert_eq!(fs::read(&key_path).expect("the key"), vec![5_u8; KEY_LEN]);
     assert_eq!(mode_of(&key_path), 0o600, "the key file is 0600");
+}
+
+/// A write that fails, rather than dies, removes its staged file too, so the
+/// directory holds neither a key file nor a stray copy of the key.
+#[test]
+fn a_write_that_fails_leaves_neither_the_key_file_nor_its_staged_copy() {
+    let dir = TempDir::new("secret-key-write-fails");
+    let key_path = dir.join("clio.key");
+
+    let err = publish_new(
+        &key_path,
+        |_| Err(std::io::Error::other("the disk is full")),
+        io_error,
+    )
+    .expect_err("the write fails");
+
+    assert!(err.message.contains("cannot write"), "{}", err.message);
+    let left: Vec<_> = fs::read_dir(dir.path()).expect("list").collect();
+    assert!(left.is_empty(), "nothing is left: {left:?}");
+}
+
+/// A key file read the way the key loader reads one: absent, whole, or damaged.
+fn read_whole(path: &Path) -> Result<Option<Zeroizing<[u8; KEY_LEN]>>, AmError> {
+    match fs::read(path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(AmError::new(ErrorCode::Internal, err.to_string())),
+        Ok(raw) => {
+            let key: [u8; KEY_LEN] = raw
+                .try_into()
+                .map_err(|_| AmError::new(ErrorCode::ConfigCorrupt, "short key file"))?;
+            Ok(Some(Zeroizing::new(key)))
+        }
+    }
+}
+
+fn ones() -> Zeroizing<[u8; KEY_LEN]> {
+    Zeroizing::new([1_u8; KEY_LEN])
+}
+
+fn twos() -> Zeroizing<[u8; KEY_LEN]> {
+    Zeroizing::new([2_u8; KEY_LEN])
+}
+
+#[test]
+fn the_first_run_creates_the_key_and_later_runs_read_it() {
+    let dir = TempDir::new("secret-key-read-or-create");
+    let key_path = dir.join("clio.key");
+
+    let first = read_or_create(&key_path, read_whole, ones).expect("the key is created");
+    let later = read_or_create(&key_path, read_whole, twos).expect("the key is read");
+
+    assert_eq!(*first, [1_u8; KEY_LEN]);
+    assert_eq!(
+        *later, [1_u8; KEY_LEN],
+        "a later run never generates a second key"
+    );
+    assert_eq!(mode_of(&key_path), 0o600, "the key file is 0600");
+}
+
+#[test]
+fn a_short_key_file_is_refused_under_the_hold_and_never_replaced() {
+    let dir = TempDir::new("secret-key-short-under-hold");
+    let key_path = dir.join("clio.key");
+    fs::write(&key_path, [4_u8; 5]).expect("seed a short key file");
+
+    let err = read_or_create(&key_path, read_whole, ones).expect_err("a short key is refused");
+
+    assert_eq!(err.code, ErrorCode::ConfigCorrupt);
+    assert_eq!(
+        fs::read(&key_path).expect("the file"),
+        vec![4_u8; 5],
+        "never replaced"
+    );
 }
 
 #[test]
