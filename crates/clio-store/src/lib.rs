@@ -182,6 +182,7 @@ mod sqlite_distilled_unit;
 mod sqlite_distilled_unit_store;
 mod sqlite_envelope;
 mod sqlite_erase;
+mod sqlite_erase_fan_out;
 mod sqlite_erase_purge;
 mod sqlite_erase_records;
 mod sqlite_erase_triples;

@@ -71,6 +71,7 @@ impl SqliteStore {
 }
 use crate::erase_sync_copies::SyncErasure;
 use crate::model::ItemIdentity;
+use crate::sqlite_erase_fan_out::fan_out_banks;
 use crate::sqlite_erase_purge::{
     bank_has_persona_context, purge_bank, purge_persona_context, select_items,
     select_subject_banks, write_persona_erase_tombstone,
@@ -196,20 +197,6 @@ impl BankScopeStore for SqliteStore {
     fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError> {
         SqliteStore::subject_bank_set(self, subject_id)
     }
-}
-
-/// The banks other than the requesting one that the derived-structure purge
-/// fans out to: every bank holding the subject's items or beliefs, once each.
-fn fan_out_banks(requested: &str, item_banks: &[String], belief_banks: &[String]) -> Vec<String> {
-    let mut banks: Vec<String> = item_banks
-        .iter()
-        .chain(belief_banks)
-        .filter(|bank| bank.as_str() != requested)
-        .cloned()
-        .collect();
-    banks.sort();
-    banks.dedup();
-    banks
 }
 
 /// Read the connection's current `secure_delete` setting.
@@ -448,7 +435,3 @@ fn insert_tombstone(
 #[cfg(test)]
 #[path = "sqlite_erase_tests.rs"]
 mod sqlite_erase_tests;
-
-#[cfg(test)]
-#[path = "sqlite_erase_fan_out_tests.rs"]
-mod sqlite_erase_fan_out_tests;
