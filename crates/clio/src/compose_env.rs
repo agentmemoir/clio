@@ -8,7 +8,7 @@
 //!
 //! ## Owns
 //! - The generated `.env` content (Compose variables only: no API keys), created
-//!   directly with owner-only permissions
+//!   owner-only and only ever whole
 //! - The never-overwrite rule for an existing user-owned `.env`
 //! - The selection marker file recording the stack started by `up` (read by
 //!   `down` so it tears down the same services), reached only as a regular file
@@ -76,28 +76,27 @@ pub(crate) fn write_env(root: &Path, contents: &str) -> Result<(), String> {
         eprintln!("using existing .env (not overwritten)");
         return Ok(());
     }
-    create_env_file(&path, contents).map_err(|e| format!("cannot write .env: {e}"))
+    // Owner-only from the first byte, synced beside `.env` and linked in, so a
+    // stopped run never leaves a partial `.env` that every later `up` keeps,
+    // and a file that appears after the check above is never clobbered.
+    clio_config::secret_key_file::publish_new(
+        &path,
+        |file| file.write_all(contents.as_bytes()),
+        env_write_error,
+    )
+    .map_err(|e| e.message)
 }
 
-/// Create `.env` with owner-only permissions from the first byte: on Unix the
-/// file is created with mode 0600 in one `open` call, so there is no window
-/// where other users could read it before a later `chmod`. `create_new` also
-/// refuses to clobber a file that appears between the existence check above
-/// and this write.
-#[cfg(unix)]
-fn create_env_file(path: &Path, contents: &str) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
-    file.write_all(contents.as_bytes())
-}
-
-#[cfg(not(unix))]
-fn create_env_file(path: &Path, contents: &str) -> std::io::Result<()> {
-    std::fs::write(path, contents)
+/// A `.env` that could not be written.
+fn env_write_error(
+    _path: &Path,
+    _action: &str,
+    err: &std::io::Error,
+) -> clio_config::error::AmError {
+    clio_config::error::AmError::new(
+        clio_config::error::ErrorCode::Internal,
+        format!("cannot write .env: {err}"),
+    )
 }
 
 /// The marker file recording the selection `clio compose up` started, so

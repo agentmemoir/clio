@@ -82,7 +82,7 @@ fn a_reparse_point_at_the_token_store_is_refused() {
 }
 
 #[test]
-fn a_reparse_point_at_a_sync_key_path_is_refused_for_read_and_append() {
+fn a_reparse_point_at_a_sync_key_path_is_refused_for_read() {
     let dir = Scratch::new("sync-key");
     let victim = dir.0.join("victim");
     fs::write(&victim, b"key").expect("write the victim");
@@ -98,14 +98,6 @@ fn a_reparse_point_at_a_sync_key_path_is_refused_for_read_and_append() {
         clio_types::ErrorCode::Forbidden,
         "{}",
         read.message
-    );
-    let append = crate::sync_key_gate::open_append_no_follow(&path, "sync key file", io_error)
-        .expect_err("a linked key file is refused for an append");
-    assert_eq!(
-        append.code,
-        clio_types::ErrorCode::Forbidden,
-        "{}",
-        append.message
     );
     assert_eq!(fs::read(&victim).expect("read the victim"), b"key");
 }

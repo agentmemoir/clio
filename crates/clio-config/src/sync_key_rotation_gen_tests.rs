@@ -414,3 +414,29 @@ fn keystore_rotation_reports_an_attribute_read_that_the_store_refuses() {
 
     assert_eq!(err.code, clio_types::ErrorCode::Internal);
 }
+
+/// A key file whose directory cannot be created leaves the superseded key with
+/// nowhere to go, and the append says so.
+#[test]
+fn an_archive_directory_that_cannot_be_created_is_reported() {
+    let dir = TempDir::new("archive-no-dir");
+    let blocker = dir.join("not-a-directory");
+    std::fs::write(&blocker, b"").expect("plant a file");
+
+    let err = append_entry(
+        Some(&blocker.join("nested").join("sync.key")),
+        &ArchivedSyncKey {
+            key_b64: "AAAA".to_owned(),
+            created_at: None,
+        },
+    )
+    .expect_err("the directory cannot be created");
+
+    assert_eq!(err.code, clio_types::ErrorCode::Internal);
+    assert!(
+        err.message
+            .contains("cannot create the directory for the Clio sync key archive"),
+        "{}",
+        err.message
+    );
+}

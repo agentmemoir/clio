@@ -8,7 +8,7 @@
 //! judgement of that descriptor, and the bytes read through it.
 //!
 //! ## Owns
-//! - [`open_append_no_follow`] and [`open_read_no_follow`]: one open per use,
+//! - [`open_read_no_follow`]: one open per use,
 //!   with `O_NOFOLLOW` and `O_NONBLOCK` on Unix, reporting a link, a refused
 //!   descriptor, an absent file, and an open failure as the caller's own message
 //! - [`descriptor_refusal`]: the regular-file, owner, and owner-only rule judged
@@ -174,13 +174,11 @@ fn link_refusal(path: &Path, subject: &str) -> AmError {
     )
 }
 
-/// Open an existing file for appending without following a link at the path.
+/// Open an existing file for reading without following a link at the path:
+/// one open, no FIFO waited on, judged on its descriptor.
 ///
-/// `Ok(None)` means the path holds nothing, which the caller answers by creating
-/// the file: the answer comes from the one open and not from a separate existence
-/// check that a second lookup could disagree with. The append never creates the
-/// file itself, because a creator sets the mode in the same call that creates it
-/// (see [`crate::sync_key_file::open_new_owner_only`]).
+/// `Ok(None)` means the path holds nothing, and the caller answers with an empty
+/// archive or a missing-key error rather than with a lookup of its own.
 ///
 /// `io_error` words the failure for the file the caller names, so the archive
 /// says the superseded key was not let go of and the key file says the key has to
@@ -192,25 +190,6 @@ fn link_refusal(path: &Path, subject: &str) -> AmError {
 /// descriptor exists), or a descriptor [`descriptor_refusal`] refused; the
 /// caller's own message for an open that failed for any other reason.
 #[cfg(unix)]
-pub(crate) fn open_append_no_follow<F>(
-    path: &Path,
-    subject: &str,
-    io_error: F,
-) -> Result<Option<fs::File>, AmError>
-where
-    F: FnOnce(&std::io::Error) -> AmError,
-{
-    open_no_follow(path, &Access::Append, subject, io_error)
-}
-
-/// Open an existing file for reading without following a link at the path.
-///
-/// `Ok(None)` means the path holds nothing, and the caller answers with an empty
-/// archive or a missing-key error rather than with a lookup of its own.
-///
-/// # Errors
-/// The same ways [`open_append_no_follow`] reports.
-#[cfg(unix)]
 pub(crate) fn open_read_no_follow<F>(
     path: &Path,
     subject: &str,
@@ -219,35 +198,9 @@ pub(crate) fn open_read_no_follow<F>(
 where
     F: FnOnce(&std::io::Error) -> AmError,
 {
-    open_no_follow(path, &Access::Read, subject, io_error)
-}
-
-/// The access a no-follow open asks for.
-#[cfg(unix)]
-enum Access {
-    /// Append to an existing file, the way the archive is written.
-    Append,
-    /// Read an existing file, the way the key file and the archive are read.
-    Read,
-}
-
-/// One open, no link followed, no FIFO waited on, judged on its descriptor.
-#[cfg(unix)]
-fn open_no_follow<F>(
-    path: &Path,
-    access: &Access,
-    subject: &str,
-    io_error: F,
-) -> Result<Option<fs::File>, AmError>
-where
-    F: FnOnce(&std::io::Error) -> AmError,
-{
     use std::os::unix::fs::OpenOptionsExt;
     let mut options = fs::OpenOptions::new();
-    match access {
-        Access::Append => options.append(true),
-        Access::Read => options.read(true),
-    };
+    options.read(true);
     // `O_NOFOLLOW` refuses a link at the final name instead of resolving it;
     // `O_NONBLOCK` keeps the open from waiting forever on a FIFO, which the
     // file-type check on the descriptor then refuses.
@@ -286,24 +239,10 @@ where
     Ok(Some(file))
 }
 
-/// Non-Unix platforms have no `O_NOFOLLOW`, so the append opens the entry at
-/// the path and refuses a link or junction there (see
-/// [`crate::link_open::open_entry`]); a missing file is still reported as
-/// `None` so the caller creates it once.
-#[cfg(not(unix))]
-pub(crate) fn open_append_no_follow<F>(
-    path: &Path,
-    subject: &str,
-    io_error: F,
-) -> Result<Option<fs::File>, AmError>
-where
-    F: FnOnce(&std::io::Error) -> AmError,
-{
-    entry_or_refusal(fs::OpenOptions::new().append(true), path, subject, io_error)
-}
-
 /// Non-Unix platforms have no `O_NOFOLLOW`, so the read opens the entry at the
-/// path and refuses a link or junction there.
+/// path and refuses a link or junction there (see
+/// [`crate::link_open::open_entry`]): `None` for a missing file, the link
+/// refusal for a link or junction.
 #[cfg(not(unix))]
 pub(crate) fn open_read_no_follow<F>(
     path: &Path,
@@ -313,22 +252,7 @@ pub(crate) fn open_read_no_follow<F>(
 where
     F: FnOnce(&std::io::Error) -> AmError,
 {
-    entry_or_refusal(fs::OpenOptions::new().read(true), path, subject, io_error)
-}
-
-/// The non-Unix open both gates share: `None` for a missing file, the link
-/// refusal for a link or junction.
-#[cfg(not(unix))]
-fn entry_or_refusal<F>(
-    options: &mut fs::OpenOptions,
-    path: &Path,
-    subject: &str,
-    io_error: F,
-) -> Result<Option<fs::File>, AmError>
-where
-    F: FnOnce(&std::io::Error) -> AmError,
-{
-    match crate::link_open::open_entry(options, path) {
+    match crate::link_open::open_entry(fs::OpenOptions::new().read(true), path) {
         Ok(file) => Ok(Some(file)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) if crate::link_open::is_link_refusal(&err) => Err(link_refusal(path, subject)),

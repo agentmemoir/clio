@@ -338,3 +338,56 @@ fn marker_read_has_no_selection_for_an_empty_marker() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A run that stopped while writing `.env` left a partial file, and every later
+/// `clio compose up` kept it as the user's own.
+///
+/// The child copy of this test binary writes `.env` with a two-byte file-size
+/// limit, so the kernel cuts the write off the way a crash or a full disk does.
+#[cfg(unix)]
+#[test]
+fn an_env_write_that_stops_part_way_leaves_no_env() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    const CHILD_DIR_ENV: &str = "CLIO_TEST_STOPPED_ENV_DIR";
+    let contents = env_contents("BAAI/bge-small-en-v1.5");
+    if let Some(dir) = std::env::var_os(CHILD_DIR_ENV) {
+        let root = std::path::PathBuf::from(dir);
+        std::fs::write(root.join("child-ran"), b"").expect("mark the child run");
+        let maximum = getrlimit(Resource::Fsize).maximum;
+        setrlimit(
+            Resource::Fsize,
+            Rlimit {
+                current: Some(2),
+                maximum,
+            },
+        )
+        .expect("lower the file-size limit");
+        let _ = write_env(&root, &contents);
+        return;
+    }
+    let root = temp_root("env-stopped");
+    let test = concat!(
+        module_path!(),
+        "::an_env_write_that_stops_part_way_leaves_no_env"
+    );
+    let name = test.split_once("::").map_or(test, |(_, rest)| rest);
+    let out = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+        .args([name, "--exact", "--nocapture", "--test-threads=1"])
+        .env(CHILD_DIR_ENV, &root)
+        .output()
+        .expect("start the child run");
+    assert!(
+        root.join("child-ran").exists(),
+        "the child run of {name} did not start;\nstdout:{}\nstderr:{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    assert!(!root.join(".env").exists(), "no partial .env is left");
+    write_env(&root, &contents).expect("a later run writes .env");
+    assert_eq!(
+        std::fs::read_to_string(root.join(".env")).expect(".env"),
+        contents
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
