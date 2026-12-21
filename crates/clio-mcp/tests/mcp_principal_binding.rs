@@ -239,8 +239,13 @@ fn the_unbound_loopback_default_still_honors_a_declared_actor_and_bank() {
     // The helper opts out of the start-time auth requirement, so no credential
     // source is configured, as a developer's `--insecure-no-auth` server does.
     let port = spawn_server(HttpConfig::default(), "demo");
-    let (_, response) = post(port, &store_item_declaring("demo", "unbound-1", "user"), "");
+    let (_, response) = post(port, &store_item_declaring("demo", "unbound-1", "agent"), "");
     assert!(tool_ok(&response), "{response}");
+    // A declared `user` would let the write record `user_stated` provenance,
+    // so a listener that cannot vouch for its caller refuses it.
+    let (_, response) = post(port, &store_item_declaring("demo", "unbound-u", "user"), "");
+    assert!(!tool_ok(&response), "{response}");
+    assert!(!stored(port, "demo", "unbound-u", ""), "{response}");
 
     // Even a bank no credential could name is reachable here, because there is
     // no credential. That is the documented local contract, not a leak.
