@@ -51,17 +51,6 @@ const STRONG_MARKERS: &[&str] = &[
     "dek",
 ];
 
-const INLINE_MARKERS: &[&str] = &[
-    "api_key",
-    "apikey",
-    "secret",
-    "password",
-    "token",
-    "dek",
-    "credential",
-    "private_key",
-];
-
 /// True when a config path or field name should be treated as secret material.
 ///
 /// Matching is token-based, not substring-based: a name is secret only when its
@@ -352,77 +341,11 @@ fn unique_key(candidate: String, taken: &serde_json::Map<String, Value>) -> Stri
 /// ten-character literal and corrupt the mask.
 const REDACTED: &str = "[REDACTED]";
 
-/// Scrub every `key: secret` / `key=secret` pair in prose (all marker occurrences).
-///
-/// Idempotent: a value that is already [`REDACTED`] is left alone, so passing
-/// an exported bundle back through the scrubber cannot mangle the masks the
-/// export already applied. Indexes advance by whole characters so multi-byte
-/// Unicode never splits a code point. Output is owned because masking replaces
-/// substrings in place.
-#[must_use]
-pub fn scrub_inline_secrets(text: &str) -> String {
-    let mut out = text.to_owned();
-    for marker in INLINE_MARKERS {
-        let mut search_from = 0;
-        while let Some(start) = find_marker(&out, search_from, marker) {
-            let after_marker = start + marker.len();
-            let sep = out.get(after_marker..).and_then(|s| s.chars().next());
-            if !matches!(sep, Some(':' | '=')) {
-                search_from = after_marker;
-                continue;
-            }
-            let value_start = skip_gaps(&out, after_marker + 1);
-            let value_end = skip_value(&out, value_start);
-            if value_end > value_start {
-                let value = &out[value_start..value_end];
-                if value == REDACTED {
-                    // Already masked: leave it, and resume past it.
-                    search_from = value_end;
-                } else {
-                    let masked = mask_secret(value);
-                    out.replace_range(value_start..value_end, &masked);
-                    search_from = value_start + masked.len();
-                }
-            } else {
-                search_from = value_end;
-            }
-            if search_from >= out.len() {
-                break;
-            }
-        }
-    }
-    out
-}
+/// Inline prose scrubbing lives beside this module; see `secret_inline`.
+#[path = "secret_inline.rs"]
+mod inline;
 
-fn find_marker(out: &str, from: usize, marker: &str) -> Option<usize> {
-    debug_assert!(out.is_char_boundary(from));
-    out.get(from..)
-        .and_then(|hay| hay.to_ascii_lowercase().find(marker))
-        .map(|rel| from + rel)
-}
-
-fn skip_gaps(out: &str, mut index: usize) -> usize {
-    debug_assert!(out.is_char_boundary(index));
-    while let Some(ch) = out.get(index..).and_then(|s| s.chars().next()) {
-        if ch == ' ' || ch == '\t' {
-            index += ch.len_utf8();
-        } else {
-            break;
-        }
-    }
-    index
-}
-
-fn skip_value(out: &str, mut index: usize) -> usize {
-    debug_assert!(out.is_char_boundary(index));
-    while let Some(ch) = out.get(index..).and_then(|s| s.chars().next()) {
-        if ch == ' ' || ch == '\t' || ch == '\n' {
-            break;
-        }
-        index += ch.len_utf8();
-    }
-    index
-}
+pub use inline::scrub_inline_secrets;
 
 #[cfg(test)]
 #[path = "secret_tests.rs"]

@@ -256,7 +256,8 @@ mod tests {
     }
 
     /// A secret written as prose inside a snapshot value leaves the export
-    /// scrubbed, the same as one in the gist.
+    /// scrubbed, the same as one in the gist: a `key: value` pair, a quoted
+    /// JSON key, a bearer token, and the password of a database address.
     #[test]
     fn mask_item_scrubs_inline_secrets_inside_snapshot_values() {
         let item = MemoryItem {
@@ -271,9 +272,13 @@ mod tests {
             confidence: None,
             admission_score: None,
             source_ref: None,
-            context: None,
-            snapshot: Some(serde_json::json!({"entity": "api_key: sk-live-SECRET"})),
-            gist: Some("password: hunter2".into()),
+            context: Some("seen in postgres://admin:Pw-URL-54@db.internal/prod".into()),
+            snapshot: Some(serde_json::json!({
+                "entity": "api_key: sk-live-SECRET",
+                "json_prose": "cfg {\"password\": \"Pw-JSON-54\"}",
+                "bearer_prose": "Authorization: Bearer Pw-BEARER-54",
+            })),
+            gist: Some("password: hunter2 at mysql://root:Pw-GIST-54@db/x".into()),
             valid_from: "2026-01-01T00:00:00Z".into(),
             valid_until: None,
             tx_from: "2026-01-01T00:00:00Z".into(),
@@ -283,8 +288,16 @@ mod tests {
         };
         let masked = mask_item(item);
         let snapshot = masked.snapshot.expect("snapshot kept").to_string();
-        assert!(!snapshot.contains("sk-live-SECRET"), "{snapshot}");
-        assert!(!masked.gist.expect("gist kept").contains("hunter2"));
+        for leaked in ["sk-live-SECRET", "Pw-JSON-54", "Pw-BEARER-54"] {
+            assert!(!snapshot.contains(leaked), "{snapshot}");
+        }
+        let gist = masked.gist.expect("gist kept");
+        assert!(
+            !gist.contains("hunter2") && !gist.contains("Pw-GIST-54"),
+            "{gist}"
+        );
+        let context = masked.context.expect("context kept");
+        assert!(!context.contains("Pw-URL-54"), "{context}");
     }
 
     const SECRET: &str = "password: hunter2";
