@@ -1,0 +1,1 @@
+The MCP HTTP transport holds at most 8 open connections for one client address (an IPv6 client counts by its /64 prefix); loopback peers and addresses named in `trusted_proxies` count only against the 32-connection cap.

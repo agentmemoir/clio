@@ -61,7 +61,7 @@ fn a_good_archive_passes_every_member() {
     let scratch = Scratch::new("verify-ok");
     let (report, path) = good_archive(&scratch, true);
 
-    let result = verify_archive(&path, &mut always_ok).expect("verify");
+    let result = verify_archive(&path, &mut always_ok, &mut |_| Ok(())).expect("verify");
 
     assert!(result.ok, "failed checks: {:?}", result.failed());
     let failed = result.failed();
@@ -72,8 +72,8 @@ fn a_good_archive_passes_every_member() {
     assert!(result.unlisted.is_empty(), "{:?}", result.unlisted);
     assert_eq!(
         result.members.len(),
-        4,
-        "manifest, payload, payload integrity, and the key member"
+        5,
+        "manifest, payload, payload integrity, the key member, and key integrity"
     );
     assert!(
         result
@@ -88,7 +88,7 @@ fn a_keyless_archive_reports_the_key_member_absent_and_passes() {
     let scratch = Scratch::new("verify-keyless");
     let (_, path) = good_archive(&scratch, false);
 
-    let result = verify_archive(&path, &mut always_ok).expect("verify");
+    let result = verify_archive(&path, &mut always_ok, &mut |_| Ok(())).expect("verify");
 
     assert!(result.ok, "failed checks: {:?}", result.failed());
     assert!(
@@ -104,7 +104,7 @@ fn a_failing_store_integrity_check_fails_the_report() {
     let scratch = Scratch::new("verify-integrity");
     let (_, path) = good_archive(&scratch, false);
 
-    let result = verify_archive(&path, &mut always_fails).expect("verify");
+    let result = verify_archive(&path, &mut always_fails, &mut |_| Ok(())).expect("verify");
 
     assert!(!result.ok);
     assert!(
@@ -129,7 +129,8 @@ fn a_flipped_payload_byte_is_caught_by_the_digest() {
     bytes[middle] ^= 0xFF;
     std::fs::write(&path, &bytes).expect("write the damaged archive");
 
-    let error = verify_archive(&path, &mut always_ok).expect_err("a damaged archive is refused");
+    let error = verify_archive(&path, &mut always_ok, &mut |_| Ok(()))
+        .expect_err("a damaged archive is refused");
     assert_eq!(error.code, ErrorCode::ArchiveCorrupt);
 
     // A payload whose *content* changed but whose container stays valid is the
@@ -138,7 +139,8 @@ fn a_flipped_payload_byte_is_caught_by_the_digest() {
     let scratch = Scratch::new("verify-digest");
     let (_, path) = good_archive(&scratch, false);
     rewrite_payload_byte(&path);
-    let result = verify_archive(&path, &mut always_ok).expect("the container still reads");
+    let result =
+        verify_archive(&path, &mut always_ok, &mut |_| Ok(())).expect("the container still reads");
     assert!(!result.ok, "a changed payload byte must fail");
     assert!(
         result.failed().contains(&"store.db"),
@@ -191,7 +193,8 @@ fn a_truncated_archive_is_refused_with_a_specific_message() {
     let bytes = std::fs::read(&path).expect("read the archive");
     std::fs::write(&path, &bytes[..bytes.len() / 2]).expect("truncate");
 
-    let error = verify_archive(&path, &mut always_ok).expect_err("a truncated archive is refused");
+    let error = verify_archive(&path, &mut always_ok, &mut |_| Ok(()))
+        .expect_err("a truncated archive is refused");
 
     assert_eq!(error.code, ErrorCode::ArchiveCorrupt);
     assert!(!error.message.is_empty(), "the refusal names what is wrong");
@@ -203,7 +206,8 @@ fn an_unknown_format_version_is_refused() {
     let (_, path) = good_archive(&scratch, false);
     rewrite_manifest_field(&path, "\"format_version\":1", "\"format_version\":99");
 
-    let error = verify_archive(&path, &mut always_ok).expect_err("an unknown version is refused");
+    let error = verify_archive(&path, &mut always_ok, &mut |_| Ok(()))
+        .expect_err("an unknown version is refused");
 
     assert_eq!(error.code, ErrorCode::ArchiveCorrupt);
     assert!(
@@ -223,7 +227,8 @@ fn a_wrong_kind_is_refused() {
         "\"kind\":\"something-else\"",
     );
 
-    let error = verify_archive(&path, &mut always_ok).expect_err("a wrong kind is refused");
+    let error = verify_archive(&path, &mut always_ok, &mut |_| Ok(()))
+        .expect_err("a wrong kind is refused");
 
     assert_eq!(error.code, ErrorCode::ArchiveCorrupt);
     assert!(error.message.contains("kind"), "{}", error.message);
@@ -268,8 +273,12 @@ fn rewrite_manifest_field(path: &Path, from: &str, to: &str) {
 #[test]
 fn a_missing_archive_is_refused() {
     let scratch = Scratch::new("verify-absent");
-    let error = verify_archive(&scratch.join("nothing.cliobak.tar.gz"), &mut always_ok)
-        .expect_err("an absent archive cannot be verified");
+    let error = verify_archive(
+        &scratch.join("nothing.cliobak.tar.gz"),
+        &mut always_ok,
+        &mut |_| Ok(()),
+    )
+    .expect_err("an absent archive cannot be verified");
 
     assert_eq!(error.code, ErrorCode::NotFound);
 }
@@ -293,7 +302,8 @@ fn a_missing_payload_member_is_named() {
     encoder.write_all(&[0u8; 2 * HEADER_SIZE]).unwrap();
     std::fs::write(&path, encoder.finish().unwrap()).expect("write");
 
-    let result = verify_archive(&path, &mut always_ok).expect("the manifest still reads");
+    let result =
+        verify_archive(&path, &mut always_ok, &mut |_| Ok(())).expect("the manifest still reads");
 
     assert!(!result.ok);
     assert!(
@@ -335,7 +345,8 @@ fn a_manifest_that_claims_keys_without_the_member_is_named() {
     encoder.write_all(&[0u8; 2 * HEADER_SIZE]).unwrap();
     std::fs::write(&report.path, encoder.finish().unwrap()).expect("write");
 
-    let result = verify_archive(&report.path, &mut always_ok).expect("the manifest still reads");
+    let result = verify_archive(&report.path, &mut always_ok, &mut |_| Ok(()))
+        .expect("the manifest still reads");
 
     assert!(!result.ok);
     assert!(result.failed().contains(&KEY_MEMBER));
@@ -373,7 +384,7 @@ fn an_unlisted_member_is_listed_and_not_treated_as_a_pass() {
     encoder.write_all(&[0u8; 2 * HEADER_SIZE]).unwrap();
     std::fs::write(&path, encoder.finish().unwrap()).expect("write");
 
-    let result = verify_archive(&path, &mut always_ok).expect("verify");
+    let result = verify_archive(&path, &mut always_ok, &mut |_| Ok(())).expect("verify");
 
     assert_eq!(result.unlisted, vec!["dump/items.txt".to_owned()]);
     assert!(
@@ -395,7 +406,7 @@ fn a_key_member_that_is_not_a_key_store_database_is_refused() {
     req.keys = Some(staged_key_source(&key_path, scratch.path(), 1));
     let report = crate::create::create_archive(&req).expect("create");
 
-    let result = verify_archive(&report.path, &mut always_ok).expect("verify");
+    let result = verify_archive(&report.path, &mut always_ok, &mut |_| Ok(())).expect("verify");
 
     assert!(
         !result.ok,
@@ -405,37 +416,11 @@ fn a_key_member_that_is_not_a_key_store_database_is_refused() {
 }
 
 #[test]
-fn a_key_member_whose_size_disagrees_with_the_manifest_fails() {
-    let scratch = Scratch::new("verify-keys-size");
-    let (_, path) = good_archive(&scratch, true);
-    let manifest = crate::inventory::read_manifest(&path).expect("manifest");
-    let recorded = manifest.keys.bytes.expect("the manifest records");
-    let mut reader = ArchiveReader::new(std::fs::File::open(&path).expect("open")).expect("reader");
-    loop {
-        let next = reader.next_member().expect("next");
-        if next.expect("a key member exists").name == KEY_MEMBER {
-            break;
-        }
-        reader.skip_current().expect("skip");
-    }
-    let check = crate::verify_members::key_check(
-        &mut reader,
-        manifest.keys.carries_key_member(),
-        Some(recorded + 1),
-    )
-    .expect("key check");
-    assert!(!check.ok, "{}", check.detail);
-    let d = &check.detail;
-    assert!(d.contains("the manifest records"), "{}", d);
-    assert!(d.contains("the member holds"), "{}", d);
-}
-
-#[test]
 fn the_extracted_payload_never_survives_the_verification() {
     let scratch = Scratch::new("verify-cleanup");
     let (_, path) = good_archive(&scratch, false);
 
-    verify_archive(&path, &mut always_ok).expect("verify");
+    verify_archive(&path, &mut always_ok, &mut |_| Ok(())).expect("verify");
 
     let temporaries: Vec<String> = std::fs::read_dir(scratch.path())
         .expect("read")

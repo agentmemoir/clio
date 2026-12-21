@@ -10,17 +10,17 @@ The release owner holds the private half outside this repository, and it is not 
 
 A pushed `v*` tag starts `release.yml`, and a tag can name any commit. The `verify` job therefore refuses the tag unless master holds the tagged commit and the push runs of `ci.yml` and `scoped-coverage.yml` on that commit succeeded. Every build job and the release job need `verify`, so nothing is built or signed before it passes. A tag pushed before those runs finish fails; re-run the failed jobs once they pass. `scripts/release_gate_check.py` fails CI when any of these guards is removed or switched off.
 
-GitHub runs `release.yml` as the tagged commit holds it. A tag on a commit whose `release.yml` has no gate, such as a commit from before the gate or a branch commit with an edited workflow, runs without it, so the gate alone does not stop an unmerged commit. The environment settings below are what stop such a run from signing.
+GitHub runs `release.yml` as the tagged commit holds it. A tag on a commit whose `release.yml` has no gate, such as a commit from before the gate or a branch commit with an edited workflow, runs without it, so the gate alone does not stop an unmerged commit. The tag ruleset and the `v*` deployment rule below stop such a run for anyone who cannot create a `v*` tag. Only repository admins can create one. With admin bypass off, the run still waits for the reviewer, but while the one reviewer is an admin who may approve a run they started, an admin who tags can approve that run.
 
 The release job, the only job that reads the signing key, runs in the `release` environment. Three repository settings complete the gate, and the workflow cannot set them itself:
 
-- The `release` environment allows deployments only from tags that match `v*` and requires a reviewer.
+- The `release` environment allows deployments only from tags that match `v*`, requires a reviewer, and does not let admins bypass its protection rules.
 - The signing key is an environment secret of `release`, and the repository secret of the same name is deleted, so no other job can read it.
 - A tag ruleset restricts who can create, update, and delete tags that match `v*`.
 
 Create the `release` environment with these settings before the next tag. A job that names an environment that does not exist creates it with no protection rules and no secrets.
 
-Before it signs, the release job reads the `release` environment through the API and stops unless the environment requires a reviewer and its only deployment rule is the `v*` tag pattern. It also stops when it cannot read those settings, so the job token holds `actions: read`. `scripts/release_gate_check.py --environment` makes that decision, and its self-test covers each refusal. The check runs in the tagged commit's own workflow, so it catches missing settings on a normal release; it does not replace them.
+Before it signs, the release job reads the `release` environment through the API and stops unless the environment requires a reviewer, does not let admins bypass it, and its only deployment rule is the `v*` tag pattern. Its passing line states whether the reviewer may approve a run they started. It also stops when it cannot read those settings, so the job token holds `actions: read`. `scripts/release_gate_check.py --environment` makes that decision, and its self-test covers each refusal. The check runs in the tagged commit's own workflow, so it catches missing settings on a normal release; it does not replace them.
 
 To replace the keypair, generate a 3072-bit RSA key with `umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out release-signing-key.pem`, write the public half with `openssl pkey -in release-signing-key.pem -pubout -out release-signing-key.pub.pem`, put the public half in `scripts/install.sh` in place of the current block, and update the pinned fingerprint in `release.yml` with `openssl pkey -pubin -in release-signing-key.pub.pem -outform DER | sha256sum`.
 

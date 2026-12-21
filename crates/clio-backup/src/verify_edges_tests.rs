@@ -38,6 +38,7 @@ fn verify_archive_refuses_a_missing_file() {
     let error = super::verify_archive(
         Path::new("/nonexistent/clio/no-such-archive.cliobak.tar.gz"),
         &mut |_| Ok(()),
+        &mut |_| Ok(()),
     )
     .unwrap_err();
     assert_eq!(error.code, ErrorCode::NotFound, "{error}");
@@ -117,7 +118,8 @@ fn the_report_states_the_backend_and_the_method_from_the_manifest() {
     request.consistency = "quorum-consistent".to_owned();
     let created = crate::create::create_archive(&request).expect("create the archive");
 
-    let report = super::verify_archive(&created.path, &mut |_| Ok(())).expect("verify");
+    let report =
+        super::verify_archive(&created.path, &mut |_| Ok(()), &mut |_| Ok(())).expect("verify");
 
     assert!(report.ok, "failed checks: {:?}", report.failed());
     assert_eq!(report.backend, "sqlite");
@@ -132,7 +134,8 @@ fn a_backend_without_a_schema_reports_none_rather_than_an_empty_string() {
     let request = crate::fixtures::request(scratch.path(), staged);
     let created = crate::create::create_archive(&request).expect("create the archive");
 
-    let report = super::verify_archive(&created.path, &mut |_| Ok(())).expect("verify");
+    let report =
+        super::verify_archive(&created.path, &mut |_| Ok(()), &mut |_| Ok(())).expect("verify");
 
     assert_eq!(report.backend, "sqlite");
     assert_eq!(report.method, "vacuum-into");
@@ -229,9 +232,11 @@ fn verify_names_an_undeclared_table_member_and_fails_the_archive() {
     });
     let archive = postgres_archive(&scratch, &meta, members);
 
-    let report = super::verify_archive(&archive.path, &mut |payload| {
-        crate::dump_meta::validate_dump_meta_file(payload)
-    })
+    let report = super::verify_archive(
+        &archive.path,
+        &mut |payload| crate::dump_meta::validate_dump_meta_file(payload),
+        &mut |_| Ok(()),
+    )
     .expect("verify");
 
     assert!(!report.ok, "an undeclared table member fails the pass");
@@ -305,9 +310,11 @@ fn verify_fails_a_table_member_the_archive_does_not_carry() {
     });
     let archive = postgres_archive(&scratch, &meta, members);
 
-    let report = super::verify_archive(&archive.path, &mut |payload| {
-        crate::dump_meta::validate_dump_meta_file(payload)
-    })
+    let report = super::verify_archive(
+        &archive.path,
+        &mut |payload| crate::dump_meta::validate_dump_meta_file(payload),
+        &mut |_| Ok(()),
+    )
     .expect("verify");
 
     assert!(!report.ok, "{report:?}");

@@ -381,7 +381,7 @@ pub(crate) fn remove_sidecars(target: &Path) -> Result<Vec<PathBuf>, AmError> {
 
 /// The sidecar path for one suffix, built from the OS string so a path that is
 /// not valid UTF-8 still names its sidecar correctly.
-fn sidecar_path(target: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn sidecar_path(target: &Path, suffix: &str) -> PathBuf {
     let mut os = target.as_os_str().to_os_string();
     os.push(suffix);
     PathBuf::from(os)

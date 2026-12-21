@@ -5,7 +5,8 @@
 //!
 //! This module is responsible for proving one archive is intact: recomputing
 //! each member's digest, comparing it with the manifest, and asking the store
-//! whether the payload is a real database.
+//! whether the payload, and the key store whether the key member, is a real
+//! database.
 //!
 //! ## Owns
 //! - `verify_archive` and the `VerifyReport` / `MemberCheck` it returns
@@ -16,10 +17,12 @@
 //!   is and its streamed size must match the recorded bytes, and a member the
 //!   manifest — or a Postgres dump's meta — does not describe is listed, not
 //!   trusted
-//! - Staging the payload beside the archive so the store can check it
+//! - Staging the payload and the key member beside the archive so the store
+//!   and the key store can check them
 //!
 //! ## Does not own
-//! - The store's integrity check itself (see `clio-store`; it is injected)
+//! - The store's and the key store's integrity checks (see `clio-store`;
+//!   both are injected)
 //! - Container bounds and the manifest read (see `container`, `inventory`)
 //! - Listing archives (see `inventory`)
 //!
@@ -36,7 +39,9 @@ use crate::free_space;
 use crate::inventory::read_manifest;
 use crate::manifest::BackupManifest;
 use crate::staging::{self, StagedFile};
-use crate::verify_members::{key_check, manifest_check, stage_payload, unlisted_check};
+use crate::verify_members::{
+    integrity_check, key_check, manifest_check, stage_payload, unlisted_check,
+};
 use crate::{KEY_MEMBER, MANIFEST_MEMBER};
 use clio_types::{AmError, ErrorCode};
 use std::path::{Path, PathBuf};
@@ -105,7 +110,10 @@ impl VerifyReport {
 /// the archive, never a shared temporary directory and never back into the
 /// archive, and its digest is taken during that single pass. The store's own
 /// integrity check is then called on that file, so a payload that hashes
-/// correctly but is not a database is still caught.
+/// correctly but is not a database is still caught. The key member is staged
+/// the same way and given to `key_integrity`, the check a restore runs on it,
+/// so a key store with the right head and size but damaged pages fails here
+/// too.
 ///
 /// A manifest this build refuses — wrong kind, unknown format version, wrong
 /// compression — comes back as an error with its own message rather than a
@@ -119,11 +127,16 @@ impl VerifyReport {
 /// The archive is missing, unreadable, truncated, carries no manifest, carries
 /// a manifest this build refuses, declares a payload size that disagrees with
 /// its header, or cannot fit on the staging filesystem.
-pub fn verify_archive<F>(path: &Path, integrity: &mut F) -> Result<VerifyReport, AmError>
+pub fn verify_archive<F, K>(
+    path: &Path,
+    integrity: &mut F,
+    key_integrity: &mut K,
+) -> Result<VerifyReport, AmError>
 where
     F: FnMut(&Path) -> Result<(), AmError>,
+    K: FnMut(&Path) -> Result<(), AmError>,
 {
-    verify_archive_with_space(path, integrity, &free_space::require_room)
+    verify_archive_with_space(path, integrity, key_integrity, &free_space::require_room)
 }
 
 /// The verify pass with its free-space gate injected.
@@ -131,13 +144,15 @@ where
 /// Production passes [`free_space::require_room`]. A test passes its own gate
 /// so both the refusal and the order against the header-size check are
 /// exercised without filling a filesystem.
-fn verify_archive_with_space<F>(
+fn verify_archive_with_space<F, K>(
     path: &Path,
     integrity: &mut F,
+    key_integrity: &mut K,
     space: &dyn Fn(&Path, u64) -> Result<(), AmError>,
 ) -> Result<VerifyReport, AmError>
 where
     F: FnMut(&Path) -> Result<(), AmError>,
+    K: FnMut(&Path) -> Result<(), AmError>,
 {
     let manifest = read_manifest(path)?;
     let file = match std::fs::File::open(path) {
@@ -181,7 +196,7 @@ where
                 ));
             }
             space(staging_dir, manifest.payload.bytes)?;
-            let staged = stage_payload(&mut reader, staging_dir, name)?;
+            let staged = stage_payload(&mut reader, staging_dir, name, "verify-payload")?;
             seen.members.push(payload_check(&manifest, &staged));
             if postgres {
                 let meta = parse_dump_meta(&staged, name)?;
@@ -191,11 +206,13 @@ where
             seen.members.push(integrity_check(name, &staged, integrity));
         } else if name == KEY_MEMBER {
             seen.keys = true;
-            seen.members.push(key_check(
-                &mut reader,
-                manifest.keys.carries_key_member(),
-                manifest.keys.bytes,
-            )?);
+            space(staging_dir, header.size)?;
+            let staged = stage_payload(&mut reader, staging_dir, name, "verify-keys")?;
+            let carries = manifest.keys.carries_key_member();
+            seen.members
+                .push(key_check(&staged, carries, manifest.keys.bytes)?);
+            seen.members
+                .push(integrity_check(name, &staged, key_integrity));
         } else if postgres && name.starts_with(DUMP_TABLES_PREFIX) {
             let digest = reader.read_current(&mut std::io::sink())?;
             dumped.push((name.to_owned(), digest.size, digest.sha256));
@@ -351,22 +368,6 @@ fn declared_but_absent(manifest: &BackupManifest, payload: bool, keys: bool) -> 
     out
 }
 
-/// The store's own check, called on the extracted payload.
-fn integrity_check<F>(name: &str, staged: &StagedFile, integrity: &mut F) -> MemberCheck
-where
-    F: FnMut(&Path) -> Result<(), AmError>,
-{
-    let verdict = integrity(staged.path());
-    MemberCheck {
-        member: format!("{name} integrity"),
-        ok: verdict.is_ok(),
-        detail: match &verdict {
-            Ok(()) => "the store's own integrity check passed".to_owned(),
-            Err(error) => format!("the store's own integrity check failed: {error}"),
-        },
-    }
-}
-
 /// Compare a staged payload with the manifest's record of it.
 fn payload_check(manifest: &BackupManifest, staged: &StagedFile) -> MemberCheck {
     let digest_matches = staged.sha256() == manifest.payload.sha256;
@@ -434,3 +435,7 @@ pub(crate) mod verify_hostile_manifest_tests;
 #[cfg(test)]
 #[path = "verify_hostile_duplicate_tests.rs"]
 mod verify_hostile_duplicate_tests;
+
+#[cfg(test)]
+#[path = "verify_key_integrity_tests.rs"]
+mod verify_key_integrity_tests;

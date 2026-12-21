@@ -215,7 +215,8 @@ fn a_verified_archive_hands_back_its_payload_and_key_members_intact() {
                 .map_err(|error| staging::io_error("reading the staged payload", &error))?;
             Ok(())
         };
-        verify_archive(&snapshot.archive, &mut integrity).expect("verify the archive")
+        verify_archive(&snapshot.archive, &mut integrity, &mut |_| Ok(()))
+            .expect("verify the archive")
     };
 
     assert!(report.ok, "failed checks: {:?}", report.failed());
@@ -354,7 +355,8 @@ fn a_damaged_key_member_head_is_caught_by_the_check_and_the_extraction() {
     let before = std::fs::read(&snapshot.key_store).expect("read the key store");
     rewrite_key_head(&snapshot.archive, b"NotSQLite format");
 
-    let report = verify_archive(&snapshot.archive, &mut integrity_ok).expect("the container reads");
+    let report = verify_archive(&snapshot.archive, &mut integrity_ok, &mut |_| Ok(()))
+        .expect("the container reads");
 
     assert!(!report.ok, "a key member that is not a key store must fail");
     assert!(

@@ -1,0 +1,1 @@
+The SQLite integrity check that `clio backup verify` and `clio backup restore` run on a staged payload or key store removes the `-wal` and `-shm` files its read-only open creates for a copy whose header names WAL mode, so none is left beside the archive.

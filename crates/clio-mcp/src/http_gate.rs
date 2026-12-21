@@ -10,6 +10,8 @@
 //! - The gate order: verb, Origin, Host, failed-attempt lockout, credential,
 //!   path, and media types
 //! - The 429 answer a locked-out peer receives
+//! - Which peer addresses many clients share (`shared_address`), read by the
+//!   lockout here and by the per-address connection cap
 //!
 //! ## Does not own
 //! - Reading the head and the body (see `http_read`)
@@ -118,15 +120,7 @@ impl Gate<'_> {
         // peer is not counted. A proxy or NAT on another host is one address
         // for all its clients in the same way, so an address the operator
         // names as a trusted proxy is not counted either.
-        let canonical = peer.to_canonical();
-        if store.is_none()
-            || canonical.is_loopback()
-            || self
-                .cfg
-                .trusted_proxies
-                .iter()
-                .any(|proxy| proxy.to_canonical() == canonical)
-        {
+        if store.is_none() || shared_address(peer, &self.cfg.trusted_proxies) {
             return authorize_request(store, req.get("authorization")).map_err(empty);
         }
         // One check at a time, from the lockout test to the count, so
@@ -152,6 +146,18 @@ impl Gate<'_> {
             }
         }
     }
+}
+
+/// Whether many clients may share this peer address, so a limit counted per
+/// address would land on all of them: a loopback peer (a reverse proxy or port
+/// forward on this machine) or an address the operator names as a trusted
+/// proxy, in either spelling.
+pub(crate) fn shared_address(peer: IpAddr, trusted_proxies: &[IpAddr]) -> bool {
+    let canonical = peer.to_canonical();
+    canonical.is_loopback()
+        || trusted_proxies
+            .iter()
+            .any(|proxy| proxy.to_canonical() == canonical)
 }
 
 /// A refusal with no body and no extra header.
