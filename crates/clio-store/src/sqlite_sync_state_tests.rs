@@ -332,3 +332,51 @@ fn dead_letter_reopen_keeps_an_acked_row_acked() {
         "the open queue stays clear"
     );
 }
+
+/// The journal page read stops after the row whose stored payload brings the
+/// sum to the byte budget, and always returns the first row.
+#[test]
+fn journal_page_since_stops_after_the_row_that_reaches_the_byte_budget() {
+    let s = store();
+    for n in 0..4 {
+        let mut r = row(&format!("m{n}"));
+        r.content_sealed = Some("x".repeat(1000));
+        s.journal_append(&r).expect("append");
+    }
+    assert_eq!(
+        s.journal_page_since("b1", 0, 10, 2500).expect("page").len(),
+        3
+    );
+    assert_eq!(s.journal_page_since("b1", 0, 10, 1).expect("page").len(), 1);
+    assert_eq!(
+        s.journal_page_since("b1", 0, 2, usize::MAX)
+            .expect("page")
+            .len(),
+        2
+    );
+    assert_eq!(s.journal_list_since("b1", 0, 10).expect("list").len(), 4);
+}
+
+/// The ack probe answers for an open dead letter in its own bank only.
+#[test]
+fn dead_letter_open_in_bank_matches_bank_and_open_status() {
+    let s = store();
+    s.dead_letter_open(&SyncDeadLetterRow {
+        sync_mutation_id: "m1".into(),
+        bank_id: "b1".into(),
+        reason_code: "malformed".into(),
+        detail: "fixture".into(),
+        envelope_json: "{}".into(),
+        status: DeadLetterStatus::Open,
+        first_seen: "2026-01-01T00:00:00Z".into(),
+        last_error: None,
+        updated_at: None,
+    })
+    .expect("open");
+    assert!(s.dead_letter_open_in_bank("b1", "m1").expect("probe"));
+    assert!(!s.dead_letter_open_in_bank("b2", "m1").expect("probe"));
+    assert!(!s.dead_letter_open_in_bank("b1", "m2").expect("probe"));
+    s.dead_letter_ack_skip("m1", "2026-01-02T00:00:00Z")
+        .expect("ack");
+    assert!(!s.dead_letter_open_in_bank("b1", "m1").expect("probe"));
+}

@@ -60,12 +60,16 @@ pub(crate) fn journal_get_sqlite(
     })
 }
 
-/// SQLite body of `SyncStore::journal_list_since`: journal rows past `seq`.
-pub(crate) fn journal_list_since_sqlite(
+/// SQLite body of `SyncStore::journal_page_since`: journal rows past `seq`.
+///
+/// Rows are stepped one at a time, so the read stops at `max_bytes` of stored
+/// payload without loading the rows after it.
+pub(crate) fn journal_page_since_sqlite(
     store: &SqliteStore,
     bank_id: &str,
     since_seq: i64,
     limit: usize,
+    max_bytes: usize,
 ) -> Result<Vec<SyncJournalRow>, AmError> {
     store.with_conn(|conn| {
         let mut stmt = conn
@@ -79,10 +83,18 @@ pub(crate) fn journal_list_since_sqlite(
                 params![bank_id, since_seq, limit_i64(limit)],
                 read_journal_row,
             )
-            .am("sync journal list query")?
-            .collect::<Result<Vec<_>, _>>()
-            .am("sync journal list map")?;
-        Ok(mapped)
+            .am("sync journal list query")?;
+        let mut rows = Vec::new();
+        let mut bytes = 0usize;
+        for row in mapped {
+            let row = row.am("sync journal list map")?;
+            bytes = bytes.saturating_add(row.stored_bytes());
+            rows.push(row);
+            if bytes >= max_bytes {
+                break;
+            }
+        }
+        Ok(rows)
     })
 }
 
@@ -332,6 +344,26 @@ pub(crate) fn dead_letter_list_sqlite(
             .collect::<Result<Vec<_>, _>>()
             .am("sync dlq list map")?;
         Ok(mapped)
+    })
+}
+
+/// SQLite body of `SyncStore::dead_letter_open_in_bank`: an open DLQ row probe
+/// that reads no envelope.
+pub(crate) fn dead_letter_open_in_bank_sqlite(
+    store: &SqliteStore,
+    bank_id: &str,
+    sync_mutation_id: &str,
+) -> Result<bool, AmError> {
+    store.with_conn(|conn| {
+        conn.query_row(
+            "SELECT 1 FROM sync_dead_letter \
+             WHERE bank_id = ?1 AND sync_mutation_id = ?2 AND status = ?3",
+            params![bank_id, sync_mutation_id, DeadLetterStatus::Open.as_str()],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()
+        .map(|hit| hit.is_some())
+        .am("sync dlq open in bank")
     })
 }
 

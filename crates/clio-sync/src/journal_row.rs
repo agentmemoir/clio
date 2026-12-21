@@ -63,21 +63,21 @@ pub fn journal_row(engine: &ApplyEngine<'_>, m: &SyncMutation) -> Result<SyncJou
     })
 }
 
-/// Open one server-sealed journal row back into logical content.
+/// Open one server-sealed journal row back into its logical content bytes.
 ///
-/// The sealed identity is `(bank_id, sync_mutation_id)`, so a row of another
-/// mutation or bank fails authentication.
-pub(crate) fn open_journal_content(
+/// The bytes are returned unparsed, so a reader can judge their value count
+/// before it builds a tree. The sealed identity is `(bank_id,
+/// sync_mutation_id)`, so a row of another mutation or bank fails
+/// authentication.
+pub(crate) fn open_journal_bytes(
     row: &SyncJournalRow,
     sealed: &str,
     kms: &dyn DekProvider,
-) -> Result<serde_json::Value, AmError> {
+) -> Result<Vec<u8>, AmError> {
     let envelope: CiphertextEnvelope = serde_json::from_str(sealed)
         .map_err(|e| AmError::new(ErrorCode::Internal, format!("bad sealed row: {e}")))?;
     let row_id = clio_store::composite_row_id(&[&row.bank_id, &row.sync_mutation_id]);
-    let bytes = kms.decrypt("journal.content", &row_id, &envelope)?;
-    serde_json::from_slice(&bytes)
-        .map_err(|e| AmError::new(ErrorCode::Internal, format!("bad journal content: {e}")))
+    kms.decrypt("journal.content", &row_id, &envelope)
 }
 
 #[cfg(test)]

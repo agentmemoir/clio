@@ -2,15 +2,25 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //! Test-only units owned by `journal_row.rs`: the journal content identity
-//! built by `journal_row` and opened by `open_journal_content`. The whole path
+//! built by `journal_row` and opened by `open_journal_bytes`. The whole path
 //! runs, so a row identity that falls back to the entity id fails here. Never
 //! compiled into production builds.
 
 use crate::apply_fixtures::{fixture, upsert};
-use crate::journal_row::{journal_row, open_journal_content};
+use crate::journal_row::{journal_row, open_journal_bytes};
 use crate::protocol::SyncContent;
 use clio_store::journal_seal_slot;
 use clio_types::ErrorCode;
+
+/// Open one sealed row and parse its content, as the pull route does.
+fn open_journal_content(
+    row: &clio_store::SyncJournalRow,
+    sealed: &str,
+    kms: &dyn clio_store::DekProvider,
+) -> Result<serde_json::Value, clio_types::AmError> {
+    open_journal_bytes(row, sealed, kms)
+        .map(|bytes| serde_json::from_slice(&bytes).expect("journal content is JSON"))
+}
 
 const STAMP: &str = "2026-01-01T00:00:00Z";
 

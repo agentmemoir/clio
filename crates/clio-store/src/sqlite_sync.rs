@@ -55,13 +55,14 @@ impl SyncStore for SqliteStore {
         state::journal_get_sqlite(self, bank_id, sync_mutation_id)
     }
 
-    fn journal_list_since(
+    fn journal_page_since(
         &self,
         bank_id: &str,
         since_seq: i64,
         limit: usize,
+        max_bytes: usize,
     ) -> Result<Vec<SyncJournalRow>, AmError> {
-        state::journal_list_since_sqlite(self, bank_id, since_seq, limit)
+        state::journal_page_since_sqlite(self, bank_id, since_seq, limit, max_bytes)
     }
 
     fn journal_max_seq(&self, bank_id: &str) -> Result<i64, AmError> {
@@ -128,6 +129,14 @@ impl SyncStore for SqliteStore {
         limit: usize,
     ) -> Result<Vec<SyncDeadLetterRow>, AmError> {
         state::dead_letter_list_sqlite(self, bank_id, status, limit)
+    }
+
+    fn dead_letter_open_in_bank(
+        &self,
+        bank_id: &str,
+        sync_mutation_id: &str,
+    ) -> Result<bool, AmError> {
+        state::dead_letter_open_in_bank_sqlite(self, bank_id, sync_mutation_id)
     }
 
     fn dead_letter_count(&self, bank_id: &str, status: DeadLetterStatus) -> Result<i64, AmError> {

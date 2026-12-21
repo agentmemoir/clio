@@ -68,6 +68,25 @@ pub trait SyncStore: Send + Sync {
         bank_id: &str,
         since_seq: i64,
         limit: usize,
+    ) -> Result<Vec<SyncJournalRow>, AmError> {
+        self.journal_page_since(bank_id, since_seq, limit, usize::MAX)
+    }
+
+    /// List journal rows with `seq > since`, ordered by seq, capped at `limit`
+    /// rows and at `max_bytes` of stored payload ([`SyncJournalRow::stored_bytes`]).
+    ///
+    /// The read stops after the row that brings the sum to `max_bytes`, so it
+    /// holds at most `max_bytes` plus one row, and it always returns the first
+    /// row when one exists.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn journal_page_since(
+        &self,
+        bank_id: &str,
+        since_seq: i64,
+        limit: usize,
+        max_bytes: usize,
     ) -> Result<Vec<SyncJournalRow>, AmError>;
 
     /// Highest journal seq in the bank (0 when empty).
@@ -151,6 +170,16 @@ pub trait SyncStore: Send + Sync {
         status: DeadLetterStatus,
         limit: usize,
     ) -> Result<Vec<SyncDeadLetterRow>, AmError>;
+
+    /// `true` when the bank holds an open dead letter for this mutation id.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn dead_letter_open_in_bank(
+        &self,
+        bank_id: &str,
+        sync_mutation_id: &str,
+    ) -> Result<bool, AmError>;
 
     /// Count dead-letter rows for the bank with the given status.
     ///

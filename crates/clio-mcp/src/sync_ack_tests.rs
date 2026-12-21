@@ -120,3 +120,21 @@ fn ack_skip_acks_a_mutation_inside_the_grant() {
         "the granted dead letter is acked"
     );
 }
+
+/// The gate probes the one id instead of loading the bank's open dead letters,
+/// so a row behind many others in its bank is still acknowledged.
+#[test]
+fn ack_skip_acks_a_mutation_behind_many_open_dead_letters() {
+    let st = bound(&["b-allowed"]);
+    for n in 0..10_000 {
+        open_dead_letter(&st, &format!("m-{n:05}"), "b-allowed");
+    }
+    open_dead_letter(&st, "m-last", "b-allowed");
+    let out = dispatch(
+        &st,
+        "sync_ack_skip",
+        &json!({ "sync_mutation_id": "m-last", "confirm": true }),
+    );
+    assert_eq!(out["ok"], Value::Bool(true), "{out}");
+    assert_eq!(out["acked"], Value::Bool(true), "{out}");
+}
