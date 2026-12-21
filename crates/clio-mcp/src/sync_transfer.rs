@@ -197,7 +197,7 @@ fn allowed_remotes(state: &McpState) -> Vec<String> {
         .effective_raw()
         .pointer(ALLOW_REMOTES_POINTER)
         .and_then(Value::as_array)
-        .map(|entries| {
+        .map_or_default(|entries| {
             entries
                 .iter()
                 .filter_map(Value::as_str)
@@ -205,7 +205,6 @@ fn allowed_remotes(state: &McpState) -> Vec<String> {
                 .filter(|entry| !entry.is_empty())
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 /// Mask a bearer token: every present token becomes the same full mask.

@@ -156,8 +156,7 @@ impl<'a> Ctx<'a> {
     pub(crate) fn flag_values(&self, name: &str) -> Vec<&str> {
         self.flags
             .get(name)
-            .map(|raw| raw.split('\n').collect())
-            .unwrap_or_default()
+            .map_or_default(|raw| raw.split('\n').collect())
     }
 
     /// Whether a flag was given at all.

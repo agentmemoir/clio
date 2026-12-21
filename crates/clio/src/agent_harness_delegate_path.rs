@@ -38,9 +38,7 @@ use std::process::Command;
 /// The `PATH` candidates for `binary`, in search order. No filesystem check:
 /// a candidate is judged only when it is opened.
 pub(crate) fn path_candidates(binary: &str) -> Vec<PathBuf> {
-    std::env::var_os("PATH")
-        .map(|value| path_candidates_from(&value, binary))
-        .unwrap_or_default()
+    std::env::var_os("PATH").map_or_default(|value| path_candidates_from(&value, binary))
 }
 
 /// [`path_candidates`] for an injected `PATH` value, so a test can name the

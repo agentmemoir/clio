@@ -208,8 +208,7 @@ fn diagnose_without_a_bank_names_no_foreign_bank() {
     assert!(tool_ok(&raw), "{raw}");
     let banks: Vec<&str> = out["banks"]
         .as_array()
-        .map(|banks| banks.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+        .map_or_default(|banks| banks.iter().filter_map(Value::as_str).collect());
     assert!(
         !banks.contains(&"bank-b"),
         "the report names a foreign bank: {out}"

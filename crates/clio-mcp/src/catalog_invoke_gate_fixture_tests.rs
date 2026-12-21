@@ -283,7 +283,7 @@ fn every_gated_tool_reaches_its_confirmation_gate() {
             "`{name}` answers alike unconfirmed"
         );
 
-        let mut confirmed_args = args.clone();
+        let mut confirmed_args = args;
         confirmed_args["confirm"] = json!(true);
         let confirmed = call(&direct_handler, name, &confirmed_args);
         let confirmed_invoked = call(

@@ -254,7 +254,7 @@ fn pull_holds_a_page_within_the_value_budget() {
         store
             .journal_append(&SyncJournalRow {
                 seq: 0,
-                sync_mutation_id: mid.clone(),
+                sync_mutation_id: mid,
                 bank_id: "b1".into(),
                 entity_kind: "item".into(),
                 entity_id: format!("i-many-{n}"),

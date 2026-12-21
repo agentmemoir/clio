@@ -48,7 +48,7 @@ fn round_trip_cases() -> Vec<(&'static str, String)> {
 fn every_case_opens_back_to_the_original_bytes() {
     for (name, value) in round_trip_cases() {
         let sealed = seal_with(&value);
-        assert_eq!(open_with(&sealed), Ok(value.clone()), "{name}");
+        assert_eq!(open_with(&sealed), Ok(value), "{name}");
     }
 }
 

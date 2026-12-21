@@ -351,11 +351,7 @@ impl RestoreChild {
                 .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
                 .unwrap_or_else(|error| panic!("join the stdout reader: {error}"));
         }
-        let stderr = self
-            .stderr
-            .lock()
-            .map(|text| text.clone())
-            .unwrap_or_default();
+        let stderr = self.stderr.lock().map_or_default(|text| text.clone());
         RestoreOutput {
             code: status.code(),
             stderr,

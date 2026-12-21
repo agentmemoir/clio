@@ -126,8 +126,7 @@ impl McpSession {
             let captured = self
                 .stderr
                 .lock()
-                .map(|text| text.clone())
-                .unwrap_or_default();
+                .map_or_default(|text| text.clone());
             panic!("no MCP response for id {id} within {RECV_TIMEOUT:?}: {error}; stderr: {captured}");
         });
         let parsed: Value = serde_json::from_str(&line).expect("JSON-RPC response");

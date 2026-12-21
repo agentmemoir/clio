@@ -150,10 +150,7 @@ fn recv_response(receiver: &Receiver<String>, stderr: &Arc<Mutex<String>>) -> Va
     match receiver.recv_timeout(RECV_TIMEOUT) {
         Ok(line) => serde_json::from_str(&line).expect("single-line JSON-RPC response"),
         Err(error) => {
-            let captured = stderr
-                .lock()
-                .map(|text| text.to_string())
-                .unwrap_or_default();
+            let captured = stderr.lock().map_or_default(|text| text.to_string());
             panic!("no MCP response within {RECV_TIMEOUT:?}: {error}; stderr: {captured}");
         }
     }
@@ -305,10 +302,7 @@ fn mcp_stdio_subprocess_store_drains_and_retrieves() {
         .join()
         .expect("the MCP stdout reader thread panicked");
     join_reader(stderr_reader, "stderr");
-    let captured = stderr
-        .lock()
-        .map(|text| text.to_string())
-        .unwrap_or_default();
+    let captured = stderr.lock().map_or_default(|text| text.to_string());
     let status = exit.unwrap_or_else(|failure| panic!("{failure}; stderr: {captured}"));
     assert!(
         status.success(),
@@ -330,9 +324,6 @@ fn mcp_stdio_subprocess_reports_the_exit_deadline_it_enforces() {
         .join()
         .expect("the MCP stdout reader thread panicked");
     join_reader(stderr_reader, "stderr");
-    let captured = stderr
-        .lock()
-        .map(|text| text.to_string())
-        .unwrap_or_default();
+    let captured = stderr.lock().map_or_default(|text| text.to_string());
     panic!("{failure}; stderr: {captured}");
 }

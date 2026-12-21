@@ -302,15 +302,12 @@ fn render_retry(payload: &Value) -> String {
 
 /// Render the peer slots of one request.
 fn render_peers(payload: &Value) -> String {
-    let mut peers: Vec<String> = payload
-        .as_object()
-        .map(|map| {
-            map.iter()
-                .filter(|(key, _)| key.as_str() != "ok")
-                .map(|(peer, state)| format!("{peer}={}", state_label(state)))
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut peers: Vec<String> = payload.as_object().map_or_default(|map| {
+        map.iter()
+            .filter(|(key, _)| key.as_str() != "ok")
+            .map(|(peer, state)| format!("{peer}={}", state_label(state)))
+            .collect()
+    });
     peers.sort_unstable();
     if peers.is_empty() {
         "peers: none".to_owned()

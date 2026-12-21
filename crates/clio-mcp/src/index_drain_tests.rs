@@ -80,14 +80,11 @@ fn http_ok(body: &Value) -> String {
 }
 
 fn hit_ids(out: &Value) -> Vec<String> {
-    out["hits"]
-        .as_array()
-        .map(|hits| {
-            hits.iter()
-                .filter_map(|h| h["item_id"].as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
+    out["hits"].as_array().map_or_default(|hits| {
+        hits.iter()
+            .filter_map(|h| h["item_id"].as_str().map(str::to_owned))
+            .collect()
+    })
 }
 
 /// store → drain → retrieve with no manual

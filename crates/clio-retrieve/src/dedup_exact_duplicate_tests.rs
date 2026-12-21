@@ -173,8 +173,7 @@ fn no_tolerance_level_ever_returns_two_equal_texts_on_one_page() {
             for id in ids(&out) {
                 let text = items
                     .get(&id)
-                    .map(|item| normalize_exact(&doc_text(Some(item))))
-                    .unwrap_or_default();
+                    .map_or_default(|item| normalize_exact(&doc_text(Some(item))));
                 assert!(
                     !text.is_empty(),
                     "{tolerance:?} cap_active={cap_active}: empty text for {id}"

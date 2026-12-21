@@ -72,16 +72,13 @@ pub(crate) fn run_repair<S: OpsRepos>(
     plans: &clio_ops::PlanRegistry,
     embedder: Option<&dyn Embedder>,
 ) -> ExitCode {
-    let actions: Vec<String> = flags
-        .get("actions")
-        .map(|raw| {
-            raw.split(',')
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
+    let actions: Vec<String> = flags.get("actions").map_or_default(|raw| {
+        raw.split(',')
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .collect()
+    });
     match clio_ops::repair(&clio_ops::RepairArgs {
         store,
         writer: store,

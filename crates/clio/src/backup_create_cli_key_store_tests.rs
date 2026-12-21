@@ -49,14 +49,12 @@ fn plant_foreign_key_store(scratch: &Scratch) -> PathBuf {
 /// and for a leftover staged member. A directory the refused run never created
 /// reads as empty.
 fn backup_dir_entries(scratch: &Scratch) -> Vec<String> {
-    std::fs::read_dir(scratch.join("backups"))
-        .map(|entries| {
-            entries
-                .flatten()
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect()
-        })
-        .unwrap_or_default()
+    std::fs::read_dir(scratch.join("backups")).map_or_default(|entries| {
+        entries
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect()
+    })
 }
 
 /// The published archives among `entries`.
