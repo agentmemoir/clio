@@ -368,3 +368,7 @@ pub fn memtree_query(
 #[cfg(test)]
 #[path = "memtree_tools_tests.rs"]
 mod memtree_tools_tests;
+
+#[cfg(test)]
+#[path = "memtree_tools_status_tests.rs"]
+mod memtree_tools_status_tests;
