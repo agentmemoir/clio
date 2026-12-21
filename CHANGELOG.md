@@ -4,6 +4,10 @@ All notable changes to Clio. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+### Changed
+
+- The default container images are the current releases: Text Embeddings Inference `cpu-1.10.1` (`cpu-arm64-1.10.1` on arm64) for the embed and rerank sidecars, and llama.cpp `server-b13559` for the extract service. The embedding and rerank output of TEI 1.10.1 matched 1.9.4 on the same model and inputs. An existing `.env` that sets `CLIO_TEI_IMAGE` or `CLIO_LLAMA_CPP_IMAGE` keeps its older tag until those names are updated. [Issue #1110](https://github.com/agentmemoir/clio/issues/1110)
+
 ## [0.3.0] - 2026-12-20
 
 ### Added
