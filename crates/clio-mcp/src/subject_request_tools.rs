@@ -182,10 +182,10 @@ pub(crate) fn granted_erase_banks(
     Ok(banks)
 }
 
-/// Add every other bank holding the subject to the banks an erasure request
-/// confirms when it opens, for an unbound (local owner) caller only: the local
-/// owner reaches every bank, so its erasure covers each bank sharing the
-/// subject key. A bound credential keeps the deployment set.
+/// Add every other bank holding the subject to the `peer_banks` an erasure
+/// request records when it opens, for an unbound (local owner) caller only:
+/// the local owner reaches every bank, so its erasure covers each bank sharing
+/// the subject key. A bound credential keeps the deployment set.
 ///
 /// # Errors
 /// A storage failure.
