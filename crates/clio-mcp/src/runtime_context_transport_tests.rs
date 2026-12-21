@@ -12,6 +12,8 @@
 //!   value and for an absent declaration
 //! - The assertion that the refusal is an authorization error rather than a
 //!   panic, and that an `agent` declaration still resolves
+//! - The sync and known-bank gates and the sync settings the same helpers
+//!   read, on unbound and bound states
 //!
 //! ## Does not own
 //! - The bound-versus-local label rule (see `runtime_context_tests`)
@@ -111,6 +113,60 @@ fn an_untrusted_listener_stores_no_user_stated_claim_from_a_declared_user() {
         .find_belief_by_proposition("default", &clio_types::proposition_key(proposition))
         .expect("read");
     assert!(stored.is_none(), "nothing may be stored: {stored:?}");
+}
+
+/// The sync bank gate refuses what no sync run may touch and admits the rest.
+#[test]
+fn the_sync_bank_gate_refuses_an_empty_an_unshared_and_an_unlisted_bank() {
+    let local = state();
+    let code = |r: Result<(), AmError>| r.expect_err("refused").code;
+    assert_eq!(code(local.require_sync_bank("")), ErrorCode::MissingBank);
+    assert_eq!(
+        code(local.require_sync_bank("shared")),
+        ErrorCode::Forbidden
+    );
+    local
+        .require_sync_bank("anywhere")
+        .expect("an unbound caller already holds the store");
+    let bound = state().with_principal(crate::principal::Principal::new(
+        "token-a".to_owned(),
+        Actor::Agent,
+        vec!["bank-a".to_owned()],
+    ));
+    bound.require_sync_bank("bank-a").expect("a listed bank");
+    assert_eq!(
+        code(bound.require_sync_bank("bank-b")),
+        ErrorCode::Forbidden
+    );
+}
+
+/// A bank-scoped read names the default bank or one the store holds.
+#[test]
+fn a_known_bank_is_the_default_or_one_the_store_holds() {
+    let s = state();
+    s.require_known_bank("default")
+        .expect("the default bank is known");
+    let err = s.require_known_bank("never-used").expect_err("unknown");
+    assert_eq!(err.code, ErrorCode::NotFound, "{}", err.message);
+}
+
+/// The sync settings deny by default and follow the effective config.
+#[test]
+fn the_sync_settings_default_closed_and_read_the_effective_config() {
+    let s = state();
+    assert!(!s.sync_trust_erasure_carriers());
+    assert_eq!(
+        s.sync_max_envelope_skew_secs(),
+        clio_sync::ENVELOPE_SKEW_DEFAULT_SECS
+    );
+    let mut runtime = clio_config::Runtime::with_env(&|_| None);
+    let document = json!({"sync": {"trust_erasure_carriers": true, "max_envelope_skew_secs": 0}});
+    runtime
+        .load_file_json(&document.to_string())
+        .expect("config");
+    let s = McpState::open_with_runtime(&McpOpenOptions::default(), runtime).expect("state");
+    assert!(s.sync_trust_erasure_carriers());
+    assert_eq!(s.sync_max_envelope_skew_secs(), 0);
 }
 
 /// A request that declares nothing uses the session default, so there is no
