@@ -355,7 +355,8 @@ fn review_export_write(io: &CliIo, parsed: &ParsedArgs) -> Result<(), CliError> 
         default_bank: "default".to_owned(),
         default_actor: clio_types::Actor::Agent,
         shared_bank_enabled: false,
-        kms_path: clio_config::kms_path::resolve_kms_path(&get, &target.url),
+        kms_path: clio_config::kms_path::resolve_kms_path(&get, &target.url)
+            .map_err(|error| CliError::from_am_error(&error))?,
     };
     let mut state = clio_mcp::runtime::McpState::open_one_shot(&options)
         .map_err(|error| CliError::from_am_error(&error))?;

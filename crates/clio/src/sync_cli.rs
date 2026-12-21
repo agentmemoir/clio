@@ -214,7 +214,8 @@ fn open_state(io: &CliIo, parsed: &ParsedArgs) -> Result<Arc<McpState>, CliError
     let resolved =
         crate::db_target::resolve_target(io.env, parsed.value("db"), parsed.value("backend"))
             .map_err(CliError::usage)?;
-    let kms_path = clio_config::kms_path::resolve_kms_path(&get, &resolved.url);
+    let kms_path = clio_config::kms_path::resolve_kms_path(&get, &resolved.url)
+        .map_err(|error| CliError::from_am_error(&error))?;
     let options = McpOpenOptions {
         backend: resolved.backend,
         database_url: resolved.url,

@@ -12,8 +12,8 @@
 //!   default SQLite data path
 //! - The backend pairing rule that keeps `backend` and `store.database_url`
 //!   from disagreeing
-//! - Refusing a configured address that names a store this build cannot open,
-//!   instead of quietly falling back to SQLite
+//! - Refusing an address, from any tier, that names a store this build cannot
+//!   open, instead of quietly falling back to SQLite
 //!
 //! ## Does not own
 //! - The environment-only chain used to seed the document (`db_path`)
@@ -47,8 +47,9 @@
 //!
 //! The address, in order:
 //!
-//! 1. `--db`, passed through untouched (an operator's own value, including
-//!    `sqlite::memory:`).
+//! 1. `--db`, an operator's own value (including `sqlite::memory:`). It is
+//!    checked like every other tier: a mistyped scheme is refused, never
+//!    opened as a relative SQLite path.
 //! 2. `store.database_url` from the effective document.
 //! 3. The default SQLite path, which is derived from the environment and so
 //!    cannot be read out of the document.
@@ -117,12 +118,16 @@ where
     F: Fn(&str) -> Option<String>,
 {
     let configured = text_at(effective, URL_POINTER);
-    // An explicit `--db` is the operator's own value and passes through
-    // untouched, which is why the document's address is not consulted for it.
-    // The flag also carries its own backend, so the document's `backend` is
-    // only read when the address came from the document.
+    // An explicit `--db` is the operator's own value, which is why the
+    // document's address is not consulted for it. The flag also carries its own
+    // backend, so the document's `backend` is only read when the address came
+    // from the document. Every tier's address is checked before anything reads
+    // it as a path.
     let (url, from_document) = match usable(explicit_db) {
-        Some(db) => (db.to_owned(), false),
+        Some(db) => {
+            check_address(db)?;
+            (db.to_owned(), false)
+        }
         None => match configured {
             Some(url) => {
                 check_address(url)?;
@@ -183,25 +188,51 @@ fn backend_for(
     ))
 }
 
-/// Refuse a configured address that names a store this build cannot open.
+/// Refuse an address that names a store this build cannot open.
 ///
-/// A path, `sqlite::memory:`, and a `postgres://` / `postgresql://` URL are
-/// all openable. Anything else carrying a `scheme://` prefix is refused: the
-/// same scheme rule `clio-store::parse_connection` applies, so the wizard and
-/// the resolver cannot disagree about what a database address is.
+/// A path, `sqlite::memory:`, a `sqlite:<path>` file address, and an address
+/// that `infer_backend` reads as Postgres (`postgres://` / `postgresql://`)
+/// are openable. A `sqlite://` address is refused, the same rule
+/// `clio-store::parse_connection` and `clio setup` apply. Any other leading
+/// `<scheme>:` is refused, with or without `//`:
+/// a `mysql://`, a mistyped `postgress://`, or a one-slash `postgres:/`
+/// would otherwise be opened as a relative SQLite path whose directory names
+/// hold the password. A scheme is two or more characters of
+/// `[A-Za-z][A-Za-z0-9+.-]*` before the first `:`, so a drive letter (`C:\`)
+/// or a path with a separator before its first `:` is still a path.
 fn check_address(url: &str) -> Result<(), String> {
-    let Some(scheme) = clio_types::net::url_scheme(url) else {
+    let url = url.trim();
+    let Some(scheme) = leading_scheme(url) else {
         return Ok(());
     };
-    if matches!(scheme.as_str(), "postgres" | "postgresql") {
+    let sqlite_file = url
+        .strip_prefix("sqlite:")
+        .is_some_and(|rest| !rest.starts_with("//"));
+    if infer_backend(url) == "postgres" || sqlite_file {
         return Ok(());
     }
-    Err(format!(
-        "store.database_url must be a postgres:// or postgresql:// address, or a path to a SQLite \
-         file, got `{}` ({scheme}://). This build keeps memories in PostgreSQL with pgvector or \
-         in a SQLite file; a {scheme}:// server cannot be opened",
+    // Only a `scheme://` address can be redacted by the shared redactor; any
+    // other shape is shown by its scheme alone, so no password is echoed.
+    let shown = if url.contains("://") {
         clio_types::net::redact_url_credentials(url)
+    } else {
+        format!("{scheme}:***")
+    };
+    Err(format!(
+        "the database address must be a postgres:// or postgresql:// address, or a path to a \
+         SQLite file, got `{shown}` ({scheme}:). This build keeps memories in PostgreSQL with \
+         pgvector or in a SQLite file; a {scheme}: address cannot be opened"
     ))
+}
+
+/// The `<scheme>` of a leading `<scheme>:`, when the text before the first
+/// `:` reads as one.
+fn leading_scheme(url: &str) -> Option<&str> {
+    let (scheme, _) = url.split_once(':')?;
+    let mut bytes = scheme.bytes();
+    let first_is_letter = bytes.next().is_some_and(|b| b.is_ascii_alphabetic());
+    let rest_ok = bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
+    (scheme.len() >= 2 && first_is_letter && rest_ok).then_some(scheme)
 }
 
 /// A document string at `pointer`, ignoring blanks and non-strings.

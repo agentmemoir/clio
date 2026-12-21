@@ -195,11 +195,12 @@ where
     // still answer on a store whose key file is absent or damaged.
     let kms: Arc<dyn DekProvider> = if matches!(sub, "reindex" | "repair") {
         match clio_config::kms_path::resolve_kms_path(get, database) {
-            Some(path) => match LocalDevKms::open_persistent(path) {
+            Ok(Some(path)) => match LocalDevKms::open_persistent(path) {
                 Ok(kms) => Arc::new(kms),
                 Err(e) => return emit_error(&e, 1),
             },
-            None => Arc::new(LocalDevKms::new()),
+            Ok(None) => Arc::new(LocalDevKms::new()),
+            Err(e) => return emit_error(&e, 1),
         }
     } else {
         Arc::new(LocalDevKms::new())

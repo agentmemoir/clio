@@ -267,7 +267,8 @@ fn resolve_store_target(
         // The database name comes from the URL's path only, so a credential
         // never reaches a report, a member name, or the manifest.
         let database = clio_config::backup_path::store_slug(&resolved.url, "postgres");
-        let kms_path = clio_config::kms_path::resolve_kms_path(get, &resolved.url);
+        let kms_path = clio_config::kms_path::resolve_kms_path(get, &resolved.url)
+            .map_err(|error| CliError::from_am_error(&error))?;
         return Ok(ResolvedTarget {
             display: database.clone(),
             database,
@@ -296,7 +297,8 @@ fn resolve_store_target(
         database: path
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
-        kms_path: clio_config::kms_path::resolve_kms_path(get, &resolved.url),
+        kms_path: clio_config::kms_path::resolve_kms_path(get, &resolved.url)
+            .map_err(|error| CliError::from_am_error(&error))?,
         display: path.display().to_string(),
         url: resolved.url,
         backend: resolved.backend,

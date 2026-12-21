@@ -238,7 +238,13 @@ fn the_db_flag_beats_an_environment_url() {
 
 #[test]
 fn an_environment_url_names_the_postgres_backend() {
-    let opts = opts_with(args_of(&[]), &[("CLIO_DATABASE_URL", "postgres://h/db")]);
+    let opts = opts_with(
+        args_of(&[]),
+        &[
+            ("CLIO_DATABASE_URL", "postgres://h/db"),
+            ("CLIO_DATA_DIR", "/nonexistent-clio-data"),
+        ],
+    );
     assert_eq!(opts.database_url, "postgres://h/db");
     assert_eq!(opts.backend, "postgres");
 }
@@ -247,7 +253,10 @@ fn an_environment_url_names_the_postgres_backend() {
 fn an_explicit_backend_beats_the_one_inferred_from_the_url() {
     let opts = opts_with(
         args_of(&["--backend", "sqlite"]),
-        &[("CLIO_DATABASE_URL", "postgres://h/db")],
+        &[
+            ("CLIO_DATABASE_URL", "postgres://h/db"),
+            ("CLIO_DATA_DIR", "/nonexistent-clio-data"),
+        ],
     );
     assert_eq!(opts.backend, "sqlite");
 }

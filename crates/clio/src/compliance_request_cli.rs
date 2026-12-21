@@ -105,7 +105,8 @@ fn open_state(io: &CliIo, parsed: &ParsedArgs) -> Result<Arc<McpState>, CliError
         default_bank: "default".to_owned(),
         default_actor: clio_types::Actor::Agent,
         shared_bank_enabled: false,
-        kms_path: clio_config::kms_path::resolve_kms_path(&get, &target.url),
+        kms_path: clio_config::kms_path::resolve_kms_path(&get, &target.url)
+            .map_err(|error| CliError::from_am_error(&error))?,
     };
     McpState::open_one_shot(&options).map_err(|error| CliError::from_am_error(&error))
 }

@@ -114,6 +114,8 @@ fn json_stdout(output: &Output) -> Value {
 /// resolves it (no env, so the `--db` sibling default).
 fn key_store_for(db: &Path) -> PathBuf {
     clio_config::kms_path::resolve_kms_path(&|_| None, &db.display().to_string())
+        .ok()
+        .flatten()
         .unwrap_or_else(|| panic!("no key-store path resolved for {}", db.display()))
 }
 
