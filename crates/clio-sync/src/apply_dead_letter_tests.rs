@@ -285,3 +285,55 @@ fn an_erased_subject_refusal_replaces_an_earlier_envelope() {
         .expect("list");
     assert_eq!(rows[0].envelope_json, clio_store::ERASED_SYNC_PAYLOAD);
 }
+
+/// After an erasure, a refused copy of the erased subject's content keeps no
+/// content, whatever the refusal: a stale or invalid copy a peer sends later
+/// would otherwise put the erased plaintext back on this node. The retry of the
+/// row the erasure blanked stays blank.
+#[test]
+fn a_refused_copy_of_an_erased_subject_keeps_no_content() {
+    use clio_store::{ComplianceStore as _, SubjectEraseSpec};
+    let (store, _kms) = fixture();
+    let engine = crate::apply::apply_freshness::test_engine_at(
+        store.as_ref(),
+        store.as_ref(),
+        "node-1",
+        None,
+        NOW,
+    );
+    let envelope = |m: &crate::protocol::SyncMutation| serde_json::to_string(m).expect("envelope");
+    let first = upsert("m-first", BANK, STAMP, "dev-a", "ERASED-GIST");
+    quarantine_stale(&engine, BANK, &first, &envelope(&first)).expect("quarantine");
+    let salt = [7u8; 32];
+    store
+        .erase_subject(&SubjectEraseSpec {
+            bank_id: BANK,
+            subject_id: "s1",
+            request_id: "req-refused-copy",
+            legal_basis: "GDPR_ART_17",
+            reason_code: "COMPLIANCE_CRYPTO_SHRED",
+            deleted_at: "2026-09-17T11:00:00Z",
+            salt: &salt,
+        })
+        .expect("erase");
+
+    quarantine_stale(&engine, BANK, &first, &envelope(&first)).expect("retry");
+    let stale = upsert("m-stale-after", BANK, STAMP, "dev-b", "ERASED-GIST");
+    quarantine_stale(&engine, BANK, &stale, &envelope(&stale)).expect("stale copy");
+    let invalid = upsert("m-invalid-after", BANK, STAMP, "dev-c", "ERASED-GIST");
+    let err = AmError::new(ErrorCode::InvalidArgument, "bad");
+    dead_letter(&engine, &invalid, &envelope(&invalid), &err).expect("invalid copy");
+
+    let rows = store
+        .dead_letter_list(BANK, DeadLetterStatus::Open, 10)
+        .expect("rows");
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        assert_eq!(
+            row.envelope_json,
+            clio_store::ERASED_SYNC_PAYLOAD,
+            "{}",
+            row.sync_mutation_id
+        );
+    }
+}

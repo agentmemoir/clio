@@ -190,9 +190,15 @@ fn a_dump_meta_reached_through_a_link_is_refused() {
 
 #[test]
 fn a_postgres_plaintext_dead_letter_of_a_denied_subject_refuses_the_archive() {
+    // A subject id outside ASCII hashes as the same UTF-8 text the store holds.
+    for subject in ["subject-dead-letter", "s\u{fc}bject-dead-letter"] {
+        refuses_a_postgres_dead_letter_of(subject);
+    }
+}
+
+fn refuses_a_postgres_dead_letter_of(subject: &str) {
     let scratch = Scratch::new("postgres-dead-letter");
     let salt = deployment_salt(&scratch);
-    let subject = "subject-dead-letter";
     let row = format!(
         "m-1\t{{\"entity_kind\":\"item\",\"content\":{{\"mode\":\"plain\",\"data\":{{\"subject_id\":\"{subject}\"}}}}}}\nm-2\t{}\n",
         clio_store::ERASED_SYNC_PAYLOAD
