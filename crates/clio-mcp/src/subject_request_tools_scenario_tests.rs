@@ -120,7 +120,7 @@ impl LocalEventStore for FailingOutcomeEvents {
     }
 }
 
-fn state() -> Arc<McpState> {
+pub(super) fn state() -> Arc<McpState> {
     McpState::open_with_effective(
         &McpOpenOptions {
             backend: "sqlite".into(),
@@ -159,12 +159,12 @@ fn with_events(base: &McpState, events: Arc<dyn LocalEventStore>) -> Arc<McpStat
 }
 
 #[allow(clippy::needless_pass_by_value)]
-fn call(state: &McpState, name: &str, args: Value) -> Value {
+pub(super) fn call(state: &McpState, name: &str, args: Value) -> Value {
     dispatch(state, name, &args)
 }
 
 /// Store one item for `subject` in `bank`, so an erasure has work to do.
-fn store_item(state: &McpState, id: &str, subject: &str, bank: &str) {
+pub(super) fn store_item(state: &McpState, id: &str, subject: &str, bank: &str) {
     let out = call(
         state,
         "store",
@@ -191,7 +191,7 @@ fn load_record(state: &McpState, request_id: &str) -> clio_compliance::SubjectRe
 
 /// Add one frozen pending peer to the stored record, the fact the completion
 /// gate reads that no tool sets without a multi-host deployment.
-fn add_pending_peer(state: &McpState, request_id: &str, peer: &str) {
+pub(super) fn add_pending_peer(state: &McpState, request_id: &str, peer: &str) {
     let mut record = load_record(state, request_id);
     record.peers.insert(peer.to_owned(), PeerState::Pending);
     record.peer_banks.insert(peer.to_owned());

@@ -248,6 +248,22 @@ pub trait BankScopeStore: Send + Sync {
     /// # Errors
     /// Storage failures.
     fn erase_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError>;
+
+    /// Every bank holding the subject's items or beliefs, sorted, without the
+    /// requesting bank; empty when no bank holds the subject.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError>;
+}
+
+/// `banks` (sorted) with `bank_id` added once, still sorted.
+pub(crate) fn with_request_bank(mut banks: Vec<String>, bank_id: &str) -> Vec<String> {
+    if !banks.iter().any(|bank| bank == bank_id) {
+        banks.push(bank_id.to_owned());
+        banks.sort();
+    }
+    banks
 }
 
 #[cfg(test)]

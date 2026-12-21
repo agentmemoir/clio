@@ -46,6 +46,16 @@ fn run_bank_scope<T: Store + BankScopeStore>(store: &T) {
     seed_subject_items(store, &[bank_a.clone(), bank_b.clone()], &subject);
 
     let scoped: &dyn BankScopeStore = store;
+    let mut holders = vec![bank_a.clone(), bank_b.clone()];
+    holders.sort();
+    assert_eq!(scoped.subject_bank_set(&subject).unwrap(), holders);
+    assert!(
+        scoped
+            .subject_bank_set(&unique("bank-scope-none"))
+            .unwrap()
+            .is_empty(),
+        "no bank holds an unknown subject"
+    );
     let mut expected = vec![bank_a, bank_b, requesting.clone()];
     expected.sort();
     assert_eq!(

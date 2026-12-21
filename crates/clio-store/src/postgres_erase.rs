@@ -330,6 +330,15 @@ impl PostgresStore {
     /// # Errors
     /// Storage failures.
     pub fn erase_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError> {
+        Ok(crate::compliance_store::with_request_bank(
+            self.subject_bank_set(subject_id)?,
+            bank_id,
+        ))
+    }
+
+    /// Every bank holding the subject's items or beliefs, sorted; empty when
+    /// no bank holds the subject.
+    fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError> {
         self.with_client(|client| {
             let rows = client
                 .query(
@@ -339,12 +348,7 @@ impl PostgresStore {
                     &[&subject_id],
                 )
                 .am("erase bank set")?;
-            let mut banks: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
-            if !banks.iter().any(|bank| bank == bank_id) {
-                banks.push(bank_id.to_owned());
-                banks.sort();
-            }
-            Ok(banks)
+            Ok(rows.iter().map(|r| r.get(0)).collect())
         })
     }
 }
@@ -352,5 +356,9 @@ impl PostgresStore {
 impl BankScopeStore for PostgresStore {
     fn erase_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError> {
         PostgresStore::erase_bank_set(self, bank_id, subject_id)
+    }
+
+    fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError> {
+        PostgresStore::subject_bank_set(self, subject_id)
     }
 }
