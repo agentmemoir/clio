@@ -80,7 +80,12 @@ fn start(state: &McpState, args: &Value) -> Result<Value, AmError> {
     let scope = request_scope(&ctx, args);
     let verification = parse_verification(strict_opt_str(args, "verification")?)?;
     let deadline = strict_opt_str(args, "deadline")?.map(str::to_owned);
-    let (enablement, peers, banks) = deployment_enablement(state)?;
+    let (enablement, peers, mut banks) = deployment_enablement(state)?;
+    if kind == RequestKind::Erasure
+        && let RequestScope::Subject { subject_id, .. } = &scope
+    {
+        holding_erasure_banks(state, &ctx, subject_id, &mut banks)?;
+    }
     let peer_refs: Vec<&str> = peers.iter().map(String::as_str).collect();
     let bank_refs: Vec<&str> = banks.iter().map(String::as_str).collect();
     let report = svc::open(
@@ -175,6 +180,26 @@ pub(crate) fn granted_erase_banks(
         banks.sort();
     }
     Ok(banks)
+}
+
+/// Add every other bank holding the subject to the `peer_banks` an erasure
+/// request records, when the caller reaches all of them (the local owner, or a
+/// credential covering each), so the erasure covers each bank sharing the key.
+///
+/// # Errors
+/// A storage failure.
+pub(crate) fn holding_erasure_banks(
+    state: &McpState,
+    ctx: &clio_types::OpContext,
+    subject_id: &str,
+    banks: &mut BTreeSet<String>,
+) -> Result<(), AmError> {
+    let holding = state.bank_scope.subject_bank_set(subject_id)?;
+    let covered = |p: &crate::principal::Principal| holding.iter().all(|b| p.covers_bank(b));
+    if state.principal.as_deref().is_none_or(covered) {
+        banks.extend(holding.into_iter().filter(|b| b != ctx.bank.as_str()));
+    }
+    Ok(())
 }
 
 /// The one refusal a bound credential gets when its banks hold none of a

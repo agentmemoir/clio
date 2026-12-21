@@ -42,6 +42,9 @@ impl DekProvider for Keeps {
     fn dek_destroyed(&self, s: &str) -> Result<bool, AmError> {
         self.0.dek_destroyed(s)
     }
+    fn dek_held(&self, s: &str) -> Result<bool, AmError> {
+        self.0.dek_held(s)
+    }
     fn blind_index_key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>, AmError> {
         self.0.blind_index_key()
     }

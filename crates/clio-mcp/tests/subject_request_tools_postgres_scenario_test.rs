@@ -122,7 +122,8 @@ fn subject_request_retry_after_a_failed_outcome_reconciles_on_postgres() {
     );
 }
 
-/// A partial bank scope refuses before effects; an authorized scope with an
+/// A bank set that changed after the request opened refuses before effects; an
+/// authorized scope with an
 /// offline peer runs but stays pending until the peer is evidenced.
 #[test]
 fn subject_request_bank_scope_arms_on_postgres() {
@@ -133,13 +134,15 @@ fn subject_request_bank_scope_arms_on_postgres() {
 
     let partial = "req-pg-partial";
     store_item(state, "itm-pg-partial-a", SUBJECT, BANK);
-    store_item(state, "itm-pg-partial-b", SUBJECT, PEER_BANK);
     let started = call(
         state,
         "subject_request_start",
         json!({"bank": BANK, "kind": "erasure", "subject_id": SUBJECT, "request_id": partial}),
     );
     assert_eq!(started["ok"], json!(true), "{started}");
+    // A bank that starts holding the subject after the request opened is
+    // outside the confirmed set.
+    store_item(state, "itm-pg-partial-b", SUBJECT, PEER_BANK);
     let refused = call(
         state,
         "subject_request_retry",
