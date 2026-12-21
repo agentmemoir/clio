@@ -208,3 +208,7 @@ mod tests;
 #[cfg(all(test, unix))]
 #[path = "compose_env_marker_stop_tests.rs"]
 mod marker_stop_tests;
+
+#[cfg(test)]
+#[path = "in_place_write_guard_tests.rs"]
+mod in_place_write_guard_tests;

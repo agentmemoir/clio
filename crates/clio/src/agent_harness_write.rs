@@ -410,6 +410,10 @@ pub(crate) fn io_error(action: &str, path: &Path, err: &std::io::Error) -> Write
 #[path = "agent_harness_write_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "agent_harness_write_jsonc_tests.rs"]
+mod jsonc_tests;
+
 #[cfg(all(test, unix))]
 #[path = "agent_harness_write_toctou_tests.rs"]
 mod toctou_tests;
