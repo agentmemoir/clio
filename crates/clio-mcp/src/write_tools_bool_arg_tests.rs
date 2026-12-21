@@ -59,8 +59,8 @@ fn opt_bool_rejects_every_wrong_json_type() {
         json!([]),
         json!({}),
     ] {
-        let err = opt_bool(&json!({"flag": wrong.clone()}), "flag", false)
-            .expect_err("a wrong type must fail");
+        let err =
+            opt_bool(&json!({"flag": wrong}), "flag", false).expect_err("a wrong type must fail");
         assert_eq!(err.code, ErrorCode::InvalidType, "{wrong}");
         assert_eq!(err.message, "flag must be a boolean", "{wrong}");
     }

@@ -127,8 +127,9 @@ fn a_journal_with_no_recorded_fingerprint_is_refused() {
     assert_eq!(err.code, ErrorCode::ConfigCorrupt, "{}", err.message);
 }
 
-/// A missing or damaged journal records no authority at all, which the create
-/// reports as its warning rather than as a failure: there is nothing to label.
+/// A missing or damaged journal records no authority at all: there is nothing
+/// to label. The create starts a missing journal before it reads one (see
+/// `create_authority`), so only a damaged journal reaches its warning.
 #[test]
 fn a_missing_or_damaged_journal_records_no_authority() {
     let scratch = Scratch::new("authority-absent");

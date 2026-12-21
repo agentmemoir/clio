@@ -158,8 +158,7 @@ fn skipped_invalid_tail(report: &Value) -> String {
     let named: Vec<String> = report
         .get("skipped_invalid")
         .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default()
+        .map_or_default(Vec::as_slice)
         .iter()
         .take(INVALID_NAMED)
         .map(|row| {

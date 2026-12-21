@@ -41,18 +41,15 @@ pub(crate) fn allow_hosts_at_open(runtime: &clio_config::Runtime) -> Vec<String>
 /// `clio config set --scope deployment`, so each is named at start.
 pub(crate) fn saved_hosts_outside_operator_layers(runtime: &clio_config::Runtime) -> Vec<String> {
     fn hosts(value: &Value) -> Vec<String> {
-        value
-            .as_array()
-            .map(|entries| {
-                entries
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::trim)
-                    .filter(|host| !host.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default()
+        value.as_array().map_or_default(|entries| {
+            entries
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|host| !host.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
     }
     let Some(saved) = runtime.deployment_field(ALLOW_HOSTS_PATH) else {
         return Vec::new();

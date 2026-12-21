@@ -65,8 +65,7 @@ where
     }
     let data_dir = default_sqlite_path(get)
         .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default();
+        .map_or_default(Path::to_path_buf);
     Some(data_dir.join(KMS_FILE_NAME))
 }
 

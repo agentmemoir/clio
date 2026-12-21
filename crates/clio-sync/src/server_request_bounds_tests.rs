@@ -42,9 +42,7 @@ use std::time::{Duration, Instant};
 /// assigns. `content_length`, when given, adds the declaration line before the
 /// filler is sized, so the block still lands on the cap exactly.
 fn head_on_the_cap(addr: &str, content_length: Option<usize>) -> String {
-    let declared = content_length
-        .map(|n| format!("Content-Length: {n}\r\n"))
-        .unwrap_or_default();
+    let declared = content_length.map_or_default(|n| format!("Content-Length: {n}\r\n"));
     let bare = format!(
         "GET /sync/status HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer t1\r\n{declared}\
          X-Filler: \r\nConnection: close\r\n\r\n"

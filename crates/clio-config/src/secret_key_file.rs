@@ -35,11 +35,17 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use clio_types::{AmError, ErrorCode};
+use zeroize::Zeroizing;
 
+use crate::auth_tokens_lock::ExclusiveHold;
 use crate::secret_key::{KEY_FILE_ENV, KEY_FILE_NAME, KEY_FILE_ONLY_ENV, KEY_LEN};
 use crate::secret_key_source::{self, KeySource};
+
+/// The key bytes, scrubbed when they drop.
+type Key = Zeroizing<[u8; KEY_LEN]>;
 
 /// Resolve the key-file path: `CLIO_KEY_FILE` when set, else `<data dir>/clio.key`.
 ///
@@ -93,6 +99,41 @@ where
         .is_some_and(|source| source == KeySource::File)
 }
 
+/// The key in the file at `path`, or a new key from `generate` written there
+/// when no file exists.
+///
+/// The first read takes no lock, so a run whose key file exists never writes
+/// anything. A run that finds no file, or a file of the wrong length, takes the
+/// hold on the key file and reads again. A run creating the key holds it from
+/// the create until the bytes are synced, so the read under the hold finds
+/// either no file or the whole key: two first runs load one key, never two, and
+/// neither fails on the other's file. A file still short under the hold is
+/// refused as damaged, and the file is never overwritten.
+///
+/// # Errors
+/// The key file cannot be read or is damaged, the hold cannot be taken, or a
+/// new key cannot be written.
+pub(crate) fn read_or_create(
+    path: &Path,
+    read: fn(&Path) -> Result<Option<Key>, AmError>,
+    generate: fn() -> Key,
+) -> Result<Key, AmError> {
+    match read(path) {
+        Ok(Some(key)) => return Ok(key),
+        Ok(None) => {}
+        // A creating run may not have written its bytes yet; judged under the hold.
+        Err(err) if err.code == ErrorCode::ConfigCorrupt => {}
+        Err(err) => return Err(err),
+    }
+    let _hold = ExclusiveHold::for_key_record(path)?;
+    if let Some(key) = read(path)? {
+        return Ok(key);
+    }
+    let key = generate();
+    write_key_file(path, &key)?;
+    Ok(key)
+}
+
 /// Create a key file with owner-only permissions held from the first byte.
 ///
 /// `create_new` plus the mode in the same `open` call is the shape the generated
@@ -118,9 +159,61 @@ pub fn write_key_file(path: &Path, key: &[u8; KEY_LEN]) -> Result<(), AmError> {
             .map_err(|err| io_error(path, "create the directory for", &err))?;
         crate::sync_key_gate::ensure_owner_only_dir(parent)?;
     }
+    publish_new(path, |file| file.write_all(key))
+}
+
+/// Create `path` owner-only so that its name appears only with its whole content.
+///
+/// The bytes go to a new file beside `path` and are synced, and only then is that
+/// file hard-linked in under `path`. The link fails when `path` exists, so
+/// nothing is ever replaced, and a run that dies part-way leaves at most a stray
+/// file beside the key, never a short key file that every later run would refuse
+/// as damaged. A filesystem without hard links gets the bytes copied into a
+/// direct create instead, which has that window.
+fn publish_new(
+    path: &Path,
+    put_bytes: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> Result<(), AmError> {
+    let (staged, mut file) = create_staged(path)?;
+    let written = put_bytes(&mut file).and_then(|()| file.sync_all());
+    drop(file);
+    let published = match written {
+        Err(err) => Err(io_error(path, "write", &err)),
+        Ok(()) => match fs::hard_link(&staged, path) {
+            Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => copy_in(&staged, path),
+            linked => linked.map_err(|err| io_error(path, "create", &err)),
+        },
+    };
+    let _ = fs::remove_file(&staged);
+    published
+}
+
+/// A new owner-only file beside `path`, named for this process and call so
+/// concurrent runs never share one. A name a dead run left behind is skipped.
+fn create_staged(path: &Path) -> Result<(PathBuf, fs::File), AmError> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(
+            ".{}.{}.new",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let staged = path.with_file_name(name);
+        match open_new_owner_only(&staged) {
+            Ok(file) => return Ok((staged, file)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(io_error(path, "create", &err)),
+        }
+    }
+}
+
+/// The fallback for a filesystem without hard links: a direct create of `path`.
+fn copy_in(staged: &Path, path: &Path) -> Result<(), AmError> {
     let mut file = open_new_owner_only(path).map_err(|err| io_error(path, "create", &err))?;
-    file.write_all(key)
-        .and_then(|()| file.sync_all())
+    fs::File::open(staged)
+        .and_then(|mut bytes| std::io::copy(&mut bytes, &mut file))
+        .and_then(|_| file.sync_all())
         .map_err(|err| io_error(path, "write", &err))
 }
 

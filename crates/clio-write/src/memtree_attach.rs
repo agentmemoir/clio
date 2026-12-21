@@ -161,8 +161,7 @@ impl BankMemTree {
         let child_ids = self
             .nodes
             .get(node_id)
-            .map(|n| n.child_ids.clone())
-            .unwrap_or_default();
+            .map_or_default(|n| n.child_ids.clone());
         if child_ids.is_empty() {
             return;
         }

@@ -88,16 +88,13 @@ pub(crate) fn entry(name: &str) -> Value {
 /// Every `tools/list` entry, in document order.
 #[must_use]
 pub(crate) fn entries() -> Vec<Value> {
-    parsed()["tools"]
-        .as_array()
-        .map(|tools| {
-            tools
-                .iter()
-                .filter_map(|tool| tool["name"].as_str())
-                .map(entry)
-                .collect()
-        })
-        .unwrap_or_default()
+    parsed()["tools"].as_array().map_or_default(|tools| {
+        tools
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .map(entry)
+            .collect()
+    })
 }
 
 #[cfg(test)]

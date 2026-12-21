@@ -31,9 +31,9 @@ use clio_store::{LocalDevKms, SqliteStore, Store};
 use clio_types::{EpisodicType, EpistemicKind, ErrorCode, ItemKind, MemoryItem, ToolResult};
 use std::sync::{Arc, Mutex};
 
-const BANK: &str = "bank-durable";
+pub(super) const BANK: &str = "bank-durable";
 
-fn item(id: &str) -> MemoryItem {
+pub(super) fn item(id: &str) -> MemoryItem {
     MemoryItem {
         id: id.into(),
         bank_id: BANK.into(),
@@ -58,7 +58,7 @@ fn item(id: &str) -> MemoryItem {
     }
 }
 
-fn store() -> Arc<dyn Store> {
+pub(super) fn store() -> Arc<dyn Store> {
     let sqlite =
         SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).expect("in-memory store");
     Arc::new(sqlite)

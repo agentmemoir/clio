@@ -382,7 +382,7 @@ fn floor_and_entity_controls_over_stdio_and_http() {
         }
         assert_eq!(
             mask_volatile(stdio.clone()),
-            mask_volatile(http.clone()),
+            mask_volatile(http),
             "{label}: stdio and HTTP carry the same call after masking"
         );
         pages.push((label, stdio));

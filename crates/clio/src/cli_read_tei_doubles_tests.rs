@@ -156,15 +156,12 @@ pub(crate) struct FakeRerank {
 /// `0.9 - 0.1 * rank`, so each hit's value is exactly predictable.
 fn rerank_body(body: &[u8], texts: &Mutex<Vec<String>>) -> String {
     let request: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-    let docs: Vec<String> = request["texts"]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .map(|text| text.as_str().unwrap_or_default().to_owned())
-                .collect()
-        })
-        .unwrap_or_default();
+    let docs: Vec<String> = request["texts"].as_array().map_or_default(|items| {
+        items
+            .iter()
+            .map(|text| text.as_str().unwrap_or_default().to_owned())
+            .collect()
+    });
     let mut ranked = Vec::with_capacity(docs.len());
     let mut score = 0.9_f64;
     for rank in 0..docs.len() {

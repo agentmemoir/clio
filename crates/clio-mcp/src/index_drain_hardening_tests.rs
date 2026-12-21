@@ -73,14 +73,11 @@ fn store_args(bank: &str, id: &str) -> Value {
 }
 
 fn hit_ids(value: &Value) -> Vec<String> {
-    value["hits"]
-        .as_array()
-        .map(|hits| {
-            hits.iter()
-                .filter_map(|hit| hit["item_id"].as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
+    value["hits"].as_array().map_or_default(|hits| {
+        hits.iter()
+            .filter_map(|hit| hit["item_id"].as_str().map(str::to_owned))
+            .collect()
+    })
 }
 
 fn unit_vector() -> Vec<f32> {

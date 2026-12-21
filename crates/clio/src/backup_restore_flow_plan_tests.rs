@@ -75,15 +75,14 @@ fn plan_in(scratch: &Scratch, args: &[&str]) -> (Result<Plan, CliError>, Vec<(Pa
 
 /// The published archive names in the scratch backup directory.
 fn archives(scratch: &Scratch) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(scratch.join("backups"))
-        .map(|entries| {
+    let mut names: Vec<String> =
+        std::fs::read_dir(scratch.join("backups")).map_or_default(|entries| {
             entries
                 .flatten()
                 .map(|entry| entry.file_name().to_string_lossy().into_owned())
                 .filter(|name| name.ends_with(clio_backup::SNAPSHOT_EXTENSION))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     names.sort();
     names
 }

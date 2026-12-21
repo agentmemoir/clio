@@ -75,9 +75,7 @@ fn other_harnesses_keep_the_registry_file_under_the_home() {
 
 #[test]
 fn production_reads_the_home_directory_from_the_environment() {
-    let expected = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
+    let expected = std::env::var_os("HOME").map_or_default(PathBuf::from);
     assert_eq!(DelegateEnv::production().home, expected);
 }
 

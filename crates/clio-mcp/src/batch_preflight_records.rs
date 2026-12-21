@@ -116,13 +116,12 @@ fn task_preflight(
     let steps: Vec<String> = params
         .get("steps")
         .and_then(Value::as_array)
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(Value::as_str)
                 .map(str::to_owned)
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let context = opt_context(params, "context")?;
     let t_args = clio_history::TaskUpsertArgs {
         store: &*state.history,

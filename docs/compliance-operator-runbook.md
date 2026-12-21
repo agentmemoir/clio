@@ -232,7 +232,7 @@ Then create it for real:
 clio backup create
 ```
 
-The create prints per-table counts. When the erasure journal is missing or damaged, the create still succeeds but prints this warning: `no erasure authority was recorded: the erasure journal is missing or damaged, and a restore of this archive will refuse until a current journal exists`. Fix the journal and create a fresh archive.
+The create prints per-table counts. On a deployment with no erasure journal yet, the create starts a new empty journal and records it in the archive, so the archive restores. When the erasure journal is damaged, the create still succeeds but prints this warning: `no erasure authority was recorded: the erasure journal is damaged, and a restore of this archive will refuse until a current journal exists`. Fix the journal and create a fresh archive.
 
 A create deletes nothing, so `clio backup create --confirm` refuses with `clio backup create --confirm has nothing to confirm: a create deletes nothing`; the tool hints to add `--keep N` when you want old archives pruned.
 

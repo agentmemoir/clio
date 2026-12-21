@@ -165,8 +165,7 @@ fn audit_reads_a_long_id_and_bearer_prose_as_a_token_proxy_not_a_credential() {
     let candidate = candidate_of(&payload, "itm-proxy-1");
     let reasons: Vec<&str> = candidate["noise_reasons"]
         .as_array()
-        .map(|reasons| reasons.iter().filter_map(|r| r.as_str()).collect())
-        .unwrap_or_default();
+        .map_or_default(|reasons| reasons.iter().filter_map(|r| r.as_str()).collect());
     assert!(
         !reasons.contains(&"secret_credential"),
         "bearer prose must not be a credential"
@@ -216,8 +215,7 @@ fn audit_keeps_a_labeled_credential_in_the_discard_band() {
     let candidate = candidate_of(&payload, "itm-live-1");
     let reasons: Vec<&str> = candidate["noise_reasons"]
         .as_array()
-        .map(|reasons| reasons.iter().filter_map(|r| r.as_str()).collect())
-        .unwrap_or_default();
+        .map_or_default(|reasons| reasons.iter().filter_map(|r| r.as_str()).collect());
     assert!(
         reasons.contains(&"secret_credential"),
         "a labeled credential must be reported as a credential"

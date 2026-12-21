@@ -139,8 +139,7 @@ fn cap_near_duplicates(
     for hit in candidates {
         let text = items
             .get(&hit.id)
-            .map(|item| doc_text(Some(item)))
-            .unwrap_or_default();
+            .map_or_default(|item| doc_text(Some(item)));
         let exact = normalize_exact(&text);
         let tokens = token_set(&text);
         // Exact equality is checked first and always, so a repeated sentence is
@@ -222,3 +221,7 @@ fn jaccard(a: &BTreeSet<String>, b: &BTreeSet<String>) -> f64 {
     let score = inter as f64 / union as f64;
     score
 }
+
+#[cfg(test)]
+#[path = "dedup_cap_tests.rs"]
+mod dedup_cap_tests;

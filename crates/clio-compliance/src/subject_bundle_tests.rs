@@ -266,7 +266,7 @@ fn a_capped_history_read_names_the_cap_and_stays_incomplete() {
             context: None,
             id: format!("{}-cap-task-{index}", fixture_id(SELECTED, "cap")),
             bank_id: fixture.bank.clone(),
-            item_id: item_id.clone(),
+            item_id,
             task_id: format!("{}-cap-{index}", fixture_id(SELECTED, "cap")),
             subject_id: SELECTED.into(),
             version: 1,
