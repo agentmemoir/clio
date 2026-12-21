@@ -1,0 +1,1 @@
+A Clio run that stops while creating the sync key file, the key-store record, or the sync key's creation record no longer leaves a short file under that name: each file appears only once its whole content is written and synced, so a later run no longer refuses a damaged sync key, a record naming no store, or reads a partial creation time.

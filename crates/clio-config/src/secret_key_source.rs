@@ -249,9 +249,12 @@ fn open_marker(path: &Path) -> std::io::Result<fs::File> {
 
 /// Record the choice, once.
 ///
-/// Written with `create_new`, so a second setup on a machine that already chose
-/// cannot overwrite the record. The caller checks [`read`] first, and a refusal
-/// here means two runs raced rather than that the operator changed their mind.
+/// Published through [`crate::secret_key_file::publish_new`]: the record appears
+/// under its name only once it is whole and synced, so a run that stops part-way
+/// leaves no partial record naming no store, and the link never replaces an
+/// existing record, so a second setup on a machine that already chose cannot
+/// overwrite it. The caller checks [`read`] first, and a refusal here means two
+/// runs raced rather than that the operator changed their mind.
 ///
 /// # Errors
 /// No key-file directory could be resolved, so the record has nowhere to go, or
@@ -268,11 +271,14 @@ pub fn write(marker: Option<&Path>, source: KeySource) -> Result<(), AmError> {
         fs::create_dir_all(parent)
             .map_err(|err| io_error(path, "create the directory for", &err))?;
     }
-    let mut file = open_new_owner_only(path).map_err(|err| io_error(path, "create", &err))?;
-    file.write_all(source.as_str().as_bytes())
-        .and_then(|()| file.write_all(b"\n"))
-        .and_then(|()| file.sync_all())
-        .map_err(|err| io_error(path, "write", &err))
+    crate::secret_key_file::publish_new(
+        path,
+        |file| {
+            file.write_all(source.as_str().as_bytes())
+                .and_then(|()| file.write_all(b"\n"))
+        },
+        io_error,
+    )
 }
 
 fn io_error(path: &Path, action: &str, err: &std::io::Error) -> AmError {
@@ -284,21 +290,6 @@ fn io_error(path: &Path, action: &str, err: &std::io::Error) -> AmError {
             path.display()
         ),
     )
-}
-
-#[cfg(unix)]
-fn open_new_owner_only(path: &Path) -> std::io::Result<fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-}
-
-#[cfg(not(unix))]
-fn open_new_owner_only(path: &Path) -> std::io::Result<fs::File> {
-    crate::link_open::open_entry(fs::OpenOptions::new().write(true).create_new(true), path)
 }
 
 /// The recorded choice for this machine, creating nothing.

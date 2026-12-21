@@ -36,7 +36,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use crate::secret_key::{KEY_FILE_ENV, KEY_FILE_ONLY_ENV, KEY_LEN};
-use crate::secret_key_file::{copy_in, keystore_is_bypassed, publish_new, write_key_file};
+use crate::secret_key_file::{
+    copy_in, io_error, keystore_is_bypassed, publish_new, write_key_file,
+};
 use crate::sync_key_test_support::TempDir;
 
 /// The permission bits of `path`, without the file-type bits.
@@ -89,9 +91,11 @@ fn a_run_that_dies_before_its_key_is_written_leaves_no_key_file() {
     let key_path = dir.join("clio.key");
 
     let died = std::panic::catch_unwind(|| {
-        publish_new(&key_path, |_| {
-            panic!("the run dies before its key is written")
-        })
+        publish_new(
+            &key_path,
+            |_| panic!("the run dies before its key is written"),
+            io_error,
+        )
     });
 
     assert!(died.is_err(), "the run died");
@@ -108,11 +112,12 @@ fn a_filesystem_without_hard_links_gets_the_key_copied_in() {
     let key_path = dir.join("clio.key");
     fs::write(&staged, [3_u8; KEY_LEN]).expect("the staged key");
 
-    copy_in(&staged, &key_path).expect("the key is copied in");
+    copy_in(&staged, &key_path, io_error).expect("the key is copied in");
 
     assert_eq!(fs::read(&key_path).expect("the key"), vec![3_u8; KEY_LEN]);
     assert_eq!(mode_of(&key_path), 0o600, "the key file is 0600");
-    let err = copy_in(&staged, &key_path).expect_err("an existing key file is never replaced");
+    let err =
+        copy_in(&staged, &key_path, io_error).expect_err("an existing key file is never replaced");
     assert!(err.message.contains("cannot create"), "{}", err.message);
 }
 

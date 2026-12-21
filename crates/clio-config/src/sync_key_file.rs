@@ -180,11 +180,12 @@ fn read_validated(path: &Path, file: &mut fs::File) -> Result<Zeroizing<[u8; KEY
     Ok(key)
 }
 
-/// Create the sync key file with owner-only permissions held from the first byte.
+/// Create the sync key file, owner-only, under its name only once it is whole.
 ///
-/// `create_new` plus the mode in the same `open` call leaves no window in which
-/// another user can read the key, and a file that appeared since the existence
-/// check is never clobbered.
+/// [`crate::secret_key_file::publish_new`] writes the key to an owner-only file
+/// beside it, syncs it, and links it in, so no other user can read the key, a file
+/// that appeared since the existence check is never clobbered, and a run that
+/// stops part-way leaves no short key file that every later run would refuse.
 ///
 /// # Errors
 /// The directory could not be created, or the file could not be opened or written.
@@ -194,10 +195,7 @@ pub(crate) fn write_key(path: &Path, key: &[u8; KEY_LEN]) -> Result<(), AmError>
             .map_err(|err| io_error(path, "create the directory for", &err))?;
         crate::sync_key_gate::ensure_owner_only_dir(parent)?;
     }
-    let mut file = open_new_owner_only(path).map_err(|err| io_error(path, "create", &err))?;
-    file.write_all(key)
-        .and_then(|()| file.sync_all())
-        .map_err(|err| io_error(path, "write", &err))
+    crate::secret_key_file::publish_new(path, |file| file.write_all(key), io_error)
 }
 
 /// Read the creation-time sidecar beside `key_file`.
@@ -235,8 +233,10 @@ pub(crate) fn read_created(key_file: Option<&Path>) -> Result<Option<String>, Am
 /// moved inside the same directory — would otherwise be read back as the new
 /// key's creation time. A stale creation time is worse than an absent one,
 /// because it is what a retention decision would be made on. The record is then
-/// created new, so its mode is owner-only from its first byte and whatever
-/// occupied the path is never clobbered in place.
+/// published new through [`crate::secret_key_file::publish_new`], so its mode is
+/// owner-only from its first byte, whatever occupied the path is never clobbered
+/// in place, and a run that stops part-way leaves no record rather than a partial
+/// stamp read back as the creation time.
 ///
 /// # Errors
 /// The filesystem refused the removal or the write.
@@ -262,11 +262,14 @@ pub(crate) fn write_created(key_file: Option<&Path>, stamp: &str) -> Result<(), 
             ));
         }
     }
-    let mut file = open_new_owner_only(&path).map_err(|err| io_error(&path, "create", &err))?;
-    file.write_all(stamp.as_bytes())
-        .and_then(|()| file.write_all(b"\n"))
-        .and_then(|()| file.sync_all())
-        .map_err(|err| io_error(&path, "write", &err))
+    crate::secret_key_file::publish_new(
+        &path,
+        |file| {
+            file.write_all(stamp.as_bytes())
+                .and_then(|()| file.write_all(b"\n"))
+        },
+        io_error,
+    )
 }
 
 /// Open `path` for reading once, judged on the descriptor that open returned.
