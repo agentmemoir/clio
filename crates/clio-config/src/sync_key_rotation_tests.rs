@@ -392,3 +392,75 @@ fn an_existing_archive_directory_becomes_owner_only_on_append() {
         "the directory holds key material, so it is owner-only even though it already existed"
     );
 }
+
+/// An archive the owner cannot open is reported as a failed read or a failed
+/// archive write, never read as empty and never replaced, so no archived key is
+/// dropped by an append that could not see the keys already there.
+#[cfg(unix)]
+#[test]
+fn an_archive_that_cannot_be_opened_is_neither_read_as_empty_nor_replaced() {
+    use std::os::unix::fs::PermissionsExt;
+    if rustix::process::geteuid().is_root() {
+        return; // root opens a mode-0000 file, so there is no failure to observe
+    }
+    let dir = TempDir::new("archive-unopenable");
+    let entry = ArchivedSyncKey {
+        key_b64: "AAAA".to_owned(),
+        created_at: None,
+    };
+    append_entry(Some(&dir.key()), &entry).expect("append");
+    let archive = dir.path().join(ARCHIVE_NAME);
+    let before = std::fs::read(&archive).expect("the archive");
+    std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+
+    let read = read_entries(Some(&dir.key())).expect_err("an unopenable archive");
+    let append = append_entry(Some(&dir.key()), &entry).expect_err("an unopenable archive");
+
+    std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    assert_eq!(read.code, clio_types::ErrorCode::Internal);
+    assert!(
+        read.message
+            .contains("cannot read the Clio sync key archive"),
+        "{}",
+        read.message
+    );
+    assert_eq!(append.code, clio_types::ErrorCode::Internal);
+    assert!(
+        append
+            .message
+            .contains("cannot write the Clio sync key archive"),
+        "{}",
+        append.message
+    );
+    assert_eq!(
+        std::fs::read(&archive).expect("the archive"),
+        before,
+        "the refused append left the archive as it was"
+    );
+}
+
+/// A key file whose directory cannot be created leaves the superseded key with
+/// nowhere to go, and the append says so.
+#[test]
+fn an_archive_directory_that_cannot_be_created_is_reported() {
+    let dir = TempDir::new("archive-no-dir");
+    let blocker = dir.join("not-a-directory");
+    std::fs::write(&blocker, b"").expect("plant a file");
+
+    let err = append_entry(
+        Some(&blocker.join("nested").join("sync.key")),
+        &ArchivedSyncKey {
+            key_b64: "AAAA".to_owned(),
+            created_at: None,
+        },
+    )
+    .expect_err("the directory cannot be created");
+
+    assert_eq!(err.code, clio_types::ErrorCode::Internal);
+    assert!(
+        err.message
+            .contains("cannot create the directory for the Clio sync key archive"),
+        "{}",
+        err.message
+    );
+}
