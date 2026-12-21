@@ -25,9 +25,10 @@
 //!
 //! ## Guarantee
 //!
-//! The directory refusal is a check before the create. The target create is
-//! exclusive and owner-only, so an entry already at the target name is never
-//! followed or truncated.
+//! The directory refusal is a check before the create. The backup is written to
+//! a synced owner-only file beside the target and then linked in under the target
+//! name, so the name never holds a partial backup, and an entry already at the
+//! target name is never followed or replaced.
 //!
 //! ## Boundary
 //!
@@ -37,7 +38,7 @@
 //! Keep this module focused on the pre-replace backup.
 
 use super::path::DEPLOYMENT_CONFIG_FILE_NAME;
-use super::write::{create_new_private, create_private_dir};
+use super::write::create_private_dir;
 use crate::error::{AmError, ErrorCode};
 use std::fs;
 use std::io::Read;
@@ -204,24 +205,32 @@ fn backup_config_file_with_stamp(path: &Path, stamp: u128) -> Result<Option<Path
             format!("failed to read {} for backup: {e}", path.display()),
         )
     })?;
-    create_new_private(&target, &text).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::AlreadyExists {
-            AmError::new(
-                ErrorCode::Forbidden,
-                format!(
-                    "backup target {}: refused because an entry with that name already exists; \
-                     remove or rename it and run again",
-                    target.display()
-                ),
-            )
-        } else {
-            AmError::new(
-                ErrorCode::Internal,
-                format!("failed to write backup {}: {e}", target.display()),
-            )
-        }
-    })?;
+    crate::secret_key_file::publish_new(
+        &target,
+        |file| std::io::Write::write_all(file, text.as_bytes()),
+        backup_write_error,
+    )?;
     Ok(Some(target))
+}
+
+/// A backup that could not be written; an entry already at the target name is
+/// refused rather than replaced.
+fn backup_write_error(target: &Path, _action: &str, e: &std::io::Error) -> AmError {
+    if e.kind() == std::io::ErrorKind::AlreadyExists {
+        AmError::new(
+            ErrorCode::Forbidden,
+            format!(
+                "backup target {}: refused because an entry with that name already exists; \
+                 remove or rename it and run again",
+                target.display()
+            ),
+        )
+    } else {
+        AmError::new(
+            ErrorCode::Internal,
+            format!("failed to write backup {}: {e}", target.display()),
+        )
+    }
 }
 
 #[cfg(test)]

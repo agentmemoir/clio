@@ -345,21 +345,6 @@ fn io_error(path: &Path, action: &str, err: &std::io::Error) -> AmError {
     )
 }
 
-#[cfg(unix)]
-pub(crate) fn open_new_owner_only(path: &Path) -> std::io::Result<fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-}
-
-#[cfg(not(unix))]
-pub(crate) fn open_new_owner_only(path: &Path) -> std::io::Result<fs::File> {
-    crate::link_open::open_entry(fs::OpenOptions::new().write(true).create_new(true), path)
-}
-
 /// A trimmed, non-empty environment value.
 fn env_value<F>(get: &F, key: &str) -> Option<String>
 where

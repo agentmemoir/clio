@@ -163,8 +163,8 @@ pub fn write_key_file(path: &Path, key: &[u8; KEY_LEN]) -> Result<(), AmError> {
 }
 
 /// How a key-material writer names a failure: the path, the action
-/// ("create", "write"), and the cause.
-pub(crate) type IoError = fn(&Path, &str, &std::io::Error) -> AmError;
+/// ("create", "write", "replace"), and the cause.
+pub type IoError = fn(&Path, &str, &std::io::Error) -> AmError;
 
 /// Create `path` owner-only so that its name appears only with its whole content.
 ///
@@ -178,31 +178,73 @@ pub(crate) type IoError = fn(&Path, &str, &std::io::Error) -> AmError;
 /// has that window. The directory is synced after the link where the platform
 /// allows it, so the new name survives a crash as well as the bytes.
 ///
-/// The encryption key file, the sync key file, both key-store records, and the
-/// sync key's creation record are all created here; `io_error` words a failure
-/// for the file being created.
-pub(crate) fn publish_new(
+/// The encryption key file, the sync key file, both key-store records, the
+/// sync key's creation record, the dated config backup, and the generated
+/// Compose `.env` are all created here; `io_error` words a failure for the file
+/// being created.
+///
+/// # Errors
+/// The file beside `path` cannot be created, written or synced, or `path`
+/// cannot be created; an existing `path` is reported as `AlreadyExists`.
+pub fn publish_new(
     path: &Path,
     put_bytes: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
     io_error: IoError,
 ) -> Result<(), AmError> {
-    let (staged, mut file) = create_staged(path, io_error)?;
-    let written = put_bytes(&mut file).and_then(|()| file.sync_all());
-    drop(file);
-    let published = match written {
-        Err(err) => Err(io_error(path, "write", &err)),
-        Ok(()) => match fs::hard_link(&staged, path) {
-            Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => {
-                copy_in(&staged, path, io_error)
-            }
-            linked => linked.map_err(|err| io_error(path, "create", &err)),
-        },
+    let staged = stage(path, put_bytes, io_error)?;
+    let published = match fs::hard_link(&staged, path) {
+        Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => {
+            copy_in(&staged, path, io_error)
+        }
+        linked => linked.map_err(|err| io_error(path, "create", &err)),
     };
     let _ = fs::remove_file(&staged);
     if published.is_ok() {
         sync_parent(path);
     }
     published
+}
+
+/// Replace `path` owner-only so that its name holds either its whole old content
+/// or its whole new content, never a part of either.
+///
+/// The bytes go to a new file beside `path` and are synced, and only then is that
+/// file renamed over `path`. A run that dies part-way leaves `path` as it was and
+/// at most a stray file beside it. The caller holds whatever keeps two writers
+/// from replacing `path` at once, because the later rename wins. The sync key
+/// archive is extended here.
+pub(crate) fn publish_replace(
+    path: &Path,
+    put_bytes: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+    io_error: IoError,
+) -> Result<(), AmError> {
+    let staged = stage(path, put_bytes, io_error)?;
+    let replaced = fs::rename(&staged, path).map_err(|err| io_error(path, "replace", &err));
+    if replaced.is_ok() {
+        sync_parent(path);
+    } else {
+        let _ = fs::remove_file(&staged);
+    }
+    replaced
+}
+
+/// The synced owner-only file beside `path` that `put_bytes` filled, or no file
+/// at all.
+fn stage(
+    path: &Path,
+    put_bytes: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+    io_error: IoError,
+) -> Result<PathBuf, AmError> {
+    let (staged, mut file) = create_staged(path, io_error)?;
+    let written = put_bytes(&mut file).and_then(|()| file.sync_all());
+    drop(file);
+    match written {
+        Ok(()) => Ok(staged),
+        Err(err) => {
+            let _ = fs::remove_file(&staged);
+            Err(io_error(path, "write", &err))
+        }
+    }
 }
 
 /// Sync the directory holding `path`, so a new name in it is durable.

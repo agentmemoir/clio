@@ -193,15 +193,14 @@ fn an_archive_that_cannot_be_opened_for_writing_is_refused() {
     )
     .expect_err("the archive refuses the write");
 
-    // `EISDIR` arrives before any descriptor exists to judge, and it is the same
-    // refusal a FIFO gets: the path holds a shape that cannot hold a key, so it
-    // is `Forbidden` and not an internal failure.
+    // The append reads the archive before it replaces it, and the read refuses
+    // the directory on its descriptor: the path holds a shape that cannot hold a
+    // key, so it is `Forbidden` and not an internal failure.
     #[cfg(unix)]
     {
         assert_eq!(err.code, clio_types::ErrorCode::Forbidden);
         let expected = format!(
-            "sync key archive {}: refused because it is not a regular file; a directory is not a \
-             file that holds a key, so replace it with the file itself and run again",
+            "sync key archive {}: refused because it is not a regular file",
             dir.path().join(ARCHIVE_NAME).display()
         );
         assert_eq!(err.message, expected);

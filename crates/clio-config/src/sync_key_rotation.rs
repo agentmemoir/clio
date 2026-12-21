@@ -45,7 +45,7 @@
 //! rotation is a node with only archived keys and no current one, which the
 //! operator repairs by running `keygen` again.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
@@ -145,10 +145,16 @@ pub(crate) fn read_entries(key_file: Option<&Path>) -> Result<Vec<ArchivedSyncKe
 /// The entry is on disk and flushed before this returns, which is what makes
 /// archive-before-delete safe.
 ///
+/// The archive is never written in place: the old bytes and the new line go to a
+/// synced owner-only file beside it, which is then renamed over it. A run that
+/// stops part-way leaves the archive as it was, never with a torn last line that
+/// would make every archived key unreadable. The caller's hold on the key record
+/// keeps two rotations from replacing the archive at once.
+///
 /// The archive path is opened once, without following a link and without waiting
-/// on a FIFO, and the descriptor that open returned is judged before a byte is
-/// written through it. `Ok(None)` from that open is the one case that creates the
-/// file, so no existence check of its own can disagree with the open.
+/// on a FIFO, and the descriptor that open returned is judged before its bytes
+/// are read. `Ok(None)` from that open is the one case that starts a new archive,
+/// so no existence check of its own can disagree with the open.
 ///
 /// # Errors
 /// The key file has no directory to hold the archive
@@ -178,19 +184,23 @@ pub(crate) fn append_entry(
         })?;
         crate::sync_key_gate::ensure_owner_only_dir(parent)?;
     }
-    let mut file =
-        match crate::sync_key_gate::open_append_no_follow(&path, ARCHIVE_SUBJECT, |err| {
-            archive_io_error(&path, err)
-        })? {
-            Some(file) => file,
-            None => file_store::open_new_owner_only(&path)
-                .map_err(|err| archive_io_error(&path, &err))?,
-        };
+    let mut archive = Vec::new();
+    if let Some(mut file) =
+        crate::sync_key_gate::open_read_no_follow(&path, ARCHIVE_SUBJECT, |err| {
+            archive_io_error(&path, "read", err)
+        })?
+    {
+        file.read_to_end(&mut archive)
+            .map_err(|err| archive_io_error(&path, "read", &err))?;
+    }
     let line = serde_json::to_string(entry).expect("serialize archived sync key");
-    file.write_all(line.as_bytes())
-        .and_then(|()| file.write_all(b"\n"))
-        .and_then(|()| file.sync_all())
-        .map_err(|err| archive_io_error(&path, &err))
+    archive.extend_from_slice(line.as_bytes());
+    archive.push(b'\n');
+    crate::secret_key_file::publish_replace(
+        &path,
+        |file| file.write_all(&archive),
+        archive_io_error,
+    )
 }
 
 /// Open the archive for reading, judged on the descriptor the open returned.
@@ -215,11 +225,12 @@ fn open_archive_for_read(path: &Path) -> Result<Option<std::fs::File>, AmError> 
     })
 }
 
-/// An archive write that the filesystem refused.
+/// An archive write that the filesystem refused. Every step (read, create,
+/// write, replace) is part of the one archive write, so each is reported as it.
 ///
 /// The message names the archive and says what a refused archive write costs: the
 /// superseded key is still there, so nothing sealed under it is lost yet.
-fn archive_io_error(path: &Path, err: &std::io::Error) -> AmError {
+fn archive_io_error(path: &Path, _step: &str, err: &std::io::Error) -> AmError {
     AmError::new(
         ErrorCode::Internal,
         format!(

@@ -3,12 +3,12 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for testing that a run which stops while creating
-//! key material leaves no short file under the material's name.
+//! This module is responsible for testing that a run which stops while writing
+//! key material or a config backup leaves no short file under the file's name.
 //!
 //! ## Owns
-//! - The stopped-run tests of the sync key file, the key-store record, and the
-//!   sync key's creation record
+//! - The stopped-run tests of the sync key file, the key-store record, the sync
+//!   key's creation record, the sync key archive, and the config backup
 //! - The child run that stops mid-write
 //!
 //! ## Does not own
@@ -22,7 +22,7 @@
 //! way a crash or a full disk cuts it off, and the parent judges what the child
 //! left behind.
 //!
-//! Keep this module focused on stopped writes of key material.
+//! Keep this module focused on stopped writes of key material and config files.
 
 use std::path::Path;
 use std::process::Command;
@@ -42,20 +42,32 @@ const RAN: &str = "child-ran";
 
 /// Run `write` in a child copy of this test binary that cannot grow a file past
 /// two bytes, and return the directory it wrote into.
-///
-/// In the child this lowers the limit, runs `write`, and returns `None`; the
-/// kernel stops the child (`SIGXFSZ`) or fails the write (`EFBIG`) at the third
-/// byte. The parent asserts the child ran, so a test name the child does not match
-/// cannot pass with nothing written.
 fn after_a_stopped_write(test: &str, label: &str, write: impl FnOnce(&Path)) -> Option<TempDir> {
+    after_a_stopped_write_past(test, label, |_| 2, write)
+}
+
+/// Run `write` in a child copy of this test binary that cannot grow a file past
+/// the size `prepare` returns, and return the directory it wrote into.
+///
+/// In the child this runs `prepare`, lowers the limit, runs `write`, and returns
+/// `None`; the kernel stops the child (`SIGXFSZ`) or fails the write (`EFBIG`)
+/// at the first byte past the limit. The parent asserts the child ran, so a test
+/// name the child does not match cannot pass with nothing written.
+fn after_a_stopped_write_past(
+    test: &str,
+    label: &str,
+    prepare: impl FnOnce(&Path) -> u64,
+    write: impl FnOnce(&Path),
+) -> Option<TempDir> {
     if let Some(dir) = std::env::var_os(CHILD_DIR_ENV) {
         let dir = Path::new(&dir);
         std::fs::write(dir.join(RAN), b"").expect("mark the child run");
+        let limit = prepare(dir);
         let maximum = getrlimit(Resource::Fsize).maximum;
         setrlimit(
             Resource::Fsize,
             Rlimit {
-                current: Some(2),
+                current: Some(limit),
                 maximum,
             },
         )
@@ -166,4 +178,90 @@ fn a_creation_record_that_stops_part_way_leaves_no_stamp() {
     );
     let sidecar = crate::sync_key_file::sidecar_path(Some(&key)).expect("a sidecar path");
     assert_eq!(mode_of(&sidecar), 0o600, "the creation record is 0600");
+}
+
+/// A run that stopped while appending to the sync key archive left a torn last
+/// line, and every later read refused the whole archive as damaged, so every
+/// archived key became unreadable.
+#[test]
+fn an_archive_append_that_stops_part_way_keeps_the_archived_keys() {
+    use crate::sync_key_rotation::{ARCHIVE_NAME, ArchivedSyncKey, append_entry, read_entries};
+    let test = concat!(
+        module_path!(),
+        "::an_archive_append_that_stops_part_way_keeps_the_archived_keys"
+    );
+    let entry = |n: u8| ArchivedSyncKey {
+        key_b64: format!("key-{n}"),
+        created_at: Some(format!("2026-12-0{n}T00:00:00Z")),
+    };
+    let prepare = |dir: &Path| {
+        append_entry(Some(&dir.join(SYNC_KEY_FILE_NAME)), &entry(1)).expect("the first archive");
+        std::fs::metadata(dir.join(ARCHIVE_NAME))
+            .expect("the archive")
+            .len()
+            + 2
+    };
+    let Some(dir) = after_a_stopped_write_past(test, "archive-stopped", prepare, |dir| {
+        let _ = append_entry(Some(&dir.join(SYNC_KEY_FILE_NAME)), &entry(2));
+    }) else {
+        return;
+    };
+    let key = dir.key();
+
+    assert_eq!(
+        read_entries(Some(&key)).expect("the archive stays readable"),
+        vec![entry(1)]
+    );
+    append_entry(Some(&key), &entry(3)).expect("a later run archives");
+    assert_eq!(
+        read_entries(Some(&key)).expect("readable"),
+        vec![entry(1), entry(3)]
+    );
+    assert_eq!(
+        mode_of(&dir.join(ARCHIVE_NAME)),
+        0o600,
+        "the archive is 0600"
+    );
+}
+
+/// A run that stopped while writing the dated config backup left a partial
+/// backup under its final name, which a later restore would read.
+#[test]
+fn a_config_backup_that_stops_part_way_leaves_no_backup() {
+    use crate::backup_config_file;
+    let test = concat!(
+        module_path!(),
+        "::a_config_backup_that_stops_part_way_leaves_no_backup"
+    );
+    let prepare = |dir: &Path| {
+        std::fs::write(dir.join("clio.toml"), "[server]\nport = 8080\n").expect("a config");
+        2
+    };
+    let Some(dir) = after_a_stopped_write_past(test, "backup-stopped", prepare, |dir| {
+        let _ = backup_config_file(&dir.join("clio.toml"));
+    }) else {
+        return;
+    };
+    let backups = dir.join("backups");
+
+    let names: Vec<String> = std::fs::read_dir(&backups)
+        .expect("the backups directory")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| name.rsplit('.').next() != Some("new"))
+        .collect();
+    assert!(names.is_empty(), "no partial backup is left: {names:?}");
+    let backup = backup_config_file(&dir.join("clio.toml"))
+        .expect("a later run backs up")
+        .expect("a backup path");
+    assert_eq!(
+        std::fs::read_to_string(&backup).expect("the backup"),
+        "[server]\nport = 8080\n"
+    );
+    assert_eq!(mode_of(&backup), 0o600, "the backup is 0600");
 }

@@ -219,8 +219,8 @@ fn an_archive_read_returns_the_record_the_gate_wrote() {
 #[cfg(unix)]
 #[test]
 fn a_directory_at_the_archive_name_is_refused_as_the_wrong_shape() {
-    // A directory planted at the final name has no descriptor this gate can
-    // judge, so the open itself refuses it as a shape that cannot hold a key.
+    // The append reads the archive before it replaces it, so a directory planted
+    // at the final name is refused on the descriptor of that read.
     let dir = TempDir::new("gate-archive-directory");
     let archive = dir.join(ARCHIVE_NAME);
     std::fs::create_dir(&archive).expect("plant the directory");
@@ -236,8 +236,7 @@ fn a_directory_at_the_archive_name_is_refused_as_the_wrong_shape() {
 
     assert_eq!(err.code, clio_types::ErrorCode::Forbidden);
     let expected = format!(
-        "sync key archive {}: refused because it is not a regular file; a directory is not a \
-         file that holds a key, so replace it with the file itself and run again",
+        "sync key archive {}: refused because it is not a regular file",
         archive.display()
     );
     assert_eq!(err.message, expected);
