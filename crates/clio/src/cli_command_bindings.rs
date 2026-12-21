@@ -217,6 +217,7 @@ pub(crate) static CATALOG_ORDER: &[&str] = &[
     "sync keygen",
     "sync key export",
     "sync key status",
+    "sync key retire",
     "backup dir",
     "backup create",
     "backup list",

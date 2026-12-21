@@ -11,7 +11,7 @@ clio sync keygen [--store file|keystore] [--output json|text]
 
 ## Description
 
-creates the key in the recorded store (the recommended file store when none is recorded), records the store choice, and prints the key exactly once; it cannot be recovered except with `clio sync key export`; the key never leaves the node except through that export; generating a new key on a node that already holds one rotates: the node seals with the newest key and opens with any key it holds; a rotation is not done until every peer holds the new key — give it to each peer, confirm the fingerprint matches with `clio sync key status` on both sides, and only then rely on it; a peer that has not been given the new key dead-letters every inbound row and its pull cursor freezes until it gets one, while content sealed under a key the peer still holds stays readable
+creates the key in the recorded store (the recommended file store when none is recorded), records the store choice, and prints the key exactly once; it cannot be recovered except with `clio sync key export`; the key never leaves the node except through that export; generating a new key on a node that already holds one rotates: the node seals with the newest key and opens with any key it holds; a rotation is not done until every peer holds the new key — give it to each peer, confirm the fingerprint matches with `clio sync key status` on both sides, and only then rely on it; a peer that has not been given the new key dead-letters every inbound row and its pull cursor freezes until it gets one, while content sealed under a key the peer still holds stays readable; rotation alone is not revocation: the superseded key keeps opening content until `clio sync key retire FINGERPRINT` removes it
 
 ## Options
 

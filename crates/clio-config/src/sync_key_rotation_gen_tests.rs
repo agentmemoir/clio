@@ -126,7 +126,8 @@ fn rotation_of_an_absent_key_is_a_quiet_no_op() {
 }
 
 #[test]
-fn rotation_archives_the_keystore_key_and_deletes_the_entry() {
+fn rotation_archives_the_keystore_key_sealed_and_deletes_the_entry() {
+    crate::secret_seal::test_key::use_key([3_u8; KEY_LEN]);
     let credential = FakeCredential::holding(&[9_u8; KEY_LEN]);
     let store = store_over_credential(SYNC_ACCOUNT, SYNC_KEY, credential.clone());
     store
@@ -150,6 +151,9 @@ fn rotation_archives_the_keystore_key_and_deletes_the_entry() {
     )
     .expect("the archived key is base64");
     assert_eq!(decoded, vec![9_u8; KEY_LEN], "the bytes are archived whole");
+    // A keystore key never lands raw: it is sealed under the Clio key.
+    let raw = std::fs::read_to_string(dir.path().join(ARCHIVE_NAME)).expect("archive");
+    assert!(!raw.contains(&entries[0].key_b64) && raw.contains(crate::SEALED_PREFIX));
     assert_eq!(
         entries[0].created_at.as_deref(),
         Some("2026-02-02T00:00:00Z"),

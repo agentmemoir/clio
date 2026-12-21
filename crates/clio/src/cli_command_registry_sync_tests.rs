@@ -3,7 +3,7 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for testing the seven sync records against the
+//! This module is responsible for testing the eight sync records against the
 //! usage bytes and parser flag sets the commands print today, and for pinning
 //! the tranche's capture order and the key-custody notes.
 //!
@@ -12,7 +12,7 @@
 //!   registered usage text
 //! - The exact `parser_spec` value and boolean flag sequences per command
 //! - Each record's summary, tool, section, and required-flag values
-//! - The tranche pin: the seven leaves occur once each, in capture order
+//! - The tranche pin: the eight leaves occur once each, in capture order
 //!
 //! ## Does not own
 //! - The registry lookups and validation (`cli_command_registry_tests`)
@@ -22,7 +22,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 //!
-//! Keep this module focused on the seven sync records' data.
+//! Keep this module focused on the eight sync records' data.
 
 use crate::cli_command_registry_test_support::{
     assert_example_count, assert_examples_name_their_record, record,
@@ -149,7 +149,7 @@ fn sync_keygen_matches_the_registered_usage_and_parser() {
     let spec = record("sync keygen");
     assert_eq!(
         spec.full_usage(),
-        "usage: clio sync keygen [--store file|keystore] [--output json|text]\n       creates the key in the recorded store (the recommended file store when none is recorded), records the store choice, and prints the key exactly once; it cannot be recovered except with `clio sync key export`; the key never leaves the node except through that export; generating a new key on a node that already holds one rotates: the node seals with the newest key and opens with any key it holds; a rotation is not done until every peer holds the new key — give it to each peer, confirm the fingerprint matches with `clio sync key status` on both sides, and only then rely on it; a peer that has not been given the new key dead-letters every inbound row and its pull cursor freezes until it gets one, while content sealed under a key the peer still holds stays readable",
+        "usage: clio sync keygen [--store file|keystore] [--output json|text]\n       creates the key in the recorded store (the recommended file store when none is recorded), records the store choice, and prints the key exactly once; it cannot be recovered except with `clio sync key export`; the key never leaves the node except through that export; generating a new key on a node that already holds one rotates: the node seals with the newest key and opens with any key it holds; a rotation is not done until every peer holds the new key — give it to each peer, confirm the fingerprint matches with `clio sync key status` on both sides, and only then rely on it; a peer that has not been given the new key dead-letters every inbound row and its pull cursor freezes until it gets one, while content sealed under a key the peer still holds stays readable; rotation alone is not revocation: the superseded key keeps opening content until `clio sync key retire FINGERPRINT` removes it",
         "sync keygen full usage"
     );
     assert_eq!(
@@ -218,16 +218,16 @@ fn sync_key_status_matches_the_registered_usage_and_parser() {
     assert!(spec.positionals.is_empty(), "{:?}", spec.positionals);
 }
 
-/// The seven leaves occur once each across the whole registry, in the capture
+/// The eight leaves occur once each across the whole registry, in the capture
 /// order `clio sync --help` and the catalog printed them: the transfer verbs
 /// first, then the key verbs.
 ///
-/// The guard covers these seven names across every tranche: one of them
-/// missing, one of them registered twice anywhere in the tree, or the seven
+/// The guard covers these eight names across every tranche: one of them
+/// missing, one of them registered twice anywhere in the tree, or the eight
 /// drifting out of order fails here. A record added under another name, or a
 /// duplicate among other names, is not caught by this test.
 #[test]
-fn the_seven_leaves_occur_once_each_in_capture_order() {
+fn the_eight_leaves_occur_once_each_in_capture_order() {
     let order = [
         "sync status",
         "sync push",
@@ -236,6 +236,7 @@ fn the_seven_leaves_occur_once_each_in_capture_order() {
         "sync keygen",
         "sync key export",
         "sync key status",
+        "sync key retire",
     ];
     let tranche: Vec<&str> = crate::cli_command_registry::all()
         .map(|spec| spec.name)
@@ -283,17 +284,21 @@ fn the_summaries_are_the_authored_catalog_rows() {
             "sync key status",
             "Show the sync key's store, fingerprint, creation time, and count; never the key",
         ),
+        (
+            "sync key retire",
+            "Remove one superseded sync key from the archive, so content sealed under it no longer opens here; the current key is refused",
+        ),
     ] {
         assert_eq!(record(name).summary, summary, "{name} summary");
     }
 }
 
-/// The seven records bind exactly the tools the transfer and status verbs call,
+/// The eight records bind exactly the tools the transfer and status verbs call,
 /// accept exactly the six unprinted globals, and declare no aliases, flag
 /// aliases, or alternates; each carries two to four examples naming its own
 /// command.
 #[test]
-fn the_seven_records_carry_no_extra_surfaces() {
+fn the_eight_records_carry_no_extra_surfaces() {
     for (name, tool) in [
         ("sync status", Some("sync_status")),
         ("sync push", Some("sync_push")),
@@ -302,6 +307,7 @@ fn the_seven_records_carry_no_extra_surfaces() {
         ("sync keygen", None),
         ("sync key export", None),
         ("sync key status", Some("sync_key_status")),
+        ("sync key retire", None),
     ] {
         let spec = record(name);
         assert!(spec.aliases.is_empty(), "{name} aliases");
@@ -331,7 +337,7 @@ fn validate_accepts_the_sync_records_against_the_catalog_inventory() {
     );
 }
 
-/// Every documented flag in the seven sync records carries complete metadata.
+/// Every documented flag in the eight sync records carries complete metadata.
 #[test]
 fn metadata_check_accepts_the_sync_records() {
     let specs: Vec<&crate::cli_command_spec::CommandSpec> =

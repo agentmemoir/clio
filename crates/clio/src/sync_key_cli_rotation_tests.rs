@@ -142,3 +142,34 @@ fn keygen_json_reports_the_retained_key_count_and_the_rotation_note() {
         "nothing was kept, so there is no rotation note: {payload}"
     );
 }
+
+/// `key retire` drops a superseded key so it no longer opens content here,
+/// and refuses the current key, both through the CLI.
+#[test]
+fn key_retire_drops_a_superseded_key_and_refuses_the_current_one() {
+    let dir = TempDir::new("key-retire");
+    let env = file_env(&dir);
+    let first = stored_key(&env);
+    let (code, out, err) = run_key(&["keygen", "--store", "file"], &env, true);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
+    let get = |key: &str| env(key);
+    let held = clio_config::sync_key::load(&get)
+        .expect("load")
+        .expect("a key");
+    let current = held.fingerprint();
+
+    let (code, out, err) = run_key(&["key", "retire", &current, "-o", "json"], &env, false);
+    assert_ne!(
+        code,
+        ExitCode::SUCCESS,
+        "the current key is refused: {out}{err}"
+    );
+
+    let old = first.fingerprint();
+    let (code, out, err) = run_key(&["key", "retire", &old, "-o", "json"], &env, false);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
+    let payload: Value = serde_json::from_str(&out).expect("json");
+    assert_eq!(payload["retired"], old.as_str());
+    let keys = clio_config::sync_key::load_all_base64(&get).expect("keys");
+    assert_eq!(keys, vec![held.base64()], "only the current key opens");
+}

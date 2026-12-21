@@ -1,0 +1,1 @@
+New `clio sync key retire FINGERPRINT` removes one superseded sync key from the archive, so content sealed under it no longer opens on that node; rotation alone does not revoke a key, and the help now says so. A key rotated out of the OS keystore is archived sealed under the Clio encryption key instead of as plain base64.
