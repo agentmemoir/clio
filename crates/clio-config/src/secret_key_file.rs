@@ -159,38 +159,68 @@ pub fn write_key_file(path: &Path, key: &[u8; KEY_LEN]) -> Result<(), AmError> {
             .map_err(|err| io_error(path, "create the directory for", &err))?;
         crate::sync_key_gate::ensure_owner_only_dir(parent)?;
     }
-    publish_new(path, |file| file.write_all(key))
+    publish_new(path, |file| file.write_all(key), io_error)
 }
+
+/// How a key-material writer names a failure: the path, the action
+/// ("create", "write"), and the cause.
+pub(crate) type IoError = fn(&Path, &str, &std::io::Error) -> AmError;
 
 /// Create `path` owner-only so that its name appears only with its whole content.
 ///
 /// The bytes go to a new file beside `path` and are synced, and only then is that
 /// file hard-linked in under `path`. The link fails when `path` exists, so
 /// nothing is ever replaced, and a run that dies part-way leaves at most a stray
-/// file beside the key, never a short key file that every later run would refuse
-/// as damaged. A filesystem without hard links gets the bytes copied into a
-/// direct create instead, which has that window.
-fn publish_new(
+/// file beside it, never a short file under its name: a short key file is refused
+/// as damaged by every later run, a short key-store record names no store, and a
+/// short creation record is read back as a wrong creation time. A filesystem
+/// without hard links gets the bytes copied into a direct create instead, which
+/// has that window. The directory is synced after the link where the platform
+/// allows it, so the new name survives a crash as well as the bytes.
+///
+/// The encryption key file, the sync key file, both key-store records, and the
+/// sync key's creation record are all created here; `io_error` words a failure
+/// for the file being created.
+pub(crate) fn publish_new(
     path: &Path,
     put_bytes: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+    io_error: IoError,
 ) -> Result<(), AmError> {
-    let (staged, mut file) = create_staged(path)?;
+    let (staged, mut file) = create_staged(path, io_error)?;
     let written = put_bytes(&mut file).and_then(|()| file.sync_all());
     drop(file);
     let published = match written {
         Err(err) => Err(io_error(path, "write", &err)),
         Ok(()) => match fs::hard_link(&staged, path) {
-            Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => copy_in(&staged, path),
+            Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => {
+                copy_in(&staged, path, io_error)
+            }
             linked => linked.map_err(|err| io_error(path, "create", &err)),
         },
     };
     let _ = fs::remove_file(&staged);
+    if published.is_ok() {
+        sync_parent(path);
+    }
     published
+}
+
+/// Sync the directory holding `path`, so a new name in it is durable.
+///
+/// Best effort: the file is already whole and synced, and some filesystems refuse
+/// a directory sync, which must not turn a stored key into a reported failure.
+fn sync_parent(path: &Path) {
+    #[cfg(unix)]
+    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        let _ = fs::File::open(dir).and_then(|dir| dir.sync_all());
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 /// A new owner-only file beside `path`, named for this process and call so
 /// concurrent runs never share one. A name a dead run left behind is skipped.
-fn create_staged(path: &Path) -> Result<(PathBuf, fs::File), AmError> {
+fn create_staged(path: &Path, io_error: IoError) -> Result<(PathBuf, fs::File), AmError> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     loop {
         let mut name = path.file_name().unwrap_or_default().to_os_string();
@@ -209,7 +239,7 @@ fn create_staged(path: &Path) -> Result<(PathBuf, fs::File), AmError> {
 }
 
 /// The fallback for a filesystem without hard links: a direct create of `path`.
-fn copy_in(staged: &Path, path: &Path) -> Result<(), AmError> {
+fn copy_in(staged: &Path, path: &Path, io_error: IoError) -> Result<(), AmError> {
     let mut file = open_new_owner_only(path).map_err(|err| io_error(path, "create", &err))?;
     fs::File::open(staged)
         .and_then(|mut bytes| std::io::copy(&mut bytes, &mut file))
@@ -260,3 +290,7 @@ where
 #[cfg(test)]
 #[path = "secret_key_file_write_tests.rs"]
 mod write_tests;
+
+#[cfg(all(test, unix))]
+#[path = "key_material_stop_tests.rs"]
+mod stop_tests;
