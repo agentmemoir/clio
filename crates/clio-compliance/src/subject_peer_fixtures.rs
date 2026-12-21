@@ -33,8 +33,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// A key provider for the scratch stores.
+///
+/// One key store serves every reopen, as a restart keeps the key-store file,
+/// so an erasure after the restart reaches the key that sealed the subject.
 pub(crate) fn kms() -> Arc<dyn DekProvider> {
-    Arc::new(LocalDevKms::new())
+    static KMS: std::sync::OnceLock<Arc<dyn DekProvider>> = std::sync::OnceLock::new();
+    Arc::clone(KMS.get_or_init(|| Arc::new(LocalDevKms::new())))
 }
 
 /// A scratch directory removed when the guard drops.

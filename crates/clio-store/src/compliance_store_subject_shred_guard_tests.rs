@@ -153,6 +153,14 @@ impl DekProvider for FailOpenKms {
             .collect())
     }
 
+    fn dek_held(&self, subject_id: &str) -> Result<bool, AmError> {
+        Ok(self
+            .keys
+            .lock()
+            .expect("fail-open kms keys")
+            .contains_key(subject_id))
+    }
+
     fn destroy_dek(&self, subject_id: &str) -> Result<(), AmError> {
         self.keys
             .lock()

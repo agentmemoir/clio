@@ -113,6 +113,11 @@ impl ComplianceStore for PostgresStore {
             // before this attempt, by an earlier attempt or another bank's
             // erasure, so only that state may tolerate a destroy error.
             let already_shredded = key_row.is_some_and(|row| row.get::<_, bool>(0));
+            crate::compliance_store::require_sealing_key_store(
+                self.kms.as_ref(),
+                spec.subject_id,
+                key_exists && !already_shredded,
+            )?;
             let items = select_items(&mut tx, spec.bank_id, spec.subject_id)?;
             let subject_banks = select_subject_banks(&mut tx, spec.subject_id)?;
             let belief_banks = select_belief_banks(&mut tx, spec.subject_id)?;

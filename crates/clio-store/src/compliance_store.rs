@@ -102,6 +102,32 @@ pub(crate) fn validate_spec(
     Ok(())
 }
 
+/// The one refusal of an erasure whose key store never sealed the subject.
+pub(crate) const ERASE_KEY_STORE_REFUSAL: &str = "this key store holds no key for the subject, so the erasure cannot destroy it; erase through the key store that sealed the subject (CLIO_KMS_FILE)";
+
+/// Refuse an erasure when the database keeps a live key row for the subject
+/// but the key store in use holds no slot for it.
+///
+/// Destroying an absent slot records a shred and reports success, while the
+/// key that sealed the subject stays in another key store (one database
+/// reached through two key-store paths) and the content stays readable there.
+/// A subject already marked shredded is not checked, so a retry after a shred
+/// stays idempotent.
+///
+/// # Errors
+/// [`ErrorCode::Forbidden`] with [`ERASE_KEY_STORE_REFUSAL`], or a key-store
+/// read failure.
+pub(crate) fn require_sealing_key_store(
+    kms: &dyn crate::DekProvider,
+    subject_id: &str,
+    live_key_row: bool,
+) -> Result<(), AmError> {
+    if live_key_row && !kms.dek_held(subject_id)? {
+        return Err(AmError::new(ErrorCode::Forbidden, ERASE_KEY_STORE_REFUSAL));
+    }
+    Ok(())
+}
+
 /// Inputs for one crypto-shred transaction.
 #[derive(Debug, Clone)]
 pub struct SubjectEraseSpec<'a> {
@@ -297,6 +323,10 @@ mod compliance_store_pg_export_read_tests;
 #[cfg(test)]
 #[path = "compliance_store_subject_shred_guard_tests.rs"]
 mod compliance_store_subject_shred_guard_tests;
+
+#[cfg(test)]
+#[path = "compliance_store_key_store_tests.rs"]
+mod compliance_store_key_store_tests;
 
 #[cfg(test)]
 #[path = "compliance_store_subject_id_tests.rs"]

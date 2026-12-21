@@ -210,6 +210,7 @@ fn postgres_list_tombstones_returns_rows_for_the_bank() {
         .unwrap();
     // A subject with a key but no items writes a subject-level (null hash) row.
     let key_only = unique("key-only");
+    store.kms().ensure_dek(&key_only).unwrap();
     store
         .upsert_subject_key_ref(&key_only, "local:key-only:v1", "active")
         .unwrap();

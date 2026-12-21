@@ -235,6 +235,10 @@ impl DekProvider for FailEncryptKms {
         let _ = subject_id;
         Ok(false)
     }
+    fn dek_held(&self, subject_id: &str) -> Result<bool, AmError> {
+        let _ = subject_id;
+        Ok(true)
+    }
 
     fn ensure_dek(&self, subject_id: &str) -> Result<String, AmError> {
         Ok(format!("local:{subject_id}:v1"))

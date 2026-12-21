@@ -142,6 +142,7 @@ fn postgres_erase_validation_ghost_and_probe_arms() {
     // A subject with a key but no items still shreds and writes one
     // subject-level tombstone with no item hash.
     let key_only = unique("key-only");
+    store.kms().ensure_dek(&key_only).unwrap();
     store
         .upsert_subject_key_ref(&key_only, "local:key-only:v1", "active")
         .unwrap();

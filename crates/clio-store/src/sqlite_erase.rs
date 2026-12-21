@@ -242,6 +242,11 @@ fn erase_subject_tx(
     // before this attempt, by an earlier attempt or another bank's
     // erasure, so only that state may tolerate a destroy error.
     let already_shredded = key_row.is_some_and(|shredded| shredded != 0);
+    crate::compliance_store::require_sealing_key_store(
+        store.kms.as_ref(),
+        spec.subject_id,
+        key_exists && !already_shredded,
+    )?;
     // Persona context is bank-scoped and carries no subject
     // attribution: when the subject has neither items nor a key, its
     // bank's persona context rows are still erasable content (fail

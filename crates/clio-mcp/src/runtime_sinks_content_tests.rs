@@ -47,6 +47,9 @@ impl DekProvider for FaultyKms {
     fn dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError> {
         self.inner.dek_destroyed(subject_id)
     }
+    fn dek_held(&self, subject_id: &str) -> Result<bool, AmError> {
+        self.inner.dek_held(subject_id)
+    }
 
     fn ensure_dek(&self, subject_id: &str) -> Result<String, AmError> {
         self.inner.ensure_dek(subject_id)
