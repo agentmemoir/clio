@@ -59,7 +59,7 @@ use std::sync::{Arc, Condvar};
 /// machine or through a proxy that landed on a loopback socket. The text names
 /// the caller's provenance and nothing else: no secret, no host, and no path.
 pub(crate) const UNAUTHENTICATED_TRANSPORT_REFUSAL: &str = "this request did not arrive from an authenticated local caller, so this \
-     unauthenticated transport does not honour a caller-declared harness or system actor";
+     unauthenticated transport does not honour a caller-declared harness, system or user actor";
 
 /// Shared state behind every MCP transport: one store, one engine set.
 ///

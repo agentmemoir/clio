@@ -271,6 +271,20 @@ pub(crate) fn admission_policy<'a>(state: &'a McpState, bank: &str) -> Admission
     AdmissionPolicy::with_retention(&state.env, state.resolved_retention(bank))
 }
 
+/// The gate a replacement revision passes in `update`, `correct` and
+/// `validate`: the bank's policy over `signals`, reporting to stderr.
+pub(crate) fn update_admission<'a>(
+    state: &'a McpState,
+    bank: &str,
+    signals: &'a crate::runtime::StoreSignals,
+) -> clio_write::UpdateAdmission<'a> {
+    clio_write::UpdateAdmission {
+        policy: admission_policy(state, bank),
+        signal_source: signals,
+        sink: &crate::runtime::StderrSinks,
+    }
+}
+
 /// Build the candidate item shell for `store` / `admit_preview`.
 #[inline(never)]
 pub(crate) fn build_item(

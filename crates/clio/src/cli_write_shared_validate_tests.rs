@@ -57,10 +57,11 @@ fn validate_attest_reports_applied_false_without_content_change() {
 }
 
 #[test]
-fn validate_update_applies_and_preserves_the_original_author() {
-    // `update` routes through the auditable correction: provenance (the
-    // original author half) is carried over untouched while the gist is
-    // replaced (see clio-compliance correct.rs).
+fn validate_update_applies_and_cites_no_prior_source() {
+    // `update` routes through the auditable correction, which passes the new
+    // text through the admission gates: the prior revision's source reference
+    // and score describe the prior text, so the new revision carries neither
+    // (see clio-compliance correct.rs).
     let s = state();
     seed_review_item(&s, "itm-u", "meeting at 2pm");
     let (code, out, err) = run_write_state(
@@ -83,17 +84,10 @@ fn validate_update_applies_and_preserves_the_original_author() {
     let payload = json_of(&out);
     assert_eq!(payload["item_id"], json!("itm-u"), "{payload}");
     assert_eq!(payload["applied"], json!(true), "{payload}");
-    // The corrected revision carries the ORIGINAL authorship (provenance
-    // `source_ref`) and the create-time admission score untouched (a
-    // correction never re-scores), while the gist is replaced; the prior
+    // The corrected revision cites no source of the prior text and carries the
+    // score the gate gave the new text, while the gist is replaced; the prior
     // revision stays queryable, closed on both axes.
     let trail = s.store.audit_trail("demo", "itm-u").expect("trail");
-    let prior_score = trail
-        .revisions
-        .iter()
-        .find(|rev| rev.item_id == "itm-u")
-        .and_then(|rev| rev.admission_score)
-        .expect("prior score");
     let corrected_id = trail
         .revisions
         .iter()
@@ -106,11 +100,13 @@ fn validate_update_applies_and_preserves_the_original_author() {
         .expect("readable")
         .expect("corrected revision exists");
     assert_eq!(
-        corrected.source_ref.as_deref(),
-        Some("ev-author"),
-        "the original author's provenance must be carried over untouched"
+        corrected.source_ref, None,
+        "new text must not cite the prior revision's evidence"
     );
-    assert_eq!(corrected.admission_score, Some(prior_score));
+    assert!(
+        corrected.admission_score.is_some(),
+        "the gate scores the new text"
+    );
     assert_eq!(corrected.gist.as_deref(), Some("meeting at 3pm"));
     let prior = s
         .store

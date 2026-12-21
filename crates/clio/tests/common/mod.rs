@@ -93,6 +93,16 @@ pub fn seed_key(cmd: &mut Command) -> &mut Command {
         .env("CLIO_KEY_FILE_ONLY", "1")
 }
 
+/// Run `body` on this thread under the key `seed_key` hands the binary, so an
+/// in-process store can open a key store the binary sealed. The thread key is
+/// cleared afterwards, so it never leaks into the next test on this thread.
+pub fn with_seeded_key<T>(body: impl FnOnce() -> T) -> T {
+    clio_config::secret_seal::test_key::use_key(TEST_KEY);
+    let out = body();
+    clio_config::secret_seal::test_key::clear_thread_key();
+    out
+}
+
 /// The override an operator sets to supply the deployment salt directly.
 const SALT_ENV: &str = "CLIO_COMPLIANCE_SALT";
 

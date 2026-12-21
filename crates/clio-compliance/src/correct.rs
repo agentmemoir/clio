@@ -9,7 +9,8 @@
 //!
 //! ## Owns
 //! - Reason/actor validation (blank reasons fail closed)
-//! - Discrete routing: supersede + corrected assertion via `Store::correct_item`
+//! - Discrete routing: supersede + corrected assertion via `Store::correct_item`,
+//!   inside the same admission gate a discrete `update` passes
 //! - Continuous routing: re-center the EMA state with a recorded reason
 //! - Authorized belief-context correction: the only mutation path for a
 //!   stored belief's item-level `context`, via `correct_belief_context`
@@ -31,7 +32,11 @@
 
 use clio_config::secret::scrub_inline_secrets;
 use clio_store::{ContinuousStore, CorrectionSpec, PostgresStore, SqliteStore, Store};
-use clio_types::{AmError, ContinuousState, EpistemicKind, ErrorCode, MemoryItem, UpdateRule};
+use clio_types::{
+    Actor, AmError, Bank, ContinuousState, EpistemicKind, ErrorCode, MemoryItem, OpContext,
+    UpdateRule,
+};
+use clio_write::UpdateAdmission;
 use serde::Serialize;
 
 /// Outcome of a routed `correct` call.
@@ -82,6 +87,9 @@ pub struct CorrectArgs<'a> {
     pub timestamp: &'a str,
     /// Caller-supplied id for the corrected assertion (discrete path only).
     pub new_item_id: &'a str,
+    /// Admission gate the corrected assertion passes before it is stored
+    /// (discrete path only; the same gate as a discrete `update`).
+    pub admission: &'a UpdateAdmission<'a>,
 }
 
 /// Auditable correction (`correct(item_id, new_value, reason)`).
@@ -208,18 +216,31 @@ fn route_discrete(args: &CorrectArgs<'_>, masked_reason: &str) -> Result<Correct
         args.new_item_id,
         args.timestamp,
     )?;
-    let spec = CorrectionSpec {
-        bank_id: args.bank_id.to_owned(),
-        prior_item_id: args.item_id.to_owned(),
-        new_item,
-        reason: masked_reason.to_owned(),
-        actor: args.actor.to_owned(),
-        timestamp: args.timestamp.to_owned(),
-    };
-    let outcome = args.store.correct_item(&spec)?;
+    // New text passes the same gates as a discrete `update`: structural
+    // validation, taxonomy, scoring and the exact-duplicate refusal.
+    let ctx = OpContext::new(Bank::new(args.bank_id), Actor::parse(args.actor)?);
+    let mut written = None;
+    clio_write::admit_replacement(
+        args.admission,
+        &ctx,
+        args.timestamp,
+        &prior,
+        &new_item,
+        &mut |admitted| {
+            written = Some(args.store.correct_item(&CorrectionSpec {
+                bank_id: args.bank_id.to_owned(),
+                prior_item_id: args.item_id.to_owned(),
+                new_item: admitted.clone(),
+                reason: masked_reason.to_owned(),
+                actor: args.actor.to_owned(),
+                timestamp: args.timestamp.to_owned(),
+            })?);
+            Ok(())
+        },
+    )?;
     Ok(CorrectResult {
         rule: "discrete",
-        correction: Some(outcome),
+        correction: written,
         state: None,
     })
 }
@@ -343,9 +364,11 @@ pub fn correct_belief_context(
 ///
 /// `new_value` always replaces the non-authoritative gist; when it parses as a
 /// JSON object it also becomes the authoritative snapshot (the prior snapshot
-/// is retained otherwise). Create-time admission score and provenance are
-/// carried over untouched — a correction never re-scores (mutators).
-/// Context is carried over unless the caller supplied an explicit replacement.
+/// is retained otherwise). The source reference, admission score and
+/// confidence are not carried over: they describe the prior text, so new text
+/// must not report a source or a score the prior revision earned. The
+/// admission gate sets the score. Context is carried over unless the caller
+/// supplied an explicit replacement.
 ///
 /// # Errors
 /// An object value past [`clio_types::MAX_SNAPSHOT_VALUES`].
@@ -369,9 +392,9 @@ fn build_corrected_item(
         episodic_type: prior.episodic_type,
         epistemic_kind: prior.epistemic_kind,
         source_type: prior.source_type,
-        confidence: prior.confidence,
-        admission_score: prior.admission_score,
-        source_ref: prior.source_ref.clone(),
+        confidence: None,
+        admission_score: None,
+        source_ref: None,
         context: new_context.map_or_else(|| prior.context.clone(), |c| Some(c.to_owned())),
         snapshot,
         gist: Some(new_value.to_owned()),
@@ -407,6 +430,10 @@ fn parse_numeric(raw: &str) -> Result<f64, AmError> {
 #[cfg(test)]
 #[path = "correct_tests.rs"]
 mod correct_tests;
+
+#[cfg(test)]
+#[path = "correct_test_support.rs"]
+pub(crate) mod correct_test_support;
 
 #[cfg(test)]
 #[path = "correct_context_tests.rs"]

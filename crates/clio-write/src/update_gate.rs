@@ -61,7 +61,7 @@ impl SignalSource for WithoutPrior<'_> {
 /// # Errors
 /// `InvalidArgument` when the gates refuse the value; structural or
 /// `factor_unavailable` errors from the gate; whatever `write` returns.
-pub(crate) fn admit_replacement(
+pub fn admit_replacement(
     gate: &UpdateAdmission<'_>,
     ctx: &OpContext,
     timestamp: &str,
@@ -97,7 +97,7 @@ pub(crate) fn admit_replacement(
     Err(AmError::new(
         ErrorCode::InvalidArgument,
         format!(
-            "update refused by the admission gates; nothing was written ({})",
+            "replacement refused by the admission gates; nothing was written ({})",
             decision
                 .rejection_reason
                 .as_deref()

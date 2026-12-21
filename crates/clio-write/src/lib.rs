@@ -116,4 +116,5 @@ pub use update::{
     ContinuousEvent, ContinuousSink, ContinuousVecSink, DiscreteOutcome, UpdateAdmission,
     UpdateArgs, UpdateOutcome, update,
 };
+pub use update_gate::admit_replacement;
 pub use verify::{SpanOffsets, VerifyConfig, VerifyFailure, VerifyReport, verify_snapshot};

@@ -261,13 +261,14 @@ fn canonical_targets_still_route_through_correct() {
         store: &store,
         continuous: &store,
         bank_id: &bank,
-        actor: "reviewer",
+        actor: "agent",
         item_id: "itm-1",
         new_value: "v1-fixed",
         reason: "typo",
         context: None,
         timestamp: "2026-01-03T00:00:00Z",
         new_item_id: "itm-2",
+        admission: crate::correct::correct_test_support::gate(),
     };
     correct(&c_args).unwrap();
     assert!(

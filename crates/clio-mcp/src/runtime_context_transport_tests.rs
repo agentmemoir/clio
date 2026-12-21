@@ -11,7 +11,9 @@
 //! - `resolve_ctx` and `resolve_actor` on an untrusted state, for every actor
 //!   value and for an absent declaration
 //! - The assertion that the refusal is an authorization error rather than a
-//!   panic, and that a non-privileged declaration still resolves
+//!   panic, and that an `agent` declaration still resolves
+//! - The sync and known-bank gates and the sync settings the same helpers
+//!   read, on unbound and bound states
 //!
 //! ## Does not own
 //! - The bound-versus-local label rule (see `runtime_context_tests`)
@@ -54,21 +56,117 @@ fn an_untrusted_listener_refuses_a_privileged_actor() {
     }
 }
 
-/// A non-privileged declaration carries no administrative reach, so the same
-/// listener honours it exactly as a local one does.
+/// An `agent` declaration carries no administrative reach and raises no
+/// provenance, so the same listener honours it exactly as a local one does.
 #[test]
-fn an_untrusted_listener_still_takes_an_unprivileged_actor() {
-    for actor in [Actor::Agent, Actor::User] {
-        let ctx = untrusted()
-            .resolve_ctx(&json!({"bank": "default", "actor": actor.as_str()}))
-            .expect("an unprivileged declaration is honoured");
-        assert_eq!(ctx.actor, actor);
-        let (resolved, label) = untrusted()
-            .resolve_actor(&json!({"actor": actor.as_str()}))
-            .expect("the actor-only path honours it too");
-        assert_eq!(resolved, actor);
-        assert!(label.is_none(), "an unbound state carries no label");
-    }
+fn an_untrusted_listener_still_takes_an_agent_actor() {
+    let ctx = untrusted()
+        .resolve_ctx(&json!({"bank": "default", "actor": "agent"}))
+        .expect("an agent declaration is honoured");
+    assert_eq!(ctx.actor, Actor::Agent);
+    let (resolved, label) = untrusted()
+        .resolve_actor(&json!({"actor": "agent"}))
+        .expect("the actor-only path honours it too");
+    assert_eq!(resolved, Actor::Agent);
+    assert!(label.is_none(), "an unbound state carries no label");
+}
+
+/// A `user` declaration raises the provenance a write may record to
+/// `user_stated`, so a listener that cannot vouch for its caller refuses it
+/// on both unbound paths.
+#[test]
+fn an_untrusted_listener_refuses_a_declared_user() {
+    let err = untrusted()
+        .resolve_ctx(&json!({"bank": "default", "actor": "user"}))
+        .expect_err("an unauthenticated off-machine listener refuses a declared user");
+    assert_eq!(err.code, ErrorCode::Forbidden, "{}", err.message);
+    assert!(err.message.contains("unauthenticated"), "{}", err.message);
+    let err = untrusted()
+        .resolve_actor(&json!({"actor": "user"}))
+        .expect_err("the actor-only path refuses it too");
+    assert_eq!(err.code, ErrorCode::Forbidden, "{}", err.message);
+}
+
+/// The refusal holds at the write path: a `user_stated` claim from a declared
+/// user on an untrusted listener stores nothing.
+#[test]
+fn an_untrusted_listener_stores_no_user_stated_claim_from_a_declared_user() {
+    let state = untrusted();
+    let proposition = "the build server is in rack seven";
+    let out = crate::write_tools::dispatch(
+        &state,
+        "belief_observe",
+        &json!({
+            "bank": "default",
+            "actor": "user",
+            "subject_id": "subj-u",
+            "proposition": proposition,
+            "confidence": 0.7,
+            "evidence_ref": "ev-1",
+            "source_type": "user_stated"
+        }),
+    );
+    assert_eq!(out["ok"], json!(false), "{out}");
+    assert_eq!(out["code"], json!("forbidden"), "{out}");
+    let stored = state
+        .belief
+        .find_belief_by_proposition("default", &clio_types::proposition_key(proposition))
+        .expect("read");
+    assert!(stored.is_none(), "nothing may be stored: {stored:?}");
+}
+
+/// The sync bank gate refuses what no sync run may touch and admits the rest.
+#[test]
+fn the_sync_bank_gate_refuses_an_empty_an_unshared_and_an_unlisted_bank() {
+    let local = state();
+    let code = |r: Result<(), AmError>| r.expect_err("refused").code;
+    assert_eq!(code(local.require_sync_bank("")), ErrorCode::MissingBank);
+    assert_eq!(
+        code(local.require_sync_bank("shared")),
+        ErrorCode::Forbidden
+    );
+    local
+        .require_sync_bank("anywhere")
+        .expect("an unbound caller already holds the store");
+    let bound = state().with_principal(crate::principal::Principal::new(
+        "token-a".to_owned(),
+        Actor::Agent,
+        vec!["bank-a".to_owned()],
+    ));
+    bound.require_sync_bank("bank-a").expect("a listed bank");
+    assert_eq!(
+        code(bound.require_sync_bank("bank-b")),
+        ErrorCode::Forbidden
+    );
+}
+
+/// A bank-scoped read names the default bank or one the store holds.
+#[test]
+fn a_known_bank_is_the_default_or_one_the_store_holds() {
+    let s = state();
+    s.require_known_bank("default")
+        .expect("the default bank is known");
+    let err = s.require_known_bank("never-used").expect_err("unknown");
+    assert_eq!(err.code, ErrorCode::NotFound, "{}", err.message);
+}
+
+/// The sync settings deny by default and follow the effective config.
+#[test]
+fn the_sync_settings_default_closed_and_read_the_effective_config() {
+    let s = state();
+    assert!(!s.sync_trust_erasure_carriers());
+    assert_eq!(
+        s.sync_max_envelope_skew_secs(),
+        clio_sync::ENVELOPE_SKEW_DEFAULT_SECS
+    );
+    let mut runtime = clio_config::Runtime::with_env(&|_| None);
+    let document = json!({"sync": {"trust_erasure_carriers": true, "max_envelope_skew_secs": 0}});
+    runtime
+        .load_file_json(&document.to_string())
+        .expect("config");
+    let s = McpState::open_with_runtime(&McpOpenOptions::default(), runtime).expect("state");
+    assert!(s.sync_trust_erasure_carriers());
+    assert_eq!(s.sync_max_envelope_skew_secs(), 0);
 }
 
 /// A request that declares nothing uses the session default, so there is no

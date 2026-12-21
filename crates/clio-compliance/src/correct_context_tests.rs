@@ -82,6 +82,7 @@ fn args<'a>(
         context,
         timestamp,
         new_item_id,
+        admission: crate::correct::correct_test_support::gate(),
     }
 }
 
@@ -210,6 +211,7 @@ fn context_on_the_continuous_route_is_rejected_without_a_write() {
         context: Some("team chat"),
         timestamp: "2026-06-01T00:00:00Z",
         new_item_id: "item-b",
+        admission: crate::correct::correct_test_support::gate(),
     })
     .expect_err("context on the EMA route must fail closed");
     assert_eq!(err.code, ErrorCode::InvalidArgument);
@@ -241,6 +243,7 @@ fn context_on_the_continuous_route_is_rejected_without_a_write() {
         context: None,
         timestamp: "2026-06-01T00:00:00Z",
         new_item_id: "item-b",
+        admission: crate::correct::correct_test_support::gate(),
     })
     .expect("continuous correction without context");
     assert_eq!(out.rule, "continuous");
