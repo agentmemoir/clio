@@ -257,6 +257,15 @@ pub trait BankScopeStore: Send + Sync {
     fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError>;
 }
 
+/// `banks` (sorted) with `bank_id` added once, still sorted.
+pub(crate) fn with_request_bank(mut banks: Vec<String>, bank_id: &str) -> Vec<String> {
+    if !banks.iter().any(|bank| bank == bank_id) {
+        banks.push(bank_id.to_owned());
+        banks.sort();
+    }
+    banks
+}
+
 #[cfg(test)]
 #[path = "compliance_store_bank_scope_tests.rs"]
 mod compliance_store_bank_scope_tests;

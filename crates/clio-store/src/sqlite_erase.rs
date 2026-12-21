@@ -162,21 +162,15 @@ impl SqliteStore {
     /// # Errors
     /// Storage failures.
     pub fn erase_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError> {
-        let mut banks = self.subject_bank_set(subject_id)?;
-        if !banks.iter().any(|bank| bank == bank_id) {
-            banks.push(bank_id.to_owned());
-            banks.sort();
-        }
-        Ok(banks)
+        Ok(crate::compliance_store::with_request_bank(
+            self.subject_bank_set(subject_id)?,
+            bank_id,
+        ))
     }
 
-    /// Every bank holding the subject's items or beliefs, sorted. Unlike
-    /// [`Self::erase_bank_set`], the requesting bank is not added, so an empty
-    /// list means no bank holds the subject.
-    ///
-    /// # Errors
-    /// Storage failures.
-    pub fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError> {
+    /// Every bank holding the subject's items or beliefs, sorted; empty when
+    /// no bank holds the subject.
+    fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError> {
         self.with_conn(|conn| {
             let mut stmt = conn
                 .prepare(
