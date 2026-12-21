@@ -30,7 +30,7 @@ services:
     # Pinned (was the floating pg16 tag): pgvector 0.8.7 ships the halfvec
     # width/index features the multi-model work relies on. 0.8.7-pg16 is built
     # on PostgreSQL 16.16, which carries the 16.16 security fixes.
-    image: pgvector/pgvector:0.8.7-pg16
+    image: pgvector/pgvector:1.0.0-pg16
     restart: unless-stopped
     # Loopback only. A bare "PORT:5432" is shorthand for 0.0.0.0:PORT:5432,
     # which publishes the store on every host address and makes it reachable
@@ -210,7 +210,7 @@ services:
   # not a compose-network client.
   pg-tools:
     profiles: ["ops"]
-    image: pgvector/pgvector:0.8.7-pg16
+    image: pgvector/pgvector:1.0.0-pg16
     depends_on:
       postgres:
         condition: service_healthy
