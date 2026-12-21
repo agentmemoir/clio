@@ -383,3 +383,50 @@ fn a_key_file_owned_by_another_user_is_refused_for_its_owner_not_its_mode() {
     super::descriptor_refusal_for_uid(&file, &dir.key(), "sync key file", real_owner)
         .expect("the same file is accepted when the calling user owns it");
 }
+
+/// An archive the owner cannot open is reported as a failed read or a failed
+/// archive write, never read as empty and never replaced, so no archived key is
+/// dropped by an append that could not see the keys already there.
+#[cfg(unix)]
+#[test]
+fn an_archive_that_cannot_be_opened_is_neither_read_as_empty_nor_replaced() {
+    use std::os::unix::fs::PermissionsExt;
+    if rustix::process::geteuid().is_root() {
+        return; // root opens a mode-0000 file, so there is no failure to observe
+    }
+    let dir = TempDir::new("archive-unopenable");
+    let entry = ArchivedSyncKey {
+        key_b64: "AAAA".to_owned(),
+        created_at: None,
+    };
+    append_entry(Some(&dir.key()), &entry).expect("append");
+    let archive = dir.path().join(ARCHIVE_NAME);
+    let before = std::fs::read(&archive).expect("the archive");
+    std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+
+    let read = crate::sync_key_rotation::read_entries(Some(&dir.key()))
+        .expect_err("an unopenable archive");
+    let append = append_entry(Some(&dir.key()), &entry).expect_err("an unopenable archive");
+
+    std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    assert_eq!(read.code, clio_types::ErrorCode::Internal);
+    assert!(
+        read.message
+            .contains("cannot read the Clio sync key archive"),
+        "{}",
+        read.message
+    );
+    assert_eq!(append.code, clio_types::ErrorCode::Internal);
+    assert!(
+        append
+            .message
+            .contains("cannot write the Clio sync key archive"),
+        "{}",
+        append.message
+    );
+    assert_eq!(
+        std::fs::read(&archive).expect("the archive"),
+        before,
+        "the refused append left the archive as it was"
+    );
+}
