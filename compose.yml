@@ -180,7 +180,7 @@ services:
       LLAMA_ARG_CTX_SIZE: ${CLIO_EXTRACT_CTX:-2048}
       LLAMA_ARG_N_PARALLEL: ${CLIO_EXTRACT_PARALLEL:-1}
       LLAMA_ARG_N_THREADS: ${CLIO_EXTRACT_THREADS:-2}
-      LLAMA_ARG_TEMP: "0"
+      LLAMA_ARG_TEMPERATURE: "0"
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || curl -sf http://127.0.0.1:8080/v1/models || exit 1"]
       interval: 15s
