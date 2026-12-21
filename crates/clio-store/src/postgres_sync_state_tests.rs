@@ -199,3 +199,56 @@ fn postgres_dead_letter_reopen_keeps_an_acked_row_acked() {
         "a redelivery must not reopen an acked row"
     );
 }
+
+/// The Postgres journal page read stops after the row whose stored payload
+/// brings the sum to the byte budget, and the ack probe answers for an open
+/// dead letter in its own bank only.
+#[test]
+fn postgres_page_read_and_ack_probe_are_bounded() {
+    let _guard = lock_pg_test();
+    let Some(store) = pg() else { return };
+    let bank = unique("pg-page-bank");
+    for n in 0..4 {
+        store
+            .journal_append(&SyncJournalRow {
+                seq: 0,
+                sync_mutation_id: unique(&format!("pg-page-m{n}")),
+                bank_id: bank.clone(),
+                entity_kind: "item".into(),
+                entity_id: format!("i-{n}"),
+                op: "upsert".into(),
+                transaction_time: "2026-01-01T00:00:00Z".into(),
+                device_id: "dev-a".into(),
+                content_hash: format!("h-{n}"),
+                content_sealed: Some("x".repeat(1000)),
+                client_encrypted: true,
+                admission_receipt: None,
+                created_at: "2026-01-01T00:00:00Z".into(),
+            })
+            .expect("append");
+    }
+    let page = |max: usize| store.journal_page_since(&bank, 0, 10, max).expect("page");
+    assert_eq!(page(2500).len(), 3);
+    assert_eq!(page(1).len(), 1);
+    assert_eq!(page(usize::MAX).len(), 4);
+    let id = unique("pg-probe-m");
+    store
+        .dead_letter_open(&SyncDeadLetterRow {
+            sync_mutation_id: id.clone(),
+            bank_id: bank.clone(),
+            reason_code: "malformed".into(),
+            detail: "fixture".into(),
+            envelope_json: "{}".into(),
+            status: DeadLetterStatus::Open,
+            first_seen: "2026-01-01T00:00:00Z".into(),
+            last_error: None,
+            updated_at: None,
+        })
+        .expect("open");
+    assert!(store.dead_letter_open_in_bank(&bank, &id).expect("probe"));
+    assert!(
+        !store
+            .dead_letter_open_in_bank("pg-other-bank", &id)
+            .expect("probe")
+    );
+}

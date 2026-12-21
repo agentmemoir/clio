@@ -53,23 +53,49 @@ pub(crate) fn journal_get_pg(
     })
 }
 
-/// Postgres body of `SyncStore::journal_list_since`: journal rows past `seq`.
-pub(crate) fn journal_list_since_pg(
+/// Postgres body of `SyncStore::journal_page_since`: journal rows past `seq`.
+///
+/// The driver loads a whole result set, so the read runs in two steps: the
+/// stored payload size of each candidate row first, then the full rows up to
+/// the one that reaches `max_bytes`.
+pub(crate) fn journal_page_since_pg(
     store: &PostgresStore,
     bank_id: &str,
     since_seq: i64,
     limit: usize,
+    max_bytes: usize,
 ) -> Result<Vec<SyncJournalRow>, AmError> {
     let since = i32::try_from(since_seq)
         .map_err(|_| AmError::new(ErrorCode::OutOfRange, "seq out of range"))?;
     store.with_client(|client| {
+        let sizes = client
+            .query(
+                "SELECT seq, COALESCE(octet_length(content_sealed), 0)::bigint \
+                 + COALESCE(octet_length(admission_receipt), 0)::bigint \
+                 FROM sync_mutations WHERE bank_id = $1 AND seq > $2 ORDER BY seq LIMIT $3",
+                &[&bank_id, &since, &limit_i64(limit)],
+            )
+            .am("sync journal list sizes")?;
+        let mut last = None;
+        let mut bytes = 0usize;
+        for size in &sizes {
+            last = Some(size.get::<_, i32>(0));
+            let len = usize::try_from(size.get::<_, i64>(1)).unwrap_or(usize::MAX);
+            bytes = bytes.saturating_add(len);
+            if bytes >= max_bytes {
+                break;
+            }
+        }
+        let Some(last) = last else {
+            return Ok(Vec::new());
+        };
         let rows = client
             .query(
                 &format!(
                     "SELECT {JOURNAL_COLS} FROM sync_mutations \
-                     WHERE bank_id = $1 AND seq > $2 ORDER BY seq LIMIT $3"
+                     WHERE bank_id = $1 AND seq > $2 AND seq <= $3 ORDER BY seq"
                 ),
-                &[&bank_id, &since, &limit_i64(limit)],
+                &[&bank_id, &since, &last],
             )
             .am("sync journal list")?;
         Ok(rows.iter().map(read_journal_row).collect())
@@ -309,6 +335,29 @@ pub(crate) fn dead_letter_list_pg(
             )
             .am("sync dlq list")?;
         Ok(rows.iter().map(read_dlq_row).collect())
+    })
+}
+
+/// Postgres body of `SyncStore::dead_letter_open_in_bank`: an open DLQ row
+/// probe that reads no envelope.
+pub(crate) fn dead_letter_open_in_bank_pg(
+    store: &PostgresStore,
+    bank_id: &str,
+    sync_mutation_id: &str,
+) -> Result<bool, AmError> {
+    store.with_client(|client| {
+        let row = client
+            .query_opt(
+                "SELECT 1 FROM sync_dead_letter \
+                 WHERE bank_id = $1 AND sync_mutation_id = $2 AND status = $3",
+                &[
+                    &bank_id,
+                    &sync_mutation_id,
+                    &DeadLetterStatus::Open.as_str(),
+                ],
+            )
+            .am("sync dlq open in bank")?;
+        Ok(row.is_some())
     })
 }
 

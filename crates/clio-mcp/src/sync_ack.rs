@@ -33,10 +33,6 @@ use clio_sync::prelude::ack_skip;
 use clio_types::{AmError, ErrorCode};
 use serde_json::{Value, json};
 
-/// The scan limit for locating a dead letter inside the caller's grant. A row
-/// beyond it is refused rather than acked, so the gate fails closed.
-const ACK_SCAN_LIMIT: usize = 10_000;
-
 /// Resolve and gate the bank one ack-skip would change.
 ///
 /// The dead-letter row's own bank decides the scope, so a bound caller may
@@ -55,12 +51,7 @@ fn require_ack_bank(state: &McpState, id: &str) -> Result<(), AmError> {
     };
     for bank in &principal.banks {
         state.require_sync_bank(bank)?;
-        let open = state.sync.dead_letter_list(
-            bank,
-            clio_store::DeadLetterStatus::Open,
-            ACK_SCAN_LIMIT,
-        )?;
-        if open.iter().any(|row| row.sync_mutation_id == id) {
+        if state.sync.dead_letter_open_in_bank(bank, id)? {
             return Ok(());
         }
     }

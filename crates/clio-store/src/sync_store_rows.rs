@@ -70,6 +70,17 @@ pub struct SyncJournalRow {
     pub created_at: String,
 }
 
+impl SyncJournalRow {
+    /// Bytes this row's stored payload holds: the sealed content and the
+    /// admission receipt, the two fields whose size the writer chooses. A pull
+    /// read sums this to stop at its byte budget.
+    #[must_use]
+    pub fn stored_bytes(&self) -> usize {
+        self.content_sealed.as_ref().map_or(0, String::len)
+            + self.admission_receipt.as_ref().map_or(0, String::len)
+    }
+}
+
 /// One recorded LWW conflict resolution.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SyncConflictRow {

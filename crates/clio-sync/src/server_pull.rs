@@ -16,7 +16,9 @@
 //! - Withholding a journal row past the value bound: it is not served, its
 //!   record is an open dead letter on this server, and the cursor moves past it
 //! - Journal row to wire mutation conversion, including client-encrypted rows
-//!   and rows sealed by this node's KMS
+//!   and rows sealed by this node's KMS, with the value bound judged on the
+//!   stored or opened bytes before any parse
+//! - The byte budget the journal read stops at (`PULL_RESPONSE_BYTE_BUDGET`)
 //! - The pull refusal status mapping: a bank a recorded denial covers answers
 //!   `403`, and an unreadable authority answers `500`
 //!
@@ -104,9 +106,7 @@ pub(crate) fn handle_pull(
         {
             return write_status_error(stream, pull_refusal_status(&err), &err);
         }
-        let rows = options
-            .sync
-            .journal_list_since(&request.bank, since, limit)?;
+        let rows = read_page(options.sync.as_ref(), &request.bank, since, limit)?;
         if let Err(err) =
             crate::denial_guard::pull_refusal(options.denial.as_deref(), &request.bank)
         {
@@ -115,9 +115,14 @@ pub(crate) fn handle_pull(
         rows
     };
     let page = assemble_page(options.sync.as_ref(), options.kms.as_ref(), &rows, since)?;
-    // More rows remain when the budget held some back, or when the store filled
-    // the row cap and may hold rows past it.
-    let has_more = page.consumed < rows.len() || rows.len() >= limit;
+    // More rows remain when the budget held some back, or when the read stopped
+    // at the row cap or at the byte budget and the store may hold rows past it.
+    let read_bytes = rows
+        .iter()
+        .fold(0usize, |sum, row| sum.saturating_add(row.stored_bytes()));
+    let has_more = page.consumed < rows.len()
+        || rows.len() >= limit
+        || read_bytes >= crate::PULL_RESPONSE_BYTE_BUDGET;
     let next_cursor = encode_cursor(&request.bank, page.last_seq);
     write_json(
         stream,
@@ -129,6 +134,18 @@ pub(crate) fn handle_pull(
         })
         .expect("serialize pull response"),
     )
+}
+
+/// One pull page's journal read: at most `limit` rows, stopped after the row
+/// whose stored payload brings the read to `PULL_RESPONSE_BYTE_BUDGET`. The
+/// read holds at most that budget plus one row, however large the rows are.
+fn read_page(
+    sync: &dyn SyncStore,
+    bank: &str,
+    since: i64,
+    limit: usize,
+) -> Result<Vec<SyncJournalRow>, AmError> {
+    sync.journal_page_since(bank, since, limit, crate::PULL_RESPONSE_BYTE_BUDGET)
 }
 
 /// One assembled pull page: the wire mutations it serves, the sequence of the
@@ -171,17 +188,13 @@ fn assemble_page(
             page.consumed += 1;
             continue;
         }
-        let mutation = journal_row_to_mutation(kms, row)?;
-        let encoded = serde_json::to_vec(&mutation)
-            .map_err(|e| AmError::new(ErrorCode::Internal, format!("measure pull row: {e}")))?;
-        let count = json_value_bound(&encoded);
-        if count > MAX_PUSH_VALUES {
+        let (count, served) = measure(journal_row_to_mutation(kms, row)?)?;
+        let Some((size, mutation)) = served else {
             sync.dead_letter_open(&over_bound_record(row, count))?;
             page.last_seq = row.seq;
             page.consumed += 1;
             continue;
-        }
-        let size = encoded.len();
+        };
         if !page.mutations.is_empty()
             && (bytes.saturating_add(size) > crate::PULL_RESPONSE_BYTE_BUDGET
                 || values.saturating_add(count) > MAX_PUSH_VALUES)
@@ -195,6 +208,31 @@ fn assemble_page(
         page.consumed += 1;
     }
     Ok(page)
+}
+
+/// One journal row read back for a pull page.
+enum RowRead {
+    /// The wire mutation the row serves.
+    Served(Box<SyncMutation>),
+    /// The row's stored or opened payload holds this many JSON values, more
+    /// than [`MAX_PUSH_VALUES`]; it was counted on the bytes and never parsed.
+    OverBound(usize),
+}
+
+/// The value count of one read row and, when it is within
+/// [`MAX_PUSH_VALUES`], its serialized size and its mutation.
+fn measure(read: RowRead) -> Result<(usize, Option<(usize, SyncMutation)>), AmError> {
+    let mutation = match read {
+        RowRead::Served(mutation) => *mutation,
+        RowRead::OverBound(count) => return Ok((count, None)),
+    };
+    let encoded = serde_json::to_vec(&mutation)
+        .map_err(|e| AmError::new(ErrorCode::Internal, format!("measure pull row: {e}")))?;
+    let count = json_value_bound(&encoded);
+    if count > MAX_PUSH_VALUES {
+        return Ok((count, None));
+    }
+    Ok((count, Some((encoded.len(), mutation))))
 }
 
 /// The open dead letter that records one withheld row on the serving store.
@@ -214,10 +252,15 @@ fn over_bound_record(row: &SyncJournalRow, count: usize) -> SyncDeadLetterRow {
         updated_at: None,
     }
 }
+/// Read one journal row back into its wire mutation.
+///
+/// The stored bytes of a client-encrypted row, and the opened bytes plus the
+/// admission receipt of a server-sealed row, are counted before any parse, so a
+/// row past [`MAX_PUSH_VALUES`] never builds its tree.
 fn journal_row_to_mutation(
     kms: &dyn DekProvider,
     row: &SyncJournalRow,
-) -> Result<SyncMutation, AmError> {
+) -> Result<RowRead, AmError> {
     let sealed = row.content_sealed.as_deref().unwrap_or_default();
     if row.client_encrypted {
         if sealed.is_empty() {
@@ -229,18 +272,34 @@ fn journal_row_to_mutation(
                 ),
             ));
         }
+        let count = json_value_bound(sealed.as_bytes());
+        if count > MAX_PUSH_VALUES {
+            return Ok(RowRead::OverBound(count));
+        }
         return serde_json::from_str(sealed)
+            .map(|m| RowRead::Served(Box::new(m)))
             .map_err(|e| AmError::new(ErrorCode::Internal, format!("bad cipher row: {e}")));
     }
     // A journal row sealed by a KMS-less writer stores no content. Serve empty
     // logical content with its routing metadata rather than failing the whole
     // pull page on an unsealed row.
-    let content = if sealed.is_empty() {
-        SyncContent::Plain(serde_json::json!({}))
+    let opened = if sealed.is_empty() {
+        None
     } else {
-        SyncContent::Plain(crate::journal_row::open_journal_content(row, sealed, kms)?)
+        Some(crate::journal_row::open_journal_bytes(row, sealed, kms)?)
     };
-    Ok(SyncMutation {
+    let receipt = row.admission_receipt.as_deref();
+    let count = opened.as_deref().map_or(0, json_value_bound)
+        + receipt.map_or(0, |s| json_value_bound(s.as_bytes()));
+    if count > MAX_PUSH_VALUES {
+        return Ok(RowRead::OverBound(count));
+    }
+    let content = match opened {
+        None => serde_json::json!({}),
+        Some(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|e| AmError::new(ErrorCode::Internal, format!("bad journal content: {e}")))?,
+    };
+    Ok(RowRead::Served(Box::new(SyncMutation {
         sync_mutation_id: row.sync_mutation_id.clone(),
         bank: row.bank_id.clone(),
         entity_kind: row.entity_kind.clone(),
@@ -248,13 +307,10 @@ fn journal_row_to_mutation(
         op: row.op.clone(),
         transaction_time: row.transaction_time.clone(),
         device_id: row.device_id.clone(),
-        content,
+        content: SyncContent::Plain(content),
         content_hash: row.content_hash.clone(),
-        admission_receipt: row
-            .admission_receipt
-            .as_ref()
-            .and_then(|s| serde_json::from_str(s).ok()),
-    })
+        admission_receipt: receipt.and_then(|s| serde_json::from_str(s).ok()),
+    })))
 }
 
 #[cfg(test)]
@@ -264,3 +320,7 @@ mod server_pull_tests;
 #[cfg(test)]
 #[path = "server_pull_withhold_tests.rs"]
 mod server_pull_withhold_tests;
+
+#[cfg(test)]
+#[path = "server_pull_read_tests.rs"]
+mod server_pull_read_tests;

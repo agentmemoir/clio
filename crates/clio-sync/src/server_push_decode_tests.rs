@@ -23,7 +23,7 @@
 //!
 //! Keep this module focused on push body decoding.
 
-use super::{MAX_PUSH_MUTATIONS, MAX_PUSH_VALUES, decode_push};
+use super::{MAX_PUSH_MUTATIONS, MAX_PUSH_ROW_BYTES, MAX_PUSH_VALUES, decode_push};
 use crate::apply_fixtures::upsert;
 use crate::client::client_tests::paired_key;
 use crate::crypto::SyncCipherKey;
@@ -152,4 +152,25 @@ fn an_ordinary_sealed_row_decodes_under_the_key() {
     let body = push_body("b-a", &[sealed(&key, br#"{"subject_id":"s1"}"#)]).to_string();
     let (_, decoded) = decode_push(&body, Some(&key)).expect("an ordinary sealed row decodes");
     assert_eq!(decoded.len(), 1);
+}
+
+/// A push body that carries one mutation with `gist` as its whole content.
+fn one_row_body(gist: &str) -> String {
+    let mut m = upsert("m-1", "b-a", "2026-01-01T00:00:00Z", "dev-a", "g");
+    m.content = SyncContent::Plain(json!(gist));
+    serde_json::to_string(&push_body("b-a", &[m])).expect("body")
+}
+
+/// A mutation past the row byte bound is refused before it is stored, so no
+/// stored row is larger than the pull page that serves it. A row just within
+/// the bound still decodes.
+#[test]
+fn a_push_mutation_past_the_row_byte_bound_is_refused() {
+    let err = decode_push(&one_row_body(&"x".repeat(MAX_PUSH_ROW_BYTES)), None)
+        .expect_err("the row is past the byte bound");
+    assert_eq!(err.code, ErrorCode::OutOfRange);
+    assert!(err.message.contains("bytes"), "{}", err.message);
+    let (_, rows) = decode_push(&one_row_body(&"x".repeat(MAX_PUSH_ROW_BYTES - 4096)), None)
+        .expect("a row within the bound decodes");
+    assert_eq!(rows.len(), 1);
 }

@@ -9,6 +9,7 @@
 //! ## Owns
 //! - The value bound a push body is judged by before it is parsed
 //! - The mutation bound a parsed push is judged by before any row decodes
+//! - The byte bound each decoded mutation is judged by before it is stored
 //! - The same value bound on each sealed row this peer opens, judged on the
 //!   opened bytes before any reader parses them
 //! - `decode_push` and its argument refusals
@@ -52,6 +53,11 @@ const VALUES_PER_MUTATION: usize = 128;
 /// cap the nodes take a few MiB beyond the body's string bytes.
 pub(crate) const MAX_PUSH_VALUES: usize = (MAX_PUSH_MUTATIONS + 1) * VALUES_PER_MUTATION;
 
+/// Most serialized bytes one pushed mutation may hold: one pull page's byte
+/// budget. A stored row is then never larger than the page that serves it, so
+/// a pull read bounded by that budget holds at most one more row of this size.
+pub(crate) const MAX_PUSH_ROW_BYTES: usize = crate::PULL_RESPONSE_BYTE_BUDGET;
+
 /// The bank and the mutations one push body carries.
 ///
 /// The value bound is judged on the bytes before the parse, so a body of many
@@ -66,7 +72,8 @@ pub(crate) const MAX_PUSH_VALUES: usize = (MAX_PUSH_MUTATIONS + 1) * VALUES_PER_
 ///
 /// # Errors
 /// [`ErrorCode::OutOfRange`] for a body past the value bound, a push past the
-/// mutation bound, or a sealed payload past the value bound.
+/// mutation bound, a mutation past the byte bound, or a sealed payload past the
+/// value bound.
 /// [`ErrorCode::InvalidArgument`] for a body that is not JSON, or a mutation
 /// that does not decode as one.
 pub(crate) fn decode_push(
@@ -100,12 +107,38 @@ pub(crate) fn decode_push(
         .map(serde_json::from_value)
         .collect::<Result<Vec<SyncMutation>, _>>()
         .map_err(|e| AmError::new(ErrorCode::InvalidArgument, format!("bad mutation: {e}")))?;
+    if mutations
+        .iter()
+        .any(|m| serialized_len(m) > MAX_PUSH_ROW_BYTES)
+    {
+        return Err(AmError::new(
+            ErrorCode::OutOfRange,
+            format!("push mutation holds more than {MAX_PUSH_ROW_BYTES} bytes"),
+        ));
+    }
     if let Some(key) = sync_key {
         mutations
             .iter()
             .try_for_each(|m| check_sealed_values(key, m))?;
     }
     Ok((bank, mutations))
+}
+
+/// The bytes one mutation serializes to, counted without a buffer. A
+/// client-encrypted journal row stores exactly these bytes.
+fn serialized_len(m: &SyncMutation) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(buf.len());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, m).map_or(usize::MAX, |()| count.0)
 }
 
 /// Refuse a sealed row whose payload, once `key` opens it, holds more than
