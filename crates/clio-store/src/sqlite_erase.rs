@@ -76,7 +76,7 @@ use crate::sqlite_erase_purge::{
     select_subject_banks, write_persona_erase_tombstone,
 };
 use crate::sqlite_erase_records::select_belief_banks;
-use crate::sqlite_erase_triples::purge_sync_copies;
+use crate::sqlite_erase_triples::{dead_letter_holds_subject, purge_sync_copies};
 use clio_types::{AmError, ErrorCode};
 use rusqlite::{Connection, OptionalExtension};
 
@@ -253,11 +253,15 @@ fn erase_subject_tx(
     // bank's persona context rows are still erasable content (fail
     // closed) so the verified erasure can purge them.
     let persona_context = bank_has_persona_context(&tx, spec.bank_id)?;
+    // A dead-letter envelope whose plaintext the subject owns is erasable
+    // content even with no other row of the subject here: the purge below
+    // blanks it and the shred marker refuses later writes.
     if items.is_empty()
         && subject_banks.is_empty()
         && belief_banks.is_empty()
         && !key_exists
         && !persona_context
+        && !dead_letter_holds_subject(&tx, spec.subject_id)?
     {
         return Err(AmError::new(
             ErrorCode::NotFound,

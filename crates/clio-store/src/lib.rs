@@ -87,7 +87,7 @@ mod durable_requests_converge;
 mod embedding_space;
 mod erase_hash;
 mod erase_sync_copies;
-pub use erase_sync_copies::ERASED_SYNC_PAYLOAD;
+pub use erase_sync_copies::{ERASED_SYNC_PAYLOAD, dead_letter_subjects};
 mod erasure_denial;
 mod history_store;
 mod hygiene_seq;

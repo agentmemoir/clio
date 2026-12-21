@@ -1,0 +1,1 @@
+Erasing a data subject whose only copy on a node is a quarantined sync dead letter now blanks that copy and marks the subject shredded, instead of answering that the subject has no rows; a restore archive that carries such a plaintext dead letter for a denied subject is now refused.

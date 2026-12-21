@@ -268,3 +268,18 @@ pub(super) fn key_store_with_slot(scratch: &Scratch, name: &str, id: &str, key: 
     );
     path
 }
+
+/// A live journal under the archive authority's deployment, generation, and
+/// salt that denies `subject_hash`.
+pub(super) fn journal_denying(salt: &[u8], subject_hash: &str) -> clio_compliance::JournalState {
+    clio_compliance::JournalState::Current(clio_compliance::ErasureJournal {
+        schema_version: clio_compliance::SCHEMA_VERSION,
+        deployment_id: "deploy-1".to_owned(),
+        generation: 3,
+        salt_fingerprint: Some(clio_compliance::tombstone_salt_fingerprint_of(salt)),
+        denials: vec![clio_compliance::DenialRecord {
+            subject_hash: subject_hash.to_owned(),
+            banks: Vec::new(),
+        }],
+    })
+}

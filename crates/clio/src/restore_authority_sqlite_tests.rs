@@ -23,7 +23,7 @@
 use super::super::classify_archive;
 use super::super::restore_authority_test_support::{
     Scratch, authority, build_sqlite_archive, clean_payload, deployment_salt, empty_key_store,
-    key_store_with_slot, sqlite_file,
+    journal_denying, key_store_with_slot, sqlite_file,
 };
 use clio_compliance::MemberFacts;
 use std::collections::BTreeSet;
@@ -349,4 +349,53 @@ fn a_missing_member_is_refused_and_not_created() {
 
     assert!(read.is_err(), "a missing member must not read as empty");
     assert!(!missing.exists(), "the read must not create the member");
+}
+
+/// A dead-letter envelope is the only copy of a denied subject's plaintext:
+/// the archive is refused even with no key slot, tombstone, or item for it,
+/// while the erased marker over a blanked envelope names no subject.
+#[test]
+fn a_plaintext_dead_letter_of_a_denied_subject_refuses_the_archive() {
+    let scratch = Scratch::new("dead-letter-plaintext");
+    let salt = deployment_salt(&scratch);
+    let subject = "subject-dead-letter";
+    let envelope = format!(
+        r#"{{"entity_kind":"task","entity_id":"t-1","content":{{"mode":"plain","data":{{"item":{{"subject_id":"{subject}"}}}}}}}}"#
+    );
+    let payload = |name: &str, rows: &str| {
+        let path = scratch.join(name);
+        sqlite_file(
+            &path,
+            &[
+                "CREATE TABLE sync_dead_letter (sync_mutation_id TEXT PRIMARY KEY, envelope_json TEXT NOT NULL)",
+                &format!("INSERT INTO sync_dead_letter VALUES {rows}"),
+            ],
+        );
+        path
+    };
+    let key = empty_key_store(&scratch);
+    let journal = journal_denying(&salt, &clio_store::sha256_hex(&salt, subject));
+    let verdict = |payload: &std::path::Path| {
+        let built =
+            build_sqlite_archive(&scratch, payload, Some(&key), Some(authority(&salt)), None);
+        let classified = classify_archive(&salt, &built.path, &built.manifest).expect("classify");
+        clio_compliance::check_archive_authority(
+            &journal,
+            Some(&journal),
+            &classified.claim,
+            &classified.members,
+        )
+    };
+
+    let plaintext = payload("plain.db", &format!("('m-1', '{envelope}')"));
+    let blanked = payload(
+        "blanked.db",
+        &format!("('m-1', '{}')", clio_store::ERASED_SYNC_PAYLOAD),
+    );
+
+    assert_eq!(
+        verdict(&plaintext),
+        Err(clio_compliance::AuthorityRefusal::DeniedSubject)
+    );
+    assert_eq!(verdict(&blanked), Ok(()));
 }

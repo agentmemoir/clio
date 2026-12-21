@@ -85,3 +85,25 @@ fn ciphertext_malformed_or_blanked_envelopes_do_not_match_on_content() {
         &json!({"entity_kind": "item", "entity_id": "x"}).to_string()
     ));
 }
+
+#[test]
+fn dead_letter_subjects_reads_the_owner_where_each_kind_records_it() {
+    let owners =
+        |kind: &str, data: serde_json::Value| dead_letter_subjects(&envelope(kind, "x", &data));
+    let s1 = vec!["s1".to_owned()];
+    let none: Vec<String> = Vec::new();
+    assert_eq!(owners("item", json!({"subject_id": "s1"})), s1);
+    assert_eq!(owners("belief", json!({"subject_id": "s1"})), s1);
+    assert_eq!(owners("task", json!({"item": {"subject_id": "s1"}})), s1);
+    assert_eq!(owners("failure", json!({"item": {"subject_id": "s1"}})), s1);
+    // An edge names items, not subjects; a kind with no owner field owns nothing.
+    let edge = json!({"source_id": "i-1", "target_id": "i-2"});
+    assert_eq!(owners("assoc_edge", edge), none);
+    assert_eq!(owners("triple", json!({"subject_id": "s1"})), none);
+    // Client ciphertext, the erased marker, and an unparsable envelope own nothing.
+    let cipher =
+        json!({"entity_kind": "item", "content": {"mode": "cipher", "data": {"subject_id": "s1"}}});
+    assert_eq!(dead_letter_subjects(&cipher.to_string()), none);
+    assert_eq!(dead_letter_subjects(ERASED_SYNC_PAYLOAD), none);
+    assert_eq!(dead_letter_subjects("not json"), none);
+}
