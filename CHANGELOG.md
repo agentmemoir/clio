@@ -4,6 +4,19 @@ All notable changes to Clio. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-21
+
+### Changed
+
+- A Postgres deployment that used the earlier shared key file `clio.kms.json` must set `CLIO_KMS_FILE` to that file to keep its keys. Clio does not move the keys to the new per-database key store.
+
+### Security
+
+- A bank-scoped credential can now erase a subject only when its banks cover every bank that holds the subject. Both `erase_request` and `subject_request_retry` refuse any other case with one fixed answer before a request row is written, so the answer does not show whether the subject exists in a bank outside the credential.
+- Each Postgres database now keeps its keys in its own key store, named by a digest of the host, port and database name the driver reads from the address (a key/value address included), so restoring one database no longer replaces the keys of another; Clio refuses to place a Postgres key store in the working directory or under a relative data directory, refuses to leave an earlier shared `clio.kms.json` behind silently (set `CLIO_KMS_FILE` to that file to keep using it), and refuses a database address with an unsupported or mistyped scheme (such as `mysql://`, `postgress://` or `postgres:/`) from `--db`, `CLIO_DATABASE_URL` or `store.database_url` before anything is written; `--backend sqlite` with a `postgres://` address is refused too.
+- Erasing a data subject whose only copy on a node is a quarantined sync dead letter now blanks that copy and marks the subject shredded, instead of answering that the subject has no rows; a later stale or invalid sync copy of an erased subject's content is quarantined without that content; a restore archive that carries such a plaintext dead letter for a denied subject is now refused, also when the subject id is not ASCII in a Postgres archive.
+- The sync server now stops a pull read at the page byte budget, refuses a pushed mutation larger than one pull page (413), counts the JSON values of a stored journal row before it parses it, and checks a `sync_ack_skip` bank grant without loading the bank's dead letters.
+
 ## [0.3.1] - 2026-12-21
 
 ### Added
