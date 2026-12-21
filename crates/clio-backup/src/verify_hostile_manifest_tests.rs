@@ -128,7 +128,10 @@ pub(crate) fn refuse(result: Result<impl Debug, AmError>, code: ErrorCode) -> St
 
 /// The verify pass refuses the same archive, with the same words.
 pub(crate) fn verify_refuses(path: &Path, code: ErrorCode) -> String {
-    refuse(verify_archive(path, &mut integrity_ok), code)
+    refuse(
+        verify_archive(path, &mut integrity_ok, &mut |_| Ok(())),
+        code,
+    )
 }
 
 /// A stub integrity check standing in for the store half, so these cases need
@@ -292,7 +295,7 @@ fn a_hostile_label_just_under_the_cap_comes_back_whole() {
     let rows = list_snapshot_rows(scratch.path(), None).expect("the listing is total");
     assert_eq!(rows[0].label.as_deref(), Some(label.as_str()));
     assert!(rows[0].unreadable.is_none());
-    let report = verify_archive(&path, &mut integrity_ok).expect("verify");
+    let report = verify_archive(&path, &mut integrity_ok, &mut |_| Ok(())).expect("verify");
     assert!(report.ok, "the verify pass objects to nothing: {report:?}");
 }
 

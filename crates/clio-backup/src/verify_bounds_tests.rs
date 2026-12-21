@@ -81,7 +81,7 @@ fn assert_total_cap(error: &AmError) {
 fn an_undeclared_member_past_the_declared_total_is_refused() {
     let scratch = Scratch::new("verify-declared-cap");
     let archive = archive_with_undeclared(&scratch, 4 * 1024 * 1024);
-    let Err(error) = verify_archive(&archive, &mut always_ok) else {
+    let Err(error) = verify_archive(&archive, &mut always_ok, &mut |_| Ok(())) else {
         panic!("the archive is refused");
     };
     assert_total_cap(&error);
@@ -93,6 +93,6 @@ fn an_undeclared_member_past_the_declared_total_is_refused() {
 fn a_small_undeclared_member_is_still_listed() {
     let scratch = Scratch::new("verify-declared-slack");
     let archive = archive_with_undeclared(&scratch, 1024);
-    let report = verify_archive(&archive, &mut always_ok).expect("verify");
+    let report = verify_archive(&archive, &mut always_ok, &mut |_| Ok(())).expect("verify");
     assert_eq!(report.unlisted, vec!["dump/extra.bin".to_owned()]);
 }

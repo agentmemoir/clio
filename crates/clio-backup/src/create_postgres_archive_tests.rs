@@ -151,9 +151,11 @@ fn verify_reports_each_table_member_against_the_meta() {
     let scratch = Scratch::new("pg-archive-verify");
     let (meta, members) = dump_meta(&scratch, &[("items", b"i-1\n")]);
     let archive = postgres_archive(&scratch, &meta, members);
-    let report = verify_archive(&archive.path, &mut |payload| {
-        crate::dump_meta::validate_dump_meta_file(payload)
-    })
+    let report = verify_archive(
+        &archive.path,
+        &mut |payload| crate::dump_meta::validate_dump_meta_file(payload),
+        &mut |_| Ok(()),
+    )
     .expect("verify");
     assert!(report.ok, "{report:?}");
     assert_eq!(report.backend, "postgres");
@@ -177,9 +179,11 @@ fn verify_fails_a_table_member_that_disagrees_with_the_meta() {
     let mut lying = meta;
     lying.tables[0].sha256 = "0".repeat(64);
     let archive = postgres_archive(&scratch, &lying, members);
-    let report = verify_archive(&archive.path, &mut |payload| {
-        crate::dump_meta::validate_dump_meta_file(payload)
-    })
+    let report = verify_archive(
+        &archive.path,
+        &mut |payload| crate::dump_meta::validate_dump_meta_file(payload),
+        &mut |_| Ok(()),
+    )
     .expect("verify");
     assert!(!report.ok, "{report:?}");
     assert!(
@@ -232,9 +236,11 @@ fn verify_refuses_a_dump_meta_that_does_not_parse() {
     };
     let _ = archive;
     let hostile = crate::create_archive(&request).expect("assemble the hostile archive");
-    let report = verify_archive(&hostile.path, &mut |payload| {
-        crate::dump_meta::validate_dump_meta_file(payload)
-    });
+    let report = verify_archive(
+        &hostile.path,
+        &mut |payload| crate::dump_meta::validate_dump_meta_file(payload),
+        &mut |_| Ok(()),
+    );
     // The manifest's payload digest was computed over the invalid meta, so the
     // digest check passes and the parse is what catches it.
     let error = report.unwrap_err();
@@ -349,9 +355,11 @@ fn verify_names_a_declared_member_the_archive_does_not_carry() {
         }],
     });
     let archive = postgres_archive(&scratch, &meta, members);
-    let report = verify_archive(&archive.path, &mut |payload| {
-        crate::dump_meta::validate_dump_meta_file(payload)
-    })
+    let report = verify_archive(
+        &archive.path,
+        &mut |payload| crate::dump_meta::validate_dump_meta_file(payload),
+        &mut |_| Ok(()),
+    )
     .expect("verify");
     assert!(!report.ok, "{report:?}");
     let missing = report

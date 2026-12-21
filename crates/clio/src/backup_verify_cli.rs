@@ -148,7 +148,9 @@ fn refuse_store_flags(parsed: &ParsedArgs) -> Result<(), CliError> {
 ///
 /// A SQLite payload is checked by the store's own integrity check; a Postgres
 /// archive's payload is its `dump/meta.json`, so the check is that member's
-/// own validation. The manifest is read first, bounded to the first member: it
+/// own validation. The key member, in both, gets the check a restore runs on
+/// it before it replaces anything, so verify cannot pass a key store a restore
+/// refuses. The manifest is read first, bounded to the first member: it
 /// decides whether this build can verify the archive at all, and a payload is
 /// only inflated for an archive that can be checked.
 fn verify(path: &Path) -> Result<VerifyReport, CliError> {
@@ -157,14 +159,18 @@ fn verify(path: &Path) -> Result<VerifyReport, CliError> {
     // SQLite payload is checked by the store's own integrity check.
     let manifest = clio_backup::read_manifest(path).map_err(|e| CliError::from_am_error(&e))?;
     if manifest.store.backend == "postgres" {
-        clio_backup::verify_archive(path, &mut |payload| {
-            clio_backup::dump_meta::validate_dump_meta_file(payload)
-        })
+        clio_backup::verify_archive(
+            path,
+            &mut |payload| clio_backup::dump_meta::validate_dump_meta_file(payload),
+            &mut |keys| clio_store::refuse_not_a_key_store(keys),
+        )
         .map_err(|e| CliError::from_am_error(&e))
     } else {
-        clio_backup::verify_archive(path, &mut |payload| {
-            clio_store::sqlite_integrity_ok(payload)
-        })
+        clio_backup::verify_archive(
+            path,
+            &mut |payload| clio_store::sqlite_integrity_ok(payload),
+            &mut |keys| clio_store::refuse_not_a_key_store(keys),
+        )
         .map_err(|e| CliError::from_am_error(&e))
     }
 }
@@ -257,3 +263,7 @@ fn render(report: &VerifyReport) -> String {
 #[cfg(test)]
 #[path = "backup_verify_cli_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "backup_verify_key_integrity_tests.rs"]
+mod key_integrity_tests;

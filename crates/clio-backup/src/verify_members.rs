@@ -29,11 +29,11 @@
 
 use crate::container::ArchiveReader;
 use crate::extract::staging_failure;
-use crate::head_sink::HeadSink;
 use crate::staging::{self, StagedFile};
 use crate::verify::{MAGIC_LEN, MemberCheck, SQLITE_MAGIC, corrupt};
 use crate::{KEY_MEMBER, MANIFEST_MEMBER};
 use clio_types::AmError;
+use std::io::Read;
 use std::path::Path;
 
 /// The manifest member: already parsed and validated, so only its size and
@@ -55,42 +55,39 @@ pub(crate) fn manifest_check(
     })
 }
 
-/// The key member: its head must be a SQLite key-store database, its presence
-/// must match what the manifest declared, and its streamed size must match the
-/// size the manifest recorded.
+/// The staged key member: its head must be a SQLite key-store database, its
+/// presence must match what the manifest declared, and its size must match the
+/// size the manifest recorded. Whether its pages hold together is the injected
+/// key-store check's verdict (see `integrity_check`), not this one's.
 pub(crate) fn key_check(
-    reader: &mut ArchiveReader<std::fs::File>,
+    staged: &StagedFile,
     carries: bool,
     recorded: Option<u64>,
 ) -> Result<MemberCheck, AmError> {
-    let mut head = HeadSink::new(MAGIC_LEN);
-    let digest = match reader.read_current(&mut head) {
-        Ok(digest) => digest,
-        Err(error) => return Err(corrupt(KEY_MEMBER, &error)),
-    };
-    let is_key_store = head.head() == SQLITE_MAGIC;
-    let size_matches = recorded.is_some_and(|expected| expected == digest.size);
+    let mut head = Vec::with_capacity(MAGIC_LEN);
+    if let Err(error) = staged.open()?.take(MAGIC_LEN as u64).read_to_end(&mut head) {
+        return Err(staging::io_error("reading the staged key member", &error));
+    }
+    let (size, sha256) = (staged.bytes(), staged.sha256());
+    let is_key_store = head == SQLITE_MAGIC;
+    let size_matches = recorded.is_some_and(|expected| expected == size);
     let head_phrase = if is_key_store { "is" } else { "is not" };
     let detail = if carries && is_key_store && size_matches {
         format!(
-            "{} bytes, digest {}; the manifest records {} bytes for the key member and they \
-             match; the member's head is a SQLite key-store database",
-            digest.size,
-            digest.sha256,
+            "{size} bytes, digest {sha256}; the manifest records {} bytes for the key member \
+             and they match; the member's head is a SQLite key-store database",
             recorded.unwrap_or(0),
         )
     } else if !carries {
         format!(
-            "{} bytes, digest {}; the archive carries a key member the manifest does not \
-             declare; the member's head {head_phrase} a SQLite key-store database",
-            digest.size, digest.sha256,
+            "{size} bytes, digest {sha256}; the archive carries a key member the manifest does \
+             not declare; the member's head {head_phrase} a SQLite key-store database",
         )
     } else if !size_matches {
         match recorded {
             Some(expected) => format!(
                 "the manifest records {expected} bytes for the key member, the member holds \
-                 {}; the member's head {head_phrase} a SQLite key-store database",
-                digest.size,
+                 {size}; the member's head {head_phrase} a SQLite key-store database",
             ),
             None => "manifest field keys.bytes is required when the archive carries a key \
                       member"
@@ -98,8 +95,7 @@ pub(crate) fn key_check(
         }
     } else {
         format!(
-            "{} bytes, digest {}; the member's head {head_phrase} a SQLite key-store database",
-            digest.size, digest.sha256,
+            "{size} bytes, digest {sha256}; the member's head {head_phrase} a SQLite key-store database"
         )
     };
     Ok(MemberCheck {
@@ -107,6 +103,28 @@ pub(crate) fn key_check(
         ok: carries && is_key_store && size_matches,
         detail,
     })
+}
+
+/// An injected check (the store's, or the key store's) called on a staged
+/// member, reported as its own `<member> integrity` verdict.
+pub(crate) fn integrity_check<F>(name: &str, staged: &StagedFile, check: &mut F) -> MemberCheck
+where
+    F: FnMut(&Path) -> Result<(), AmError>,
+{
+    let verdict = check(staged.path());
+    let whose = if name == KEY_MEMBER {
+        "the key store's"
+    } else {
+        "the store's"
+    };
+    MemberCheck {
+        member: format!("{name} integrity"),
+        ok: verdict.is_ok(),
+        detail: match &verdict {
+            Ok(()) => format!("{whose} own integrity check passed"),
+            Err(error) => format!("{whose} own integrity check failed: {error}"),
+        },
+    }
 }
 
 /// A member the manifest does not describe: listed, and never counted as a pass
@@ -129,7 +147,8 @@ pub(crate) fn unlisted_check(
     })
 }
 
-/// Stream the open payload member into an owner-only staged file.
+/// Stream the open payload or key member into an owner-only staged file whose
+/// name carries `tag`.
 ///
 /// The file is adopted only after a clean read and a clean flush. An error on
 /// either path removes the file, because an unadopted staged file has no owner
@@ -148,8 +167,9 @@ pub(crate) fn stage_payload(
     reader: &mut ArchiveReader<std::fs::File>,
     staging_dir: &Path,
     name: &str,
+    tag: &str,
 ) -> Result<StagedFile, AmError> {
-    let (path, mut file) = match staging::begin_staged(staging_dir, "verify-payload") {
+    let (path, mut file) = match staging::begin_staged(staging_dir, tag) {
         Ok(staged) => staged,
         Err(error) => {
             return Err(staging_failure(

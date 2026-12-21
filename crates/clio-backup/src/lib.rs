@@ -38,7 +38,6 @@ pub mod dump_meta;
 pub mod extract;
 mod extract_dump_tables;
 mod free_space;
-pub mod head_sink;
 pub mod inventory;
 mod key_member;
 pub mod manifest;

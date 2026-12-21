@@ -73,7 +73,10 @@ fn a_duplicated_payload_member_is_refused_before_the_second_copy_is_inflated() {
             calls += 1;
             Ok(())
         };
-        refuse(verify_archive(&mixed, &mut integrity), ArchiveCorrupt)
+        refuse(
+            verify_archive(&mixed, &mut integrity, &mut |_| Ok(())),
+            ArchiveCorrupt,
+        )
     };
     assert!(
         message.contains("repeats the member name"),
@@ -109,7 +112,10 @@ fn a_duplicated_payload_member_is_refused_rather_than_read_twice() {
     };
     for (path, label) in [(&same, "identical"), (&mixed, "differing")] {
         calls.set(0);
-        let message = refuse(verify_archive(path, &mut integrity), ArchiveCorrupt);
+        let message = refuse(
+            verify_archive(path, &mut integrity, &mut |_| Ok(())),
+            ArchiveCorrupt,
+        );
         assert!(
             message.contains("repeats the member name"),
             "{label} copies: {message}"
@@ -162,7 +168,10 @@ fn a_duplicated_key_member_is_refused_before_either_key_store_is_read() {
     let scratch = Scratch::new("hostile-dup-keys");
     let path = duplicate_key(&scratch, "dup-keys");
 
-    let message = refuse(verify_archive(&path, &mut integrity_ok), ArchiveCorrupt);
+    let message = refuse(
+        verify_archive(&path, &mut integrity_ok, &mut |_| Ok(())),
+        ArchiveCorrupt,
+    );
 
     assert!(message.contains("repeats the member name"), "{message}");
     assert!(message.contains(KEY_MEMBER), "{message}");
@@ -188,7 +197,10 @@ fn a_duplicated_manifest_member_is_refused_by_the_writer_and_the_reader() {
     raw.extend(vec![0u8; 2 * HEADER_SIZE]);
     let path = hostile_archive(scratch.path(), "dup-manifest", &raw);
 
-    let message = refuse(verify_archive(&path, &mut integrity_ok), ArchiveCorrupt);
+    let message = refuse(
+        verify_archive(&path, &mut integrity_ok, &mut |_| Ok(())),
+        ArchiveCorrupt,
+    );
     assert!(message.contains("repeats the member name"), "{message}");
     assert!(message.contains(MANIFEST_MEMBER), "{message}");
 }

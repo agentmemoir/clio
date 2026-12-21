@@ -75,7 +75,8 @@ fn a_payload_member_that_ends_early_is_refused() {
     let scratch = Scratch::new("verify-short-payload");
     let path = archive_with_short_member(&scratch, "store.db", b"partial payload");
 
-    let error = verify_archive(&path, &mut always_ok).expect_err("a short payload is refused");
+    let error = verify_archive(&path, &mut always_ok, &mut |_| Ok(()))
+        .expect_err("a short payload is refused");
 
     assert_eq!(error.code, ErrorCode::ArchiveCorrupt);
     assert!(error.message.contains("store.db"), "{}", error.message);
@@ -93,7 +94,8 @@ fn a_key_member_that_ends_early_is_refused() {
     let scratch = Scratch::new("verify-short-keys");
     let path = archive_with_short_member(&scratch, crate::KEY_MEMBER, b"SQLite format 3\0ab");
 
-    let error = verify_archive(&path, &mut always_ok).expect_err("a short key member is refused");
+    let error = verify_archive(&path, &mut always_ok, &mut |_| Ok(()))
+        .expect_err("a short key member is refused");
 
     assert_eq!(error.code, ErrorCode::ArchiveCorrupt);
     assert!(
@@ -108,7 +110,8 @@ fn an_unlisted_member_that_ends_early_is_refused() {
     let scratch = Scratch::new("verify-short-unlisted");
     let path = archive_with_short_member(&scratch, "dump/items.txt", b"items\n");
 
-    let error = verify_archive(&path, &mut always_ok).expect_err("a short member is refused");
+    let error = verify_archive(&path, &mut always_ok, &mut |_| Ok(()))
+        .expect_err("a short member is refused");
 
     assert_eq!(error.code, ErrorCode::ArchiveCorrupt);
     assert!(
@@ -151,7 +154,8 @@ fn a_key_member_the_manifest_does_not_declare_is_refused() {
     encoder.write_all(&[0u8; 2 * HEADER_SIZE]).unwrap();
     std::fs::write(&path, encoder.finish().expect("finish")).expect("write");
 
-    let result = verify_archive(&path, &mut always_ok).expect("the manifest still reads");
+    let result =
+        verify_archive(&path, &mut always_ok, &mut |_| Ok(())).expect("the manifest still reads");
 
     assert!(!result.ok, "an undeclared key member must fail");
     assert!(result.failed().contains(&crate::KEY_MEMBER));
@@ -201,7 +205,7 @@ fn a_payload_header_size_the_manifest_does_not_record_is_refused_before_staging(
     let declared = crate::verify::verify_hostile_manifest_tests::PAYLOAD.len() as u64 + 4096;
     let path = archive_with_payload_header(&scratch, declared);
 
-    let error = verify_archive_with_space(&path, &mut always_ok, &|_, _| {
+    let error = verify_archive_with_space(&path, &mut always_ok, &mut always_ok, &|_, _| {
         panic!("the space check must not run for a header-size lie")
     })
     .expect_err("a header size the manifest does not record is refused");
@@ -231,7 +235,7 @@ fn a_smaller_payload_header_is_refused_too() {
     let declared = crate::verify::verify_hostile_manifest_tests::PAYLOAD.len() as u64 - 1;
     let path = archive_with_payload_header(&scratch, declared);
 
-    let error = verify_archive_with_space(&path, &mut always_ok, &|_, _| {
+    let error = verify_archive_with_space(&path, &mut always_ok, &mut always_ok, &|_, _| {
         panic!("the space check must not run for a header-size lie")
     })
     .expect_err("a header size the manifest does not record is refused");
@@ -246,7 +250,7 @@ fn a_payload_that_does_not_fit_is_refused_before_staging() {
     let scratch = Scratch::new("verify-no-room");
     let path = keyless_archive(&scratch);
 
-    let error = verify_archive_with_space(&path, &mut always_ok, &|_, bytes| {
+    let error = verify_archive_with_space(&path, &mut always_ok, &mut always_ok, &|_, bytes| {
         Err(AmError::new(
             ErrorCode::QuotaExceeded,
             format!("{bytes} bytes do not fit"),
@@ -279,7 +283,7 @@ fn a_directory_that_cannot_hold_the_staged_copy_fails_the_verification() {
     std::fs::set_permissions(scratch.path(), std::fs::Permissions::from_mode(0o500))
         .expect("chmod read-only");
 
-    let result = verify_archive(&path, &mut always_ok);
+    let result = verify_archive(&path, &mut always_ok, &mut |_| Ok(()));
 
     std::fs::set_permissions(scratch.path(), std::fs::Permissions::from_mode(0o700))
         .expect("restore");
