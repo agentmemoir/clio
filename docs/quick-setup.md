@@ -1,0 +1,81 @@
+# Quick setup for each agent
+
+This guide connects Clio to one agent. Do the common steps once, then the steps for your agent.
+
+## Common steps
+
+1. Install Clio: `curl -fsSL https://agentmemoir.com/s/clio/install.sh | sh`. The installer puts `clio` in `~/.local/bin`.
+2. Set up Clio: run `clio setup`. Choose `sqlite` for the shortest path. It needs no Docker.
+3. Connect your agent: run the command for your agent in the sections below.
+4. Restart the agent.
+5. Check the connection: ask the agent to list its MCP tools. `store`, `retrieve`, and `compose_context` must appear.
+
+Run `clio install --help` to see the supported harness names.
+
+## Claude Code
+
+Run: `clio install --harness claude`
+
+This runs `claude mcp add` at user scope, so the server is saved in `~/.claude.json`. It also writes the Clio skills to `~/.claude/skills/`.
+
+To remove Clio: `clio uninstall --harness claude`
+
+## Codex
+
+Run: `clio install --harness codex`
+
+This runs `codex mcp add` and writes the server to `~/.codex/config.toml`. It also writes the Clio skills to `~/.agents/skills/`.
+
+The steps above ran against a temporary home. A live run with Codex has not been done yet.
+
+To remove Clio: `clio uninstall --harness codex`
+
+## OpenCode
+
+Run: `clio install --harness opencode`
+
+This runs `opencode mcp add --global` and writes the server to `~/.config/opencode/opencode.json`.
+
+These steps have not been run on the test machine. They come from the README table and the installer source.
+
+To remove Clio: `clio uninstall --harness opencode`
+
+## Cursor
+
+Run: `clio install --harness cursor`
+
+This writes the server to `~/.cursor/mcp.json`. It also writes the Clio skills to `~/.agents/skills/`.
+
+To remove Clio: `clio uninstall --harness cursor`
+
+## GitHub Copilot
+
+Run: `clio install --harness "github copilot"`
+
+Quote the name, because it has a space. On macOS this writes the VS Code user `mcp.json`. If no VS Code profile folder is found, it writes `~/.copilot/mcp-config.json` instead.
+
+To remove Clio: `clio uninstall --harness "github copilot"`
+
+## Antigravity
+
+Run: `clio install --harness antigravity`
+
+This writes the server to `~/.gemini/config/mcp_config.json`. It also writes the Clio skills to `~/.agents/skills/`.
+
+The steps above ran against a temporary home. The Antigravity app was not run.
+
+To remove Clio: `clio uninstall --harness antigravity`
+
+## Hermes
+
+Run: `clio install --harness hermes`
+
+Hermes must be on your `PATH` first. If the `hermes` command is missing, the install prints the manual command to run instead. The server is then saved in `~/.hermes/config.yaml`.
+
+The `hermes` command was not installed on the test machine, so the registration step did not run there.
+
+To remove Clio: `clio uninstall --harness hermes`
+
+## Other MCP clients
+
+For a client that has no `clio install` command, add a stdio server that runs `clio mcp stdio`. See [Setup Options](../README.md#setup-options) in the README.

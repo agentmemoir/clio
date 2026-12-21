@@ -17,6 +17,7 @@ What belongs here is reader-facing reference: the documents a reader consults to
 | [mcp-session-state-inventory.md](mcp-session-state-inventory.md) | One row per field the MCP protocol session owns, its owner and its readers and writers, classified as domain state or as lifecycle and bookkeeping state. |
 | [mcp-tool-result-inventory.md](mcp-tool-result-inventory.md) | One row per bound MCP tool, naming the handler that builds the result, the kind of value it builds, and whether an output schema could describe that value. |
 | [philosophy-eval.md](philosophy-eval.md) | Twenty hand-run scenarios that test whether a behaviour follows the beliefs in `PHILOSOPHY.md`, with a scoring rule for a pass and a fail. |
+| [quick-setup.md](quick-setup.md) | Short steps to connect Clio to each supported agent: Claude Code, Codex, OpenCode, Cursor, GitHub Copilot, Antigravity, and Hermes. |
 | [sync-stalled-pull.md](sync-stalled-pull.md) | How to find and discard the dead letter that stalls a sync pull on a client-encrypted row past the value bound, with the `sync_ack_skip` tool. |
 | [tools-list-pagination.md](tools-list-pagination.md) | The `tools/list` page-size extension, the default and clamped page sizes, the opaque cursor and the view digest it carries, and the requests the server refuses. |
 | [windows-store-paths.md](windows-store-paths.md) | The store paths Clio refuses on Windows: links and junctions at the database or sidecar names and above them, and store paths under a folder-mounted volume. |
