@@ -20,7 +20,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::{Gate, accepts_json};
+use super::{Gate, accepts_json, shared_address};
 use crate::http::HttpConfig;
 use crate::http::http_test_support_tests::{parse_response, request, spawn_server};
 use crate::http_auth::CredentialStore;
@@ -188,6 +188,33 @@ fn a_trusted_proxy_peer_is_never_locked_out() {
         admit_status(&cfg, &throttle, other, "wrong");
     }
     assert_eq!(admit_status(&cfg, &throttle, other, "secret-token"), 429);
+}
+
+/// The per-address connection cap and the lockout read one rule: a loopback
+/// peer and a named proxy are shared by many clients, in either spelling, and
+/// any other address, an unknown one included, is one client.
+#[test]
+fn loopback_and_trusted_proxies_are_the_shared_addresses() {
+    let trusted = [REMOTE];
+    for peer in [
+        "127.0.0.1",
+        "127.0.0.2",
+        "::1",
+        "::ffff:127.0.0.1",
+        "192.0.2.10",
+        "::ffff:192.0.2.10",
+    ] {
+        assert!(
+            shared_address(peer.parse().expect("an address"), &trusted),
+            "{peer}"
+        );
+    }
+    for peer in ["192.0.2.11", "0.0.0.0", "2001:db8::1"] {
+        assert!(
+            !shared_address(peer.parse().expect("an address"), &trusted),
+            "{peer}"
+        );
+    }
 }
 
 #[test]

@@ -23,8 +23,9 @@
 //!   - 2 s header-read slice of that total, clamped to it
 //!     (`DEFAULT_HEAD_DEADLINE_SECS`, `head_deadline_secs`), so a partial
 //!     unauthenticated head cannot hold a slot for the full total
-//!   - 32 concurrent-connection cap (`conn_pool::MAX_CONNECTIONS`); above the
-//!     cap the accept loop answers 503 and closes
+//!   - 32 concurrent-connection cap (`conn_pool::MAX_CONNECTIONS`), 8 per
+//!     peer address many clients do not share; above a cap the accept loop
+//!     answers 503 and closes
 //!   - A streamed answer is bounded by `WRITE_SLICE` per write and by the
 //!     connection cap, not by the request deadline, which stops at the read end
 //!
@@ -45,12 +46,12 @@
 //! Keep this module focused on the Streamable HTTP transport.
 
 pub use self::http_start_guard::has_credential_source;
-use crate::conn_pool::{ConnPool, MAX_CONNECTIONS};
+use crate::conn_pool::{ConnPool, PoolFull};
 use crate::http::http_start_guard::{BindRefusal, bind_refusal, serves_untrusted_network};
 use crate::http_auth::CredentialStore;
 use crate::http_auth_throttle::AuthThrottle;
 use crate::http_candidate::CandidatePost;
-use crate::http_gate::Gate;
+use crate::http_gate::{Gate, shared_address};
 use crate::http_post::{PostBody, PostContext, PostRoute, scoped_state};
 use crate::http_read::{ReadBound, read_body, read_head};
 use crate::protocol::McpHandler;
@@ -217,16 +218,22 @@ where
     let throttle = Arc::new(AuthThrottle::default());
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
-        // `try_acquire` never blocks: a full pool refuses immediately instead
-        // of queueing unbounded work behind slow clients.
-        let Some(slot) = pool.try_acquire() else {
-            refuse_over_cap(&mut stream);
-            continue;
-        };
         // A socket that cannot report its peer is treated as off-machine.
         let peer = stream
             .peer_addr()
             .unwrap_or(SocketAddr::from(([0, 0, 0, 0], 0)));
+        // The slot is charged to the peer address before any byte is read, so
+        // one address cannot hold every slot. `try_acquire_for` never blocks:
+        // a full pool refuses at once instead of queueing behind slow clients.
+        let counted =
+            (!shared_address(peer.ip(), &cfg.trusted_proxies)).then(|| peer.ip().to_canonical());
+        let slot = match pool.try_acquire_for(counted) {
+            Ok(slot) => slot,
+            Err(full) => {
+                refuse_over_cap(&mut stream, full);
+                continue;
+            }
+        };
         let handler = Arc::clone(&handler);
         let cfg = cfg.clone();
         let post = Arc::clone(&post);
@@ -247,14 +254,13 @@ where
     Ok(())
 }
 
-/// Answer a connection accepted above the connection cap with a readable 503
+/// Answer a connection accepted above a connection cap with a readable 503
 /// and close. Best-effort by decision: a peer that never reads must not stall
 /// the accept loop, so the write timeout is short and setup or write failures
 /// just drop the connection.
-fn refuse_over_cap(stream: &mut TcpStream) {
+fn refuse_over_cap(stream: &mut TcpStream, full: PoolFull) {
     let _ = stream.set_write_timeout(Some(REFUSAL_WRITE_SLICE));
-    let message = format!("connection limit reached ({MAX_CONNECTIONS}); retry later");
-    let _ = write_simple(stream, 503, &message);
+    let _ = write_simple(stream, 503, &full.message());
 }
 
 fn handle_conn<P>(

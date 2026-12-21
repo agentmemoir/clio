@@ -9,7 +9,7 @@ use super::http_test_support_tests::{
     spawn_server,
 };
 use super::*;
-use crate::conn_pool::MAX_CONNECTIONS;
+use crate::conn_pool::{MAX_CONNECTIONS, MAX_CONNECTIONS_PER_PEER};
 use crate::http_guard::origin_host_allowed;
 use crate::runtime::McpOpenOptions;
 use clio_config::auth_tokens::{AuthTokenRecord, digest_hex};
@@ -346,6 +346,7 @@ fn resource_bounds_are_pinned_to_the_recorded_values() {
     assert_eq!(MAX_HEAD_BYTES, 64 * 1024, "64 KiB head cap");
     assert_eq!(DEFAULT_DEADLINE_SECS, 30, "30 s total request deadline");
     assert_eq!(MAX_CONNECTIONS, 32, "32 concurrent-connection cap");
+    assert_eq!(MAX_CONNECTIONS_PER_PEER, 8, "8 slots per counted address");
 }
 
 /// The triple every actor scenario writes, so the only difference between them
