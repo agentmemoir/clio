@@ -5,7 +5,8 @@
 //!
 //! This module is responsible for bounding concurrent HTTP transport
 //! connections with a fixed-size pool: at most 32 connections hold a slot at
-//! once, at most 8 of them for one counted peer address, acquisition never
+//! once, at most 8 of them for one counted peer address (an IPv6 peer by its
+//! /64 prefix), acquisition never
 //! blocks, and every slot is released on every exit path.
 //!
 //! ## Owns
@@ -25,7 +26,7 @@
 //! should not require changes here.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -39,8 +40,20 @@ pub(crate) const MAX_CONNECTIONS: usize = 32;
 /// Maximum slots one counted peer address holds at once.
 ///
 /// A slot is taken at accept, before any byte or credential is read, so one
-/// address must not be able to hold every slot. Pinned by a test.
+/// address must not be able to hold every slot. An IPv6 peer is counted by its
+/// /64 prefix (see `charged_address`). Pinned by a test.
 pub(crate) const MAX_CONNECTIONS_PER_PEER: usize = 8;
+
+/// The address a counted peer's slots are charged to: the canonical address,
+/// and for IPv6 its /64 prefix. One IPv6 host usually holds a whole /64 and can
+/// take a new address for every connection, so a count per full address would
+/// not bound it.
+pub(crate) fn charged_address(peer: IpAddr) -> IpAddr {
+    match peer.to_canonical() {
+        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & (u128::MAX << 64))),
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+    }
+}
 
 /// Which cap refused a slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

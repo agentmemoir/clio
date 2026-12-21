@@ -24,7 +24,8 @@
 //!     (`DEFAULT_HEAD_DEADLINE_SECS`, `head_deadline_secs`), so a partial
 //!     unauthenticated head cannot hold a slot for the full total
 //!   - 32 concurrent-connection cap (`conn_pool::MAX_CONNECTIONS`), 8 per
-//!     peer address many clients do not share; above a cap the accept loop
+//!     peer address many clients do not share (an IPv6 peer per /64); above a
+//!     cap the accept loop
 //!     answers 503 and closes
 //!   - A streamed answer is bounded by `WRITE_SLICE` per write and by the
 //!     connection cap, not by the request deadline, which stops at the read end
@@ -46,7 +47,7 @@
 //! Keep this module focused on the Streamable HTTP transport.
 
 pub use self::http_start_guard::has_credential_source;
-use crate::conn_pool::{ConnPool, PoolFull};
+use crate::conn_pool::{ConnPool, PoolFull, charged_address};
 use crate::http::http_start_guard::{BindRefusal, bind_refusal, serves_untrusted_network};
 use crate::http_auth::CredentialStore;
 use crate::http_auth_throttle::AuthThrottle;
@@ -226,7 +227,7 @@ where
         // one address cannot hold every slot. `try_acquire_for` never blocks:
         // a full pool refuses at once instead of queueing behind slow clients.
         let counted =
-            (!shared_address(peer.ip(), &cfg.trusted_proxies)).then(|| peer.ip().to_canonical());
+            (!shared_address(peer.ip(), &cfg.trusted_proxies)).then(|| charged_address(peer.ip()));
         let slot = match pool.try_acquire_for(counted) {
             Ok(slot) => slot,
             Err(full) => {

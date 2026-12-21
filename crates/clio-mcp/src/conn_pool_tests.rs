@@ -22,7 +22,7 @@
 //! Keep this module focused on connection-pool unit tests. The transport-level
 //! behavior of the same cap is covered over real sockets elsewhere.
 
-use super::{ConnPool, MAX_CONNECTIONS, MAX_CONNECTIONS_PER_PEER, PoolFull};
+use super::{ConnPool, MAX_CONNECTIONS, MAX_CONNECTIONS_PER_PEER, PoolFull, charged_address};
 use std::net::IpAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -197,4 +197,36 @@ fn an_uncounted_address_is_held_only_by_the_global_cap() {
     assert_eq!(pool.try_acquire_for(None).err(), Some(PoolFull::Total));
     drop(held);
     assert!(pool.peers().is_empty());
+}
+
+/// An IPv6 host can take a new address in its /64 for every connection, so the
+/// addresses of one /64 share one count; another /64 and an IPv4 address keep
+/// their own, and a mapped IPv4 address is that IPv4 address.
+#[test]
+fn the_addresses_of_one_ipv6_prefix_share_one_count() {
+    let pool = Arc::new(ConnPool::default());
+    let held: Vec<_> = (0..MAX_CONNECTIONS_PER_PEER)
+        .map(|n| {
+            let peer = addr(&format!("2001:db8:0:1::{:x}", n + 1));
+            pool.try_acquire_for(Some(charged_address(peer)))
+                .expect("a slot within the prefix cap")
+        })
+        .collect();
+    assert_eq!(
+        pool.try_acquire_for(Some(charged_address(addr("2001:db8:0:1:ffff::9"))))
+            .err(),
+        Some(PoolFull::Peer),
+        "a fresh address in the same /64 is refused"
+    );
+    assert!(
+        pool.try_acquire_for(Some(charged_address(addr("2001:db8:0:2::1"))))
+            .is_ok(),
+        "another /64 is still served"
+    );
+    assert_eq!(
+        charged_address(addr("::ffff:192.0.2.10")),
+        addr("192.0.2.10")
+    );
+    assert_eq!(charged_address(addr("192.0.2.10")), addr("192.0.2.10"));
+    drop(held);
 }
