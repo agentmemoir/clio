@@ -137,12 +137,12 @@ pub(crate) fn materialize(root: &Path, target: ComposeTarget) -> Result<Vec<Stri
         let (parent_path, name) = split(relative)?;
         let shown = root.join(relative);
         let parent = opened.parent(parent_path)?;
-        let held = Root::hold(parent, name, &shown)?;
+        let mut held = Root::hold(parent, name, &shown)?;
         let existing = held.read_all(&shown)?;
         if !held.still_named(&shown)? {
             return Err(changed_underfoot(&shown));
         }
-        if !held.was_created() && existing.as_slice() != asset.contents.as_bytes() {
+        if !held.was_absent() && existing.as_slice() != asset.contents.as_bytes() {
             let backup = held.backup(&existing, stamp, &shown)?;
             eprintln!(
                 "warning: {} was modified by hand; saved the previous version to {}",

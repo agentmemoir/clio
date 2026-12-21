@@ -5,14 +5,16 @@
 //!
 //! This module is responsible for resolving one compose-root entry once and doing every
 //! later operation on that same held object: the directory walk, the leaf open, the read,
-//! the backup create, and the rewrite.
+//! the backup, and the rewrite.
 //!
 //! ## Owns
 //! - `Root`, the held compose root, and the no-follow walk that reaches a parent directory
-//! - `HeldFile`, the one leaf descriptor named by its parent and its bare name
+//! - `HeldFile`, the one leaf named by its parent and its bare name, held as absent when the
+//!   name is not there (nothing is created to hold it)
 //! - The identity check that says the held object is still the one at that name
-//! - The sibling backup create, which never overwrites an existing name
-//! - The in-place rewrite through the held descriptor, after a truncate
+//! - The sibling backup, written whole and linked in under a name that is not taken
+//! - The rewrite: a synced file beside the leaf, renamed over it (or linked in when the leaf
+//!   was absent), so the name holds the old whole file or the new whole file
 //!
 //! ## Does not own
 //! - Which assets are materialized and what they contain (see `compose_assets`)
@@ -33,15 +35,16 @@
 //! Keep this module focused on one held file inside the compose root.
 
 use rustix::fs::{
-    AtFlags, FileType, Mode, OFlags, SeekFrom, Stat, fstat, fsync, ftruncate, mkdirat, open,
-    openat, seek, statat,
+    AtFlags, FileType, Mode, OFlags, SeekFrom, Stat, fchmod, fstat, fsync, linkat, mkdirat, open,
+    openat, renameat, seek, statat, unlinkat,
 };
 use rustix::io::{Errno, read, write};
 use std::ffi::{OsStr, OsString};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-/// How many numbered backup names are tried before the create is reported as failed.
+/// How many numbered backup names are tried before the backup is reported as failed.
 const MAX_BACKUP_ATTEMPTS: u32 = 64;
 
 /// The held compose root. Every walk starts here, so no later operation resolves an
@@ -95,24 +98,21 @@ impl Root {
         Ok(dir)
     }
 
-    /// Open the leaf `name` in the held `parent` and keep the descriptor. A new name is
-    /// created; an existing one is opened without following a link and without truncating
-    /// it. The returned object records the identity of the file that was opened.
+    /// Hold the leaf `name` in the held `parent`. An existing name is opened without
+    /// following a link and without truncating it, and the returned object records the
+    /// identity of the file that was opened. A missing name is held as absent: nothing is
+    /// created here, so a run that stops after this leaves no empty file under the name.
     pub(crate) fn hold(parent: OwnedFd, name: &OsStr, shown: &Path) -> Result<HeldFile, String> {
-        let create = OFlags::RDWR
-            | OFlags::CREATE
-            | OFlags::EXCL
-            | OFlags::NOFOLLOW
-            | OFlags::NONBLOCK
-            | OFlags::CLOEXEC;
-        let (fd, created) = match openat(&parent, name, create, Mode::from(0o644)) {
-            Ok(fd) => (fd, true),
-            Err(Errno::EXIST) => {
-                let open_existing =
-                    OFlags::RDWR | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-                let fd = openat(&parent, name, open_existing, Mode::empty())
-                    .map_err(|err| format!("cannot write {}: {err}", shown.display()))?;
-                (fd, false)
+        let flags = OFlags::RDWR | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let fd = match openat(&parent, name, flags, Mode::empty()) {
+            Ok(fd) => fd,
+            Err(Errno::NOENT) => {
+                return Ok(HeldFile {
+                    fd: None,
+                    parent,
+                    name: name.to_os_string(),
+                    stat: None,
+                });
             }
             Err(err) => return Err(format!("cannot write {}: {err}", shown.display())),
         };
@@ -131,11 +131,10 @@ impl Root {
             ));
         }
         Ok(HeldFile {
-            fd,
+            fd: Some(fd),
             parent,
             name: name.to_os_string(),
-            stat,
-            created,
+            stat: Some(stat),
         })
     }
 
@@ -153,30 +152,34 @@ impl Root {
     }
 }
 
-/// One open leaf, named by the directory descriptor it was opened from and its bare name.
-/// Every operation after the open acts on the descriptor, never on the path again.
+/// One leaf named by the directory descriptor it was opened from and its bare name. Every
+/// operation acts on the parent descriptor and that bare name, or on the descriptor of the
+/// file it holds. A leaf that was not there is held as absent: `fd` and `stat` are `None`.
 pub(crate) struct HeldFile {
-    fd: OwnedFd,
+    fd: Option<OwnedFd>,
     parent: OwnedFd,
     name: OsString,
-    stat: Stat,
-    created: bool,
+    stat: Option<Stat>,
 }
 
 impl HeldFile {
-    /// Whether this descriptor was created by the hold, so it held no earlier content.
-    pub(crate) fn was_created(&self) -> bool {
-        self.created
+    /// Whether the name was absent when it was held, so the file is new and holds no
+    /// earlier content.
+    pub(crate) fn was_absent(&self) -> bool {
+        self.stat.is_none()
     }
 
-    /// Read every byte of the held file from the start.
+    /// Read every byte of the held file from the start. An absent leaf has no bytes.
     pub(crate) fn read_all(&self, shown: &Path) -> Result<Vec<u8>, String> {
-        seek(&self.fd, SeekFrom::Start(0))
+        let Some(fd) = &self.fd else {
+            return Ok(Vec::new());
+        };
+        seek(fd, SeekFrom::Start(0))
             .map_err(|err| format!("cannot read {}: {err}", shown.display()))?;
         let mut bytes = Vec::new();
         let mut buf = [0_u8; 8192];
         loop {
-            match read(&self.fd, &mut buf[..]) {
+            match read(fd, &mut buf[..]) {
                 Ok(0) => break,
                 Ok(read) => bytes.extend_from_slice(&buf[..read]),
                 Err(Errno::INTR) => {}
@@ -186,19 +189,24 @@ impl HeldFile {
         Ok(bytes)
     }
 
-    /// Whether the name still resolves to the file this descriptor holds. A name that was
-    /// swapped for another file, or removed, is not the object that was read.
+    /// Whether the name still resolves to the file this object holds, or is still absent
+    /// when it was held absent. A name that was swapped for another file, or removed, is
+    /// not the object that was read.
     pub(crate) fn still_named(&self, shown: &Path) -> Result<bool, String> {
         match statat(&self.parent, &self.name, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(stat) => Ok(stat.st_dev == self.stat.st_dev && stat.st_ino == self.stat.st_ino),
-            Err(Errno::NOENT) => Ok(false),
+            Ok(stat) => Ok(self
+                .stat
+                .as_ref()
+                .is_some_and(|held| held.st_dev == stat.st_dev && held.st_ino == stat.st_ino)),
+            Err(Errno::NOENT) => Ok(self.stat.is_none()),
             Err(err) => Err(format!("cannot inspect {}: {err}", shown.display())),
         }
     }
 
-    /// Create a sibling backup of the held file in the same held parent and write `bytes`
-    /// to it. The name has the visible backup shape; an existing name is skipped, never
-    /// overwritten, and the next number is tried. Returns the created bare name.
+    /// Write `bytes` to a synced owner-only file beside the held name, then link that file
+    /// in under the first backup name that is not taken. The backup name has the visible
+    /// backup shape; a taken name is skipped, never overwritten. Returns the created bare
+    /// name. A run that stops part-way leaves no entry under a backup name.
     pub(crate) fn backup(
         &self,
         bytes: &[u8],
@@ -210,18 +218,33 @@ impl HeldFile {
             return Err(format!("cannot back up {}: no file name", shown.display()));
         };
         let base_name = base_name.to_os_string();
-        let flags =
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let (staged, _) = stage(&self.parent, &base_name, bytes, "back up", shown)?;
+        let linked = self.link_backup(&staged, &base_name, shown);
+        let _ = unlinkat(&self.parent, &staged, AtFlags::empty());
+        linked
+    }
+
+    /// Link the staged file in under the first free backup name, starting at `base_name`.
+    fn link_backup(
+        &self,
+        staged: &OsStr,
+        base_name: &OsStr,
+        shown: &Path,
+    ) -> Result<OsString, String> {
         for attempt in 0..=MAX_BACKUP_ATTEMPTS {
             let candidate = match attempt {
-                0 => base_name.clone(),
+                0 => base_name.to_os_string(),
                 n => OsString::from(format!("{}-{n}", base_name.to_string_lossy())),
             };
-            match openat(&self.parent, &candidate, flags, Mode::from(0o600)) {
-                Ok(fd) => {
-                    write_all(&fd, bytes, "back up", shown)?;
-                    fsync(&fd)
-                        .map_err(|err| format!("cannot back up {}: {err}", shown.display()))?;
+            match linkat(
+                &self.parent,
+                staged,
+                &self.parent,
+                &candidate,
+                AtFlags::empty(),
+            ) {
+                Ok(()) => {
+                    let _ = fsync(&self.parent);
                     return Ok(candidate);
                 }
                 Err(Errno::EXIST) => {}
@@ -234,15 +257,92 @@ impl HeldFile {
         ))
     }
 
-    /// Replace every byte of the held file through its descriptor, then report whether the
-    /// name still resolves to the file that was written.
-    pub(crate) fn rewrite(&self, bytes: &[u8], shown: &Path) -> Result<bool, String> {
-        ftruncate(&self.fd, 0).map_err(|err| format!("cannot write {}: {err}", shown.display()))?;
-        seek(&self.fd, SeekFrom::Start(0))
-            .map_err(|err| format!("cannot write {}: {err}", shown.display()))?;
-        write_all(&self.fd, bytes, "write", shown)?;
-        fsync(&self.fd).map_err(|err| format!("cannot write {}: {err}", shown.display()))?;
+    /// Replace every byte of the held name with `bytes`, and report whether the name still
+    /// resolves to the file that was written. The bytes go to a synced file beside the leaf
+    /// with the leaf's mode, which is renamed over it (or linked in when the leaf was absent),
+    /// so the name holds the old whole file or the new whole file, never a truncated one.
+    /// Returns `Ok(false)` without writing when the name no longer resolves to the held file.
+    pub(crate) fn rewrite(&mut self, bytes: &[u8], shown: &Path) -> Result<bool, String> {
+        if !self.still_named(shown)? {
+            return Ok(false);
+        }
+        let mode = self
+            .stat
+            .as_ref()
+            .map_or(Mode::from_raw_mode(0o644), |stat| {
+                Mode::from_raw_mode(stat.st_mode & 0o7777)
+            });
+        let (staged, fd) = stage(&self.parent, &self.name, bytes, "write", shown)?;
+        let placed = fchmod(&fd, mode)
+            .map_err(|err| format!("cannot write {}: {err}", shown.display()))
+            .and_then(|()| self.place(&staged, shown));
+        let _ = unlinkat(&self.parent, &staged, AtFlags::empty());
+        if !placed? {
+            return Ok(false);
+        }
+        let stat = fstat(&fd).map_err(|err| format!("cannot write {}: {err}", shown.display()))?;
+        self.fd = Some(fd);
+        self.stat = Some(stat);
+        let _ = fsync(&self.parent);
         self.still_named(shown)
+    }
+
+    /// Move the staged file under the held name: a rename over the held file, or a link when
+    /// the name was absent. `Ok(false)` means the name changed underfoot.
+    fn place(&self, staged: &OsStr, shown: &Path) -> Result<bool, String> {
+        let placed = if self.stat.is_some() {
+            renameat(&self.parent, staged, &self.parent, &self.name)
+        } else {
+            linkat(
+                &self.parent,
+                staged,
+                &self.parent,
+                &self.name,
+                AtFlags::empty(),
+            )
+        };
+        match placed {
+            Ok(()) => Ok(true),
+            Err(Errno::EXIST | Errno::NOENT) => Ok(false),
+            Err(err) => Err(format!("cannot write {}: {err}", shown.display())),
+        }
+    }
+}
+
+/// Write `bytes` to a new owner-only file beside the leaf named `base`, sync it, and return its
+/// bare name and its descriptor. The name is unique to this process and call; a name already
+/// taken is skipped. A file that cannot be written or synced is removed again.
+fn stage(
+    parent: &OwnedFd,
+    base: &OsStr,
+    bytes: &[u8],
+    action: &str,
+    shown: &Path,
+) -> Result<(OsString, OwnedFd), String> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let flags = OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    loop {
+        let mut name = OsString::from(".");
+        name.push(base);
+        name.push(format!(
+            ".{}.{}.new",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        match openat(parent, &name, flags, Mode::from(0o600)) {
+            Ok(fd) => {
+                let synced = write_all(&fd, bytes, action, shown).and_then(|()| {
+                    fsync(&fd).map_err(|err| format!("cannot {action} {}: {err}", shown.display()))
+                });
+                if let Err(err) = synced {
+                    let _ = unlinkat(parent, &name, AtFlags::empty());
+                    return Err(err);
+                }
+                return Ok((name, fd));
+            }
+            Err(Errno::EXIST) => {}
+            Err(err) => return Err(format!("cannot {action} {}: {err}", shown.display())),
+        }
     }
 }
 

@@ -7,17 +7,14 @@
 //! a backup: an entry already holding the backup name is refused, whether it is
 //! a regular file, a working symlink, or a dangling symlink; a name with no
 //! entry receives the source's bytes and permission bits; and the copy is never
-//! readable by anyone the source is not, not even for the instant between the
-//! create and the write.
+//! readable by anyone the source is not, not even while it is being written.
 //!
 //! ## Owns
-//! - The refuse-an-existing-entry tests, driving the create that performs the
-//!   refusal with an explicit target, and one that drives the copy `write_backup`
-//!   so a plain copy at the copy site cannot stay green
+//! - The refuse-an-existing-entry tests, driving `write_backup` with an explicit
+//!   target, and one that drives the copy so a plain copy at the copy site cannot
+//!   stay green
 //! - The fresh-name success test, driving `write_backup` with an explicit target
-//! - The creation-time mode test, which drives the `create_backup` seam and
-//!   reads the mode off the descriptor the create returned, so widening is
-//!   observed before any later step could tighten it
+//! - The mode test: the copy ends with exactly the source's permission bits
 //! - The two tests that drive the shipped `backup_file` entry point: the file it
 //!   produces, and the state it leaves when a step fails
 //!
@@ -100,17 +97,6 @@ pub(super) fn mode_bits(path: &Path) -> u32 {
         & 0o7777
 }
 
-/// The permission bits of the entry an open descriptor names, so the mode is
-/// read through the descriptor the create returned and not by a path lookup
-/// that may name a different entry.
-fn mode_from(file: &fs::File) -> u32 {
-    file.metadata()
-        .expect("the open entry can be inspected")
-        .permissions()
-        .mode()
-        & 0o7777
-}
-
 /// Every `.clio-backup-` entry in `dir`, sorted. `backup_file` chooses the
 /// stamp from the clock, so a test reads whatever name it chose rather than
 /// asserting on a stamp of its own.
@@ -138,14 +124,6 @@ fn assert_refused<T: std::fmt::Debug>(result: Result<T, WriteError>) {
     );
 }
 
-/// The permissions the copy asks for: read from the source, which is what the
-/// production code does with the handle it already holds.
-fn source_permissions(source: &Path) -> fs::Permissions {
-    fs::metadata(source)
-        .expect("the source can be inspected")
-        .permissions()
-}
-
 /// A link planted at the backup name must not be followed: the file it points
 /// at keeps its bytes and the link itself survives, so the copy reaches neither
 /// the victim nor the entry.
@@ -157,7 +135,7 @@ fn a_symlink_at_the_backup_name_is_refused_and_leaves_its_victim_untouched() {
     let victim_before = fs::read(&victim).expect("victim can be read");
     symlink(&victim, &target).expect("a symlink can be planted at the backup name");
 
-    assert_refused(create_backup(&target, &source_permissions(&source)));
+    assert_refused(write_backup(&source, &target));
 
     assert_eq!(
         fs::read(&victim).expect("victim can be read"),
@@ -187,7 +165,7 @@ fn a_dangling_symlink_at_the_backup_name_is_refused() {
     let absent = scratch.path("never-created.json");
     symlink(&absent, &target).expect("a dangling symlink can be planted");
 
-    assert_refused(create_backup(&target, &source_permissions(&source)));
+    assert_refused(write_backup(&source, &target));
 
     assert!(
         fs::symlink_metadata(&target)
@@ -216,7 +194,7 @@ fn a_regular_file_at_the_backup_name_is_refused() {
     let existing: &[u8] = b"an earlier backup";
     fs::write(&target, existing).expect("an existing entry can be written");
 
-    assert_refused(create_backup(&target, &source_permissions(&source)));
+    assert_refused(write_backup(&source, &target));
 
     assert_eq!(
         fs::read(&target).expect("the existing entry can be read"),
@@ -258,32 +236,21 @@ fn a_fresh_backup_name_holds_the_source_bytes_and_mode() {
     );
 }
 
-/// The backup is never readable by anyone the source is not, for no interval
-/// at all: the mode is one of the bits the create syscall is asked for, so the
-/// entry does not exist at any instant with a wider mode than the source.
-///
-/// The assertion reads the mode off the descriptor the create returned, before
-/// anything is written to it, so a mode applied later — even immediately
-/// afterwards, as a `set_permissions` right after the create would — cannot
-/// satisfy it. Only `O_CREAT` carrying the source's bits can.
+/// The copy is staged owner-only and given the source's exact bits before it is
+/// linked in, so the entry under the backup name never holds a wider mode than the
+/// source, and its final mode is the source's.
 #[test]
-fn a_backup_is_never_created_wider_than_its_source() {
+fn a_backup_is_never_wider_than_its_source() {
     let scratch = Scratch::new("widening");
     let (source, target) = fixtures(&scratch);
-    let source_mode = 0o600;
-    fs::set_permissions(&source, fs::Permissions::from_mode(source_mode)).expect("mode can be set");
-    let permissions = fs::metadata(&source)
-        .expect("source can be inspected")
-        .permissions();
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o600)).expect("mode can be set");
 
-    let created = create_backup(&target, &permissions).expect("a fresh name is created");
-    let creation_mode = mode_from(&created);
+    write_backup(&source, &target).expect("a fresh name is created");
 
     assert_eq!(
-        creation_mode & !source_mode,
-        0,
-        "the backup must be created with no permission bit the source \
-         {source_mode:#o} lacks; the creation mode was {creation_mode:#o}"
+        mode_bits(&target),
+        0o600,
+        "the backup must carry exactly the source's permission bits"
     );
 }
 

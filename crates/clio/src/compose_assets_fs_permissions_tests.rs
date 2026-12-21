@@ -57,24 +57,23 @@ fn a_leaf_that_cannot_be_created_is_reported() {
         .expect("hold the read-only directory");
     let shown = locked.join("new.sql");
 
-    let outcome = Root::hold(parent, OsStr::new("new.sql"), &shown);
+    let mut held = Root::hold(parent, OsStr::new("new.sql"), &shown)
+        .expect("an absent name is held without creating it");
+    assert!(held.was_absent(), "the name is absent");
+    let outcome = held.rewrite(b"", &shown);
     if refused {
-        let err = outcome
-            .map(|_| ())
-            .expect_err("a file cannot be created in a read-only directory");
-
+        let err = outcome.expect_err("a file cannot be created in a read-only directory");
         assert!(err.contains("cannot write"), "{err}");
         assert!(
             !shown.exists(),
-            "the refused hold creates nothing at the asset name"
+            "the refused write leaves nothing at the asset name"
         );
     } else {
-        let held = outcome.expect("a process that bypasses the mode bits creates the file");
-        assert!(held.was_created(), "the held file is the one just created");
         assert!(
-            held.read_all(&shown).expect("read the new file").is_empty(),
-            "the created file holds no bytes yet"
+            outcome.expect("a process that bypasses the mode bits writes the file"),
+            "the name was still absent"
         );
+        assert!(shown.exists(), "the file is written under the name");
     }
     set_mode(&locked, 0o755);
     let _ = std::fs::remove_dir_all(&root);

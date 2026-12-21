@@ -29,6 +29,7 @@
 use crate::compose_assets;
 use rustix::fs::{FileType, Mode, OFlags, fstat, open};
 use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 /// The generated `.env`. Populated from the effective config where applicable
@@ -121,11 +122,10 @@ fn marker_absent(path: &Path, action: &str) -> Result<bool, String> {
 
 /// Open the marker on the entry the name holds: `NOFOLLOW` refuses a symlink,
 /// and the descriptor is confirmed to be a regular file with no other name
-/// sharing it before any byte moves through it. `NONBLOCK` covers the write
-/// path, where `O_WRONLY` on a writerless fifo would otherwise block; the read
-/// path opens a fifo fine and the descriptor type check is what refuses it.
-/// The held form in `compose_assets_fs` cannot stand in here,
-/// because it creates the leaf it opens and so cannot report absence as absence.
+/// sharing it before any byte moves through it. `NONBLOCK` keeps the open from
+/// waiting on a fifo; the descriptor type check is what refuses it. This module
+/// reads the marker by name and reports absence as absence, so the held form in
+/// `compose_assets_fs` is not used here.
 fn open_marker(path: &Path, access: OFlags, action: &str) -> Result<std::fs::File, String> {
     let flags = access | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let fd = open(path, flags, Mode::from(0o644))
@@ -145,16 +145,35 @@ fn open_marker(path: &Path, access: OFlags, action: &str) -> Result<std::fs::Fil
     Ok(std::fs::File::from(fd))
 }
 
-/// Record the selection after `up` succeeds. An existing regular marker is
-/// replaced in place, so a second `up` on the same root records the new choice.
+/// Record the selection after `up` succeeds. The marker is replaced whole: the selection goes
+/// to a synced file beside it that is renamed over it, so a second `up` on the same root records
+/// the new choice, and a stopped run leaves the previous marker in place. An existing marker
+/// keeps its mode; a new one is created with mode 0644.
 pub(crate) fn write_marker(root: &Path, selection: &str) -> Result<(), String> {
     let path = root.join(MARKER_FILE);
     marker_absent(&path, "write")?;
-    let mut marker = open_marker(&path, OFlags::WRONLY | OFlags::CREATE, "write")?;
-    marker
-        .set_len(0)
-        .and_then(|()| marker.write_all(format!("{selection}\n").as_bytes()))
-        .map_err(|e| format!("cannot write {MARKER_FILE}: {e}"))
+    let mode = std::fs::metadata(&path).map_or(0o644, |stat| stat.permissions().mode() & 0o7777);
+    clio_config::secret_key_file::publish_replace(
+        &path,
+        |file| {
+            file.write_all(format!("{selection}\n").as_bytes())?;
+            file.set_permissions(std::fs::Permissions::from_mode(mode))
+        },
+        marker_write_error,
+    )
+    .map_err(|err| err.message)
+}
+
+/// A selection marker that could not be written.
+fn marker_write_error(
+    _path: &Path,
+    action: &str,
+    err: &std::io::Error,
+) -> clio_config::error::AmError {
+    clio_config::error::AmError::new(
+        clio_config::error::ErrorCode::Internal,
+        format!("cannot {action} {MARKER_FILE}: {err}"),
+    )
 }
 
 /// Read the recorded selection: `Ok(None)` when there is no marker, an error
@@ -185,3 +204,11 @@ pub(crate) fn read_marker(root: &Path) -> Option<String> {
 #[cfg(test)]
 #[path = "compose_env_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "compose_env_marker_stop_tests.rs"]
+mod marker_stop_tests;
+
+#[cfg(test)]
+#[path = "in_place_write_guard_tests.rs"]
+mod in_place_write_guard_tests;

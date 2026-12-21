@@ -44,7 +44,7 @@ use crate::agent_harness_atomic_write::AnchoredTarget;
 mod backup;
 pub(crate) use backup::backup_file;
 #[cfg(all(test, unix))]
-use backup::{backup_file_at, create_backup, write_backup};
+use backup::{backup_file_at, write_backup};
 
 /// Why a config edit did not happen.
 #[derive(Debug)]
@@ -409,6 +409,10 @@ pub(crate) fn io_error(action: &str, path: &Path, err: &std::io::Error) -> Write
 #[cfg(test)]
 #[path = "agent_harness_write_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "agent_harness_write_jsonc_tests.rs"]
+mod jsonc_tests;
 
 #[cfg(all(test, unix))]
 #[path = "agent_harness_write_toctou_tests.rs"]
