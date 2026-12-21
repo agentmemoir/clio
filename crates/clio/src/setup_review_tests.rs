@@ -339,7 +339,7 @@ fn a_review_question_with_no_input_names_the_equivalent_flag() {
         .with_pasted_secrets(&["pw"])
         .typing(answered_then(""))
         .review();
-    let reason = run.signal().map(Signal::reason).unwrap_or_default();
+    let reason = run.signal().map_or_default(Signal::reason);
     assert!(
         reason.contains("Write these settings and start the containers?"),
         "the message names the question that ran out of input: {reason}"

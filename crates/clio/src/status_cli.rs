@@ -113,7 +113,7 @@ fn status_with(raw: &[String], deps: &dyn StatusDeps) -> ExitCode {
             }
         }
         Err(error) => {
-            report_surface_usage_error(&error, raw);
+            let _ = report_surface_usage_error(&error, raw);
             error.exit_code()
         }
     }
@@ -372,8 +372,7 @@ fn build_setup(rt: &clio_config::Runtime, path: Option<&Path>) -> SetupView {
 fn service_conf(rt: &clio_config::Runtime, name: &str) -> Option<ServiceConf> {
     let read = |field: &str| {
         rt.deployment_field(&format!("{name}.{field}"))
-            .map(scalar)
-            .unwrap_or_default()
+            .map_or_default(scalar)
     };
     let conf = ServiceConf {
         provider: read("provider"),

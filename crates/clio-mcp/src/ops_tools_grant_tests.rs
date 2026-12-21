@@ -115,8 +115,7 @@ pub(super) fn has_finding(value: &Value, code: &str) -> bool {
 fn plan_notes(plan: &Value) -> Vec<&str> {
     plan["notes"]
         .as_array()
-        .map(|notes| notes.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default()
+        .map_or_default(|notes| notes.iter().filter_map(Value::as_str).collect())
 }
 
 /// Error codes only the seeded foreign bank can carry, so a note or a body that
@@ -372,8 +371,7 @@ fn bound_verify_and_doctor_without_bank_never_scope_to_a_foreign_bank() {
     assert_eq!(doctor["bank"], "bank-a", "{doctor}");
     let actions: Vec<&str> = doctor["actions"]
         .as_array()
-        .map(|actions| actions.iter().filter_map(|a| a["id"].as_str()).collect())
-        .unwrap_or_default();
+        .map_or_default(|actions| actions.iter().filter_map(|a| a["id"].as_str()).collect());
     assert!(
         !actions.contains(&"drop_orphan_assoc_edge"),
         "doctor planned the foreign bank's repair: {doctor}"

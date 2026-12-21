@@ -162,13 +162,12 @@ pub(crate) fn task_upsert(state: &McpState, args: &Value) -> Result<Value, AmErr
     let steps: Vec<String> = args
         .get("steps")
         .and_then(Value::as_array)
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(Value::as_str)
                 .map(str::to_owned)
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let signals = StoreSignals::new(Arc::clone(&state.store), Arc::clone(&state.index));
     let context = opt_context(args, "context")?;
     let t_args = clio_history::TaskUpsertArgs {

@@ -290,14 +290,13 @@ fn a_dry_run_writes_nothing_and_prints_the_plan() {
         payload["estimated_bytes_needed"].as_u64().unwrap_or(0) > 0,
         "{payload}"
     );
-    let archives: Vec<String> = std::fs::read_dir(scratch.join("backups"))
-        .map(|entries| {
+    let archives: Vec<String> =
+        std::fs::read_dir(scratch.join("backups")).map_or_default(|entries| {
             entries
                 .flatten()
                 .map(|entry| entry.file_name().to_string_lossy().into_owned())
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     assert!(
         archives.is_empty(),
         "a dry run writes nothing: {archives:?}"

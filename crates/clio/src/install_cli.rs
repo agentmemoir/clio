@@ -302,9 +302,7 @@ fn run_direct_write(
         },
         // Uninstall removes by name, so the executable feeds only the manual
         // refusal snippet. When it cannot be resolved, uninstall still runs.
-        Verb::Uninstall => exe()
-            .map(|path| agent_harness::server_argv(&path))
-            .unwrap_or_default(),
+        Verb::Uninstall => exe().map_or_default(|path| agent_harness::server_argv(&path)),
     };
     match direct_write_outcome_text(verb, record, &config, &argv) {
         Ok(message) => {

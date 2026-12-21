@@ -105,7 +105,7 @@ pub fn maintenance_status(
     let (dirty_ancestors, refreshing, last_error) = match (tree, item_id) {
         (Some(t), Some(id)) => {
             let leaf_nid = t.leaf_node_id_for_item(id);
-            let ancestors = leaf_nid.map(|nid| t.ancestors_of(nid)).unwrap_or_default();
+            let ancestors = leaf_nid.map_or_default(|nid| t.ancestors_of(nid));
             let mut dirty = Vec::new();
             let mut refreshing = Vec::new();
             let mut last_error = None;

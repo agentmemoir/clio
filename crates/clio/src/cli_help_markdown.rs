@@ -148,8 +148,7 @@ fn push_options(page: &mut String, heading: &str, flags: &[&Flag]) {
         shown.push(flag.long);
         let default = flag
             .default
-            .map(|default| format!("`{}`", table_cell(default)))
-            .unwrap_or_default();
+            .map_or_default(|default| format!("`{}`", table_cell(default)));
         page.push_str("| `");
         page.push_str(&table_cell(&flag_option_token(flag)));
         page.push_str("` | ");

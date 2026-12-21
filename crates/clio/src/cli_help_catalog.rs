@@ -59,7 +59,7 @@ pub(crate) fn catalog() -> Value {
     let tools: Vec<Value> = pack
         .get("tools")
         .and_then(Value::as_array)
-        .map(|tools| {
+        .map_or_default(|tools| {
             tools
                 .iter()
                 .map(|tool| {
@@ -70,8 +70,7 @@ pub(crate) fn catalog() -> Value {
                     tool
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let commands: Vec<Value> = crate::cli_help::command_bindings()
         .iter()
         .map(|(command, tool)| json!({ "command": command, "tool": tool }))

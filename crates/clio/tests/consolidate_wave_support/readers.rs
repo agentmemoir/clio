@@ -113,10 +113,9 @@ pub fn hit_ids(recall: &Value) -> Vec<String> {
 pub fn suppressed_raw_ids(recall: &Value) -> Vec<String> {
     recall["dedup"]["suppressed_raw_ids"]
         .as_array()
-        .map(|ids| {
+        .map_or_default(|ids| {
             ids.iter()
                 .filter_map(|id| id.as_str().map(str::to_owned))
                 .collect()
         })
-        .unwrap_or_default()
 }

@@ -96,8 +96,7 @@ pub(super) fn render(archive: &CreateReport, facts: &SnapshotView) -> String {
     let store_schema = facts
         .schema
         .as_deref()
-        .map(|schema| format!(" · store schema {schema}"))
-        .unwrap_or_default();
+        .map_or_default(|schema| format!(" · store schema {schema}"));
     let mut lines = vec![format!(
         "snapshot {} -> {}\n  payload {} B · archive {} B · ratio {}x · {} ms\n  counts {} \
          tables (items {}, triples {})\n  backend {}{store_schema} · keys {keys} · schema \

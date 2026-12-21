@@ -287,7 +287,7 @@ fn rs_files_under(root: &Path) -> (Vec<ReadFile>, Vec<Refusal>) {
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(err) => {
-                refusals.push((dir.clone(), UNLISTABLE_DIR, err.to_string()));
+                refusals.push((dir, UNLISTABLE_DIR, err.to_string()));
                 continue;
             }
         };

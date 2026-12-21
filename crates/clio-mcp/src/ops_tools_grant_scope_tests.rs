@@ -233,8 +233,7 @@ fn bound_verify_and_doctor_with_an_explicit_granted_bank_stay_scoped() {
     assert_eq!(doctor["bank"], "bank-a", "{doctor}");
     let actions: Vec<&str> = doctor["actions"]
         .as_array()
-        .map(|actions| actions.iter().filter_map(|a| a["id"].as_str()).collect())
-        .unwrap_or_default();
+        .map_or_default(|actions| actions.iter().filter_map(|a| a["id"].as_str()).collect());
     assert!(
         !actions.contains(&"drop_orphan_assoc_edge"),
         "doctor planned work outside the named bank: {doctor}"
@@ -252,15 +251,12 @@ fn two_bank_store() -> Arc<McpState> {
 
 /// A report's bank inventory, sorted: catalog order is not part of the contract.
 fn sorted_report_banks(report: &Value) -> Vec<String> {
-    let mut banks: Vec<String> = report["banks"]
-        .as_array()
-        .map(|banks| {
-            banks
-                .iter()
-                .filter_map(|bank| bank.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut banks: Vec<String> = report["banks"].as_array().map_or_default(|banks| {
+        banks
+            .iter()
+            .filter_map(|bank| bank.as_str().map(str::to_owned))
+            .collect()
+    });
     banks.sort();
     banks
 }
@@ -321,8 +317,7 @@ fn unbound_reindex_without_bank_and_shared_enabled_sweeps_the_whole_store() {
 fn report_notes(report: &Value) -> Vec<&str> {
     report["notes"]
         .as_array()
-        .map(|notes| notes.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default()
+        .map_or_default(|notes| notes.iter().filter_map(Value::as_str).collect())
 }
 
 /// `verify` publishes `notes` too, so a bound caller must not read another

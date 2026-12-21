@@ -58,7 +58,7 @@ impl HubDistillEngine {
                 continue;
             }
             *degree.entry(edge.source_id.clone()).or_default() += 1;
-            *degree.entry(edge.target_id.clone()).or_default() += 1;
+            *degree.entry(edge.target_id).or_default() += 1;
         }
         let limit = policy.hub_degree_limit as usize;
         Ok(degree
@@ -103,9 +103,9 @@ impl HubDistillEngine {
                 continue;
             }
             let neighbor = if edge.source_id == hub_id {
-                edge.target_id.clone()
+                edge.target_id
             } else {
-                edge.source_id.clone()
+                edge.source_id
             };
             ranked.push((eff, neighbor));
         }

@@ -219,8 +219,7 @@ fn backend_of(entries: &[(String, Value)]) -> String {
     entries
         .iter()
         .find(|(path, _)| path == "backend")
-        .map(|(_, value)| value.as_str().unwrap_or_default().to_owned())
-        .unwrap_or_default()
+        .map_or_default(|(_, value)| value.as_str().unwrap_or_default().to_owned())
 }
 
 /// The watched rows the database scope drops, minus the address row itself.

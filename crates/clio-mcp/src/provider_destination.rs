@@ -135,7 +135,7 @@ pub(crate) fn refuse_private_allow_hosts(path: &str, value: &Value) -> Result<()
     if path != "provider.allow_hosts" {
         return Ok(());
     }
-    let entries = value.as_array().map(Vec::as_slice).unwrap_or_default();
+    let entries = value.as_array().map_or_default(Vec::as_slice);
     for entry in entries.iter().filter_map(Value::as_str) {
         let host = normalise_host(entry);
         let bare = host
@@ -272,7 +272,7 @@ pub(crate) fn allow_hosts_in(runtime: &clio_config::Runtime) -> Vec<String> {
     let hosts: Vec<String> = effective
         .pointer(ALLOW_HOSTS_POINTER)
         .and_then(Value::as_array)
-        .map(|entries| {
+        .map_or_default(|entries| {
             entries
                 .iter()
                 .filter_map(Value::as_str)
@@ -280,8 +280,7 @@ pub(crate) fn allow_hosts_in(runtime: &clio_config::Runtime) -> Vec<String> {
                 .filter(|host| !host.is_empty())
                 .map(str::to_owned)
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     if hosts.is_empty() {
         return vec![BUILT_IN_PROVIDER_HOST.to_owned()];
     }

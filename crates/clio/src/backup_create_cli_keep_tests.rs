@@ -55,14 +55,12 @@ fn timed_archives(scratch: &Scratch, count: usize) -> Vec<String> {
 
 /// The archive ids still on disk in the backup directory, sorted.
 fn present(scratch: &Scratch) -> Vec<String> {
-    let mut ids: Vec<String> = std::fs::read_dir(backups(scratch))
-        .map(|entries| {
-            entries
-                .flatten()
-                .filter_map(|entry| clio_backup::snapshot_id_of(&entry.path()))
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut ids: Vec<String> = std::fs::read_dir(backups(scratch)).map_or_default(|entries| {
+        entries
+            .flatten()
+            .filter_map(|entry| clio_backup::snapshot_id_of(&entry.path()))
+            .collect()
+    });
     ids.sort();
     ids
 }

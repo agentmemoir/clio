@@ -224,14 +224,11 @@ fn a_remember_behind_a_full_backlog_is_recallable_by_the_next_command() {
         String::from_utf8_lossy(&recalled.stderr)
     );
     let hits = json_stdout(&recalled);
-    let ids: Vec<&str> = hits["hits"]
-        .as_array()
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|row| row["item_id"].as_str())
-                .collect()
-        })
-        .unwrap_or_default();
+    let ids: Vec<&str> = hits["hits"].as_array().map_or_default(|rows| {
+        rows.iter()
+            .filter_map(|row| row["item_id"].as_str())
+            .collect()
+    });
     assert!(
         ids.contains(&id.as_str()),
         "the just-written item must be recallable by the next command; got {ids:?} from {hits}"
@@ -325,14 +322,11 @@ fn a_batch_behind_a_full_backlog_is_recallable_by_the_next_command() {
         String::from_utf8_lossy(&recalled.stderr)
     );
     let hits = json_stdout(&recalled);
-    let found: Vec<&str> = hits["hits"]
-        .as_array()
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|row| row["item_id"].as_str())
-                .collect()
-        })
-        .unwrap_or_default();
+    let found: Vec<&str> = hits["hits"].as_array().map_or_default(|rows| {
+        rows.iter()
+            .filter_map(|row| row["item_id"].as_str())
+            .collect()
+    });
     for id in &ids {
         assert!(
             found.contains(&id.as_str()),

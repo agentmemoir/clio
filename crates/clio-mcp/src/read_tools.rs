@@ -111,15 +111,12 @@ pub(crate) fn opt_usize(args: &Value, key: &str) -> Option<usize> {
 
 /// String-array argument; non-string entries are skipped (never fails).
 pub(crate) fn str_list(args: &Value, key: &str) -> Vec<String> {
-    args.get(key)
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
+    args.get(key).and_then(Value::as_array).map_or_default(|a| {
+        a.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    })
 }
 
 /// Parse the optional `time_axis` argument (default `valid`).

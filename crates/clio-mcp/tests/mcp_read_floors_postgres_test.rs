@@ -82,14 +82,11 @@ fn store_args(bank: &str, id: &str, gist: &str) -> Value {
 }
 
 fn hit_ids(payload: &Value) -> Vec<String> {
-    payload["hits"]
-        .as_array()
-        .map(|hits| {
-            hits.iter()
-                .filter_map(|hit| hit["item_id"].as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
+    payload["hits"].as_array().map_or_default(|hits| {
+        hits.iter()
+            .filter_map(|hit| hit["item_id"].as_str().map(str::to_owned))
+            .collect()
+    })
 }
 
 /// The raw backend `ts_rank_cd` the lexical arm reads for one id, straight from
