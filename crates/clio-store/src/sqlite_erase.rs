@@ -76,6 +76,7 @@ use crate::sqlite_erase_purge::{
     select_subject_banks, write_persona_erase_tombstone,
 };
 use crate::sqlite_erase_records::select_belief_banks;
+use crate::sqlite_erase_tombstone::insert_tombstone;
 use crate::sqlite_erase_triples::{dead_letter_holds_subject, purge_sync_copies};
 use clio_types::{AmError, ErrorCode};
 use rusqlite::{Connection, OptionalExtension};
@@ -414,35 +415,6 @@ fn erase_subject_tx(
         persona_context_rows_purged: persona_rows,
         tombstones_written: tombstones,
     })
-}
-
-fn insert_tombstone(
-    tx: &rusqlite::Transaction<'_>,
-    spec: &SubjectEraseSpec<'_>,
-    subject_hash: &str,
-    item_hash: Option<&str>,
-    category: Option<&str>,
-) -> Result<(), AmError> {
-    let suffix = item_hash.unwrap_or(subject_hash);
-    tx.execute(
-        "INSERT INTO compliance_tombstones (
-            id, bank_id, request_id, legal_basis, subject_hash, item_id_hash,
-            category, reason_code, deleted_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![
-            format!("ct-{}-{}", spec.request_id, suffix),
-            spec.bank_id,
-            spec.request_id,
-            spec.legal_basis,
-            subject_hash,
-            item_hash,
-            category,
-            spec.reason_code,
-            spec.deleted_at,
-        ],
-    )
-    .am("tombstone insert")?;
-    Ok(())
 }
 
 #[cfg(test)]

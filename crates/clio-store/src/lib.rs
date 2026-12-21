@@ -184,6 +184,7 @@ mod sqlite_envelope;
 mod sqlite_erase;
 mod sqlite_erase_purge;
 mod sqlite_erase_records;
+mod sqlite_erase_tombstone;
 mod sqlite_erase_triples;
 mod sqlite_history_read;
 mod sqlite_history_triple;
