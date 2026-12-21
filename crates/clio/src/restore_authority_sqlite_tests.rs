@@ -399,3 +399,50 @@ fn a_plaintext_dead_letter_of_a_denied_subject_refuses_the_archive() {
     );
     assert_eq!(verdict(&blanked), Ok(()));
 }
+
+#[test]
+fn a_payload_that_is_not_a_sqlite_database_is_refused() {
+    let scratch = Scratch::new("payload-not-sqlite");
+    let salt = deployment_salt(&scratch);
+    let payload = scratch.join("store.db");
+    std::fs::write(&payload, vec![0x5a; 4096]).expect("write the payload");
+    let key = empty_key_store(&scratch);
+    let built = build_sqlite_archive(&scratch, &payload, Some(&key), Some(authority(&salt)), None);
+
+    assert!(classify_archive(&salt, &built.path, &built.manifest).is_err());
+}
+
+#[test]
+fn a_key_store_without_a_key_column_treats_every_slot_as_live() {
+    let scratch = Scratch::new("key-store-no-key-column");
+    let salt = deployment_salt(&scratch);
+    let subject = "subject-no-key-column";
+    let payload = scratch.join("store.db");
+    sqlite_file(
+        &payload,
+        &[
+            "CREATE TABLE items (id TEXT PRIMARY KEY, subject_id TEXT)",
+            &format!("INSERT INTO items VALUES ('i-1', '{subject}')"),
+        ],
+    );
+    let key = scratch.join("keys.kms.db");
+    sqlite_file(
+        &key,
+        &[
+            "CREATE TABLE slots (subject_id TEXT PRIMARY KEY)",
+            &format!("INSERT INTO slots VALUES ('{subject}')"),
+        ],
+    );
+    let built = build_sqlite_archive(&scratch, &payload, Some(&key), Some(authority(&salt)), None);
+
+    let classified = classify_archive(&salt, &built.path, &built.manifest).expect("classify");
+
+    let live = MemberFacts::LiveKey {
+        subject_hash: clio_store::sha256_hex(&salt, subject),
+    };
+    assert!(
+        classified.members.contains(&live),
+        "{:?}",
+        classified.members
+    );
+}

@@ -249,38 +249,3 @@ fn postgres_a_task_id_another_subject_shares_keeps_that_subjects_copies() {
         1
     );
 }
-
-#[test]
-fn postgres_erasure_blanks_a_dead_letter_that_is_the_subjects_only_copy() {
-    let _guard = lock_pg_test();
-    let Some(store) = pg() else { return };
-    let bank = unique("pg-dl-bank");
-    let other_bank = unique("pg-dl-other-bank");
-    let subject = unique("pg-dl-subj");
-    let other_subject = unique("pg-dl-subj-other");
-    let (item_m, task_m, kept_m) = (unique("pg-dl-m"), unique("pg-dl-m"), unique("pg-dl-m"));
-    let item = serde_json::json!({"subject_id": subject, "gist": NEEDLE});
-    let task = serde_json::json!({"item": {"subject_id": subject, "gist": NEEDLE}});
-    let kept = serde_json::json!({"subject_id": other_subject, "gist": NEEDLE});
-    for (b, m, kind, data) in [
-        (&bank, &item_m, "item", &item),
-        (&other_bank, &task_m, "task", &task),
-        (&bank, &kept_m, "item", &kept),
-    ] {
-        store
-            .dead_letter_open(&dead_letter(b, m, kind, data))
-            .expect("dead letter");
-    }
-
-    store
-        .erase_subject(&spec(&bank, &subject, &unique("pg-dl-req")))
-        .expect("a subject held only in dead letters is erasable, not NotFound");
-
-    assert_eq!(envelope(&store, &bank, &item_m), crate::ERASED_SYNC_PAYLOAD);
-    assert_eq!(
-        envelope(&store, &other_bank, &task_m),
-        crate::ERASED_SYNC_PAYLOAD
-    );
-    assert!(envelope(&store, &bank, &kept_m).contains(NEEDLE));
-    assert!(store.subject_is_shredded(&subject).expect("probe"));
-}

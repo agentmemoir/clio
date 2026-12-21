@@ -3,10 +3,13 @@
 //
 //! # Responsibility
 //!
-//! This module tests that Postgres opaque writes refuse erased subjects.
+//! This module tests that Postgres opaque writes refuse erased subjects, and
+//! the Postgres erasure gate and reads.
 //!
 //! ## Owns
 //! - Postgres regression coverage for opaque writes after subject erasure
+//! - The erasure gate: a subject held only in dead letters is erased, a
+//!   subject with no rows is refused
 //!
 //! ## Does not own
 //! - Postgres erasure SQL (`postgres_erase`)
@@ -24,12 +27,13 @@
 use crate::batch_model::{BatchStore, BatchWrite};
 use crate::compliance_store::ComplianceStore;
 use crate::db_url::postgres_url_from_env;
-use crate::erase_test_support::{local_kms, memory_item, opaque_write, spec, unique};
+use crate::erase_test_support::{local_kms, memory_item, opaque_write, seed, spec, unique};
 use crate::migrate::IntoAmError;
 use crate::model::OpaqueItemRecord;
 use crate::pg_lock::lock_pg_test;
 use crate::postgres::PostgresStore;
 use crate::store::Store;
+use crate::sync_store::{DeadLetterStatus, SyncDeadLetterRow, SyncStore};
 use clio_types::{AmError, ErrorCode};
 use std::sync::Arc;
 
@@ -265,4 +269,112 @@ fn postgres_writer_and_eraser_leave_no_readable_row_for_the_erased_subject() {
              DELETE FROM compliance_tombstones WHERE bank_id = '{bank}';"
         ))
         .unwrap();
+}
+
+fn pg_or_skip(what: &str) -> Option<PostgresStore> {
+    match PostgresStore::open(postgres_url_from_env().as_str(), local_kms()) {
+        Ok(store) => Some(store),
+        Err(err) => {
+            crate::pg_skip::unreachable_pg_or_skip(what, &err);
+            None
+        }
+    }
+}
+
+#[test]
+fn postgres_erasure_reads_the_subjects_rows_and_refuses_a_subject_with_none() {
+    let _guard = lock_pg_test();
+    let Some(store) = pg_or_skip("erasure reads") else {
+        return;
+    };
+    let bank = unique("pg-read-bank");
+    let subject = unique("pg-read-subj");
+    let request = unique("pg-read-req");
+    seed(&store, &bank, &subject);
+    let listed = store.list_subject_items(&bank, &subject).unwrap();
+    let other_bank = unique("pg-read-other-bank");
+    let banks = store.erase_bank_set(&other_bank, &subject).unwrap();
+    assert!(banks.contains(&bank) && banks.contains(&other_bank));
+
+    let outcome = store
+        .erase_subject(&spec(&bank, &subject, &request))
+        .unwrap();
+
+    assert_eq!(listed.len(), outcome.item_ids.len());
+    assert!(outcome.tombstones_written > 1, "seed writes items");
+    let read = store.read_tombstones(&bank, &request).unwrap();
+    assert_eq!(read.len(), outcome.tombstones_written);
+    assert!(store.list_tombstones(&bank).unwrap().len() >= read.len());
+    let none = unique("pg-read-nobody");
+    let err = store
+        .erase_subject(&spec(&bank, &none, &unique("pg-read-req")))
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+}
+
+#[test]
+fn postgres_erasure_blanks_a_dead_letter_that_is_the_subjects_only_copy() {
+    const NEEDLE: &str = "pg-dead-letter-secret-text";
+    let _guard = lock_pg_test();
+    let Some(store) = pg_or_skip("dead-letter-only erasure") else {
+        return;
+    };
+    let bank = unique("pg-dl-bank");
+    let other_bank = unique("pg-dl-other-bank");
+    let subject = unique("pg-dl-subj");
+    let other_subject = unique("pg-dl-subj-other");
+    let row = |b: &str, kind: &str, data: serde_json::Value| SyncDeadLetterRow {
+        sync_mutation_id: unique("pg-dl-m"),
+        bank_id: b.into(),
+        reason_code: "malformed".into(),
+        detail: "never applied".into(),
+        envelope_json: serde_json::json!({
+            "entity_kind": kind,
+            "entity_id": unique("pg-dl-id"),
+            "content": {"mode": "plain", "data": data},
+        })
+        .to_string(),
+        status: DeadLetterStatus::Open,
+        first_seen: "2026-06-02T00:00:00Z".into(),
+        last_error: None,
+        updated_at: None,
+    };
+    let rows = [
+        row(
+            &bank,
+            "item",
+            serde_json::json!({"subject_id": subject, "gist": NEEDLE}),
+        ),
+        row(
+            &other_bank,
+            "task",
+            serde_json::json!({"item": {"subject_id": subject, "gist": NEEDLE}}),
+        ),
+        row(
+            &bank,
+            "item",
+            serde_json::json!({"subject_id": other_subject, "gist": NEEDLE}),
+        ),
+    ];
+    for r in &rows {
+        store.dead_letter_open(r).expect("dead letter");
+    }
+
+    store
+        .erase_subject(&spec(&bank, &subject, &unique("pg-dl-req")))
+        .expect("a subject held only in dead letters is erasable, not NotFound");
+
+    let envelope = |r: &SyncDeadLetterRow| {
+        store
+            .dead_letter_list(&r.bank_id, DeadLetterStatus::Open, 50)
+            .expect("dead letters")
+            .into_iter()
+            .find(|d| d.sync_mutation_id == r.sync_mutation_id)
+            .map(|d| d.envelope_json)
+            .expect("dead letter row survives")
+    };
+    assert_eq!(envelope(&rows[0]), crate::ERASED_SYNC_PAYLOAD);
+    assert_eq!(envelope(&rows[1]), crate::ERASED_SYNC_PAYLOAD);
+    assert!(envelope(&rows[2]).contains(NEEDLE));
+    assert!(store.subject_is_shredded(&subject).expect("probe"));
 }
