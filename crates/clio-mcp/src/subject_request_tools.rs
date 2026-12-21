@@ -84,7 +84,7 @@ fn start(state: &McpState, args: &Value) -> Result<Value, AmError> {
     if kind == RequestKind::Erasure
         && let RequestScope::Subject { subject_id, .. } = &scope
     {
-        owner_erasure_banks(state, &ctx, subject_id, &mut banks)?;
+        holding_erasure_banks(state, &ctx, subject_id, &mut banks)?;
     }
     let peer_refs: Vec<&str> = peers.iter().map(String::as_str).collect();
     let bank_refs: Vec<&str> = banks.iter().map(String::as_str).collect();
@@ -183,20 +183,20 @@ pub(crate) fn granted_erase_banks(
 }
 
 /// Add every other bank holding the subject to the `peer_banks` an erasure
-/// request records when it opens, for an unbound (local owner) caller only:
-/// the local owner reaches every bank, so its erasure covers each bank sharing
-/// the subject key. A bound credential keeps the deployment set.
+/// request records, when the caller reaches all of them (the local owner, or a
+/// credential covering each), so the erasure covers each bank sharing the key.
 ///
 /// # Errors
 /// A storage failure.
-pub(crate) fn owner_erasure_banks(
+pub(crate) fn holding_erasure_banks(
     state: &McpState,
     ctx: &clio_types::OpContext,
     subject_id: &str,
     banks: &mut BTreeSet<String>,
 ) -> Result<(), AmError> {
-    if state.principal.is_none() {
-        let holding = state.bank_scope.subject_bank_set(subject_id)?;
+    let holding = state.bank_scope.subject_bank_set(subject_id)?;
+    let covered = |p: &crate::principal::Principal| holding.iter().all(|b| p.covers_bank(b));
+    if state.principal.as_deref().is_none_or(covered) {
         banks.extend(holding.into_iter().filter(|b| b != ctx.bank.as_str()));
     }
     Ok(())

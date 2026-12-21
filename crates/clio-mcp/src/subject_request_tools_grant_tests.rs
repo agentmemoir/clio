@@ -12,6 +12,7 @@
 //! - The grant refusal on `erase_request` and `subject_request_retry`
 //! - The one-answer check across absent, outside-grant, and shared subjects
 //! - The local owner's erasure of a subject held in several banks
+//! - The same erasure by a credential whose banks cover every holding bank
 //!
 //! ## Does not own
 //! - The restart, partial-scope, and offline-peer scenarios
@@ -249,6 +250,69 @@ fn owner_retry_covers_every_bank_holding_the_subject() {
         [
             (MINE, "itm-owner-retry-mine"),
             (OTHER, "itm-owner-retry-other"),
+        ],
+    );
+}
+
+/// A harness credential bound to both banks, so its grant covers a subject
+/// held in both.
+fn covering(state: &McpState) -> McpState {
+    state.with_principal(Principal::new(
+        "erase-grant-covering".into(),
+        Actor::Harness,
+        vec![MINE.into(), OTHER.into()],
+    ))
+}
+
+/// A credential whose banks cover every bank holding the subject erases it in
+/// all of them instead of refusing the second bank.
+#[test]
+fn covering_credential_erase_covers_every_bank_holding_the_subject() {
+    let _serial = erase_journal_serial();
+    let s = state();
+    store_item(&s, "itm-cover-erase-mine", "subject-cover-erase", MINE);
+    store_item(&s, "itm-cover-erase-other", "subject-cover-erase", OTHER);
+    let erased = erase(&covering(&s), "subject-cover-erase", "req-cover-erase");
+    assert_eq!(erased["ok"], json!(true), "{erased}");
+    assert_owner_erased(
+        &s,
+        "subject-cover-erase",
+        [
+            (MINE, "itm-cover-erase-mine"),
+            (OTHER, "itm-cover-erase-other"),
+        ],
+    );
+}
+
+/// The same holds for a request the covering credential starts and retries.
+#[test]
+fn covering_credential_retry_covers_every_bank_holding_the_subject() {
+    let _serial = erase_journal_serial();
+    let s = state();
+    store_item(&s, "itm-cover-retry-mine", "subject-cover-retry", MINE);
+    store_item(&s, "itm-cover-retry-other", "subject-cover-retry", OTHER);
+    let harness = covering(&s);
+    let request = "req-cover-retry";
+    let started = call(
+        &harness,
+        "subject_request_start",
+        json!({"bank": MINE, "kind": "erasure", "subject_id": "subject-cover-retry",
+               "request_id": request}),
+    );
+    assert_eq!(started["ok"], json!(true), "{started}");
+    let retried = call(
+        &harness,
+        "subject_request_retry",
+        json!({"bank": MINE, "request_id": request, "subject_id": "subject-cover-retry",
+               "legal_basis": "GDPR_ART_17", "confirm": true}),
+    );
+    assert_eq!(retried["ok"], json!(true), "{retried}");
+    assert_owner_erased(
+        &s,
+        "subject-cover-retry",
+        [
+            (MINE, "itm-cover-retry-mine"),
+            (OTHER, "itm-cover-retry-other"),
         ],
     );
 }

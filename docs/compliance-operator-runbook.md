@@ -140,7 +140,7 @@ clio compliance request-retry --request-id r1 --subject-id s1 --legal-basis gdpr
 
 Without `--confirm` the tool refuses with `subject_request_retry requires confirm=true; unconfirmed calls never mutate` and never mutates. The legal basis is recorded as given; you supply it.
 
-A request the local CLI opens for a subject that lives in more than one bank covers every bank that holds the subject when the request opens, so the retry erases the subject in all of them. The retry refuses with `the banks sharing the subject key changed after confirmation` only when a bank starts or stops holding the subject after the request opened; start a new request id to cover the new bank set. A request id opened before this release keeps the bank set it recorded then, so it still refuses for a multi-bank subject; start a new request id. A credential bound to banks gets one fixed refusal when another bank also holds the subject.
+A request for a subject that lives in more than one bank, opened by the local CLI or by a credential whose banks cover every bank that holds the subject, covers every bank that holds the subject when the request opens, so the retry erases the subject in all of them. The retry refuses with `the banks sharing the subject key changed after confirmation` only when a bank starts or stops holding the subject after the request opened; start a new request id to cover the new bank set. A request id opened before this release keeps the bank set it recorded then, so it still refuses for a multi-bank subject; start a new request id. Any other credential bound to banks gets one fixed refusal when another bank also holds the subject.
 
 ## Step 7: Record a retention exception
 

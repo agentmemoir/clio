@@ -354,7 +354,7 @@ fn erase_request(state: &McpState, args: &Value) -> Result<Value, AmError> {
     let env = crate::subject_request_tools::env(state);
     let (enablement, peers, mut banks) =
         crate::subject_request_tools::deployment_enablement(state)?;
-    crate::subject_request_tools::owner_erasure_banks(state, &ctx, &subject_id, &mut banks)?;
+    crate::subject_request_tools::holding_erasure_banks(state, &ctx, &subject_id, &mut banks)?;
     let peer_refs: Vec<&str> = peers.iter().map(String::as_str).collect();
     let bank_refs: Vec<&str> = banks.iter().map(String::as_str).collect();
     clio_compliance::subject_request_service::open(
