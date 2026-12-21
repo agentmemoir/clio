@@ -28,6 +28,16 @@ updates:
         patterns:
           - "*"
 
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      docker-compose:
+        patterns:
+          - "*"
+
   - package-ecosystem: "docker"
     directory: "/dev"
     schedule:
