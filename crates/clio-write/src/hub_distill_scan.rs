@@ -135,3 +135,7 @@ impl HubDistillEngine {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+#[path = "hub_distill_scan_tests.rs"]
+mod hub_distill_scan_tests;

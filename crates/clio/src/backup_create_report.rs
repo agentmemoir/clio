@@ -119,3 +119,7 @@ pub(super) fn render(archive: &CreateReport, facts: &SnapshotView) -> String {
     }
     lines.join("\n")
 }
+
+#[cfg(test)]
+#[path = "backup_create_report_tests.rs"]
+mod backup_create_report_tests;

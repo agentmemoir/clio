@@ -221,3 +221,7 @@ fn jaccard(a: &BTreeSet<String>, b: &BTreeSet<String>) -> f64 {
     let score = inter as f64 / union as f64;
     score
 }
+
+#[cfg(test)]
+#[path = "dedup_cap_tests.rs"]
+mod dedup_cap_tests;
