@@ -1,0 +1,186 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for the bank-grant tests of the two erasure
+//! tools: a bound credential may erase a subject only when its banks cover
+//! every bank holding the subject, and every refusal of that kind is the same
+//! answer, written before any request row.
+//!
+//! ## Owns
+//! - The grant refusal on `erase_request` and `subject_request_retry`
+//! - The one-answer check across absent, outside-grant, and shared subjects
+//!
+//! ## Does not own
+//! - The restart, partial-scope, and offline-peer scenarios
+//!   (`subject_request_tools_scenario_tests`)
+//! - The request sequencing or state machine (`clio-compliance`)
+//!
+//! ## Boundary
+//!
+//! Test-only. Never compiled into production builds.
+//!
+//! The erasing control shares `erase_journal_serial` because the confirmed
+//! erasure writes the deployment-resolved erasure journal.
+
+use super::subject_request_tools_scenario_tests::{add_pending_peer, call, state, store_item};
+use super::subject_request_tools_tests::erase_journal_serial;
+use crate::principal::Principal;
+use crate::runtime::McpState;
+use clio_types::Actor;
+use serde_json::{Value, json};
+
+const MINE: &str = "erase-grant-mine";
+const OTHER: &str = "erase-grant-other";
+/// A second bank outside the grant, so two seeds with the same text never meet
+/// the duplicate check of one bank.
+const THIRD: &str = "erase-grant-third";
+
+fn bound(state: &McpState, actor: Actor) -> McpState {
+    state.with_principal(Principal::new(
+        "erase-grant-label".into(),
+        actor,
+        vec![MINE.into()],
+    ))
+}
+
+fn erase(state: &McpState, subject: &str, request: &str) -> Value {
+    call(
+        state,
+        "erase_request",
+        json!({"bank": MINE, "subject_id": subject, "legal_basis": "GDPR_ART_17",
+               "request_id": request, "confirm": true}),
+    )
+}
+
+/// A credential bound to one bank cannot shred the key of a subject held in a
+/// bank outside its grant, even when the confirmed request names that bank as
+/// a peer, as a multi-host deployment records it.
+#[test]
+fn erase_grant_retry_refuses_a_subject_held_outside_the_grant() {
+    let _serial = erase_journal_serial();
+    let s = state();
+    store_item(
+        &s,
+        "itm-erase-grant-other",
+        "subject-erase-grant-other",
+        OTHER,
+    );
+    let harness = bound(&s, Actor::Harness);
+    let request = "req-erase-grant-retry";
+    let started = call(
+        &harness,
+        "subject_request_start",
+        json!({"bank": MINE, "kind": "erasure", "subject_id": "subject-erase-grant-other",
+               "request_id": request}),
+    );
+    assert_eq!(started["ok"], json!(true), "{started}");
+    add_pending_peer(&s, request, OTHER);
+
+    let refused = call(
+        &harness,
+        "subject_request_retry",
+        json!({"bank": MINE, "request_id": request, "subject_id": "subject-erase-grant-other",
+               "legal_basis": "GDPR_ART_17", "confirm": true}),
+    );
+    assert_eq!(refused["ok"], json!(false), "{refused}");
+    assert_eq!(refused["code"], json!("forbidden"), "{refused}");
+    assert!(
+        !s.compliance
+            .subject_dek_destroyed("subject-erase-grant-other")
+            .unwrap(),
+        "a refused erasure keeps the key of the bank outside the grant"
+    );
+    assert!(
+        s.events.pending_actions().expect("pending").is_empty(),
+        "a refused erasure writes no intent"
+    );
+}
+
+/// A subject no bank holds, a subject only a bank outside the grant holds, and
+/// a subject both banks hold get one byte-equal answer and leave no request
+/// row, on both erasure tools.
+#[test]
+fn erase_grant_refusal_is_one_answer_with_no_request_row() {
+    let _serial = erase_journal_serial();
+    let s = state();
+    store_item(
+        &s,
+        "itm-erase-grant-only-other",
+        "subject-only-other",
+        THIRD,
+    );
+    store_item(&s, "itm-erase-grant-both-mine", "subject-both", MINE);
+    store_item(&s, "itm-erase-grant-both-other", "subject-both", OTHER);
+    let harness = bound(&s, Actor::Harness);
+    let subjects = ["subject-nowhere", "subject-only-other", "subject-both"];
+
+    let mut answers = Vec::new();
+    for (i, subject) in subjects.iter().enumerate() {
+        let request = format!("req-erase-grant-one-{i}");
+        answers.push(erase(&harness, subject, &request));
+        assert!(
+            s.durable.load(&request).expect("load request").is_none(),
+            "a refused erasure of {subject} opens no request"
+        );
+        let retry_request = format!("req-erase-grant-retry-{i}");
+        let started = call(
+            &harness,
+            "subject_request_start",
+            json!({"bank": MINE, "kind": "erasure", "subject_id": subject,
+                   "request_id": retry_request}),
+        );
+        assert_eq!(started["ok"], json!(true), "{started}");
+        answers.push(call(
+            &harness,
+            "subject_request_retry",
+            json!({"bank": MINE, "request_id": retry_request, "subject_id": subject,
+                   "legal_basis": "GDPR_ART_17", "confirm": true}),
+        ));
+    }
+    assert_eq!(answers[0]["code"], json!("forbidden"), "{}", answers[0]);
+    for answer in &answers {
+        assert_eq!(
+            answer.to_string(),
+            answers[0].to_string(),
+            "every refusal is the same answer"
+        );
+    }
+    for subject in ["subject-only-other", "subject-both"] {
+        assert!(
+            !s.compliance.subject_dek_destroyed(subject).unwrap(),
+            "a refused erasure keeps the key of {subject}"
+        );
+    }
+}
+
+/// An agent credential gets the one fixed actor refusal whether or not a bank
+/// outside its grant holds the subject.
+#[test]
+fn erase_grant_agent_refusal_does_not_depend_on_other_banks() {
+    let _serial = erase_journal_serial();
+    let s = state();
+    store_item(&s, "itm-erase-grant-agent", "subject-agent-other", OTHER);
+    let agent = bound(&s, Actor::Agent);
+    let absent = erase(&agent, "subject-agent-nowhere", "req-erase-grant-agent-a");
+    let held = erase(&agent, "subject-agent-other", "req-erase-grant-agent-b");
+    assert_eq!(absent["code"], json!("forbidden"), "{absent}");
+    assert_eq!(absent.to_string(), held.to_string());
+}
+
+/// Control: a subject only the granted bank holds still erases.
+#[test]
+fn erase_grant_allows_a_subject_held_only_in_the_grant() {
+    let _serial = erase_journal_serial();
+    let s = state();
+    store_item(&s, "itm-erase-grant-mine", "subject-only-mine", MINE);
+    let harness = bound(&s, Actor::Harness);
+    let erased = erase(&harness, "subject-only-mine", "req-erase-grant-mine");
+    assert_eq!(erased["ok"], json!(true), "{erased}");
+    assert!(
+        s.compliance
+            .subject_dek_destroyed("subject-only-mine")
+            .unwrap()
+    );
+}

@@ -139,12 +139,47 @@ fn retry(state: &McpState, args: &Value) -> Result<Value, AmError> {
         timestamp: &timestamp,
         sink: &StderrSinks,
     };
-    let live_banks = state
-        .bank_scope
-        .erase_bank_set(ctx.bank.as_str(), &subject_id)?;
+    let live_banks = granted_erase_banks(state, &ctx, &subject_id)?;
     let report = svc::retry_erasure(&env(state), &ctx, &request_id, &e_args, &live_banks)?;
     Ok(retry_value(&report))
 }
+
+/// The bank set an erasure of `subject_id` from `ctx.bank` fans out to: the
+/// requesting bank plus every bank holding the subject's items or beliefs.
+///
+/// The subject key is shared by every bank holding the subject, so a bound
+/// privileged credential may erase it only when its grant covers every one of
+/// those banks, and only when at least one bank holds the subject. Both
+/// refusals use one fixed text and run before any request row is written, so
+/// the answer never tells the caller whether the subject lives in a bank
+/// outside its grant. An unprivileged actor is left to the request service,
+/// which refuses it with its own fixed text before reading any subject data.
+/// An unbound (local owner) state has no grant and keeps the full set.
+///
+/// # Errors
+/// [`ErrorCode::Forbidden`] as above, or a storage failure.
+pub(crate) fn granted_erase_banks(
+    state: &McpState,
+    ctx: &clio_types::OpContext,
+    subject_id: &str,
+) -> Result<Vec<String>, AmError> {
+    let mut banks = state.bank_scope.subject_bank_set(subject_id)?;
+    if let Some(principal) = state.principal.as_deref()
+        && ctx.actor.is_privileged()
+        && (banks.is_empty() || !banks.iter().all(|bank| principal.covers_bank(bank)))
+    {
+        return Err(AmError::new(ErrorCode::Forbidden, ERASE_SCOPE_REFUSAL));
+    }
+    if !banks.iter().any(|bank| bank == ctx.bank.as_str()) {
+        banks.push(ctx.bank.as_str().to_owned());
+        banks.sort();
+    }
+    Ok(banks)
+}
+
+/// The one refusal a bound credential gets when its banks hold none of a
+/// subject, or when another bank also holds it.
+pub(crate) const ERASE_SCOPE_REFUSAL: &str = "this credential cannot erase this subject: its banks hold none of it, or another bank also holds it";
 
 /// Fold one erasure retry report into the flat tool result: the request status
 /// fields plus the pending action id and the effect counts the retry moved.
@@ -383,3 +418,7 @@ mod subject_request_tools_tests;
 #[cfg(test)]
 #[path = "subject_request_tools_scenario_tests.rs"]
 mod subject_request_tools_scenario_tests;
+
+#[cfg(test)]
+#[path = "subject_request_tools_grant_tests.rs"]
+mod subject_request_tools_grant_tests;

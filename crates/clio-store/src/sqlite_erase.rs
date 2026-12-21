@@ -162,6 +162,21 @@ impl SqliteStore {
     /// # Errors
     /// Storage failures.
     pub fn erase_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError> {
+        let mut banks = self.subject_bank_set(subject_id)?;
+        if !banks.iter().any(|bank| bank == bank_id) {
+            banks.push(bank_id.to_owned());
+            banks.sort();
+        }
+        Ok(banks)
+    }
+
+    /// Every bank holding the subject's items or beliefs, sorted. Unlike
+    /// [`Self::erase_bank_set`], the requesting bank is not added, so an empty
+    /// list means no bank holds the subject.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError> {
         self.with_conn(|conn| {
             let mut stmt = conn
                 .prepare(
@@ -173,14 +188,8 @@ impl SqliteStore {
             let rows = stmt
                 .query_map(params![subject_id], |r| r.get(0))
                 .am("erase bank set query")?;
-            let mut banks = rows
-                .collect::<Result<Vec<String>, _>>()
-                .am("erase bank set rows")?;
-            if !banks.iter().any(|bank| bank == bank_id) {
-                banks.push(bank_id.to_owned());
-                banks.sort();
-            }
-            Ok(banks)
+            rows.collect::<Result<Vec<String>, _>>()
+                .am("erase bank set rows")
         })
     }
 }
@@ -188,6 +197,10 @@ impl SqliteStore {
 impl BankScopeStore for SqliteStore {
     fn erase_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError> {
         SqliteStore::erase_bank_set(self, bank_id, subject_id)
+    }
+
+    fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError> {
+        SqliteStore::subject_bank_set(self, subject_id)
     }
 }
 

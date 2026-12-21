@@ -326,6 +326,21 @@ impl PostgresStore {
     /// # Errors
     /// Storage failures.
     pub fn erase_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError> {
+        let mut banks = self.subject_bank_set(subject_id)?;
+        if !banks.iter().any(|bank| bank == bank_id) {
+            banks.push(bank_id.to_owned());
+            banks.sort();
+        }
+        Ok(banks)
+    }
+
+    /// Every bank holding the subject's items or beliefs, sorted. Unlike
+    /// [`Self::erase_bank_set`], the requesting bank is not added, so an empty
+    /// list means no bank holds the subject.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError> {
         self.with_client(|client| {
             let rows = client
                 .query(
@@ -335,12 +350,7 @@ impl PostgresStore {
                     &[&subject_id],
                 )
                 .am("erase bank set")?;
-            let mut banks: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
-            if !banks.iter().any(|bank| bank == bank_id) {
-                banks.push(bank_id.to_owned());
-                banks.sort();
-            }
-            Ok(banks)
+            Ok(rows.iter().map(|r| r.get(0)).collect())
         })
     }
 }
@@ -348,5 +358,9 @@ impl PostgresStore {
 impl BankScopeStore for PostgresStore {
     fn erase_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError> {
         PostgresStore::erase_bank_set(self, bank_id, subject_id)
+    }
+
+    fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError> {
+        PostgresStore::subject_bank_set(self, subject_id)
     }
 }

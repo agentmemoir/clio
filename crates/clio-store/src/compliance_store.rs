@@ -248,6 +248,13 @@ pub trait BankScopeStore: Send + Sync {
     /// # Errors
     /// Storage failures.
     fn erase_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError>;
+
+    /// Every bank holding the subject's items or beliefs, sorted, without the
+    /// requesting bank; empty when no bank holds the subject.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError>;
 }
 
 #[cfg(test)]
