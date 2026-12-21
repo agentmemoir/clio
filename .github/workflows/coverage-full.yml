@@ -99,7 +99,7 @@ jobs:
       contents: read
     services:
       postgres:
-        image: pgvector/pgvector:0.8.6-pg16
+        image: pgvector/pgvector:0.8.7-pg16
         env:
           POSTGRES_USER: clio
           POSTGRES_PASSWORD: clio
