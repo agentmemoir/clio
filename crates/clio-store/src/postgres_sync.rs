@@ -319,5 +319,8 @@ impl SyncStore for PostgresStore {
 #[path = "postgres_sync_pg_sync_feed_wm_tests.rs"]
 mod postgres_sync_pg_sync_feed_wm_tests;
 #[cfg(test)]
+#[path = "postgres_sync_surface_tests.rs"]
+mod postgres_sync_surface_tests;
+#[cfg(test)]
 #[path = "postgres_sync_tests.rs"]
 mod postgres_sync_tests;
