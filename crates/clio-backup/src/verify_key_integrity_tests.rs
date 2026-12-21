@@ -6,7 +6,7 @@
 //! This module tests the verify pass's key member: it is staged beside the
 //! archive, handed byte for byte to the injected key-store check, failed under
 //! its own `keys.kms.db integrity` name when that check refuses it, and never
-//! left on disk; and its size is compared with the manifest's record.
+//! left on disk.
 //!
 //! ## Owns
 //! - The key-member staging and key-store check assertions of `verify`
@@ -126,37 +126,4 @@ fn the_staged_key_member_never_survives_the_verification() {
         staged.is_empty(),
         "staged key files left behind: {staged:?}"
     );
-}
-
-#[test]
-fn a_key_member_whose_size_disagrees_with_the_manifest_fails() {
-    let scratch = Scratch::new("verify-keys-size");
-    let path = archive_with_keys(&scratch);
-    let manifest = crate::inventory::read_manifest(&path).expect("manifest");
-    let recorded = manifest.keys.bytes.expect("the manifest records");
-    let mut reader = ArchiveReader::new(std::fs::File::open(&path).expect("open")).expect("reader");
-    loop {
-        let next = reader.next_member().expect("next");
-        if next.expect("a key member exists").name == KEY_MEMBER {
-            break;
-        }
-        reader.skip_current().expect("skip");
-    }
-    let staged = crate::verify_members::stage_payload(
-        &mut reader,
-        scratch.path(),
-        KEY_MEMBER,
-        "verify-keys",
-    )
-    .expect("stage");
-    let check = crate::verify_members::key_check(
-        &staged,
-        manifest.keys.carries_key_member(),
-        Some(recorded + 1),
-    )
-    .expect("key check");
-    assert!(!check.ok, "{}", check.detail);
-    let d = &check.detail;
-    assert!(d.contains("the manifest records"), "{}", d);
-    assert!(d.contains("the member holds"), "{}", d);
 }

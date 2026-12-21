@@ -201,3 +201,7 @@ pub(crate) fn stage_payload(
     }
     Ok(staging::adopt_staged(path, digest.size, digest.sha256))
 }
+
+#[cfg(test)]
+#[path = "verify_members_tests.rs"]
+mod verify_members_tests;
