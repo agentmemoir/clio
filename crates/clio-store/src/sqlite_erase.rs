@@ -71,12 +71,12 @@ impl SqliteStore {
 }
 use crate::erase_sync_copies::SyncErasure;
 use crate::model::ItemIdentity;
+use crate::sqlite_erase_fan_out::fan_out_banks;
 use crate::sqlite_erase_purge::{
     bank_has_persona_context, purge_bank, purge_persona_context, select_items,
     select_subject_banks, write_persona_erase_tombstone,
 };
 use crate::sqlite_erase_records::select_belief_banks;
-use crate::sqlite_erase_tombstone::insert_tombstone;
 use crate::sqlite_erase_triples::{dead_letter_holds_subject, purge_sync_copies};
 use clio_types::{AmError, ErrorCode};
 use rusqlite::{Connection, OptionalExtension};
@@ -197,20 +197,6 @@ impl BankScopeStore for SqliteStore {
     fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError> {
         SqliteStore::subject_bank_set(self, subject_id)
     }
-}
-
-/// The banks other than the requesting one that the derived-structure purge
-/// fans out to: every bank holding the subject's items or beliefs, once each.
-fn fan_out_banks(requested: &str, item_banks: &[String], belief_banks: &[String]) -> Vec<String> {
-    let mut banks: Vec<String> = item_banks
-        .iter()
-        .chain(belief_banks)
-        .filter(|bank| bank.as_str() != requested)
-        .cloned()
-        .collect();
-    banks.sort();
-    banks.dedup();
-    banks
 }
 
 /// Read the connection's current `secure_delete` setting.
@@ -417,10 +403,35 @@ fn erase_subject_tx(
     })
 }
 
+fn insert_tombstone(
+    tx: &rusqlite::Transaction<'_>,
+    spec: &SubjectEraseSpec<'_>,
+    subject_hash: &str,
+    item_hash: Option<&str>,
+    category: Option<&str>,
+) -> Result<(), AmError> {
+    let suffix = item_hash.unwrap_or(subject_hash);
+    tx.execute(
+        "INSERT INTO compliance_tombstones (
+            id, bank_id, request_id, legal_basis, subject_hash, item_id_hash,
+            category, reason_code, deleted_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            format!("ct-{}-{}", spec.request_id, suffix),
+            spec.bank_id,
+            spec.request_id,
+            spec.legal_basis,
+            subject_hash,
+            item_hash,
+            category,
+            spec.reason_code,
+            spec.deleted_at,
+        ],
+    )
+    .am("tombstone insert")?;
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "sqlite_erase_tests.rs"]
 mod sqlite_erase_tests;
-
-#[cfg(test)]
-#[path = "sqlite_erase_fan_out_tests.rs"]
-mod sqlite_erase_fan_out_tests;
