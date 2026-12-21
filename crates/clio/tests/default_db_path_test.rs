@@ -12,6 +12,8 @@
 //! - `CLIO_DATA_DIR` and `XDG_DATA_HOME` overrides with auto-created parents
 //! - Postgres scheme inference, `--db`/`--backend` precedence, volatile
 //!   `sqlite::memory:`, and the fail-closed malformed-data-dir error
+//! - Refusing a mistyped address, and a Postgres key store with no data
+//!   directory, before anything is written under the working directory
 //! - Help output showing the resolved default without side effects
 //!
 //! ## Does not own
@@ -329,5 +331,91 @@ fn t31_09_data_dir_that_is_a_file_fails_closed() {
         "error should name the path: {text}"
     );
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Every file and directory under `dir`, for asserting that nothing was made.
+fn entries(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .expect("read scratch directory")
+        .map(|entry| entry.expect("entry").path())
+        .collect()
+}
+
+#[test]
+fn t31_10_mistyped_address_writes_nothing_on_any_tier() {
+    for url in [
+        "mysql://auditor:topsecret@127.0.0.1/db",
+        "postgress://auditor:topsecret@127.0.0.1/db",
+        "postgres:/auditor:topsecret@127.0.0.1:1/db",
+    ] {
+        for from_flag in [true, false] {
+            let dir = temp_dir("t31-10");
+            let home = dir.join("home");
+            let cwd = dir.join("cwd");
+            std::fs::create_dir_all(&cwd).expect("cwd");
+            let home_s = home.to_str().expect("utf8 home");
+            let mut cmd = if from_flag {
+                let mut cmd = clio_cmd(&[("HOME", home_s)]);
+                cmd.args(["remember", "note", "--category", "task_spec", "--db", url]);
+                cmd
+            } else {
+                let mut cmd = clio_cmd(&[("HOME", home_s), ("CLIO_DATABASE_URL", url)]);
+                cmd.args(["remember", "note", "--category", "task_spec"]);
+                cmd
+            };
+            let out = cmd.current_dir(&cwd).output().expect("run clio remember");
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(
+                !out.status.success(),
+                "{url} (flag: {from_flag}) was opened: {text}"
+            );
+            assert!(
+                !text.contains("topsecret"),
+                "{url} echoed the password: {text}"
+            );
+            assert_eq!(
+                entries(&cwd),
+                Vec::<PathBuf>::new(),
+                "{url} (flag: {from_flag})"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+#[test]
+fn t31_11_postgres_key_store_never_follows_the_working_directory() {
+    let dir = temp_dir("t31-11");
+    let out = clio_cmd(&[])
+        .args([
+            "remember",
+            "note",
+            "--category",
+            "task_spec",
+            "--db",
+            "postgres://u:p@127.0.0.1:1/db",
+        ])
+        .current_dir(&dir)
+        .output()
+        .expect("run clio remember");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !out.status.success(),
+        "a home-less Postgres write ran: {text}"
+    );
+    assert!(
+        text.contains("CLIO_KMS_FILE"),
+        "the refusal names the fix: {text}"
+    );
+    assert_eq!(entries(&dir), Vec::<PathBuf>::new(), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }

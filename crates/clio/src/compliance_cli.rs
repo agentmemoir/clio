@@ -276,7 +276,9 @@ fn inventory_report(
     let facts = facts_for(&target)?;
     let paths = InventoryPaths {
         db_path: store_path(&target),
-        kms_path: clio_config::kms_path::resolve_kms_path(&get, &target.url).unwrap_or_default(),
+        kms_path: clio_config::kms_path::resolve_kms_path(&get, &target.backend, &target.url)
+            .map_err(|error| CliError::from_am_error(&error))?
+            .unwrap_or_default(),
         backup_dir: clio_config::resolve_backup_dir(&get, current_dir).path,
     };
     // Peer enablement is a fact of the deployment's effective configuration:

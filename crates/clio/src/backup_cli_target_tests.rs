@@ -149,13 +149,14 @@ fn an_in_memory_store_is_refused_with_the_file_hint() {
     );
 }
 
-/// A Postgres target reports the database name, never the credentials, and has
-/// no store file to read.
+/// A Postgres target reports the database name, never the credentials, has
+/// no store file to read, and keeps its keys in a store of its own.
 #[test]
 fn a_postgres_target_reports_the_database_name_not_the_credentials() {
     let parsed = store_flags(&["--db", "postgres://clio:s3cret@127.0.0.1:5432/clio"]);
+    let home = |key: &str| (key == "HOME").then(|| "/nonexistent-clio-home".to_owned());
 
-    let target = resolve_target(&no_env(), &parsed, "create").expect("a Postgres address resolves");
+    let target = resolve_target(&home, &parsed, "create").expect("a Postgres address resolves");
 
     assert_eq!(target.backend, "postgres");
     assert!(target.is_postgres());
@@ -167,14 +168,28 @@ fn a_postgres_target_reports_the_database_name_not_the_credentials() {
         "the report names no credential: {}",
         target.display
     );
-    assert_eq!(
-        target
-            .kms_path
-            .as_deref()
-            .and_then(Path::file_name)
-            .map(|name| name.to_string_lossy().into_owned()),
-        Some("clio.kms.json".to_owned())
+    let kms_name = target
+        .kms_path
+        .as_deref()
+        .and_then(Path::file_name)
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    assert!(
+        kms_name.starts_with("clio.pg-") && kms_name.ends_with(".kms.json"),
+        "a per-database key store: {kms_name}"
     );
+}
+
+/// A Postgres target with no data directory has nowhere to keep its keys but
+/// the working directory, so it is refused.
+#[test]
+fn a_postgres_target_without_a_data_directory_is_refused() {
+    let parsed = store_flags(&["--db", "postgres://clio:s3cret@127.0.0.1:5432/clio"]);
+
+    let error = resolve_target(&no_env(), &parsed, "create")
+        .map(drop)
+        .expect_err("a key store in the working directory is refused");
+
+    assert!(error.message().contains("CLIO_KMS_FILE"), "{error:?}");
 }
 
 /// A backend this build does not snapshot is refused, and the message names the

@@ -158,7 +158,8 @@ where
         flags.get("db").map(String::as_str),
         flags.get("backend").map(String::as_str),
     )?;
-    let kms_path = clio_config::kms_path::resolve_kms_path(get, &resolved.url);
+    let kms_path = clio_config::kms_path::resolve_kms_path(get, &resolved.backend, &resolved.url)
+        .map_err(|error| error.message)?;
     Ok(clio_mcp::runtime::McpOpenOptions {
         backend: resolved.backend,
         database_url: resolved.url,

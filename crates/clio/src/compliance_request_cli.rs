@@ -100,12 +100,13 @@ fn open_state(io: &CliIo, parsed: &ParsedArgs) -> Result<Arc<McpState>, CliError
         crate::db_target::resolve_target(&get, parsed.value("db"), parsed.value("backend"))
             .map_err(CliError::usage)?;
     let options = McpOpenOptions {
-        backend: target.backend,
+        backend: target.backend.clone(),
         database_url: target.url.clone(),
         default_bank: "default".to_owned(),
         default_actor: clio_types::Actor::Agent,
         shared_bank_enabled: false,
-        kms_path: clio_config::kms_path::resolve_kms_path(&get, &target.url),
+        kms_path: clio_config::kms_path::resolve_kms_path(&get, &target.backend, &target.url)
+            .map_err(|error| CliError::from_am_error(&error))?,
     };
     McpState::open_one_shot(&options).map_err(|error| CliError::from_am_error(&error))
 }

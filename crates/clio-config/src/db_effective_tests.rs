@@ -187,3 +187,79 @@ fn a_flag_address_is_not_paired_with_the_document_backend() {
     assert_eq!(resolved.backend, "sqlite");
     assert_eq!(resolved.url, "./notes.db");
 }
+
+/// Addresses `infer_backend` would read as a relative SQLite path although they
+/// name a server, each with a password that must never be echoed.
+const MISTYPED: [&str; 4] = [
+    "mysql://auditor:topsecret@127.0.0.1/db",
+    "postgress://auditor:topsecret@127.0.0.1/db",
+    "postgres:/auditor:topsecret@127.0.0.1:1/db",
+    "POSTGRES://auditor:topsecret@127.0.0.1/db",
+];
+
+#[test]
+fn a_mistyped_address_is_refused_on_the_flag_tier() {
+    for url in MISTYPED {
+        let error = resolve_effective_database(&home_env(), &json!({}), Some(url), None)
+            .expect_err("a --db value that names no openable store is refused");
+        assert!(
+            !error.contains("topsecret"),
+            "the password is not echoed: {error}"
+        );
+        assert!(error.contains("postgres:// or postgresql://"), "{error}");
+    }
+}
+
+#[test]
+fn a_mistyped_address_is_refused_on_the_document_tier() {
+    for url in MISTYPED {
+        let error = resolve(&seeded(url)).expect_err("a configured address is checked");
+        assert!(
+            !error.contains("topsecret"),
+            "the password is not echoed: {error}"
+        );
+    }
+}
+
+#[test]
+fn an_explicit_backend_does_not_skip_the_address_check() {
+    let error = resolve_effective_database(
+        &home_env(),
+        &json!({}),
+        Some("postgres:/u:topsecret@h/db"),
+        Some("postgres"),
+    )
+    .expect_err("the address is checked before the backend is chosen");
+    assert!(!error.contains("topsecret"), "{error}");
+}
+
+#[test]
+fn paths_and_openable_addresses_pass_the_address_check() {
+    for url in [
+        "./notes.db",
+        "/data/clio.db",
+        "notes.db",
+        "C:\\data\\clio.db",
+        "./dir:with-colon/clio.db",
+        "sqlite::memory:",
+        "sqlite:/data/clio.db",
+        "postgres://u:p@h/db",
+        "postgresql://u:p@h/db",
+    ] {
+        resolve_effective_database(&home_env(), &json!({}), Some(url), None)
+            .unwrap_or_else(|error| panic!("{url} is openable: {error}"));
+    }
+}
+
+#[test]
+fn a_sqlite_backend_with_a_postgres_address_is_refused() {
+    let error = resolve_effective_database(
+        &home_env(),
+        &json!({}),
+        Some("postgres://u:topsecret@h/db"),
+        Some("sqlite"),
+    )
+    .expect_err("a server address is never opened as a SQLite path");
+    assert!(!error.contains("topsecret"), "{error}");
+    assert!(error.contains("does not match"), "{error}");
+}

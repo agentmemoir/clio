@@ -113,7 +113,9 @@ fn json_stdout(output: &Output) -> Value {
 /// The resolved key-store path for a scratch database, the way the CLI
 /// resolves it (no env, so the `--db` sibling default).
 fn key_store_for(db: &Path) -> PathBuf {
-    clio_config::kms_path::resolve_kms_path(&|_| None, &db.display().to_string())
+    clio_config::kms_path::resolve_kms_path(&|_| None, "sqlite", &db.display().to_string())
+        .ok()
+        .flatten()
         .unwrap_or_else(|| panic!("no key-store path resolved for {}", db.display()))
 }
 
