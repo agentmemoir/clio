@@ -25,6 +25,7 @@
 //!
 //! Keep this module focused on the DEK provider and its crypto.
 
+use crate::dek_envelope::envelope_aad;
 use crate::dek_slots::{KeySlot, SlotStore, blind_index_key_missing, lock_store};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
@@ -33,31 +34,6 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 const NONCE_LEN: usize = 24;
-
-/// Domain label at the head of every envelope AAD.
-const AAD_LABEL: &[u8] = b"clio-dek-envelope-v1";
-/// Envelope AAD format version, one byte after the label.
-const AAD_VERSION: u8 = 1;
-
-/// Build the associated data that binds one envelope to its field, row, and
-/// subject.
-///
-/// The encoding is the label, one version byte, the field role, the row id,
-/// and the subject id, each encoded into a length-prefixed field with a
-/// big-endian `u32`, then the key version as four bytes. Length prefixes keep
-/// two adjacent values from running into each other, so no pair of different
-/// `(field, row_id, subject_id)` inputs can produce the same bytes.
-fn envelope_aad(field: &str, row_id: &str, subject_id: &str, key_version: u32) -> Vec<u8> {
-    let mut aad = Vec::with_capacity(64);
-    aad.extend_from_slice(AAD_LABEL);
-    aad.push(AAD_VERSION);
-    for value in [field, row_id, subject_id] {
-        aad.extend_from_slice(&(value.len() as u32).to_be_bytes());
-        aad.extend_from_slice(value.as_bytes());
-    }
-    aad.extend_from_slice(&key_version.to_be_bytes());
-    aad
-}
 
 /// Build an unambiguous composite row id from ordered text fields.
 ///
@@ -93,6 +69,15 @@ pub trait DekProvider: Send + Sync {
     /// # Errors
     /// Provider failures.
     fn dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError>;
+
+    /// True when this key store holds a slot for the subject, live or
+    /// destroyed, without creating one. An erasure uses it to refuse a key
+    /// store that never sealed the subject, because destroying a slot there
+    /// would report a shred while the sealing key stays elsewhere.
+    ///
+    /// # Errors
+    /// Provider failures.
+    fn dek_held(&self, subject_id: &str) -> Result<bool, AmError>;
 
     /// The store's 32-byte key for the lexical blind index, without creating it.
     ///
@@ -285,6 +270,10 @@ impl DekProvider for LocalDevKms {
 
     fn dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError> {
         lock_store(&self.state).destroyed(subject_id)
+    }
+
+    fn dek_held(&self, subject_id: &str) -> Result<bool, AmError> {
+        Ok(lock_store(&self.state).lookup(subject_id)?.is_some())
     }
 
     fn blind_index_key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>, AmError> {

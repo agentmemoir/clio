@@ -275,7 +275,8 @@ pub struct SubjectRequestRecord {
     pub peer_enablement: PeerEnablement,
     /// The banks the confirmed peer records cover, recorded when the request
     /// opens: the deduplicated union of the enabled credential records'
-    /// banks. The banks sharing the subject key must equal the scope bank
+    /// banks, plus, for an erasure the local owner opens, every other bank
+    /// that held the subject then. The banks sharing the subject key must equal the scope bank
     /// plus this set before any erasure effect. A stored row from before this
     /// fact carries no value and loads as an empty set, so the pre-effect
     /// check then covers the scope bank only and refuses every extra live

@@ -320,19 +320,20 @@ fn subject_request_retry_after_a_failed_outcome_reconciles_on_reopen() {
 }
 
 /// A scope that does not cover every bank sharing the subject key refuses
-/// before the intent or any effect.
+/// before the intent or any effect: a bank that starts holding the subject
+/// after the request opened is outside the confirmed set.
 #[test]
 fn subject_request_partial_bank_scope_refuses_before_effects() {
     let s = state();
     let request = "req-scenario-partial";
     store_item(&s, "itm-scenario-partial-a", SUBJECT, BANK);
-    store_item(&s, "itm-scenario-partial-b", SUBJECT, PEER_BANK);
     let started = call(
         &s,
         "subject_request_start",
         json!({"bank": BANK, "kind": "erasure", "subject_id": SUBJECT, "request_id": request}),
     );
     assert_eq!(started["ok"], json!(true), "{started}");
+    store_item(&s, "itm-scenario-partial-b", SUBJECT, PEER_BANK);
 
     let refused = call(
         &s,

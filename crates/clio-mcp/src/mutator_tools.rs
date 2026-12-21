@@ -352,7 +352,9 @@ fn erase_request(state: &McpState, args: &Value) -> Result<Value, AmError> {
     // refusal leaves no request row behind.
     let live_banks = crate::subject_request_tools::granted_erase_banks(state, &ctx, &subject_id)?;
     let env = crate::subject_request_tools::env(state);
-    let (enablement, peers, banks) = crate::subject_request_tools::deployment_enablement(state)?;
+    let (enablement, peers, mut banks) =
+        crate::subject_request_tools::deployment_enablement(state)?;
+    crate::subject_request_tools::owner_erasure_banks(state, &ctx, &subject_id, &mut banks)?;
     let peer_refs: Vec<&str> = peers.iter().map(String::as_str).collect();
     let bank_refs: Vec<&str> = banks.iter().map(String::as_str).collect();
     clio_compliance::subject_request_service::open(

@@ -61,7 +61,8 @@ pub const KMS_SIBLING_SUFFIX: &str = ".kms.json";
 /// from the address. Two databases never share one store: a restore of one
 /// database replaces only its own keys. The password is not part of the digest.
 /// A host reached under two names (a name and its address) names two stores;
-/// `CLIO_KMS_FILE` keeps one store for both.
+/// `CLIO_KMS_FILE` keeps one store for both. An erasure through the store that
+/// never sealed a subject refuses instead of reporting a shred.
 ///
 /// The lookup is injected so tests never read the host environment.
 ///

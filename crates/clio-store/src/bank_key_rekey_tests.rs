@@ -278,6 +278,9 @@ impl DekProvider for BankSealFails {
     fn dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError> {
         self.inner.dek_destroyed(subject_id)
     }
+    fn dek_held(&self, subject_id: &str) -> Result<bool, AmError> {
+        self.inner.dek_held(subject_id)
+    }
     fn blind_index_key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>, AmError> {
         self.inner.blind_index_key()
     }

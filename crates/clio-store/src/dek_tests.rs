@@ -25,6 +25,7 @@
 //! Keep this module focused on provider behavior.
 
 use super::*;
+use crate::dek_envelope::{AAD_LABEL, AAD_VERSION};
 use crate::kms_migrate::install_test_key;
 use std::fs;
 use std::path::Path;

@@ -11,6 +11,7 @@
 //! ## Owns
 //! - The grant refusal on `erase_request` and `subject_request_retry`
 //! - The one-answer check across absent, outside-grant, and shared subjects
+//! - The local owner's erasure of a subject held in several banks
 //!
 //! ## Does not own
 //! - The restart, partial-scope, and offline-peer scenarios
@@ -182,5 +183,72 @@ fn erase_grant_allows_a_subject_held_only_in_the_grant() {
         s.compliance
             .subject_dek_destroyed("subject-only-mine")
             .unwrap()
+    );
+}
+
+/// Whether the stored item still reads back with its gist.
+fn gist_readable(s: &McpState, bank: &str, id: &str) -> bool {
+    let got = call(s, "get", json!({"bank": bank, "item_id": id}));
+    got.to_string().contains("\"gist\":\"g\"")
+}
+
+/// Assert the subject's key is gone and no item of it still reads back.
+fn assert_owner_erased(s: &McpState, subject: &str, items: [(&str, &str); 2]) {
+    assert!(s.compliance.subject_dek_destroyed(subject).unwrap());
+    for (bank, id) in items {
+        assert!(!gist_readable(s, bank, id), "{bank}/{id} still reads back");
+    }
+}
+
+/// The local owner (no credential) erases a subject two banks hold: the
+/// erasure covers both banks instead of refusing the second one.
+#[test]
+fn owner_erase_covers_every_bank_holding_the_subject() {
+    let _serial = erase_journal_serial();
+    let s = state();
+    store_item(&s, "itm-owner-erase-mine", "subject-owner-erase", MINE);
+    store_item(&s, "itm-owner-erase-other", "subject-owner-erase", OTHER);
+    assert!(gist_readable(&s, OTHER, "itm-owner-erase-other"));
+    let erased = erase(&s, "subject-owner-erase", "req-owner-erase");
+    assert_eq!(erased["ok"], json!(true), "{erased}");
+    assert_owner_erased(
+        &s,
+        "subject-owner-erase",
+        [
+            (MINE, "itm-owner-erase-mine"),
+            (OTHER, "itm-owner-erase-other"),
+        ],
+    );
+}
+
+/// The same holds for a request the local owner starts and then retries.
+#[test]
+fn owner_retry_covers_every_bank_holding_the_subject() {
+    let _serial = erase_journal_serial();
+    let s = state();
+    store_item(&s, "itm-owner-retry-mine", "subject-owner-retry", MINE);
+    store_item(&s, "itm-owner-retry-other", "subject-owner-retry", OTHER);
+    let request = "req-owner-retry";
+    let started = call(
+        &s,
+        "subject_request_start",
+        json!({"bank": MINE, "kind": "erasure", "subject_id": "subject-owner-retry",
+               "request_id": request}),
+    );
+    assert_eq!(started["ok"], json!(true), "{started}");
+    let retried = call(
+        &s,
+        "subject_request_retry",
+        json!({"bank": MINE, "request_id": request, "subject_id": "subject-owner-retry",
+               "legal_basis": "GDPR_ART_17", "confirm": true}),
+    );
+    assert_eq!(retried["ok"], json!(true), "{retried}");
+    assert_owner_erased(
+        &s,
+        "subject-owner-retry",
+        [
+            (MINE, "itm-owner-retry-mine"),
+            (OTHER, "itm-owner-retry-other"),
+        ],
     );
 }
