@@ -33,7 +33,9 @@ use std::io::BufRead;
 ///
 /// `COPY` text separates columns with a tab and rows with a newline, and
 /// escapes a control character or a backslash with a leading backslash. `\N`
-/// is SQL NULL and is skipped, and the `\.` end marker stops the read.
+/// is SQL NULL and is skipped, and the `\.` end marker stops the read. A
+/// value that is not UTF-8 is refused: it cannot be the subject id it would be
+/// hashed as.
 pub(super) fn copy_column<R: BufRead>(
     mut reader: R,
     index: usize,
@@ -60,31 +62,36 @@ pub(super) fn copy_column<R: BufRead>(
         if let Some(value) = line.split(|&byte| byte == b'\t').nth(index)
             && value != b"\\N"
         {
-            values.push(copy_unescape(value));
+            values.push(copy_unescape(value)?);
         }
     }
     Ok(values)
 }
 
-/// Undo the `COPY` text escapes in one value.
-fn copy_unescape(value: &[u8]) -> String {
-    let mut out = String::with_capacity(value.len());
+/// Undo the `COPY` text escapes in one value, which is UTF-8 text.
+fn copy_unescape(value: &[u8]) -> Result<String, ClassifyRefusal> {
+    let mut out = Vec::with_capacity(value.len());
     let mut bytes = value.iter().copied();
     while let Some(byte) = bytes.next() {
         if byte != b'\\' {
-            out.push(char::from(byte));
+            out.push(byte);
             continue;
         }
-        match bytes.next() {
-            Some(b't') => out.push('\t'),
-            Some(b'n') => out.push('\n'),
-            Some(b'r') => out.push('\r'),
-            Some(b'b') => out.push('\u{0008}'),
-            Some(b'f') => out.push('\u{000c}'),
-            Some(b'v') => out.push('\u{000b}'),
-            Some(escaped) => out.push(char::from(escaped)),
-            None => out.push('\\'),
-        }
+        out.push(match bytes.next() {
+            Some(b't') => b'\t',
+            Some(b'n') => b'\n',
+            Some(b'r') => b'\r',
+            Some(b'b') => 0x08,
+            Some(b'f') => 0x0c,
+            Some(b'v') => 0x0b,
+            Some(escaped) => escaped,
+            None => b'\\',
+        });
     }
-    out
+    String::from_utf8(out).map_err(|error| {
+        ClassifyRefusal::Io(AmError::new(
+            ErrorCode::Internal,
+            format!("a dump table value is not UTF-8: {error}"),
+        ))
+    })
 }

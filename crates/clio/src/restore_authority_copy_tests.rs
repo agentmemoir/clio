@@ -43,6 +43,10 @@ impl BufRead for FailingReader {
     fn consume(&mut self, _amt: usize) {}
 }
 
+fn unescape(value: &[u8]) -> String {
+    copy_unescape(value).expect("the value is UTF-8")
+}
+
 fn column(input: &[u8], index: usize) -> Vec<String> {
     copy_column(input, index).expect("the read succeeds")
 }
@@ -83,22 +87,36 @@ fn copy_column_reports_a_read_failure() {
 #[test]
 fn copy_unescape_restores_the_control_escapes() {
     assert_eq!(
-        copy_unescape(b"\\t\\n\\r\\b\\f\\v"),
+        unescape(b"\\t\\n\\r\\b\\f\\v"),
         "\t\n\r\u{0008}\u{000c}\u{000b}"
     );
 }
 
 #[test]
 fn copy_unescape_keeps_an_escaped_backslash() {
-    assert_eq!(copy_unescape(b"a\\\\b"), "a\\b");
+    assert_eq!(unescape(b"a\\\\b"), "a\\b");
 }
 
 #[test]
 fn copy_unescape_drops_an_unknown_escape() {
-    assert_eq!(copy_unescape(b"\\x"), "x");
+    assert_eq!(unescape(b"\\x"), "x");
 }
 
 #[test]
 fn copy_unescape_keeps_a_trailing_backslash() {
-    assert_eq!(copy_unescape(b"a\\"), "a\\");
+    assert_eq!(unescape(b"a\\"), "a\\");
+}
+
+#[test]
+fn copy_unescape_keeps_a_multibyte_character() {
+    assert_eq!(
+        unescape("s\u{fc}bject-\u{e9}".as_bytes()),
+        "s\u{fc}bject-\u{e9}"
+    );
+}
+
+#[test]
+fn copy_column_refuses_a_value_that_is_not_utf8() {
+    let result = copy_column(&b"a\t\xff\n"[..], 1).expect_err("not UTF-8");
+    assert!(matches!(result, ClassifyRefusal::Io(_)), "got {result:?}");
 }

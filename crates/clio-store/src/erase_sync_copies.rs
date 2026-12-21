@@ -12,6 +12,8 @@
 //! - [`SyncErasure`], the erased records as the sync copies name them
 //!   (`bank_id`, `entity_kind`, `entity_id`), plus the erased subject id
 //! - The dead-letter envelope match shared by the SQLite and Postgres purges
+//! - [`dead_letter_subjects`], the owners of a dead-letter envelope's
+//!   plaintext content, shared by the erasure and the restore authority check
 //! - [`ERASED_SYNC_PAYLOAD`], the content-free marker written over a purged copy
 //!
 //! ## Does not own
@@ -95,31 +97,68 @@ impl SyncErasure {
         {
             return true;
         }
-        let Some(data) = envelope
-            .get("content")
-            .filter(|c| c.get("mode").and_then(Value::as_str) == Some("plain"))
-            .and_then(|c| c.get("data"))
-        else {
+        let Some(data) = plain_data(&envelope) else {
             return false;
         };
-        let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
-        let subject = Some(self.subject_id.clone());
-        match kind {
-            KIND_ITEM => text(data, "subject_id") == subject,
-            // A belief under a generated subject is erased as its keyed form.
-            KIND_BELIEF => {
-                text(data, "subject_id") == subject
-                    || crate::journal_seal::journal_subject(data) == subject
-            }
-            KIND_TASK | KIND_FAILURE => {
-                data.get("item").and_then(|item| text(item, "subject_id")) == subject
-            }
-            KIND_ASSOC => ["source_id", "target_id"]
-                .iter()
-                .any(|end| text(data, end).is_some_and(|id| self.names(bank_id, KIND_ITEM, &id))),
-            _ => false,
+        if kind == KIND_ASSOC {
+            return ["source_id", "target_id"].iter().any(|end| {
+                data.get(*end)
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| self.names(bank_id, KIND_ITEM, id))
+            });
         }
+        plain_owners(kind, data).contains(&self.subject_id)
     }
+}
+
+/// The data subjects that own a dead-letter envelope's plaintext content, by
+/// the rule [`SyncErasure::names_envelope`] erases with. Empty for client
+/// ciphertext, an erased marker, an envelope that does not parse, and a kind
+/// whose content records no owning subject.
+#[must_use]
+pub fn dead_letter_subjects(envelope_json: &str) -> Vec<String> {
+    let Ok(envelope) = serde_json::from_str::<Value>(envelope_json) else {
+        return Vec::new();
+    };
+    match (
+        envelope.get("entity_kind").and_then(Value::as_str),
+        plain_data(&envelope),
+    ) {
+        (Some(kind), Some(data)) => plain_owners(kind, data),
+        _ => Vec::new(),
+    }
+}
+
+/// The plaintext `content.data` of an envelope, or `None` for client
+/// ciphertext.
+fn plain_data(envelope: &Value) -> Option<&Value> {
+    envelope
+        .get("content")
+        .filter(|c| c.get("mode").and_then(Value::as_str) == Some("plain"))
+        .and_then(|c| c.get("data"))
+}
+
+/// The subjects that own one plaintext payload, read only where each kind
+/// records it: an item's or belief's own `subject_id`, and a task's or
+/// failure's carrier `item.subject_id`. A belief under a generated subject is
+/// also owned by its keyed form.
+fn plain_owners(kind: &str, data: &Value) -> Vec<String> {
+    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
+    let mut owners: Vec<String> = match kind {
+        KIND_ITEM => text(data, "subject_id").into_iter().collect(),
+        KIND_BELIEF => text(data, "subject_id")
+            .into_iter()
+            .chain(crate::journal_seal::journal_subject(data))
+            .collect(),
+        KIND_TASK | KIND_FAILURE => data
+            .get("item")
+            .and_then(|item| text(item, "subject_id"))
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    };
+    owners.dedup();
+    owners
 }
 
 #[cfg(test)]

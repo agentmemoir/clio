@@ -9,6 +9,9 @@
 //!
 //! ## Owns
 //! - `classify_sqlite_payload`, `classify_key_store`, and `live_key_hashes`
+//! - `plain_content_facts`, which marks a subject whose content a dead-letter
+//!   envelope carries in plaintext as `MemberFacts::PlainContent` (the
+//!   Postgres dump read uses it too)
 //! - The read-only SQLite column reader `sqlite_column`, `sqlite_column_where`,
 //!   `column_present`, and `column_exists`
 //!
@@ -41,6 +44,8 @@ use std::path::Path;
 /// for every other table with a subject column (beliefs, task and failure
 /// records), so every table that carries one is read, not a named list: a
 /// table this classifier did not name would otherwise prove no subject at all.
+/// A dead-letter envelope has no subject column but can carry a subject's
+/// content in plaintext, so its owners are read from the envelope itself.
 pub(super) fn classify_sqlite_payload(
     salt: &[u8],
     payload: &Path,
@@ -58,7 +63,36 @@ pub(super) fn classify_sqlite_payload(
             hashes.insert(sha256_hex(salt, &id));
         }
     }
-    Ok(facts_from_hashes(hashes, live, keys_present))
+    let mut facts = facts_from_hashes(hashes, live, keys_present);
+    facts.extend(plain_content_facts(
+        salt,
+        sqlite_column(payload, DEAD_LETTER_TABLE, ENVELOPE_COLUMN)?,
+    ));
+    Ok(facts)
+}
+
+/// The sync quarantine table, whose envelopes can carry a subject's content in
+/// plaintext with no subject column.
+pub(super) const DEAD_LETTER_TABLE: &str = "sync_dead_letter";
+
+/// The dead-letter column holding the whole quarantined mutation.
+pub(super) const ENVELOPE_COLUMN: &str = "envelope_json";
+
+/// One [`MemberFacts::PlainContent`] per distinct subject that owns the
+/// plaintext content of a dead-letter envelope, by the rule the erasure
+/// blanks with ([`clio_store::dead_letter_subjects`]).
+pub(super) fn plain_content_facts(
+    salt: &[u8],
+    envelopes: impl IntoIterator<Item = String>,
+) -> Vec<MemberFacts> {
+    envelopes
+        .into_iter()
+        .flat_map(|envelope| clio_store::dead_letter_subjects(&envelope))
+        .map(|subject| sha256_hex(salt, &subject))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|subject_hash| MemberFacts::PlainContent { subject_hash })
+        .collect()
 }
 
 /// Every table in the SQLite database at `path` that has a subject column.

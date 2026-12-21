@@ -61,6 +61,13 @@ pub enum MemberFacts {
         /// The referenced subject key's deployment-wide identity.
         subject_hash: String,
     },
+    /// The member carries a subject's content in plaintext, so restoring it
+    /// would make that content readable whatever the key state. Plaintext
+    /// content of a denied subject refuses the archive.
+    PlainContent {
+        /// The owning subject's deployment-wide identity.
+        subject_hash: String,
+    },
     /// The member references a subject, and the archive carries no key member,
     /// so the restore leaves the target's key store in place and nothing proves
     /// the reference content-free. A reference to a denied subject refuses.
@@ -216,7 +223,7 @@ pub fn check_archive_authority(
             // again, so it is safe to restore even when the subject is denied.
             MemberFacts::None | MemberFacts::Reference { .. } => {}
             MemberFacts::Unknown => return Err(AuthorityRefusal::UnknownMember),
-            MemberFacts::LiveKey { subject_hash } => {
+            MemberFacts::LiveKey { subject_hash } | MemberFacts::PlainContent { subject_hash } => {
                 if current.is_denied(subject_hash) {
                     return Err(AuthorityRefusal::DeniedSubject);
                 }

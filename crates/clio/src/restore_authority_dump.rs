@@ -22,6 +22,7 @@
 //!
 //! Keep this module focused on the Postgres side of one archive.
 
+use super::restore_authority_sqlite::{DEAD_LETTER_TABLE, ENVELOPE_COLUMN, plain_content_facts};
 use super::{
     ClassifyRefusal, ITEMS_TABLE, SUBJECT_ID_COLUMN, SUBJECT_KEYS_TABLE, TOMBSTONE_HASH_COLUMN,
     TOMBSTONE_TABLE, facts_from_hashes, read_member,
@@ -56,7 +57,9 @@ pub(super) fn table_named<'a>(
 /// the archive names the subject. A table with neither proves no subject. The
 /// subject-key or item table whose subject column is absent cannot be
 /// classified, so the archive is refused rather than passing one whose
-/// membership is unknown.
+/// membership is unknown. The dead-letter table has no subject column, so the
+/// owners of its plaintext envelopes are read from the envelopes; a dead-letter
+/// table without its envelope column is refused the same way.
 pub(super) fn classify_dump_table(
     salt: &[u8],
     table: &clio_backup::dump_meta::DumpTable,
@@ -64,6 +67,15 @@ pub(super) fn classify_dump_table(
     live: &BTreeSet<String>,
     keys_present: bool,
 ) -> Result<Vec<MemberFacts>, ClassifyRefusal> {
+    if table.table == DEAD_LETTER_TABLE {
+        let envelopes = copy_values(table, extracted, ENVELOPE_COLUMN)?;
+        let facts = plain_content_facts(salt, envelopes);
+        return Ok(if facts.is_empty() {
+            vec![MemberFacts::None]
+        } else {
+            facts
+        });
+    }
     let column = match table.table.as_str() {
         TOMBSTONE_TABLE => Some((TOMBSTONE_HASH_COLUMN, false)),
         SUBJECT_KEYS_TABLE | ITEMS_TABLE => Some((SUBJECT_ID_COLUMN, true)),
@@ -79,6 +91,24 @@ pub(super) fn classify_dump_table(
     let Some((column, hash_the_id)) = column else {
         return Ok(vec![MemberFacts::None]);
     };
+    let mut hashes = BTreeSet::new();
+    for value in copy_values(table, extracted, column)? {
+        if hash_the_id {
+            hashes.insert(sha256_hex(salt, &value));
+        } else {
+            hashes.insert(value);
+        }
+    }
+    Ok(facts_from_hashes(hashes, live, keys_present))
+}
+
+/// Every value of `column` in one dump table member's `COPY` text. A table
+/// that does not declare the column, or whose member is missing, is refused.
+fn copy_values(
+    table: &clio_backup::dump_meta::DumpTable,
+    extracted: &ExtractedArchive,
+    column: &str,
+) -> Result<Vec<String>, ClassifyRefusal> {
     let Some(index) = table
         .columns
         .iter()
@@ -94,15 +124,7 @@ pub(super) fn classify_dump_table(
         return Err(ClassifyRefusal::UnknownMember(table.member.clone()));
     };
     let file = member.file.open()?;
-    let mut hashes = BTreeSet::new();
-    for value in super::restore_authority_copy::copy_column(std::io::BufReader::new(file), index)? {
-        if hash_the_id {
-            hashes.insert(sha256_hex(salt, &value));
-        } else {
-            hashes.insert(value);
-        }
-    }
-    Ok(facts_from_hashes(hashes, live, keys_present))
+    super::restore_authority_copy::copy_column(std::io::BufReader::new(file), index)
 }
 
 #[cfg(test)]

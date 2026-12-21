@@ -253,3 +253,16 @@ fn authority_refusal_codes_and_texts_are_stable() {
         assert_eq!(refusal.to_string(), text, "{refusal:?}");
     }
 }
+
+#[test]
+fn check_refuses_plaintext_content_of_a_denied_subject_whatever_the_key_state() {
+    let current = current_of("deployment-a", 0, &["denied"]);
+    let plain = |subject: &str| MemberFacts::PlainContent {
+        subject_hash: subject.to_owned(),
+    };
+    assert_eq!(
+        check_members(&current, &[plain("denied")]),
+        Err(AuthorityRefusal::DeniedSubject)
+    );
+    assert_eq!(check_members(&current, &[plain("kept")]), Ok(()));
+}

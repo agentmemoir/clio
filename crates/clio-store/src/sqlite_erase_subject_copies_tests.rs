@@ -388,3 +388,38 @@ fn a_dead_letter_in_a_bank_outside_the_erase_set_is_blanked() {
     );
     assert!(envelope(&s, &elsewhere, "d-kept").contains(NEEDLE));
 }
+
+#[test]
+fn erasure_blanks_a_dead_letter_that_is_the_subjects_only_copy() {
+    let s = store();
+    let bank = unique("bank");
+    let other_bank = unique("bank-dead-letter-only");
+    let subject = unique("subj");
+    let other_subject = unique("subj-other");
+    let (item_m, task_m, kept_m) = (unique("m"), unique("m"), unique("m"));
+    let item = serde_json::json!({"subject_id": subject, "gist": NEEDLE});
+    let task = serde_json::json!({"item": {"subject_id": subject, "gist": NEEDLE}});
+    let kept = serde_json::json!({"subject_id": other_subject, "gist": NEEDLE});
+    for (b, m, kind, data) in [
+        (&bank, &item_m, "item", &item),
+        (&other_bank, &task_m, "task", &task),
+        (&bank, &kept_m, "item", &kept),
+    ] {
+        s.dead_letter_open(&dead_letter(b, m, kind, &unique("id"), data))
+            .expect("dead letter");
+    }
+
+    s.erase_subject(&spec(&bank, &subject, &unique("req")))
+        .expect("a subject held only in dead letters is erasable, not NotFound");
+
+    assert_eq!(envelope(&s, &bank, &item_m), crate::ERASED_SYNC_PAYLOAD);
+    assert_eq!(
+        envelope(&s, &other_bank, &task_m),
+        crate::ERASED_SYNC_PAYLOAD
+    );
+    assert!(envelope(&s, &bank, &kept_m).contains(NEEDLE));
+    assert!(
+        s.subject_is_shredded(&subject).expect("probe"),
+        "later writes of the subject are refused"
+    );
+}

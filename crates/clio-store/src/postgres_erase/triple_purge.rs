@@ -65,6 +65,20 @@ pub(crate) fn purge_item_triples(
     })
 }
 
+/// Whether any dead-letter envelope, in any bank, holds plaintext content the
+/// subject owns. See `crate::sqlite_erase_triples::dead_letter_holds_subject`.
+pub(crate) fn dead_letter_holds_subject(
+    tx: &mut postgres::Transaction<'_>,
+    subject_id: &str,
+) -> Result<bool, AmError> {
+    let erasure = SyncErasure::new(subject_id);
+    Ok(tx
+        .query("SELECT bank_id, envelope_json FROM sync_dead_letter", &[])
+        .am("erase dead letter probe")?
+        .iter()
+        .any(|r| erasure.names_envelope(&r.get::<_, String>(0), &r.get::<_, String>(1))))
+}
+
 /// Blank the sync-derived copies of every record an erasure destroyed.
 ///
 /// See `crate::sqlite_erase_triples::purge_sync_copies` for why each copy

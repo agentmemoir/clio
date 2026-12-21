@@ -102,6 +102,28 @@ pub(crate) fn purge_sync_copies(
     Ok(purged)
 }
 
+/// Whether any dead-letter envelope, in any bank, holds plaintext content the
+/// subject owns. Such a copy is erasable content even when the subject has no
+/// other row here: a refused peer write leaves only the quarantined envelope.
+pub(crate) fn dead_letter_holds_subject(
+    tx: &rusqlite::Transaction<'_>,
+    subject_id: &str,
+) -> Result<bool, AmError> {
+    let erasure = SyncErasure::new(subject_id);
+    let mut stmt = tx
+        .prepare("SELECT bank_id, envelope_json FROM sync_dead_letter")
+        .am("erase dead letter probe prepare")?;
+    let mut rows = stmt.query([]).am("erase dead letter probe query")?;
+    while let Some(row) = rows.next().am("erase dead letter probe row")? {
+        let bank_id: String = row.get(0).am("erase dead letter probe bank")?;
+        let envelope: String = row.get(1).am("erase dead letter probe envelope")?;
+        if erasure.names_envelope(&bank_id, &envelope) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Blank the dead-letter envelopes, in every bank, that hold erased content.
 ///
 /// A quarantined copy can sit in a bank that holds no live row of the subject
