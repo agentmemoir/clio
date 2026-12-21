@@ -79,6 +79,7 @@ fn args<'a>(
         context: None,
         timestamp: ts,
         new_item_id: new_id,
+        admission: crate::correct::correct_test_support::gate(),
     }
 }
 
@@ -224,7 +225,8 @@ fn t18_03_discrete_correction_supersedes_on_both_axes() {
         prior.snapshot.as_ref().expect("prior snapshot")["meeting"],
         "2pm"
     );
-    // New assertion active with the corrected value and carried provenance.
+    // New assertion active with the corrected value and a gate-earned score;
+    // the prior revision's source and score describe the prior text.
     let active = store
         .get_memory_item(&bank, "item-b")
         .expect("new readable")
@@ -235,7 +237,8 @@ fn t18_03_discrete_correction_supersedes_on_both_axes() {
         active.snapshot.as_ref().expect("new snapshot")["meeting"],
         "3pm"
     );
-    assert_eq!(active.admission_score, Some(0.8));
+    assert_eq!(active.source_ref, None, "new text cites no prior evidence");
+    assert!(active.admission_score.is_some_and(|score| score != 0.8));
     // Correcting the already-superseded prior fails closed.
     let err = correct(&args(&store, &bank, &id, "x", "again", "item-c", "t3"))
         .expect_err("superseded prior rejected");

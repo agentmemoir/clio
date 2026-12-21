@@ -93,8 +93,14 @@ fn setup() -> Option<(crate::PgTestGuard, PostgresStore)> {
     }
 }
 
-/// Run one correction of `prior_id` at `stamp` and leave its prior row closed.
-fn correct(s: &PostgresStore, bank: &str, prior_id: &str, new_id: &str, stamp: &str) {
+/// Run one correction of `prior_id` at `stamp`.
+fn try_correct(
+    s: &PostgresStore,
+    bank: &str,
+    prior_id: &str,
+    new_id: &str,
+    stamp: &str,
+) -> Result<crate::CorrectionOutcome, clio_types::AmError> {
     let prior = s.get_memory_item(bank, prior_id).unwrap().unwrap();
     let mut new_item = prior.clone();
     new_item.id = new_id.to_owned();
@@ -106,7 +112,35 @@ fn correct(s: &PostgresStore, bank: &str, prior_id: &str, new_id: &str, stamp: &
         actor: "tester".to_owned(),
         timestamp: stamp.to_owned(),
     })
-    .unwrap();
+}
+
+/// Run one correction of `prior_id` at `stamp` and leave its prior row closed.
+fn correct(s: &PostgresStore, bank: &str, prior_id: &str, new_id: &str, stamp: &str) {
+    try_correct(s, bank, prior_id, new_id, stamp).unwrap();
+}
+
+#[test]
+fn pg_correct_stamped_before_the_prior_began_is_refused_and_keeps_it_open() {
+    let Some((_guard, s)) = setup() else {
+        return;
+    };
+    let bank = unique("b-pg-correct-backdated");
+    let subject = unique("correct-backdated-subject");
+    let prior_id = unique("item-prior");
+    let new_id = unique("item-corrected");
+    let prior = memory_item(&bank, &prior_id, &subject);
+    assert_eq!(prior.valid_from, START, "fixture starts the row at {START}");
+    s.create_memory_item(&prior, "tester").expect("create");
+
+    let err = try_correct(&s, &bank, &prior_id, &new_id, "2026-01-01T00:00:00Z")
+        .expect_err("a close before the row began is refused");
+    assert_eq!(err.code, ErrorCode::InvalidArgument, "{err}");
+    assert!(err.message.contains("before"), "{err}");
+
+    let row = s.get_memory_item(&bank, &prior_id).unwrap().unwrap();
+    assert!(row.valid_until.is_none(), "the prior stays open: {row:?}");
+    assert!(row.tx_until.is_none(), "the prior stays open: {row:?}");
+    assert!(s.get_memory_item(&bank, &new_id).unwrap().is_none());
 }
 
 #[test]

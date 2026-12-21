@@ -160,29 +160,29 @@ fn remember(db: &Path, text: &str, extra: &[&str]) -> Value {
     json_stdout(&output)
 }
 
-/// One confirmed `correct` of an item's text, asserting the write succeeded, and
-/// returning the parsed payload. Corrections bypass the admission gate, so a
-/// test can seed rows the write path would now refuse.
-fn correct(db: &Path, id: &str, value: &str) -> Value {
-    let output = run(
-        db,
-        &[
-            "correct",
-            id,
-            value,
-            "--reason",
-            "seed a row written before the write-side duplicate rule",
-            "--confirm",
-            "--output",
-            "json",
-        ],
-    );
-    assert!(
-        output.status.success(),
-        "correct {id:?} failed: {}",
-        stderr_of(&output)
-    );
-    json_stdout(&output)
+/// Copy the stored row `id` under a new id straight into the store, as a row
+/// written before the write-side duplicate rule existed would sit there. Every
+/// command path passes the admission gate, so the seed opens the store file
+/// and its sibling key store directly.
+fn seed_identical_row(db: &Path, bank: &str, id: &str, copy_id: &str) {
+    use clio_store::{DekProvider, LocalDevKms, SqliteStore, Store};
+    use std::sync::Arc;
+    let mut keystore = db.as_os_str().to_owned();
+    keystore.push(".kms.json");
+    common::with_seeded_key(|| {
+        let kms: Arc<dyn DekProvider> = Arc::new(
+            LocalDevKms::open_persistent(PathBuf::from(keystore)).expect("open key store"),
+        );
+        let store = SqliteStore::open(db, kms).expect("open the scenario store");
+        let mut copy = store
+            .get_memory_item(bank, id)
+            .expect("read the stored row")
+            .expect("the stored row exists");
+        copy.id = copy_id.to_owned();
+        store
+            .create_memory_item(&copy, "harness")
+            .expect("seed the identical row");
+    });
 }
 
 /// The `recall` hit gists for a query.
@@ -344,13 +344,12 @@ fn the_removed_allow_duplicate_flag_is_an_unknown_flag() {
 #[test]
 fn a_bank_that_already_holds_identical_rows_returns_one_hit() {
     // The read side must hold for rows written before the write-side rule
-    // existed, so this seeds duplicates by correcting one row onto another,
-    // which writes without the admission gate.
+    // existed, so this seeds a second row with identical text straight into
+    // the store.
     let (_dir, db) = scenario("preexisting");
-    let seed = remember(&db, OTHER, &[]);
-    let seed_id = seed["id"].as_str().expect("seed write has an id");
-    remember(&db, FACT, &[]);
-    correct(&db, seed_id, FACT);
+    let fact = remember(&db, FACT, &[]);
+    let fact_id = fact["id"].as_str().expect("fact write has an id");
+    seed_identical_row(&db, "default", fact_id, "itm-preexisting-copy");
 
     let gists = recall_gists(&db, "When does Tom go on a walk?");
     assert_eq!(

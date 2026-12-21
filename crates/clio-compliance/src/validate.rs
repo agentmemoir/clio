@@ -104,6 +104,8 @@ pub struct ValidateArgs<'a> {
     /// Continuous repository (item corrections vs continuous attribute
     /// adjustments route by the target's declared `update_rule`).
     pub continuous: &'a dyn ContinuousStore,
+    /// Admission gate the `update` route's corrected assertion passes.
+    pub admission: &'a clio_write::UpdateAdmission<'a>,
 }
 
 /// Structured result of one reviewer action.
@@ -314,6 +316,7 @@ fn correct_update(args: &ValidateArgs<'_>, note: &str, new_content: &str) -> Res
         context: None,
         timestamp: args.timestamp,
         new_item_id: args.new_item_id,
+        admission: args.admission,
     };
     super::correct(&c_args).map(|_| ())
 }

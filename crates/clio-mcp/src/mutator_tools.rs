@@ -275,6 +275,15 @@ fn correct(state: &McpState, args: &Value) -> Result<Value, AmError> {
             }
         }));
     }
+    let signals = StoreSignals::new(
+        std::sync::Arc::clone(&state.store),
+        std::sync::Arc::clone(&state.index),
+    );
+    let admission = clio_write::UpdateAdmission {
+        policy: crate::write_tools::admission_policy(state, ctx.bank.as_str()),
+        signal_source: &signals,
+        sink: &StderrSinks,
+    };
     let c_args = clio_compliance::CorrectArgs {
         store: &*state.store,
         continuous: &*state.continuous,
@@ -286,6 +295,7 @@ fn correct(state: &McpState, args: &Value) -> Result<Value, AmError> {
         context: context.as_deref(),
         timestamp: &ts,
         new_item_id: &state.next_item_id(),
+        admission: &admission,
     };
     let result = clio_compliance::correct(&c_args)?;
     Ok(serde_json::to_value(&result).expect("serialize tool payload"))
@@ -425,3 +435,7 @@ mod mutator_tools_tests;
 #[cfg(test)]
 #[path = "mutator_tools_correct_tests.rs"]
 mod mutator_tools_correct_tests;
+
+#[cfg(test)]
+#[path = "mutator_tools_admission_tests.rs"]
+mod mutator_tools_admission_tests;

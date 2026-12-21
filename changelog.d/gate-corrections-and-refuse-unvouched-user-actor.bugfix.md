@@ -1,0 +1,1 @@
+`correct` and the `validate` `update` action now pass new text through the same admission gates as a discrete `update`, so an exact duplicate is refused and the new revision no longer reports the prior revision's source reference, score or confidence; an unauthenticated HTTP listener now refuses a caller-declared `user` actor, as it already refused `harness` and `system`.

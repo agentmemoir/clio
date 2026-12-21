@@ -181,17 +181,17 @@ impl McpState {
     }
 
     /// The actor a caller declared, under the one rule that an unauthenticated
-    /// off-machine listener does not honour a privileged declaration. Both
-    /// unbound actor resolutions read this, so a tool that resolves the actor
-    /// itself cannot accept what `resolve_ctx` refuses.
+    /// off-machine listener does not honour a privileged or `user` declaration
+    /// (`user` lets a write record `user_stated` provenance). Both unbound
+    /// resolutions read this, so neither accepts what the other refuses.
     ///
     /// # Errors
     /// [`ErrorCode::InvalidArgument`] for an unknown actor value,
-    /// [`ErrorCode::Forbidden`] for a privileged declaration on an
+    /// [`ErrorCode::Forbidden`] for a privileged or `user` declaration on an
     /// unauthenticated off-machine listener.
     fn declared_actor(&self, raw: &str) -> Result<Actor, AmError> {
         let actor = Actor::parse(raw)?;
-        if actor.is_privileged() {
+        if actor.is_privileged() || actor == Actor::User {
             self.require_authenticated_transport()?;
         }
         Ok(actor)

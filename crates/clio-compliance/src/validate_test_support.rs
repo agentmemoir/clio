@@ -116,5 +116,6 @@ pub(super) fn bound_args<'a>(
         new_content,
         timestamp: "2026-01-02T00:00:00Z",
         new_item_id,
+        admission: crate::correct::correct_test_support::gate(),
     }
 }

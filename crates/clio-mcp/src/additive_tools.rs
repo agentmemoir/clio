@@ -266,6 +266,12 @@ fn validate_tool(state: &McpState, args: &Value) -> Result<Value, AmError> {
     let ctx = state.resolve_ctx(args)?;
     let action = ValidateAction::parse(req_str(args, "action")?)?;
     let ts = state.resolve_timestamp(args)?;
+    let signals = StoreSignals::new(Arc::clone(&state.store), Arc::clone(&state.index));
+    let admission = clio_write::UpdateAdmission {
+        policy: admission_policy(state, ctx.bank.as_str()),
+        signal_source: &signals,
+        sink: &StderrSinks,
+    };
     let v_args = clio_compliance::ValidateArgs {
         store: &*state.store,
         continuous: &*state.continuous,
@@ -278,6 +284,7 @@ fn validate_tool(state: &McpState, args: &Value) -> Result<Value, AmError> {
         new_content: opt_str(args, "new_content"),
         timestamp: &ts,
         new_item_id: &state.next_item_id(),
+        admission: &admission,
     };
     let outcome = clio_compliance::validate(&v_args)?;
     Ok(serde_json::to_value(outcome).expect("serialize validate outcome"))
