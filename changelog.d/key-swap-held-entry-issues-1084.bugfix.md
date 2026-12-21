@@ -1,1 +1,0 @@
-A restore now places the staged key store it checked, or reports the key step as failed: an entry put at the staged key name between the checks and the rename, such as a symbolic link, is removed instead of being left as the key store.
