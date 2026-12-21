@@ -1,1 +1,0 @@
-A SQLite restore now places the staged store file it checked, or reports the store step as failed: a link at the staged payload name is refused before anything is replaced, and an entry put there between the checks and the rename is removed instead of being left as the store.

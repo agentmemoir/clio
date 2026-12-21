@@ -4,6 +4,33 @@ All notable changes to Clio. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-21
+
+### Added
+
+- Clio ships a Claude Code plugin manifest and a marketplace file in this repository. The plugin starts `clio mcp stdio` from PATH, so the clio binary must be installed first.
+
+### Changed
+
+- Updated the default Text Embeddings Inference image to `cpu-1.10.1` (`cpu-arm64-1.10.1` on arm64) and the llama.cpp extract image to `server-b13559`. An existing `.env` that sets `CLIO_TEI_IMAGE` or `CLIO_LLAMA_CPP_IMAGE` keeps its older tag until those names are updated. [Issue #1110](https://github.com/agentmemoir/clio/issues/1110)
+- Updated the `jsonschema` dependency from 0.65.0 to 0.66.1 and the other locked dependencies to their newest compatible releases.
+
+### Fixed
+
+- A Clio run that stops while adding a superseded sync key to the sync key archive, writing the dated deployment-config backup, or writing the Compose `.env` no longer leaves a damaged file: the archive keeps every earlier key readable, and the backup and `.env` appear only once their whole content is written and synced. [Issue #1112](https://github.com/agentmemoir/clio/issues/1112)
+- A Clio run that stops while backing up a harness config file, backing up an edited Compose file, rewriting a Compose file, or recording the Compose selection no longer leaves a partial file under its name: each file appears only once its whole content is written and synced, and a stopped run leaves the previous file in place. [Issue #1114](https://github.com/agentmemoir/clio/issues/1114)
+- A Clio run that stops while creating the encryption key file no longer leaves an empty key file that every later run refuses as damaged: the key file appears only once its whole key is written. [Issue #1101](https://github.com/agentmemoir/clio/issues/1101)
+- A Clio run that stops while creating the sync key file, the key-store record, or the sync key's creation record no longer leaves a short file under that name: each file appears only once its whole content is written and synced, so a later run no longer refuses a damaged sync key, a record naming no store, or reads a partial creation time. [Issue #1102](https://github.com/agentmemoir/clio/issues/1102)
+- A backup made on a store with no erasure journal yet now restores: `clio backup create` starts the deployment's empty erasure journal and records it in the archive, instead of warning that no erasure authority was recorded. [Issue #1097](https://github.com/agentmemoir/clio/issues/1097)
+- Clio runs that start at the same moment on a machine with no encryption key file now all load the one key the first run creates, instead of every run but one failing with "File exists" or refusing the half-written file as damaged. [Issue #1099](https://github.com/agentmemoir/clio/issues/1099)
+- On macOS, `install.sh` and `gate-install.sh` now refuse an install directory, or a directory above it, that an access control list entry lets another account write to; before, only the mode bits were checked, so such a directory with mode 755 was accepted. [Issue #1083](https://github.com/agentmemoir/clio/issues/1083)
+
+### Security
+
+- A SQLite restore now places the staged store file it checked, or reports the store step as failed: a link at the staged payload name is refused before anything is replaced, and an entry put there between the checks and the rename is removed instead of being left as the store. [Issue #1085](https://github.com/agentmemoir/clio/issues/1085)
+- A restore now places the staged key store it checked, or reports the key step as failed: an entry put at the staged key name between the checks and the rename, such as a symbolic link, is removed instead of being left as the key store. [Issue #1084](https://github.com/agentmemoir/clio/issues/1084)
+- `clio setup` now places the extract model file it downloaded and checked, or nothing: another file or a link put at the download's temporary name before it is moved into place is removed and the download is refused, instead of becoming the model. [Issue #1095](https://github.com/agentmemoir/clio/issues/1095)
+
 ## [0.3.0] - 2026-12-20
 
 ### Added

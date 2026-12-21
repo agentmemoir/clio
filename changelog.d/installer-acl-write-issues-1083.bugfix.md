@@ -1,1 +1,0 @@
-On macOS, `install.sh` and `gate-install.sh` now refuse an install directory, or a directory above it, that an access control list entry lets another account write to; before, only the mode bits were checked, so such a directory with mode 755 was accepted.

@@ -1,1 +1,0 @@
-A Clio run that stops while adding a superseded sync key to the sync key archive, writing the dated deployment-config backup, or writing the Compose `.env` no longer leaves a damaged file: the archive keeps every earlier key readable, and the backup and `.env` appear only once their whole content is written and synced.
