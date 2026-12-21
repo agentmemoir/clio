@@ -36,7 +36,7 @@
 // the frozen golden capture keep their exact output.
 
 use crate::cli_command_registry::GLOBAL_OUTPUT;
-use crate::cli_command_spec::{CommandSpec, Example, Flag, Section};
+use crate::cli_command_spec::{CommandSpec, Example, Flag, Positional, Section};
 
 /// The globals a sync leaf accepts without printing: the shared parser merges
 /// every declared global, so the leaves that print only their own flags and
@@ -76,7 +76,7 @@ const SERVE_CLEARTEXT_NOTE: &str = "a bind to a non-loopback address is refused 
 
 /// The `keygen` note: the once-only print, the rotation order, and what a peer
 /// without the new key does.
-const KEYGEN_NOTE: &str = "creates the key in the recorded store (the recommended file store when none is recorded), records the store choice, and prints the key exactly once; it cannot be recovered except with `clio sync key export`; the key never leaves the node except through that export; generating a new key on a node that already holds one rotates: the node seals with the newest key and opens with any key it holds; a rotation is not done until every peer holds the new key — give it to each peer, confirm the fingerprint matches with `clio sync key status` on both sides, and only then rely on it; a peer that has not been given the new key dead-letters every inbound row and its pull cursor freezes until it gets one, while content sealed under a key the peer still holds stays readable";
+const KEYGEN_NOTE: &str = "creates the key in the recorded store (the recommended file store when none is recorded), records the store choice, and prints the key exactly once; it cannot be recovered except with `clio sync key export`; the key never leaves the node except through that export; generating a new key on a node that already holds one rotates: the node seals with the newest key and opens with any key it holds; a rotation is not done until every peer holds the new key — give it to each peer, confirm the fingerprint matches with `clio sync key status` on both sides, and only then rely on it; a peer that has not been given the new key dead-letters every inbound row and its pull cursor freezes until it gets one, while content sealed under a key the peer still holds stays readable; rotation alone is not revocation: the superseded key keeps opening content until `clio sync key retire FINGERPRINT` removes it";
 
 /// The `key export` note: the one deliberate key exposure and how a rotation
 /// uses it.
@@ -84,6 +84,16 @@ const KEY_EXPORT_NOTE: &str = "prints the stored key on purpose; a shell flag or
 
 /// The `key status` note: what the report shows and what it never shows.
 const KEY_STATUS_NOTE: &str = "reports the store, fingerprint, creation time, and key count; never the key or a prefix of it; the fingerprint is what two nodes compare to confirm they hold the same key, and the key count shows the superseded keys a node keeps so that content sealed under them stays readable";
+
+/// The `key retire` note: what retiring revokes, and why rotation does not.
+const KEY_RETIRE_NOTE: &str = "removes one superseded key from the archive, so content sealed under it no longer opens on this node; rotation alone is not revocation: a superseded key keeps opening content until it is retired, so retire a leaked key on every node that holds it; the current key is refused, so supersede it with `clio sync keygen` first";
+
+/// The `key retire` positional: the fingerprint `key status` prints.
+const FINGERPRINT: Positional = Positional {
+    label: "FINGERPRINT",
+    required: true,
+    description: "Fingerprint of the superseded key, as `clio sync key status` prints it.",
+};
 
 /// `clio sync status`: masked local status, with the single-host explanation.
 pub(crate) const SYNC_STATUS: CommandSpec = CommandSpec {
@@ -378,7 +388,33 @@ pub(crate) const SYNC_KEY_STATUS: CommandSpec = CommandSpec {
     section: Section::Read,
 };
 
-/// The seven sync records, in capture order.
+/// `clio sync key retire`: drop one superseded key, the one revocation.
+pub(crate) const SYNC_KEY_RETIRE: CommandSpec = CommandSpec {
+    name: "sync key retire",
+    aliases: &[],
+    summary: "Remove one superseded sync key from the archive, so content sealed under it no longer opens here; the current key is refused",
+    notes: &[KEY_RETIRE_NOTE],
+    positionals: &[FINGERPRINT],
+    documented: &[GLOBAL_OUTPUT],
+    accepted_extra: SYNC_UNPRINTED,
+    flag_aliases: &[],
+    usage_override: None,
+    usage_alternates: &[],
+    examples: &[
+        Example {
+            command: "clio sync key retire 0123456789abcdef",
+            comment: Some("Retire the archived key with this fingerprint."),
+        },
+        Example {
+            command: "clio sync key retire 0123456789abcdef -o json",
+            comment: Some("Retire it and report the result as JSON."),
+        },
+    ],
+    tool: None,
+    section: Section::Write,
+};
+
+/// The eight sync records, in capture order.
 pub(crate) static SYNC_LEAVES: &[CommandSpec] = &[
     SYNC_STATUS,
     SYNC_PUSH,
@@ -387,6 +423,7 @@ pub(crate) static SYNC_LEAVES: &[CommandSpec] = &[
     SYNC_KEYGEN,
     SYNC_KEY_EXPORT,
     SYNC_KEY_STATUS,
+    SYNC_KEY_RETIRE,
 ];
 
 #[cfg(test)]

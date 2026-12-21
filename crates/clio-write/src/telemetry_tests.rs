@@ -36,6 +36,15 @@ fn redact_preview_scrubs_inline_secrets_inside_json_values() {
 }
 
 #[test]
+fn redact_preview_scrubs_a_url_password_and_a_bearer_token() {
+    let gist = "Prod DB is postgres://admin:Pw-URL-54@db.internal/prod";
+    let snapshot = json!({"entity": "Authorization: Bearer Pw-BEARER-54"});
+    let preview = redact_preview(Some(&snapshot), Some(gist), None).to_string();
+    assert!(!preview.contains("Pw-URL-54"), "{preview}");
+    assert!(!preview.contains("Pw-BEARER-54"), "{preview}");
+}
+
+#[test]
 fn sink_records_events() {
     let sink = VerifyVecSink::default();
     sink.emit(VerifyEvent {

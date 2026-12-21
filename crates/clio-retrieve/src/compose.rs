@@ -42,7 +42,7 @@ use crate::token::estimate_tokens;
 use crate::types::{RetrieveRequest, ScoredHit};
 use clio_config::retention::{DuplicateTolerance, RecallScope};
 use clio_config::retention_levels::{PackFidelityDefault, ProvenanceFloorDefault};
-use clio_types::fence::persona_line;
+use clio_types::fence::{escape, persona_line};
 use clio_types::{AmError, ErrorCode, TimeAxis};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -369,12 +369,13 @@ fn pack_persona(entries: &[PersonaEntry], budget: usize) -> PackedSection {
         // Stored text is data: the budget is charged for the fenced line.
         let line = persona_line(&entry.key, &entry.text);
         let tokens = estimate_tokens(&line);
+        // A key is stored text too, so it leaves escaped like the fenced line.
         if used + tokens > budget {
-            truncated.push(entry.key);
+            truncated.push(escape(&entry.key));
             continue;
         }
         used += tokens;
-        ids.push(entry.key);
+        ids.push(escape(&entry.key));
         parts.push(line);
     }
     PackedSection {
@@ -405,11 +406,11 @@ fn pack_memory(hits: &[ScoredHit], budget: usize, channel: PackFidelityDefault) 
         let (form, text) = fenced_hit(channel, budget.saturating_sub(used), hit);
         let tokens = estimate_tokens(&text);
         if used + tokens > budget {
-            truncated.push(hit.hit.item_id.clone());
+            truncated.push(escape(&hit.hit.item_id));
             continue;
         }
         used += tokens;
-        ids.push(hit.hit.item_id.clone());
+        ids.push(escape(&hit.hit.item_id));
         forms.push(form);
         parts.push(text);
     }

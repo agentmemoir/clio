@@ -57,6 +57,7 @@ use crate::sync_key_file as file_store;
 use crate::sync_key_rotation as rotation;
 
 pub use crate::sync_key_file::{SYNC_KEY_FILE_ENV, SYNC_KEY_FILE_NAME, key_file_path};
+pub use crate::sync_key_retire::retire;
 pub use crate::sync_key_rotation::{load_all_base64, load_archive_base64};
 pub use crate::sync_key_value::{LoadedSyncKey, SyncKeyEntry, SyncKeyLocation, SyncKeyReport};
 
@@ -106,7 +107,7 @@ where
 ///
 /// Split out of [`record_source`] so [`generate`] can settle it before its first
 /// write rather than in the middle of one.
-fn marker_destination<F>(get: &F) -> Result<PathBuf, AmError>
+pub(crate) fn marker_destination<F>(get: &F) -> Result<PathBuf, AmError>
 where
     F: Fn(&str) -> Option<String>,
 {

@@ -1,0 +1,1 @@
+The inline secret scrubber now masks the password in a `scheme://user:password@host` address written in prose, a quoted JSON key such as `"password": "..."`, a space before the `:` or `=`, a hyphenated name such as `API-KEY`, and the credential after an `Authorization:` scheme word, so exports, verify previews, and provider requests no longer carry these values.

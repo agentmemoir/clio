@@ -4,8 +4,8 @@
 //! # Responsibility
 //!
 //! This module is responsible for the `clio sync` key-management verbs:
-//! `keygen`, `key export`, and `key status`, with their dispatch, help, and
-//! refusals.
+//! `keygen`, `key export`, `key status`, and `key retire`, with their
+//! dispatch, help, and refusals.
 //!
 //! ## Owns
 //! - `keygen`, `key export`, and `key status` with their own dispatch
@@ -47,11 +47,15 @@ use clio_config::sync_key::{self, SyncKeyEntry, SyncKeyLocation, SyncKeyReport};
 use serde_json::json;
 use std::process::ExitCode;
 
+/// The note retire prints: what the removal changed on this node.
+const RETIRE_NOTE: &str =
+    "content sealed under it no longer opens on this node; retire it on every peer that holds it";
+
 /// The note keygen prints: the one command that can show the key again.
 const RECOVERY_NOTE: &str = "the key cannot be recovered except with `clio sync key export`";
 
 /// The second note a rotation prints, only when a previous key was kept.
-const ROTATION_NOTE: &str = "the previous key is retained, so older content stays readable; peers need this new key before they can read newly sealed content";
+const ROTATION_NOTE: &str = "the previous key is retained, so older content stays readable; peers need this new key before they can read newly sealed content; rotation alone does not revoke the previous key: `clio sync key retire FINGERPRINT` does";
 
 /// The note export carries: printing the key is deliberate, and avoidable.
 const EXPORT_NOTE: &str = "exporting prints the key on purpose; a shell flag or environment variable leaves the key in process listings, so a shared deployment should pass CLIO_SYNC_KEY_FILE pointing at an owner-only key file";
@@ -60,7 +64,7 @@ const EXPORT_NOTE: &str = "exporting prints the key on purpose; a shell flag or 
 ///
 /// `keygen` is in this list because `clio sync key keygen` is a mistake an
 /// operator can make, and the hint it gets is the command that does exist.
-const SUBCOMMANDS: &[&str] = &["keygen", "export", "status"];
+const SUBCOMMANDS: &[&str] = &["keygen", "export", "status", "retire"];
 
 /// Dispatch `clio sync keygen` and `clio sync key <subcommand>`.
 pub(crate) fn sync_key(args: Vec<String>) -> ExitCode {
@@ -99,6 +103,7 @@ pub(crate) fn run(io: &mut CliIo, args: Vec<String>) -> ExitCode {
             }
             Some("export") => "sync key export",
             Some("status") => "sync key status",
+            Some("retire") => "sync key retire",
             Some(sub) if !sub.starts_with('-') => {
                 return fail(io, fallback, &unknown_subcommand(sub));
             }
@@ -130,6 +135,7 @@ pub(crate) fn run(io: &mut CliIo, args: Vec<String>) -> ExitCode {
     match verb {
         "sync keygen" => keygen(io, &parsed, mode),
         "sync key export" => export(io, &parsed, mode),
+        "sync key retire" => retire(io, &parsed, mode),
         _ => status(io, &parsed, mode),
     }
 }
@@ -168,7 +174,7 @@ fn refuse_store_flags(verb: &str, parsed: &ParsedArgs) -> Result<(), CliError> {
 /// `clio sync keygen` is deliberately absent: it is a `clio sync` subcommand, and
 /// listing it here is what made this help claim a command that is not one of
 /// these.
-const NESTED_SUBCOMMANDS: &[&str] = &["export", "status"];
+const NESTED_SUBCOMMANDS: &[&str] = &["export", "status", "retire"];
 
 /// `sync key --help`: the nested key commands, grouped, plus `sync keygen`.
 ///
@@ -315,6 +321,29 @@ fn export(io: &mut CliIo, parsed: &ParsedArgs, mode: OutputMode) -> ExitCode {
         "key": key,
         "note": EXPORT_NOTE,
     });
+    emit(io, mode, &payload, &text);
+    ExitCode::from(EXIT_OK)
+}
+
+/// `sync key retire FINGERPRINT`.
+///
+/// Drops one superseded key from the archive; the current key and an unknown
+/// fingerprint are refused by `sync_key::retire`, which names the fix.
+fn retire(io: &mut CliIo, parsed: &ParsedArgs, mode: OutputMode) -> ExitCode {
+    if let Err(error) = refuse_store_flags("sync key retire", parsed) {
+        return fail(io, mode, &error);
+    }
+    let [fingerprint] = parsed.positionals() else {
+        let error = CliError::usage("`clio sync key retire` takes one fingerprint")
+            .with_hint("`clio sync key status` lists the fingerprints");
+        return fail(io, mode, &error);
+    };
+    let env_fn = |key: &str| (io.env)(key);
+    if let Err(error) = sync_key::retire(&env_fn, fingerprint) {
+        return fail(io, mode, &CliError::from_am_error(&error));
+    }
+    let text = format!("retired sync key {fingerprint}\n{RETIRE_NOTE}");
+    let payload = json!({ "ok": true, "retired": fingerprint, "note": RETIRE_NOTE });
     emit(io, mode, &payload, &text);
     ExitCode::from(EXIT_OK)
 }

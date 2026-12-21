@@ -45,4 +45,5 @@ clio sync key export -o json
 ## See also
 
 - [sync key](index.md)
+- [sync key retire](sync-key-retire.md)
 - [sync key status](sync-key-status.md)

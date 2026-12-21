@@ -13,6 +13,7 @@
 //!   generated, so nothing sealed under it becomes unreadable
 //! - [`load_archive_base64`] and [`load_all_base64`], the newest-first lists
 //!   the MCP custody read and the sync client feed on
+//! - Sealing an archived keystore key under the Clio encryption key
 //!
 //! ## Does not own
 //! - The current key's store, file, marker, sidecar, or fingerprint (see
@@ -87,7 +88,7 @@ pub(crate) struct ArchivedSyncKey {
 /// Derived from the key file's directory, like the store marker and the
 /// creation sidecar, so the record and the keys it describes can never point
 /// at two directories.
-fn archive_path(key_file: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn archive_path(key_file: Option<&Path>) -> Option<PathBuf> {
     key_file
         .and_then(Path::parent)
         .filter(|dir| !dir.as_os_str().is_empty())
@@ -107,6 +108,27 @@ fn archive_path(key_file: Option<&Path>) -> Option<PathBuf> {
 /// ([`ErrorCode::ConfigCorrupt`]). A damaged archive holds key material, so it is
 /// refused rather than worked around, on the same rule as the key file.
 pub(crate) fn read_entries(key_file: Option<&Path>) -> Result<Vec<ArchivedSyncKey>, AmError> {
+    let mut entries = read_stored_entries(key_file)?;
+    for entry in &mut entries {
+        entry.key_b64 = opened_key(&entry.key_b64)?;
+    }
+    Ok(entries)
+}
+
+/// An archived key as standard base64: a keystore key is archived sealed under
+/// the Clio encryption key and opens here; a file-store key is stored as is.
+pub(crate) fn opened_key(stored: &str) -> Result<String, AmError> {
+    if crate::secret_seal::is_sealed(stored) {
+        crate::secret_seal::open(stored)
+    } else {
+        Ok(stored.to_owned())
+    }
+}
+
+/// The archive records exactly as stored, a sealed keystore key still sealed.
+pub(crate) fn read_stored_entries(
+    key_file: Option<&Path>,
+) -> Result<Vec<ArchivedSyncKey>, AmError> {
     let Some(path) = archive_path(key_file) else {
         return Ok(Vec::new());
     };
@@ -193,14 +215,18 @@ pub(crate) fn append_entry(
         file.read_to_end(&mut archive)
             .map_err(|err| archive_io_error(&path, "read", &err))?;
     }
-    let line = serde_json::to_string(entry).expect("serialize archived sync key");
-    archive.extend_from_slice(line.as_bytes());
-    archive.push(b'\n');
+    push_line(&mut archive, entry);
     crate::secret_key_file::publish_replace(
         &path,
         |file| file.write_all(&archive),
         archive_io_error,
     )
+}
+
+pub(crate) fn push_line(archive: &mut Vec<u8>, entry: &ArchivedSyncKey) {
+    let line = serde_json::to_string(entry).expect("serialize archived sync key");
+    archive.extend_from_slice(line.as_bytes());
+    archive.push(b'\n');
 }
 
 /// Open the archive for reading, judged on the descriptor the open returned.
@@ -230,7 +256,7 @@ fn open_archive_for_read(path: &Path) -> Result<Option<std::fs::File>, AmError> 
 ///
 /// The message names the archive and says what a refused archive write costs: the
 /// superseded key is still there, so nothing sealed under it is lost yet.
-fn archive_io_error(path: &Path, _step: &str, err: &std::io::Error) -> AmError {
+pub(crate) fn archive_io_error(path: &Path, _step: &str, err: &std::io::Error) -> AmError {
     AmError::new(
         ErrorCode::Internal,
         format!(
@@ -325,10 +351,13 @@ pub(crate) fn rotate_existing(
                 .attributes()?
                 .get(crate::sync_key_value::CREATED_ATTRIBUTE)
                 .cloned();
+            // A keystore key was kept off disk on purpose, so its archived copy
+            // is sealed under the Clio encryption key rather than written raw.
+            let key_b64 = base64::engine::general_purpose::STANDARD.encode(raw.as_slice());
             append_entry(
                 file,
                 &ArchivedSyncKey {
-                    key_b64: base64::engine::general_purpose::STANDARD.encode(raw.as_slice()),
+                    key_b64: crate::secret_seal::seal(&key_b64)?,
                     created_at,
                 },
             )?;

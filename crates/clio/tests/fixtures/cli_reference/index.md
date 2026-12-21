@@ -92,6 +92,7 @@
 - [status](status.md)
 - [summarize](summarize.md)
 - [sync key export](sync-key-export.md)
+- [sync key retire](sync-key-retire.md)
 - [sync key status](sync-key-status.md)
 - [sync keygen](sync-keygen.md)
 - [sync pull](sync-pull.md)

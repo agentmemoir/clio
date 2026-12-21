@@ -71,6 +71,10 @@ pub fn dispatch(state: &McpState, name: &str, args: &Value) -> Value {
 }
 
 /// Route one bound write tool under `scope`, which every inner check reads.
+///
+/// A read result carries stored text out of the store, so its hidden and
+/// reordering characters are shown as references, as the compose fence shows
+/// them. `export` is not a read: a backup stays byte-exact.
 #[must_use]
 #[inline(never)]
 pub fn dispatch_in_scope(
@@ -79,6 +83,15 @@ pub fn dispatch_in_scope(
     args: &Value,
     scope: crate::tools_page::ToolScope,
 ) -> Value {
+    let mut result = route(state, name, args, scope);
+    if crate::bound_read_tools().contains(&name) || name == "scratchpad_read" {
+        clio_types::fence::show_hidden_in(&mut result);
+    }
+    result
+}
+
+#[inline(never)]
+fn route(state: &McpState, name: &str, args: &Value, scope: crate::tools_page::ToolScope) -> Value {
     if crate::ops_tools::is_ops_tool(name) {
         return crate::ops_tools::dispatch_ops(state, name, args);
     }

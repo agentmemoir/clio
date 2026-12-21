@@ -82,6 +82,7 @@ pub(crate) mod sync_key_file_remove;
 // The gate is an internal seam: every item in it is `pub(crate)`, so it is
 // declared crate-private and exports no public interface.
 pub(crate) mod sync_key_gate;
+pub(crate) mod sync_key_retire;
 pub mod sync_key_rotation;
 pub mod sync_key_store;
 pub mod sync_key_value;
