@@ -16,7 +16,7 @@ Comment lines are ignored, so a guard written only in a comment does not count.
 
 It parses no YAML, because a full parse needs a library and every script here runs on the standard library alone. It reads the structure a reader would: a job is a two-space key under `jobs:`, a step starts with a six-space list dash, and a block scalar owns the lines indented deeper than its key. A key is matched as YAML spells it: quoted or not, after a list dash or not, with or without space before the colon. `needs:` is read in its inline forms, and `environment:` as a value or a nested `name:`. It proves that the guards are written, not that they work on a runner.
 
-With `--environment`, it reads the answers of `GET /repos/{owner}/{repo}/environments/release` and of that environment's `deployment-branch-policies`, and fails unless the environment requires a reviewer and allows deployments only from tags that match `v*`. An empty or unreadable answer is a finding, so a missing environment or a token without `actions: read` stops the release.
+With `--environment`, it reads the answers of `GET /repos/{owner}/{repo}/environments/release` and of that environment's `deployment-branch-policies`, and fails unless the environment requires a reviewer, does not let admins bypass its protection rules (`can_admins_bypass` false), and allows deployments only from tags that match `v*`. The passing verdict states whether the reviewer may approve a run they started (`prevent_self_review`); that setting is reported, not required, because with one reviewer who also tags, requiring it would block every release. An empty or unreadable answer is a finding, so a missing environment or a token without `actions: read` stops the release.
 
 Usage:
   python3 scripts/release_gate_check.py
@@ -88,6 +88,7 @@ ENVIRONMENT_SCRIPT = (
 
 NO_REVIEWER = "the `release` environment requires no reviewer, so a release signs with nobody approving it"
 NO_TAG_RULE = "the `release` environment does not limit deployments to tags that match `v*`, so a run from another branch or tag can sign"
+ADMIN_BYPASS = "the `release` environment lets repository admins bypass its protection rules (`can_admins_bypass` is not false), so an admin can deploy with no reviewer approving it"
 UNREADABLE = "cannot read the `release` environment or its deployment rules; the job token needs `actions: read`, and the environment must exist"
 
 
@@ -254,6 +255,8 @@ def environment_findings(environment: str, policies: str) -> list[str]:
     rules = rules if isinstance(rules, list) else []
     if not any(isinstance(rule, dict) and rule.get("type") == "required_reviewers" and rule.get("reviewers") for rule in rules):
         out.append(NO_REVIEWER)
+    if settings.get("can_admins_bypass") is not False:
+        out.append(ADMIN_BYPASS)
     branch_rule = settings.get("deployment_branch_policy")
     if not (isinstance(branch_rule, dict) and branch_rule.get("custom_branch_policies") is True):
         return out + [NO_TAG_RULE]
@@ -267,13 +270,20 @@ def environment_findings(environment: str, policies: str) -> list[str]:
     return out
 
 
+def environment_summary(environment: str) -> str:
+    """The passing verdict, which states whether the reviewer may approve a run they started (`prevent_self_review`)."""
+    rules = (_object(environment) or {}).get("protection_rules")
+    blocked = isinstance(rules, list) and any(isinstance(rule, dict) and rule.get("type") == "required_reviewers" and rule.get("prevent_self_review") is True for rule in rules)
+    return f"a reviewer is required, admins cannot bypass it, and only `v*` tags may deploy; the reviewer {'may not' if blocked else 'may'} approve a run they started"
+
+
 def environment_report(environment: str, policies: str) -> int:
     problems = environment_findings(environment, policies)
     for problem in problems:
         print(f"release environment: {problem}")
     if problems:
         return EXIT_FINDINGS
-    print("release environment: a reviewer is required and only `v*` tags may deploy")
+    print(f"release environment: {environment_summary(environment)}")
     return EXIT_OK
 
 
@@ -339,7 +349,8 @@ BODY_LINE = ENV_STEP.splitlines(keepends=True)[2]
 
 #: The API answer for a `release` environment that requires a reviewer and admits custom deployment rules.
 PROTECTED = {
-    "protection_rules": [{"type": "required_reviewers", "reviewers": [{"type": "User", "reviewer": {"login": "release-reviewer"}}]}],
+    "can_admins_bypass": False,
+    "protection_rules": [{"type": "required_reviewers", "prevent_self_review": False, "reviewers": [{"type": "User", "reviewer": {"login": "release-reviewer"}}]}],
     "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
 }
 
@@ -354,6 +365,8 @@ def _environment_cases() -> list[tuple[str, str, str, list[str]]]:
     tags = listed(("tag", "v*"))
     return [
         ("protected environment", env(), tags, []),
+        ("admins may bypass", env(can_admins_bypass=True), tags, ["bypass"]),
+        ("admin bypass not stated", json.dumps({key: value for key, value in PROTECTED.items() if key != "can_admins_bypass"}), tags, ["bypass"]),
         ("no reviewer", env(protection_rules=[]), tags, ["requires no reviewer"]),
         ("reviewer rule with nobody", env(protection_rules=[{"type": "required_reviewers", "reviewers": []}]), tags, ["requires no reviewer"]),
         ("wait timer only", env(protection_rules=[{"type": "wait_timer", "wait_timer": 5}]), tags, ["requires no reviewer"]),
@@ -365,7 +378,7 @@ def _environment_cases() -> list[tuple[str, str, str, list[str]]]:
         ("environment unreadable", "", tags, ["cannot read"]),
         ("environment answer not an object", "[]", tags, ["cannot read"]),
         ("deployment rules unreadable", env(), "", ["cannot read"]),
-        ("environment created by the job", json.dumps({"protection_rules": [], "deployment_branch_policy": None}), "", ["requires no reviewer", "tags that match `v*`"]),
+        ("environment created by the job", json.dumps({"protection_rules": [], "deployment_branch_policy": None}), "", ["requires no reviewer", "bypass", "tags that match `v*`"]),
     ]
 
 
@@ -409,6 +422,8 @@ def _self_test() -> int:
     ]
     checks = [(name, findings(text), expected) for name, text, expected in cases]
     checks += [(name, environment_findings(environment, policies), expected) for name, environment, policies, expected in _environment_cases()]
+    no_self_review = json.dumps({**PROTECTED, "protection_rules": [{**PROTECTED["protection_rules"][0], "prevent_self_review": True}]})
+    checks += [("self-review allowed", [environment_summary(json.dumps(PROTECTED))], ["reviewer may approve"]), ("self-review blocked", [environment_summary(no_self_review)], ["reviewer may not approve"])]
     failures = 0
     for name, got, expected in checks:
         ok = len(got) == len(expected) and all(any(want in line for line in got) for want in expected)
