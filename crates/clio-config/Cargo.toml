@@ -46,6 +46,10 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 unicode-normalization = { workspace = true }
 sha2 = { workspace = true }
+# Only its connection-string parser: a Postgres key store is named by the
+# database the driver would reach, so this crate reads the address the same way
+# the store opens it.
+tokio-postgres = { workspace = true }
 zeroize = { workspace = true }
 
 # One platform store per target, each gated to the target that has it, so no

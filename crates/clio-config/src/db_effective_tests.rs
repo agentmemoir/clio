@@ -250,3 +250,16 @@ fn paths_and_openable_addresses_pass_the_address_check() {
             .unwrap_or_else(|error| panic!("{url} is openable: {error}"));
     }
 }
+
+#[test]
+fn a_sqlite_backend_with_a_postgres_address_is_refused() {
+    let error = resolve_effective_database(
+        &home_env(),
+        &json!({}),
+        Some("postgres://u:topsecret@h/db"),
+        Some("sqlite"),
+    )
+    .expect_err("a server address is never opened as a SQLite path");
+    assert!(!error.contains("topsecret"), "{error}");
+    assert!(error.contains("does not match"), "{error}");
+}

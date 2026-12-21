@@ -82,10 +82,11 @@ pub(crate) fn run_resolved(verb: &str, args: Vec<String>, io: &mut CliIo) -> Exi
             Ok(resolved) => resolved,
             Err(reason) => return fail(io, mode, &CliError::usage(reason)),
         };
-    let kms_path = match clio_config::kms_path::resolve_kms_path(&io.env, &resolved.url) {
-        Ok(path) => path,
-        Err(error) => return fail(io, mode, &CliError::from_am_error(&error)),
-    };
+    let kms_path =
+        match clio_config::kms_path::resolve_kms_path(&io.env, &resolved.backend, &resolved.url) {
+            Ok(path) => path,
+            Err(error) => return fail(io, mode, &CliError::from_am_error(&error)),
+        };
     let options = McpOpenOptions {
         backend: resolved.backend,
         database_url: resolved.url,

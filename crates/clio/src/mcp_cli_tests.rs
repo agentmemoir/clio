@@ -249,16 +249,19 @@ fn an_environment_url_names_the_postgres_backend() {
     assert_eq!(opts.backend, "postgres");
 }
 
+/// A sqlite backend never opens a server address as a relative SQLite path.
 #[test]
-fn an_explicit_backend_beats_the_one_inferred_from_the_url() {
-    let opts = opts_with(
+fn an_explicit_sqlite_backend_does_not_open_a_postgres_url() {
+    let error = mcp_options_with(
         args_of(&["--backend", "sqlite"]),
-        &[
+        &lookup(&[
             ("CLIO_DATABASE_URL", "postgres://h/db"),
             ("CLIO_DATA_DIR", "/nonexistent-clio-data"),
-        ],
-    );
-    assert_eq!(opts.backend, "sqlite");
+        ]),
+    )
+    .map(drop)
+    .expect_err("a postgres URL is not a SQLite path");
+    assert!(error.contains("does not match"), "{error}");
 }
 
 #[test]

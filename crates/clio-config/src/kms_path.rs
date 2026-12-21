@@ -24,11 +24,13 @@
 //!
 //! Keep this module focused on local dev-KMS path resolution.
 
-use crate::db_path::{default_sqlite_path, env_value, infer_backend};
+use crate::db_path::{default_sqlite_path, env_value};
 use clio_types::{AmError, ErrorCode};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::str::FromStr;
+use tokio_postgres::config::Host;
 
 /// File name of the key store every Postgres database shared before key
 /// stores were split per database.
@@ -47,14 +49,19 @@ pub const KMS_SIBLING_SUFFIX: &str = ".kms.json";
 ///
 /// `Ok(None)` means the target is `sqlite::memory:` (or empty): the database
 /// itself dies with the process, so process-local keys are already correct and
-/// no file is written. Otherwise the precedence is: `CLIO_KMS_FILE` > SQLite
-/// sibling (`<db>.kms.json`) > Postgres per-database file
-/// (`<data-dir>/clio.pg-<digest>.kms.json`).
+/// no file is written. Otherwise the precedence is: `CLIO_KMS_FILE` > the
+/// sibling of a SQLite target (`<db>.kms.json`) > the per-database file of a
+/// Postgres target (`<data-dir>/clio.pg-<digest>.kms.json`). `backend` is the
+/// resolved backend, not one read again from the address: a Postgres address in
+/// key/value form has no scheme, and its key store must not sit beside it in the
+/// working directory, under a name that holds its password.
 ///
 /// A Postgres database has no file of its own to sit beside, so its key store
-/// is named by a digest of the host, port, and database name. Two databases
-/// never share one store: a restore of one database replaces only its own
-/// keys. The user name and password are not part of the digest.
+/// is named by a digest of the host, port, and database name the driver reads
+/// from the address. Two databases never share one store: a restore of one
+/// database replaces only its own keys. The password is not part of the digest.
+/// A host reached under two names (a name and its address) names two stores;
+/// `CLIO_KMS_FILE` keeps one store for both.
 ///
 /// The lookup is injected so tests never read the host environment.
 ///
@@ -65,7 +72,11 @@ pub const KMS_SIBLING_SUFFIX: &str = ".kms.json";
 /// `ConfigCorrupt` also when the per-database store does not exist yet but the
 /// shared store of an earlier version does: its keys must not be silently left
 /// behind, so the operator points `CLIO_KMS_FILE` at it.
-pub fn resolve_kms_path<F>(get: &F, database_url: &str) -> Result<Option<PathBuf>, AmError>
+pub fn resolve_kms_path<F>(
+    get: &F,
+    backend: &str,
+    database_url: &str,
+) -> Result<Option<PathBuf>, AmError>
 where
     F: Fn(&str) -> Option<String>,
 {
@@ -76,7 +87,7 @@ where
     if let Some(explicit) = env_value(get, KMS_FILE_ENV) {
         return Ok(Some(PathBuf::from(explicit)));
     }
-    if infer_backend(url) == "sqlite" {
+    if backend != "postgres" {
         return Ok(Some(PathBuf::from(format!("{url}{KMS_SIBLING_SUFFIX}"))));
     }
     let data_dir = default_sqlite_path(get)
@@ -114,37 +125,47 @@ where
 }
 
 /// A credential-free id for one Postgres database: 32 hex digits of the
-/// SHA-256 of `<host>:<port>/<database>`.
+/// SHA-256 of its hosts, host addresses, ports, and database name.
 ///
-/// The query and fragment are dropped, everything up to the last `@` (the
-/// user name and password) is dropped, the host is lowercased, and a missing
-/// port reads as 5432, so two spellings of one address name one store.
+/// The driver's own parser reads the address, so the id names the database a
+/// connection reaches: a percent-escape is decoded, a query `host`, `port`,
+/// `dbname`, or `user` wins over the URL's own parts, and an address with no
+/// database names the database of its user, as the server does. A host name is
+/// lowercased. The password never reaches the id. An address the driver cannot
+/// read is hashed as written: no connection can be opened with it.
 fn postgres_store_id(url: &str) -> String {
-    let without_query = url.split(['?', '#']).next().unwrap_or_default();
-    let after_scheme = without_query
-        .split_once("://")
-        .map_or(without_query, |(_, rest)| rest);
-    let after_userinfo = after_scheme
-        .rsplit_once('@')
-        .map_or(after_scheme, |(_, rest)| rest);
-    let (authority, database) = after_userinfo
-        .split_once('/')
-        .unwrap_or((after_userinfo, ""));
-    let authority = authority.to_ascii_lowercase();
-    let has_port = authority
-        .rsplit_once(':')
-        .is_some_and(|(_, port)| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()));
-    let identity = if has_port {
-        format!("{authority}/{database}")
-    } else {
-        format!("{authority}:5432/{database}")
-    };
+    let identity = tokio_postgres::Config::from_str(url).map_or_else(
+        |_| url.to_owned(),
+        |config| {
+            let hosts: Vec<String> = config
+                .get_hosts()
+                .iter()
+                .map(|host| match host {
+                    Host::Tcp(name) => name.to_ascii_lowercase(),
+                    #[cfg(unix)]
+                    Host::Unix(path) => path.display().to_string(),
+                })
+                .collect();
+            let ports = match config.get_ports() {
+                [] => vec![DEFAULT_POSTGRES_PORT],
+                ports => ports.to_vec(),
+            };
+            let database = config
+                .get_dbname()
+                .or_else(|| config.get_user())
+                .unwrap_or_default();
+            format!("{hosts:?}{:?}{ports:?}/{database}", config.get_hostaddrs())
+        },
+    );
     let digest = Sha256::digest(identity.as_bytes());
     digest[..16].iter().fold(String::new(), |mut hex, byte| {
         let _ = write!(hex, "{byte:02x}");
         hex
     })
 }
+
+/// The port the server listens on when an address names none.
+const DEFAULT_POSTGRES_PORT: u16 = 5432;
 
 #[cfg(test)]
 #[path = "kms_path_tests.rs"]

@@ -146,6 +146,15 @@ where
             .then(|| text_at(effective, BACKEND_POINTER))
             .flatten(),
     )?;
+    // A sqlite backend would open a server address as a relative SQLite path
+    // whose directory names hold the password. The address is not echoed.
+    if backend == "sqlite" && infer_backend(&url) == "postgres" {
+        return Err(
+            "the backend `sqlite` does not match a postgres:// or postgresql:// database \
+             address: pass `--backend postgres`, or a path to a SQLite file"
+                .to_owned(),
+        );
+    }
     // The backend is settled before the scheme is stripped, because inference
     // reads the scheme. A SQLite address keeps no scheme in the result: the
     // value handed to the opener, the key-store resolver, and the backup slug is

@@ -42,7 +42,8 @@ fn none(_: &str) -> Option<String> {
 
 /// The resolved path, for a lookup that must resolve one.
 fn path<F: Fn(&str) -> Option<String>>(get: &F, url: &str) -> Option<PathBuf> {
-    resolve_kms_path(get, url).expect("the key-store path resolves")
+    resolve_kms_path(get, crate::db_path::infer_backend(url), url)
+        .expect("the key-store path resolves")
 }
 
 /// The file name of the per-database store a Postgres address resolves to.
@@ -157,7 +158,7 @@ fn postgres_store_name_holds_no_credential() {
 
 #[test]
 fn postgres_without_a_data_directory_is_refused() {
-    let error = resolve_kms_path(&none, "postgresql://u:p@h/db")
+    let error = resolve_kms_path(&none, "postgres", "postgresql://u:p@h/db")
         .expect_err("a key store in the working directory is refused");
     assert_eq!(error.code, ErrorCode::ConfigCorrupt);
     assert!(error.message.contains("CLIO_KMS_FILE"), "{}", error.message);
@@ -166,8 +167,8 @@ fn postgres_without_a_data_directory_is_refused() {
 #[test]
 fn postgres_with_a_relative_data_directory_is_refused() {
     let get = env(&[("CLIO_DATA_DIR", "rel/dir")]);
-    let error =
-        resolve_kms_path(&get, "postgres://u:p@h/db").expect_err("a relative key store is refused");
+    let error = resolve_kms_path(&get, "postgres", "postgres://u:p@h/db")
+        .expect_err("a relative key store is refused");
     assert_eq!(error.code, ErrorCode::ConfigCorrupt);
     assert!(error.message.contains("CLIO_KMS_FILE"), "{}", error.message);
 }
@@ -178,7 +179,7 @@ fn a_shared_store_from_an_earlier_version_is_not_left_behind() {
     std::fs::write(dir.join(KMS_FILE_NAME), b"").expect("legacy store");
     let data_dir = dir.to_string_lossy().into_owned();
     let get = move |key: &str| (key == "CLIO_DATA_DIR").then(|| data_dir.clone());
-    let error = resolve_kms_path(&get, "postgres://u:p@h/db")
+    let error = resolve_kms_path(&get, "postgres", "postgres://u:p@h/db")
         .expect_err("the shared store must be chosen explicitly");
     assert_eq!(error.code, ErrorCode::ConfigCorrupt);
     assert!(error.message.contains(KMS_FILE_ENV), "{}", error.message);
@@ -199,4 +200,49 @@ fn blank_explicit_env_is_ignored() {
         path(&get, "postgres://u:p@h/db").and_then(|p| p.parent().map(PathBuf::from)),
         Some(PathBuf::from("/data"))
     );
+}
+
+#[test]
+fn a_database_named_by_its_user_gets_its_own_key_store() {
+    let get = env(&[("CLIO_DATA_DIR", "/data")]);
+    let alice = postgres_store_name(&get, "postgres://alice:p@h:5432");
+    let bob = postgres_store_name(&get, "postgres://bob:p@h:5432");
+    assert_ne!(alice, bob, "databases alice and bob share no store");
+    assert_eq!(alice, postgres_store_name(&get, "postgres://x:y@h/alice"));
+}
+
+#[test]
+fn the_key_store_follows_the_database_the_driver_reaches() {
+    let get = env(&[("CLIO_DATA_DIR", "/data")]);
+    let one = postgres_store_name(&get, "postgres://u:p@h/db_one");
+    let two = postgres_store_name(&get, "postgres://u:p@h/db_two");
+    assert_eq!(
+        postgres_store_name(&get, "postgres://u:p@h/db_one?dbname=db_two"),
+        two
+    );
+    assert_eq!(postgres_store_name(&get, "postgres://u:p@h/db%5Fone"), one);
+    assert_ne!(
+        postgres_store_name(&get, "postgres://u:p@h/db_one?port=6543"),
+        one
+    );
+    assert_ne!(
+        postgres_store_name(&get, "postgres:///db_one?host=/tmp"),
+        postgres_store_name(&get, "postgres:///db_one?host=/var/run/postgresql")
+    );
+}
+
+#[test]
+fn a_postgres_key_value_address_keeps_its_key_store_in_the_data_directory() {
+    let get = env(&[("CLIO_DATA_DIR", "/data")]);
+    let resolved = resolve_kms_path(
+        &get,
+        "postgres",
+        "host=h user=u password=topsecret dbname=db",
+    )
+    .expect("a key/value address resolves")
+    .expect("a key store");
+    assert_eq!(resolved.parent(), Some(std::path::Path::new("/data")));
+    let name = resolved.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(!name.contains("topsecret"), "{name}");
+    assert_eq!(name, postgres_store_name(&get, "postgres://u:x@h/db"));
 }

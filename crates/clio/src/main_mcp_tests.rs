@@ -164,18 +164,15 @@ fn mcp_options_flag_beats_env_url() {
 
 #[test]
 fn mcp_options_infers_postgres_from_env_url() {
-    let opts = opts_with(&[], &[("CLIO_DATABASE_URL", "postgres://h/db")]);
+    let opts = opts_with(
+        &[],
+        &[
+            ("CLIO_DATABASE_URL", "postgres://h/db"),
+            ("CLIO_DATA_DIR", "/nonexistent-clio-data"),
+        ],
+    );
     assert_eq!(opts.database_url, "postgres://h/db");
     assert_eq!(opts.backend, "postgres");
-}
-
-#[test]
-fn mcp_options_explicit_backend_beats_inference() {
-    let opts = opts_with(
-        &["--backend", "sqlite"],
-        &[("CLIO_DATABASE_URL", "postgres://h/db")],
-    );
-    assert_eq!(opts.backend, "sqlite");
 }
 
 #[test]
