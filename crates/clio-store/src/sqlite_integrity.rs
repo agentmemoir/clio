@@ -28,7 +28,7 @@
 
 use clio_types::{AmError, ErrorCode};
 use rusqlite::OpenFlags;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Ask SQLite whether `path` is a structurally valid database.
 ///
@@ -64,7 +64,25 @@ pub fn sqlite_integrity_ok(path: &Path) -> Result<(), AmError> {
 
 /// Why SQLite cannot vouch for the database at `path`, or `None` when its
 /// `PRAGMA integrity_check` passes. The file is opened read-only.
+///
+/// A copy whose header names WAL mode makes even a read-only open create
+/// `-wal` and `-shm` beside it. The check removes the sidecars it created, so
+/// nothing it made outlives the staged copy it was asked about.
 pub(crate) fn integrity_failure(path: &Path) -> Option<String> {
+    let created: Vec<PathBuf> = ["-wal", "-shm"]
+        .iter()
+        .map(|suffix| crate::restore_swap::sidecar_path(path, suffix))
+        .filter(|sidecar| sidecar.symlink_metadata().is_err())
+        .collect();
+    let verdict = read_only_verdict(path);
+    for sidecar in created {
+        let _ = std::fs::remove_file(sidecar);
+    }
+    verdict
+}
+
+/// The verdict itself; the connection is closed when this returns.
+fn read_only_verdict(path: &Path) -> Option<String> {
     let conn = match crate::sqlite_path::open_sqlite(path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
         Ok(conn) => conn,
         Err(error) => return Some(format!("it cannot be opened: {}", error.message)),
