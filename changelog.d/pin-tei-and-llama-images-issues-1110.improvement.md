@@ -1,0 +1,1 @@
+Updated the default Text Embeddings Inference image to `cpu-1.10.1` (`cpu-arm64-1.10.1` on arm64) and the llama.cpp extract image to `server-b13559`. An existing `.env` that sets `CLIO_TEI_IMAGE` or `CLIO_LLAMA_CPP_IMAGE` keeps its older tag until those names are updated. [Issue #1110](https://github.com/agentmemoir/clio/issues/1110)
