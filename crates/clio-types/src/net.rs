@@ -126,7 +126,7 @@ fn mask_userinfo(url: &str) -> String {
 }
 
 /// `text` with the `user:password` userinfo of every `scheme://` address in it
-/// replaced by `***`.
+/// replaced by `***`, in time linear in the text.
 ///
 /// The userinfo ends at the last `@` of the address: an `@`, `/`, `?`, `#`
 /// or quote may sit inside a password, so none of them ends it. Where the text
@@ -136,39 +136,59 @@ fn mask_userinfo(url: &str) -> String {
 #[must_use]
 pub fn redact_url_credentials(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(sep) = rest.find("://") {
-        let (head, tail) = rest.split_at(sep + 3);
-        out.push_str(head);
-        let limit = next_listed_address(tail);
-        let end = tail[..limit]
+    let mut listed = listed_address_commas(text);
+    // Where the address list entry being read ends, and the last `@` before it.
+    let (mut limit, mut last_at) = (0, None);
+    let mut from = 0;
+    while let Some(sep) = text[from..].find("://") {
+        let start = from + sep + 3;
+        out.push_str(&text[from..start]);
+        if limit < start {
+            limit = listed.find(|comma| *comma >= start).unwrap_or(text.len());
+            last_at = text[start..limit].rfind('@').map(|at| start + at);
+        }
+        let end = text[start..limit]
             .find(|c: char| c.is_whitespace() || "`\"<>".contains(c))
-            .unwrap_or(limit);
-        let span = if !tail[..end].contains('@') && is_cut_password(&tail[..end]) {
-            limit
-        } else {
-            end
+            .map_or(limit, |at| start + at);
+        let token = &text[start..end];
+        let userinfo_end = match token.rfind('@') {
+            Some(at) => Some(start + at),
+            None if is_cut_password(token) => last_at.filter(|at| *at >= start),
+            None => None,
         };
-        match tail[..span].rfind('@') {
-            Some(at) if tail[..at].contains(':') => {
+        from = match userinfo_end {
+            Some(at) if text[start..at].contains(':') => {
                 out.push_str("***");
-                rest = &tail[at..];
+                at
             }
             _ => {
-                out.push_str(&tail[..end]);
-                rest = &tail[end..];
+                out.push_str(token);
+                end
             }
-        }
+        };
     }
-    out.push_str(rest);
+    out.push_str(&text[from..]);
     out
 }
 
-/// Where the next address of a comma-separated list starts in `text`.
-fn next_listed_address(text: &str) -> usize {
-    text.match_indices(',')
-        .find(|(at, _)| url_scheme(&text[at + 1..]).is_some())
-        .map_or(text.len(), |(at, _)| at)
+/// The position of every comma in `text` that an address of a comma-separated
+/// list follows, in order.
+///
+/// Each `://` is read back over its scheme and the space before it, and no
+/// `://` is read past, so the whole text is walked once.
+fn listed_address_commas(text: &str) -> impl Iterator<Item = usize> {
+    text.match_indices("://").filter_map(|(sep, _)| {
+        let before = text[..sep].trim_end_matches(is_scheme_char);
+        if before.len() == sep {
+            return None;
+        }
+        before.trim_end().strip_suffix(',').map(str::len)
+    })
+}
+
+/// Whether `c` may stand in the scheme of an address.
+fn is_scheme_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')
 }
 
 /// Whether `token` is `user:something` where the something is not a port, so
@@ -190,10 +210,7 @@ fn is_cut_password(token: &str) -> bool {
 #[must_use]
 pub fn url_scheme(url: &str) -> Option<String> {
     let (scheme, _) = url.trim().split_once("://")?;
-    let usable = !scheme.is_empty()
-        && scheme
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'-' || b == b'.');
+    let usable = !scheme.is_empty() && scheme.chars().all(is_scheme_char);
     usable.then(|| scheme.to_ascii_lowercase())
 }
 
