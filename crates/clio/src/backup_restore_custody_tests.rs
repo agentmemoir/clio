@@ -11,6 +11,7 @@
 //! - The scratch store and archive fixtures for the custody lookup
 //! - The absent-row, matching-row, and digest-mismatch gate outcomes through
 //!   the route helper
+//! - The refusals when the archive or the custody store cannot be read
 //!
 //! ## Does not own
 //! - The gate's rules and refusal set (`clio-compliance` owns them)
@@ -105,6 +106,36 @@ fn a_restore_whose_row_records_a_different_digest_is_refused() {
     let error = crate::backup_restore_custody::refuse_without_custody(&journal, SNAPSHOT, &archive)
         .expect_err("a digest mismatch refuses");
     assert_eq!(error.code(), ErrorCode::Forbidden.as_str());
+}
+
+#[test]
+fn a_restore_whose_archive_cannot_be_read_is_refused() {
+    let (scratch, journal, _archive) = fixture();
+    let error = crate::backup_restore_custody::refuse_without_custody(
+        &journal,
+        SNAPSHOT,
+        &scratch.join("absent.archive"),
+    )
+    .expect_err("an unreadable archive refuses");
+    assert_eq!(error.code(), ErrorCode::Internal.as_str());
+    assert!(
+        error
+            .message()
+            .starts_with("the archive bytes cannot be read"),
+        "{}",
+        error.message()
+    );
+}
+
+/// A damaged store is its own failure, never read as an absent custody row.
+#[test]
+fn a_restore_over_a_damaged_custody_store_is_refused() {
+    let (_scratch, journal, archive) = fixture();
+    std::fs::write(journal.with_file_name(RESTORE_EVENTS_FILE), [b'x'; 4096])
+        .expect("damage the store");
+    let error = crate::backup_restore_custody::refuse_without_custody(&journal, SNAPSHOT, &archive)
+        .expect_err("a damaged custody store refuses");
+    assert_eq!(error.code(), ErrorCode::Internal.as_str());
 }
 
 #[test]

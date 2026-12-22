@@ -11,6 +11,8 @@
 //! - Dispatch and exit-code tests for `version`, `health`, `help`, and `setup`
 //! - `parse_flags` pair, bare, and `--flag=value` mechanics tests
 //! - Help-output and credential-masking tests
+//! - Each routed surface's own help request, the manual write behind
+//!   `help --markdown`, and the refusals made before dispatch
 //!
 //! ## Does not own
 //! - The CLI implementation under test (`main`)
@@ -88,6 +90,78 @@ fn setup_usage_errors_exit_2() {
     assert_eq!(
         run(vec!["setup".into(), "--bogus".into()]),
         ExitCode::from(2)
+    );
+}
+
+/// Each name below has its own dispatch arm, so a surface that loses its arm
+/// fails here as an unknown command.
+#[test]
+fn every_surface_answers_its_help_request() {
+    for verb in [
+        "version",
+        "--version",
+        "-V",
+        "health",
+        "backup",
+        "auth",
+        "mcp",
+        "ops",
+        "status",
+        "retention",
+        "compliance",
+        "compose",
+        "setup",
+        "config",
+        "ranking",
+        "sync",
+        "install",
+        "uninstall",
+        "recall",
+        "remember",
+    ] {
+        assert_eq!(
+            run(vec![verb.into(), "--help".into()]),
+            ExitCode::SUCCESS,
+            "{verb}"
+        );
+    }
+}
+
+#[test]
+fn a_leading_global_flag_without_a_value_exits_two() {
+    assert_eq!(run(vec!["--db".into()]), ExitCode::from(2));
+}
+
+#[test]
+fn help_markdown_writes_the_manual_or_refuses() {
+    let scratch = crate::setup_support_tests::temp_dir("main-manual");
+    // The manual writer refuses a symlinked component, and the system temp
+    // directory can sit behind one.
+    let root = std::fs::canonicalize(&*scratch).expect("canonical scratch");
+    let manual = |out: &std::path::Path| {
+        run(vec![
+            "help".into(),
+            "--markdown".into(),
+            "--out".into(),
+            out.display().to_string(),
+        ])
+    };
+    let written = root.join("manual");
+    assert_eq!(manual(&written), ExitCode::SUCCESS);
+    assert!(
+        std::fs::read_dir(&written)
+            .expect("the manual directory")
+            .next()
+            .is_some(),
+        "the manual has pages"
+    );
+    let occupied = root.join("occupied");
+    std::fs::write(&occupied, "a file, not a directory").expect("occupy the path");
+    assert_eq!(manual(&occupied), ExitCode::from(2));
+    assert_eq!(
+        run(vec!["help".into(), "--markdown".into()]),
+        ExitCode::from(2),
+        "--markdown needs --out"
     );
 }
 

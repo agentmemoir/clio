@@ -5,11 +5,12 @@
 //!
 //! This module tests the `clio compliance` durable-request bindings end to end
 //! at the CLI level for the multi-bank erasure scope: a partial scope refuses
-//! before any effect, while the exact authorized scope with an offline peer
-//! runs but stays pending, driven through the request and peer verbs on one id.
+//! before any effect, the local owner's erasure covers every holding bank, and
+//! the exact authorized scope with an offline peer runs but stays pending,
+//! driven through the request and peer verbs on one id.
 //!
 //! ## Owns
-//! - The CLI-level partial-scope and offline-peer scenario tests
+//! - The CLI-level partial-scope, every-bank, and offline-peer scenario tests
 //!
 //! ## Does not own
 //! - The command under test (`compliance_request_cli`)
@@ -192,16 +193,24 @@ fn begin_peer_row(state: &McpState, request_id: &str, peer: &str) {
         .expect("begin peer row");
 }
 
+/// Whether the stored item still reads back with its gist.
+fn gist_readable(state: &McpState, bank: &str, id: &str) -> bool {
+    let got =
+        crate::cli_read_test_support::call(state, "get", json!({"bank": bank, "item_id": id}));
+    got.to_string().contains("\"gist\":\"g\"")
+}
+
 /// A scope that does not cover every bank sharing the subject key refuses
-/// through the CLI before the intent or any effect.
+/// through the CLI before the intent or any effect: a bank that starts holding
+/// the subject after the request opened is outside the confirmed set.
 #[test]
 fn compliance_cli_partial_bank_scope_refuses_before_effects() {
     let s = state();
     let request = "req-cli-partial";
     store_item(&s, "itm-cli-partial-a", SUBJECT, BANK);
-    store_item(&s, "itm-cli-partial-b", SUBJECT, PEER_BANK);
     let (code, out, err) = start(&s, request);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
+    store_item(&s, "itm-cli-partial-b", SUBJECT, PEER_BANK);
     let before = status_of(&s, request);
 
     let (code, _out, err) = retry(&s, request);
@@ -219,6 +228,28 @@ fn compliance_cli_partial_bank_scope_refuses_before_effects() {
         before,
         "the stored request is unchanged by the refusal"
     );
+}
+
+/// The local owner's erasure covers every bank holding the subject, not only
+/// the request's own bank.
+#[test]
+fn compliance_cli_owner_erasure_covers_every_holding_bank() {
+    let s = state();
+    let request = "req-cli-every-bank";
+    let items = [(BANK, "itm-cli-every-a"), (PEER_BANK, "itm-cli-every-b")];
+    for (bank, id) in items {
+        store_item(&s, id, SUBJECT, bank);
+        assert!(gist_readable(&s, bank, id), "{bank}/{id} reads back first");
+    }
+    let (code, out, err) = start(&s, request);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
+
+    let (code, out, err) = retry(&s, request);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
+    assert!(s.compliance.subject_dek_destroyed(SUBJECT).unwrap());
+    for (bank, id) in items {
+        assert!(!gist_readable(&s, bank, id), "{bank}/{id} still reads back");
+    }
 }
 
 /// The exact authorized scope with an offline peer runs the effect but stays
