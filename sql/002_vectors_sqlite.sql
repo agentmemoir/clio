@@ -42,15 +42,17 @@ ON items (corrects_item_id);
 -- audit_events immutability: append-only telemetry.
 -- UPDATE and DELETE must fail at the database level. The one accepted UPDATE is
 -- the rewrite a verified compliance erasure makes: the free-text detail keys
--- become a fixed marker, and an explicit edge id loses its relationship text.
--- Nothing else in the row may change, so no history can be rewritten. Keep the
+-- become a fixed marker, a detail that is not a JSON object becomes a marker as
+-- a whole, and an explicit edge id loses its relationship text. Nothing else in
+-- the row may change, so no history can be rewritten. Keep the
 -- detail expression equal to the one in clio-store::sqlite_erase_notes.
 -- ---------------------------------------------------------------------------
 CREATE TRIGGER IF NOT EXISTS audit_events_no_rewrite
 BEFORE UPDATE ON audit_events
 WHEN COALESCE
 (
-  NEW.id IS OLD.id
+  NEW.rowid IS OLD.rowid
+  AND NEW.id IS OLD.id
   AND NEW.bank_id IS OLD.bank_id
   AND NEW.operation IS OLD.operation
   AND NEW.category IS OLD.category
@@ -69,10 +71,11 @@ WHEN COALESCE
       AND substr(OLD.item_id, 1, length(NEW.item_id) + 1) = NEW.item_id || char(31)
     )
   )
-  AND NEW.detail_json IS CASE WHEN json_valid(OLD.detail_json) THEN
-    json_replace(OLD.detail_json, '$.reason', '[erased]', '$.note', '[erased]',
-                 '$.relationship', '[erased]', '$.edge_id', '[erased]')
-    ELSE '{"erased":true}' END,
+  AND NEW.detail_json IS CASE
+    WHEN NOT json_valid(OLD.detail_json) THEN '{"erased":true}'
+    WHEN json_type(OLD.detail_json) <> 'object' THEN '{"erased":true}'
+    ELSE json_replace(OLD.detail_json, '$.reason', '[erased]', '$.note', '[erased]',
+                      '$.relationship', '[erased]', '$.edge_id', '[erased]') END,
   0
 ) = 0
 BEGIN

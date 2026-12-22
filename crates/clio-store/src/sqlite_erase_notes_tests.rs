@@ -20,7 +20,9 @@
 //! Test-only. Never compiled into production builds.
 
 use crate::compliance_store::ComplianceStore;
-use crate::erase_notes_fixtures::{NOTE_TABLES, Notes, seed_notes};
+use crate::erase_notes_fixtures::{
+    NOTE_TABLES, Notes, rows_without_an_object, seed_notes, seed_separator_id,
+};
 use crate::erase_test_support::{local_kms, spec, unique};
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
@@ -111,27 +113,52 @@ fn a_repeated_erasure_clears_a_note_written_after_the_first() {
         notes.erased, notes.subject
     ))
     .expect("later note");
-    s.test_execute(&format!(
-        "INSERT INTO audit_events (id, bank_id, operation, item_id, actor, detail_json, created_at)
-         SELECT 'not-json', bank_id, 'validate_attest', id, 'agent', '{}', created_at
-         FROM items WHERE subject_id = '{}' LIMIT 1",
-        notes.erased, notes.subject
-    ))
-    .expect("detail that is not JSON");
     erase(&s, &notes);
     assert_eq!(tables_holding(&s, &notes.erased), [""; 0]);
 }
 
 #[test]
+fn detail_that_is_not_an_object_becomes_a_marker() {
+    let s = SqliteStore::open_in_memory(local_kms()).expect("sqlite");
+    let notes = seeded(&s);
+    s.test_execute(&rows_without_an_object(&notes))
+        .expect("rows without an object");
+    erase(&s, &notes);
+    assert_eq!(tables_holding(&s, &notes.erased), [""; 0]);
+    let details = strings(
+        &s,
+        "SELECT replace(detail_json, ' ', '') FROM audit_events WHERE id LIKE 'no-object-%'",
+    );
+    assert_eq!(details, ["{\"erased\":true}"; 4]);
+}
+
+#[test]
+fn an_item_id_with_a_separator_does_not_stop_an_erasure() {
+    let s = SqliteStore::open_in_memory(local_kms()).expect("sqlite");
+    let (bank, subject) = seed_separator_id(&s);
+    s.erase_subject(&spec(&bank, &subject, &unique("req")))
+        .expect("erase");
+}
+
+#[test]
 fn the_audit_table_refuses_every_other_change() {
     let s = SqliteStore::open_in_memory(local_kms()).expect("sqlite");
-    seeded(&s);
+    let notes = seeded(&s);
+    s.test_execute(&rows_without_an_object(&notes))
+        .expect("rows without an object");
     for sql in [
         "UPDATE audit_events SET detail_json = '{}'",
         "UPDATE audit_events SET detail_json = json_replace(detail_json, '$.reason', 'other')",
         "UPDATE audit_events SET item_id = NULL",
         "UPDATE audit_events SET item_id = 'expl'",
         "UPDATE audit_events SET category = 'other'",
+        "UPDATE audit_events SET actor = 'other'",
+        "UPDATE audit_events SET operation = 'other'",
+        "UPDATE audit_events SET bank_id = 'other'",
+        "UPDATE audit_events SET id = id || 'other'",
+        "UPDATE audit_events SET rowid = rowid + 1000",
+        "UPDATE audit_events SET rowid = rowid + 1000, detail_json = '{\"erased\":true}'
+         WHERE id = 'no-object-0'",
         "UPDATE audit_events SET created_at = 'other'",
         "DELETE FROM audit_events",
     ] {
@@ -154,6 +181,10 @@ fn opening_a_file_from_an_earlier_version_lets_its_notes_be_erased() {
          BEGIN SELECT RAISE(ABORT, 'audit_events is append-only: UPDATE rejected'); END;",
     )
     .expect("earlier trigger");
+    let refused = s
+        .erase_subject(&spec(&notes.bank, &notes.subject, &unique("req")))
+        .expect_err("the earlier trigger refuses");
+    assert!(refused.message.contains("restart this node"), "{refused:?}");
     drop(s);
 
     let s = SqliteStore::open(&path, kms).expect("reopen");

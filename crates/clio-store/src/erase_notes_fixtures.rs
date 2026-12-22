@@ -9,6 +9,8 @@
 //! ## Owns
 //! - One marker in every note column and audit detail of the subject's records
 //! - A second marker in the notes of a record that stays
+//! - Audit rows whose detail is not a JSON object
+//! - A linked item whose id contains the edge id separator
 //!
 //! ## Does not own
 //! - The whole-database marker scan (each backend's own test module)
@@ -178,4 +180,42 @@ where
     annotate(s, bank, &hub, text);
     annotate(s, bank, &kept, &notes.kept);
     notes
+}
+
+/// Insert audit rows about the subject's records whose detail is not a JSON
+/// object, so it has no key to keep.
+pub(crate) fn rows_without_an_object(notes: &Notes) -> String {
+    let text = &notes.erased;
+    [
+        format!("not {text}"),
+        format!("\"{text}\""),
+        format!("[\"{text}\"]"),
+        "[]".into(),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(n, detail)| {
+        format!(
+            "INSERT INTO audit_events
+               (id, bank_id, operation, item_id, actor, detail_json, created_at)
+             SELECT 'no-object-{n}', bank_id, 'validate_attest', id, 'agent', '{detail}', created_at
+             FROM items WHERE subject_id = '{}' LIMIT 1;",
+            notes.subject
+        )
+    })
+    .collect()
+}
+
+/// Link another subject's item, whose id is an erased id plus the separator of
+/// explicit edge ids. Returns the bank and the subject to erase.
+pub(crate) fn seed_separator_id(s: &impl Store) -> (String, String) {
+    let (bank, subject, staying) = (unique("bank"), unique("subj"), unique("subj-kept"));
+    let item = unique("item");
+    let (near, peer) = (format!("{item}\u{1f}"), format!("{item}~"));
+    for (id, subject) in [(&item, &subject), (&near, &staying), (&peer, &staying)] {
+        s.create_memory_item(&memory_item(&bank, id, subject), "agent")
+            .expect("item");
+    }
+    link(s, &bank, &near, &peer, "related");
+    (bank, subject)
 }

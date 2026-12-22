@@ -87,30 +87,39 @@ DECLARE
   note_key text;
 BEGIN
   document := detail::jsonb;
+  IF jsonb_typeof(document) <> 'object' THEN
+    RETURN '{"erased": true}';
+  END IF;
   FOREACH note_key IN ARRAY ARRAY['reason', 'note', 'relationship', 'edge_id']
   LOOP
     document := jsonb_set(document, ARRAY[note_key], '"[erased]"', false);
   END LOOP;
   RETURN document::text;
 EXCEPTION WHEN data_exception THEN
-  -- jsonb refuses text that is not JSON, a value that is not an object, and an
-  -- escaped NUL. None of them can keep its other keys.
+  -- jsonb refuses text that is not JSON and an escaped NUL. Neither can keep
+  -- its other keys.
   RETURN '{"erased": true}';
 END;
 $$;
 
+-- The search_path is fixed and the helper is named through the table's own
+-- schema, so the caller's search_path cannot change what this function runs.
 CREATE OR REPLACE FUNCTION audit_events_immutable()
 RETURNS trigger
 LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-  erased audit_events%ROWTYPE;
+  erased record;
 BEGIN
   IF TG_OP = 'UPDATE' THEN
     erased := OLD;
-    erased.detail_json := audit_detail_without_notes(OLD.detail_json);
+    EXECUTE format('SELECT %I.audit_detail_without_notes($1)', TG_TABLE_SCHEMA)
+      INTO erased.detail_json USING OLD.detail_json;
+    -- Count the parts of the edge id: an item id can hold the separator, so a
+    -- part can be empty.
     IF split_part(NEW.item_id, chr(31), 1) = 'expl'
-      AND split_part(NEW.item_id, chr(31), 4) <> ''
+      AND cardinality(string_to_array(NEW.item_id, chr(31))) >= 4
       AND left(OLD.item_id, length(NEW.item_id) + 1) = NEW.item_id || chr(31)
     THEN
       erased.item_id := NEW.item_id;

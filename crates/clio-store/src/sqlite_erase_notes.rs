@@ -22,7 +22,7 @@
 //! Changes to the SQLite note rewrite should normally require changes here and
 //! in the audit trigger, which must accept exactly the same rewrite.
 
-use crate::erase_notes::{BankNotes, ERASED_NOTE, notes_by_bank};
+use crate::erase_notes::{BankNotes, ERASED_NOTE, name_trigger_remedy, notes_by_bank};
 use crate::erase_sync_copies::{KIND_ASSOC, SyncErasure};
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
@@ -30,10 +30,11 @@ use rusqlite::{Transaction, params};
 
 /// `detail_json` without its free text. The audit trigger compares against the
 /// same expression.
-const DETAIL_WITHOUT_NOTES: &str = "CASE WHEN json_valid(detail_json) THEN
-    json_replace(detail_json, '$.reason', '[erased]', '$.note', '[erased]',
-                 '$.relationship', '[erased]', '$.edge_id', '[erased]')
-    ELSE '{\"erased\":true}' END";
+const DETAIL_WITHOUT_NOTES: &str = "CASE
+    WHEN NOT json_valid(detail_json) THEN '{\"erased\":true}'
+    WHEN json_type(detail_json) <> 'object' THEN '{\"erased\":true}'
+    ELSE json_replace(detail_json, '$.reason', '[erased]', '$.note', '[erased]',
+                      '$.relationship', '[erased]', '$.edge_id', '[erased]') END";
 
 /// Blank every free-text note about the erased records. Rows, operation names,
 /// and times stay.
@@ -97,7 +98,8 @@ fn purge_details(
             .map(|id| notes.bare_edge_id(bank, id).unwrap_or(id));
         update
             .execute(params![id, item_id])
-            .am("erase notes update")?;
+            .am("erase notes update")
+            .map_err(name_trigger_remedy)?;
     }
     Ok(())
 }

@@ -10,6 +10,7 @@
 //! - Matching a row to an erased record by its item id, its explicit edge id,
 //!   or the source item its detail names
 //! - The row's id without relationship text
+//! - The remedy an operator reads when the audit trigger refuses the rewrite
 //!
 //! ## Does not own
 //! - The SQL that rewrites the rows (`sqlite_erase_notes`,
@@ -23,6 +24,7 @@
 
 use crate::assoc::explicit_id_parts;
 use crate::erase_sync_copies::{KIND_BELIEF, KIND_ITEM, KIND_TRIPLE, SyncErasure};
+use clio_types::AmError;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Replacement for a free-text note about an erased record.
@@ -50,6 +52,19 @@ pub(crate) fn notes_by_bank(erasure: &SyncErasure) -> BTreeMap<&str, BankNotes<'
         }
     }
     banks
+}
+
+/// Name the way out when the audit trigger refuses the rewrite: an earlier Clio
+/// version that opens the same database puts its own trigger back, and opening
+/// the database with this version replaces it.
+pub(crate) fn name_trigger_remedy(mut err: AmError) -> AmError {
+    if err.message.contains("append-only") {
+        err.message.push_str(
+            "; an earlier Clio version may have opened this database and put its audit trigger \
+             back. Stop that version, restart this node, then run the erasure again",
+        );
+    }
+    err
 }
 
 impl BankNotes<'_> {

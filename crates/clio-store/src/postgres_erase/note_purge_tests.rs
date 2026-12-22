@@ -22,7 +22,9 @@
 
 use crate::compliance_store::ComplianceStore;
 use crate::embedding_space::embedding_space_pg_space_tests::base_url;
-use crate::erase_notes_fixtures::{NOTE_TABLES, Notes, seed_notes};
+use crate::erase_notes_fixtures::{
+    NOTE_TABLES, Notes, rows_without_an_object, seed_notes, seed_separator_id,
+};
 use crate::erase_test_support::{local_kms, spec, unique};
 use crate::migrate::IntoAmError;
 use crate::pg_scoped_schema::ScopedSchema;
@@ -103,6 +105,52 @@ fn postgres_erasure_leaves_no_note_about_the_subjects_records_in_any_table() {
 }
 
 #[test]
+fn postgres_detail_that_is_not_an_object_becomes_a_marker() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    let s = schema.open();
+    let notes = seeded(&s);
+    schema
+        .execute(&rows_without_an_object(&notes))
+        .expect("rows without an object");
+    erase(&s, &notes);
+    assert_eq!(tables_holding(&s, &notes.erased), [""; 0]);
+    let details = strings(
+        &s,
+        "SELECT replace(detail_json, ' ', '') FROM audit_events WHERE id LIKE 'no-object-%'",
+    );
+    assert_eq!(details, ["{\"erased\":true}"; 4]);
+}
+
+#[test]
+fn postgres_an_item_id_with_a_separator_does_not_stop_an_erasure() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    let s = schema.open();
+    let (bank, subject) = seed_separator_id(&s);
+    s.erase_subject(&spec(&bank, &subject, &unique("req")))
+        .expect("erase");
+}
+
+#[test]
+fn postgres_audit_rewrite_works_whatever_the_callers_search_path() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    let s = schema.open();
+    let notes = seeded(&s);
+    let name = strings(&s, "SELECT current_schema()::text").remove(0);
+    schema
+        .execute(&format!(
+            "SET search_path = pg_catalog;
+             UPDATE {name}.audit_events
+             SET detail_json = {name}.audit_detail_without_notes(detail_json)
+             WHERE bank_id = '{}'",
+            notes.bank
+        ))
+        .expect("rewrite");
+}
+
+#[test]
 fn postgres_audit_table_refuses_every_other_change() {
     let _guard = crate::lock_pg_test();
     let schema = ScopedSchema::new(&base_url());
@@ -115,6 +163,10 @@ fn postgres_audit_table_refuses_every_other_change() {
         "UPDATE audit_events SET item_id = NULL",
         "UPDATE audit_events SET item_id = 'expl'",
         "UPDATE audit_events SET category = 'other'",
+        "UPDATE audit_events SET actor = 'other'",
+        "UPDATE audit_events SET operation = 'other'",
+        "UPDATE audit_events SET bank_id = 'other'",
+        "UPDATE audit_events SET id = id || 'other'",
         "UPDATE audit_events SET created_at = 'other'",
         "DELETE FROM audit_events",
     ] {
@@ -128,16 +180,24 @@ fn postgres_opening_an_earlier_database_lets_its_notes_be_erased() {
     let _guard = crate::lock_pg_test();
     let schema = ScopedSchema::new(&base_url());
     let kms = local_kms();
-    let notes = seeded(&PostgresStore::open(schema.url(), kms.clone()).expect("store"));
+    let s = PostgresStore::open(schema.url(), kms.clone()).expect("store");
+    let notes = seeded(&s);
     schema
         .execute(
             "CREATE OR REPLACE FUNCTION audit_events_immutable() RETURNS trigger
              LANGUAGE plpgsql AS $$
              BEGIN RAISE EXCEPTION 'audit_events is append-only: % rejected', TG_OP; END; $$;
-             DROP FUNCTION IF EXISTS audit_detail_without_notes(text);
              UPDATE schema_settings SET value = '1' WHERE key = 'postgres_bootstrap_version';",
         )
         .expect("earlier trigger");
+    let refused = s
+        .erase_subject(&spec(&notes.bank, &notes.subject, &unique("req")))
+        .expect_err("the earlier trigger refuses");
+    assert!(refused.message.contains("restart this node"), "{refused:?}");
+    drop(s);
+    schema
+        .execute("DROP FUNCTION audit_detail_without_notes(text)")
+        .expect("no helper in an earlier database");
 
     let s = PostgresStore::open(schema.url(), kms).expect("reopen");
     erase(&s, &notes);

@@ -22,7 +22,7 @@
 //!
 //! Changes to the Postgres note rewrite should normally require changes here.
 
-use crate::erase_notes::{BankNotes, ERASED_NOTE, notes_by_bank};
+use crate::erase_notes::{BankNotes, ERASED_NOTE, name_trigger_remedy, notes_by_bank};
 use crate::erase_sync_copies::{KIND_ASSOC, SyncErasure};
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
@@ -75,7 +75,8 @@ fn purge_details(
         if notes.describes(bank, item_id, detail) {
             let item_id = item_id.map(|id| notes.bare_edge_id(bank, id).unwrap_or(id));
             tx.execute(&update, &[&id, &item_id])
-                .am("erase notes update")?;
+                .am("erase notes update")
+                .map_err(name_trigger_remedy)?;
         }
     }
     Ok(())
