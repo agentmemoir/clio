@@ -386,3 +386,31 @@ fn a_fractional_timestamp_reaches_the_record_row_as_its_second() {
     assert_eq!(row.created_at, "2026-10-12T08:30:01Z");
     assert_eq!(row.valid_from, "2026-10-12T08:30:01Z");
 }
+
+#[test]
+fn a_record_refuses_an_oversized_snapshot_string() {
+    let s = state();
+    let long = "x".repeat(clio_types::MAX_SNAPSHOT_STRING_BYTES + 1);
+    let task = json!({
+        "task_id": "t-long", "definition": "Ship the release", "status": "open",
+        "steps": ["build"], "bank": "bank-a", "actor": "agent"
+    });
+    let failure = json!({
+        "task_id": "t-long", "attempt_n": 1, "what_failed": "the build",
+        "lesson": "pin the toolchain", "bank": "bank-a", "actor": "agent"
+    });
+    for (tool, base, name, value) in [
+        ("task_upsert", &task, "task_id", json!(long)),
+        ("task_upsert", &task, "status", json!(long)),
+        ("task_upsert", &task, "steps", json!(["build", long])),
+        ("failure_record", &failure, "task_id", json!(long)),
+    ] {
+        let mut args = base.clone();
+        args[name] = value;
+        let err = call(&s, tool, &args).expect_err("an oversized string is refused");
+        assert_eq!(err.code, ErrorCode::OutOfRange, "{tool} {name}");
+        let want = format!("a string in {name} must be at most");
+        assert!(err.message.contains(&want), "{tool}: {}", err.message);
+    }
+    assert_eq!(count(&s), 0, "a refused record leaves no row behind");
+}

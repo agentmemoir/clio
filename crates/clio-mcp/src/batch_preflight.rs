@@ -166,7 +166,7 @@ fn canonical_preflight(
         confidence: opt_num(params, "confidence"),
         admission_score: None,
         source_ref: None,
-        snapshot: params.get("snapshot").cloned().filter(|v| !v.is_null()),
+        snapshot: crate::store_write::snapshot_arg(params)?,
         gist: Some(value.to_owned()),
         valid_from: ts.to_owned(),
         valid_until: None,

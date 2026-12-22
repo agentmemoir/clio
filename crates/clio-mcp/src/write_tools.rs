@@ -329,7 +329,7 @@ pub(crate) fn build_item(
         confidence: opt_num(args, "confidence"),
         admission_score: None,
         source_ref: None,
-        snapshot: shell.get("snapshot").cloned().filter(|v| !v.is_null()),
+        snapshot: crate::store_write::snapshot_arg(&shell)?,
         gist: crate::store_write::gist_of(&shell)?,
         valid_from: ts.clone(),
         valid_until: None,

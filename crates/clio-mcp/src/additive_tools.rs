@@ -176,7 +176,7 @@ fn canonical_put(state: &McpState, args: &Value) -> Result<Value, AmError> {
         confidence: opt_num(args, "confidence"),
         admission_score: None,
         source_ref: None,
-        snapshot: args.get("snapshot").cloned().filter(|v| !v.is_null()),
+        snapshot: crate::store_write::snapshot_arg(args)?,
         gist: Some(value.to_owned()),
         valid_from: ts.clone(),
         valid_until: None,

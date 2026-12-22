@@ -7,7 +7,8 @@
 //! string and never falls below the real value count.
 //!
 //! ## Owns
-//! - Behavior coverage for `json_value_bound` and `snapshot_object`
+//! - Behavior coverage for `json_value_bound`, `snapshot_object` and
+//!   `check_snapshot_strings`
 //!
 //! ## Does not own
 //! - The listener caps that read the bound (`clio-mcp`, `clio-sync`)
@@ -18,7 +19,11 @@
 //!
 //! Keep this module focused on the value bound.
 
-use super::{MAX_SNAPSHOT_VALUES, json_value_bound, snapshot_object};
+use super::{
+    MAX_SNAPSHOT_STRING_BYTES, MAX_SNAPSHOT_VALUES, check_snapshot_strings, json_value_bound,
+    snapshot_object,
+};
+use serde_json::json;
 
 #[test]
 fn the_value_bound_never_counts_bytes_inside_a_string() {
@@ -80,4 +85,39 @@ fn snapshot_object_refuses_an_object_past_the_bound() {
         snapshot_object("new_value", &format!("[{zeros}]")).expect("array"),
         None
     );
+}
+
+#[test]
+fn a_snapshot_string_is_bounded_in_utf8_bytes_at_any_depth() {
+    // Two bytes each, so the bound is on bytes and not on characters.
+    let at_cap = "é".repeat(MAX_SNAPSHOT_STRING_BYTES / 2);
+    let over = format!("{at_cap}x");
+    check_snapshot_strings("snapshot", &json!({"a": at_cap, "b": [at_cap, 1, null]}))
+        .expect("at the bound");
+    for snapshot in [
+        json!({ "a": over }),
+        json!({"a": [1, {"b": over}]}),
+        json!({"a": {over.clone(): 1}}),
+        json!(over),
+    ] {
+        let err = check_snapshot_strings("snapshot", &snapshot).expect_err("past the bound");
+        assert_eq!(err.code, crate::ErrorCode::OutOfRange);
+        assert!(
+            err.message
+                .contains("a string in snapshot must be at most 65536 UTF-8 bytes, got 65537"),
+            "{}",
+            err.message
+        );
+    }
+}
+
+#[test]
+fn snapshot_object_refuses_a_string_past_the_byte_bound() {
+    let at_cap = "x".repeat(MAX_SNAPSHOT_STRING_BYTES);
+    let object = snapshot_object("new_value", &format!(r#"{{"v":"{at_cap}"}}"#)).expect("at cap");
+    assert_eq!(object.map(|map| map.len()), Some(1));
+    let err = snapshot_object("new_value", &format!(r#"{{"v":"{at_cap}x"}}"#))
+        .expect_err("past the bound");
+    assert_eq!(err.code, crate::ErrorCode::OutOfRange);
+    assert!(err.message.contains("new_value"), "{}", err.message);
 }

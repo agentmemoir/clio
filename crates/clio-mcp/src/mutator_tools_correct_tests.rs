@@ -381,3 +381,26 @@ fn correct_reports_a_lost_belief_key_instead_of_item_not_found() {
     );
     assert_eq!(out["code"], json!("config_corrupt"), "{out}");
 }
+
+#[test]
+fn correct_refuses_an_oversized_snapshot_string_on_the_preview_too() {
+    let s = state();
+    store_item(&s, "bank-long", "itm-long", "correction target");
+    let long = "x".repeat(clio_types::MAX_SNAPSHOT_STRING_BYTES + 1);
+    for confirm in [false, true] {
+        let out = call(
+            &s,
+            "correct",
+            json!({
+                "item_id": "itm-long", "new_value": {"v": long}, "reason": "r",
+                "confirm": confirm, "bank": "bank-long"
+            }),
+        );
+        assert_eq!(out["code"], json!("out_of_range"), "confirm {confirm}");
+        let message = out["message"].as_str().expect("message");
+        assert!(
+            message.contains("UTF-8 bytes"),
+            "confirm {confirm}: {message}"
+        );
+    }
+}

@@ -349,7 +349,8 @@ fn supersede(args: &UpdateArgs<'_>) -> Result<DiscreteOutcome, AmError> {
 /// new text must not report a source or a score the prior revision earned.
 ///
 /// # Errors
-/// An object value past [`clio_types::MAX_SNAPSHOT_VALUES`].
+/// An object value past [`clio_types::MAX_SNAPSHOT_VALUES`], or one that holds a
+/// string past [`clio_types::MAX_SNAPSHOT_STRING_BYTES`].
 fn replacement_item(
     prior: &MemoryItem,
     new_value: &str,

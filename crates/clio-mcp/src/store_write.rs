@@ -71,6 +71,18 @@ pub(crate) fn source_text_arg(args: &Value) -> Result<Option<&str>, AmError> {
     Ok(text)
 }
 
+/// The `snapshot` member of an item shell or of a write's arguments, refused
+/// when a string in it is over [`clio_types::MAX_SNAPSHOT_STRING_BYTES`]. A
+/// value that verifies is in `source_text` once trimmed, so past the bound only
+/// blank padding, or a long key over an empty value, is refused here alone.
+pub(crate) fn snapshot_arg(holder: &Value) -> Result<Option<Value>, AmError> {
+    let snapshot = holder.get("snapshot").filter(|v| !v.is_null());
+    if let Some(snapshot) = snapshot {
+        clio_types::check_snapshot_strings("snapshot", snapshot)?;
+    }
+    Ok(snapshot.cloned())
+}
+
 /// An item needs content: a non-blank gist, or a snapshot. An item with neither
 /// would store an empty memory, so every store-path entry refuses it.
 pub(crate) fn require_content(args: &Value) -> Result<(), AmError> {

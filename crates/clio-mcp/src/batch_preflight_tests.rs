@@ -400,3 +400,19 @@ fn a_scoring_refusal_names_the_reason_rather_than_staging() {
         Err(err) => assert_eq!(err.code, ErrorCode::InvalidArgument, "{err:?}"),
     }
 }
+
+/// Both operations that take a snapshot refuse an oversized string in it.
+#[test]
+fn an_oversized_snapshot_string_stages_nothing() {
+    let s = state();
+    let long = "x".repeat(clio_types::MAX_SNAPSHOT_STRING_BYTES + 1);
+    let mut stored = store_params("itm-long");
+    stored["item"]["snapshot"]["entity"] = json!(long);
+    let mut canonical = canonical_params();
+    canonical["snapshot"] = json!({ "entity": long });
+    for (tool, params) in [("store", stored), ("canonical_put", canonical)] {
+        let err = refusal(preflight(&s, tool, &params, &[], &[]));
+        assert_eq!(err.code, ErrorCode::OutOfRange, "{tool}");
+        assert!(err.message.contains("snapshot"), "{tool}: {}", err.message);
+    }
+}

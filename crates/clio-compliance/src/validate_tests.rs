@@ -211,6 +211,29 @@ fn update_routes_through_correct() {
 }
 
 #[test]
+fn update_refuses_an_object_with_an_oversized_string() {
+    let store = store();
+    let bank = unique("b");
+    let item_id = unique("itm");
+    store
+        .create_memory_item(&item(&item_id, &bank, "s"), "agent")
+        .unwrap();
+    let long = "x".repeat(clio_types::MAX_SNAPSHOT_STRING_BYTES + 1);
+    let err = validate(&args(
+        &store,
+        &bank,
+        &item_id,
+        ValidateAction::Update,
+        Some("endpoint moved"),
+        Some(&format!(r#"{{"v":"{long}"}}"#)),
+        &unique("fix"),
+    ))
+    .unwrap_err();
+    assert_eq!(err.code, ErrorCode::OutOfRange);
+    assert!(err.message.contains("UTF-8 bytes"), "{}", err.message);
+}
+
+#[test]
 fn unknown_item_and_bad_action_fail_closed() {
     let store = store();
     let bank = unique("b");

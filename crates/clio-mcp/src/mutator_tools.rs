@@ -261,6 +261,8 @@ fn correct(state: &McpState, args: &Value) -> Result<Value, AmError> {
         }
     };
     if !confirm {
+        // The confirmed path refuses the same value.
+        clio_types::snapshot_object("new_value", &new_value)?;
         return Ok(json!({
             "confirm": false,
             "would_correct": {

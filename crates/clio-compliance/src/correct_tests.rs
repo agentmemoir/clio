@@ -176,6 +176,22 @@ fn object_new_value_past_the_snapshot_bound_is_refused() {
 }
 
 #[test]
+fn object_new_value_with_an_oversized_string_is_refused() {
+    let (store, bank, id) = fixture();
+    let long = "x".repeat(clio_types::MAX_SNAPSHOT_STRING_BYTES + 1);
+    let value = format!(r#"{{"v":"{long}"}}"#);
+    let err = correct(&args(&store, &bank, &id, &value, "big fix", "item-b", "t2"))
+        .expect_err("an oversized string is refused");
+    assert_eq!(err.code, ErrorCode::OutOfRange);
+    assert!(err.message.contains("UTF-8 bytes"), "{}", err.message);
+    let prior = store
+        .get_memory_item(&bank, &id)
+        .expect("get")
+        .expect("exists");
+    assert!(prior.tx_until.is_none(), "the prior revision stays open");
+}
+
+#[test]
 fn string_new_value_keeps_structured_snapshot() {
     let (store, bank, id) = fixture();
     correct(&args(
