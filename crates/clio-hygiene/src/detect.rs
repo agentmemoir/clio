@@ -233,11 +233,19 @@ const KNOWN_SECRET_PREFIXES: &[(&str, usize)] = &[
 ///
 /// A prefix only counts at a token boundary: the character before it is absent
 /// or is neither ASCII alphanumeric nor `_`, so `risk-free` cannot match `sk-`.
+///
+/// The time is linear in the text: a prefix met again inside a body already
+/// measured starts a shorter body of the same run, so that run is not re-read.
 fn known_secret_format_len(text: &str) -> Option<usize> {
     KNOWN_SECRET_PREFIXES
         .iter()
         .flat_map(|(prefix, min)| {
+            let mut measured = 0;
             text.match_indices(prefix).filter_map(move |(start, _)| {
+                let from = start + prefix.len();
+                if from <= measured {
+                    return None;
+                }
                 let boundary = text[..start]
                     .chars()
                     .next_back()
@@ -245,10 +253,11 @@ fn known_secret_format_len(text: &str) -> Option<usize> {
                 if !boundary {
                     return None;
                 }
-                let body = text[start + prefix.len()..]
+                let body = text[from..]
                     .chars()
                     .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
                     .count();
+                measured = from + body;
                 (body >= *min).then_some(body)
             })
         })

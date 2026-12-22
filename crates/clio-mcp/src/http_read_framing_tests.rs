@@ -19,7 +19,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::{ReadBound, read_head};
+use super::{ReadBound, find_header_end, read_head};
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
@@ -147,4 +147,19 @@ fn a_control_byte_or_extra_request_line_token_is_refused() {
         assert_eq!(outcome.map_err(|e| e.0), Err(400), "{request:?}");
     }
     read(&head("X: a\tb\r\n")).expect("a tab is allowed in a value");
+}
+
+/// Only the new bytes are searched, so a blank line cut by a read is found too.
+#[test]
+fn the_end_of_the_head_is_found_wherever_a_read_cuts_it() {
+    let whole = b"GET / HTTP/1.1\r\nHost: a\r\n\r\nbody";
+    let end = whole.len() - b"\r\n\r\nbody".len();
+    for size in 1..=whole.len() {
+        let mut buf = Vec::new();
+        let found = whole.chunks(size).find_map(|chunk| {
+            buf.extend_from_slice(chunk);
+            find_header_end(&buf, chunk.len())
+        });
+        assert_eq!(found, Some(end), "reads of {size} bytes");
+    }
 }

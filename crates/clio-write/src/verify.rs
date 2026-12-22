@@ -133,9 +133,14 @@ pub fn verify_snapshot(
             }),
         }
     }
-    let declared: HashSet<&str> = fields.iter().map(|f| f.path.as_str()).collect();
-    let mut unlisted = 0usize;
-    push_unlisted_leaves(snapshot, "", &declared, &mut unlisted, &mut failures);
+    UnlistedWalk {
+        declared: fields.iter().map(|f| f.path.as_str()).collect(),
+        longest: fields.iter().map(|f| f.path.len()).max().unwrap_or(0),
+        path: String::new(),
+        unlisted: 0,
+        failures: &mut failures,
+    }
+    .visit(snapshot);
     VerifyReport {
         ok: failures.is_empty(),
         failures,
@@ -152,45 +157,57 @@ fn unlisted_field(index: usize) -> String {
     format!("<unlisted leaf #{index}>")
 }
 
-fn push_unlisted_leaves(
-    value: &Value,
-    path: &str,
-    declared: &HashSet<&str>,
-    unlisted: &mut usize,
-    failures: &mut Vec<VerifyFailure>,
-) {
-    match value {
-        Value::Object(map) => {
-            for (key, child) in map {
-                let child_path = if path.is_empty() {
-                    key.clone()
-                } else {
-                    format!("{path}.{key}")
-                };
-                push_unlisted_leaves(child, &child_path, declared, unlisted, failures);
+/// The walk that reports every unlisted leaf.
+///
+/// One path buffer grows and shrinks with the walk, and a path longer than
+/// every declared one is not looked up, so the time is linear in the snapshot.
+struct UnlistedWalk<'a> {
+    declared: HashSet<&'a str>,
+    /// Byte length of the longest declared path.
+    longest: usize,
+    /// Path of the value being visited.
+    path: String,
+    unlisted: usize,
+    failures: &'a mut Vec<VerifyFailure>,
+}
+
+impl UnlistedWalk<'_> {
+    fn visit(&mut self, value: &Value) {
+        match value {
+            Value::Object(map) => {
+                for (key, child) in map {
+                    self.visit_child(key, child);
+                }
+            }
+            Value::Array(items) => {
+                for (index, child) in items.iter().enumerate() {
+                    self.visit_child(&index.to_string(), child);
+                }
+            }
+            leaf => {
+                let empty = leaf.is_null() || leaf.as_str().is_some_and(|s| s.trim().is_empty());
+                let listed =
+                    self.path.len() <= self.longest && self.declared.contains(self.path.as_str());
+                if empty || listed {
+                    return;
+                }
+                self.failures.push(VerifyFailure {
+                    field: unlisted_field(self.unlisted),
+                    reason: "unlisted snapshot leaf rejected".into(),
+                });
+                self.unlisted += 1;
             }
         }
-        Value::Array(items) => {
-            for (index, child) in items.iter().enumerate() {
-                let child_path = if path.is_empty() {
-                    index.to_string()
-                } else {
-                    format!("{path}.{index}")
-                };
-                push_unlisted_leaves(child, &child_path, declared, unlisted, failures);
-            }
+    }
+
+    fn visit_child(&mut self, segment: &str, child: &Value) {
+        let parent = self.path.len();
+        if parent > 0 {
+            self.path.push('.');
         }
-        leaf => {
-            let empty = leaf.is_null() || leaf.as_str().is_some_and(|s| s.trim().is_empty());
-            if empty || declared.contains(path) {
-                return;
-            }
-            failures.push(VerifyFailure {
-                field: unlisted_field(*unlisted),
-                reason: "unlisted snapshot leaf rejected".into(),
-            });
-            *unlisted += 1;
-        }
+        self.path.push_str(segment);
+        self.visit(child);
+        self.path.truncate(parent);
     }
 }
 

@@ -209,3 +209,17 @@ fn every_matcher_stays_fast_on_a_capped_adversarial_source() {
         started.elapsed()
     );
 }
+
+#[test]
+fn a_long_key_over_many_unlisted_leaves_is_read_once() {
+    let leaves = vec![json!("v"); 8_000];
+    let snapshot = json!({ "n".repeat(1_000_000): leaves });
+    let started = std::time::Instant::now();
+    let report = verify_snapshot("v", &snapshot, &[], &VerifyConfig::default());
+    assert_eq!(report.failures.len(), 8_000);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "verify took {:?}",
+        started.elapsed()
+    );
+}

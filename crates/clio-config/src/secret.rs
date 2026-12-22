@@ -59,10 +59,7 @@ const STRONG_MARKERS: &[&str] = &[
 /// but not `tokens` or `lesson_max_tokens`.
 #[must_use]
 pub fn path_is_secret(path: &str) -> bool {
-    let tokens = name_tokens(path);
-    SECRET_MARKERS
-        .iter()
-        .any(|marker| contains_tokens(&tokens, &name_tokens(marker)))
+    Trail::default().enter(SECRET_MARKERS, path).matched
 }
 
 /// True when a value is a URL whose userinfo carries a password.
@@ -119,9 +116,41 @@ fn push_token(tokens: &mut Vec<String>, current: &mut String) {
     }
 }
 
-/// True when `needle` appears in `haystack` as a contiguous run of tokens.
-fn contains_tokens(haystack: &[String], needle: &[String]) -> bool {
-    !needle.is_empty() && haystack.windows(needle.len()).any(|run| run == needle)
+/// What a walk has to remember of the path above a value to judge the path
+/// itself: a constant amount, however long the path is.
+///
+/// The tokens of a path are the tokens of its segments in order, so entering
+/// each segment once gives the same verdict as reading the whole path.
+#[derive(Debug, Clone, Copy, Default)]
+struct Trail {
+    /// A marker already appears in the path.
+    matched: bool,
+    /// The last token, when it is the first word of a two-word marker.
+    opened: Option<&'static str>,
+}
+
+impl Trail {
+    /// The trail after one more segment (or a whole path) named `name`.
+    fn enter(mut self, markers: &[&'static str], name: &str) -> Self {
+        let two_words = || markers.iter().filter_map(|marker| marker.split_once('_'));
+        for token in name_tokens(name) {
+            self.matched |= markers.iter().any(|marker| token == *marker)
+                || two_words().any(|(first, last)| self.opened == Some(first) && token == last);
+            self.opened = two_words()
+                .map(|(first, _)| first)
+                .find(|first| token == *first);
+        }
+        self
+    }
+
+    /// The trail inside an array: an index is a token of its own, so a marker
+    /// cannot span it.
+    fn enter_index(self) -> Self {
+        Self {
+            opened: None,
+            ..self
+        }
+    }
 }
 
 /// True when a field name is unambiguous enough to mask a non-string leaf.
@@ -131,10 +160,7 @@ fn contains_tokens(haystack: &[String], needle: &[String]) -> bool {
 /// count), so a number under them stays a number. A name that contains any of
 /// these markers as a whole token (`auth_pin`, `user_api_key`) is secret.
 fn name_is_strong_secret(name: &str) -> bool {
-    let tokens = name_tokens(name);
-    STRONG_MARKERS
-        .iter()
-        .any(|marker| contains_tokens(&tokens, &name_tokens(marker)))
+    Trail::default().enter(STRONG_MARKERS, name).matched
 }
 
 /// True when an object key is secret material rather than a field name.
@@ -224,12 +250,8 @@ fn scrub_string_leaves(value: &mut Value) {
 #[must_use]
 pub(crate) fn masked_at_path(path: &str, value: &Value) -> Value {
     let mut out = value.clone();
-    if out.is_object() || out.is_array() {
-        mask_value(path, &mut out);
-    } else {
-        let key = path.rsplit('.').next().unwrap_or(path);
-        mask_member(path, key, &mut out);
-    }
+    let key = path.rsplit('.').next().unwrap_or(path);
+    mask_member(Trail::default().enter(SECRET_MARKERS, path), key, &mut out);
     out
 }
 
@@ -246,46 +268,87 @@ pub(crate) fn masked_at_path(path: &str, value: &Value) -> Value {
 /// `api_key`, `auth_pin`), so counts such as `lesson_max_tokens` and the
 /// `ranking.hygiene.secret` weight keep their value. Use [`scrub_inline_secrets`]
 /// to remove secrets embedded in prose.
+///
+/// The time is linear in the document: a name is read once where the walk
+/// enters it, and only a [`Trail`] of the path above is carried down.
 pub fn mask_string_secrets(path: &str, value: &mut Value) {
+    let trail = Trail::default().enter(SECRET_MARKERS, path);
     match value {
-        Value::Object(map) => {
-            if map.keys().any(|key| key_is_secret_data(key)) {
-                mask_data_keys(path, map);
-                return;
-            }
-            for (key, child) in map.iter_mut() {
-                mask_member(&join_path(path, key), key, child);
-            }
-        }
-        Value::Array(items) => {
-            // A scalar element is judged by the array's own name: a list under
-            // `api_key` holds secrets exactly as one value there would.
-            let key = path.rsplit('.').next().unwrap_or(path);
-            let key = key.split('[').next().unwrap_or(key);
-            for (i, item) in items.iter_mut().enumerate() {
-                mask_member(&format!("{path}[{i}]"), key, item);
-            }
-        }
+        Value::Object(map) => mask_object(trail, map),
+        Value::Array(items) => mask_elements(trail, Name::of_elements(path), items),
         _ => {}
     }
 }
 
-/// Mask one object member in place: containers are walked, leaves are masked
-/// when their name or path makes them secret.
-fn mask_member(child_path: &str, key: &str, child: &mut Value) {
+/// What a leaf's own name says about it, whatever the path above it.
+#[derive(Debug, Clone, Copy)]
+struct Name {
+    /// The name is secret data itself, see [`key_is_secret_data`].
+    data: bool,
+    /// The name masks a leaf of any type, see [`name_is_strong_secret`].
+    strong: bool,
+}
+
+impl Name {
+    fn of(key: &str) -> Self {
+        Self {
+            data: key_is_secret_data(key),
+            strong: name_is_strong_secret(key),
+        }
+    }
+
+    /// The name every element of the array at `path` is judged by: a list
+    /// under `api_key` holds secrets exactly as one value there would.
+    fn of_elements(path: &str) -> Self {
+        let key = path.rsplit('.').next().unwrap_or(path);
+        Self::of(key.split('[').next().unwrap_or(key))
+    }
+}
+
+fn mask_object(trail: Trail, map: &mut serde_json::Map<String, Value>) {
+    if map.keys().any(|key| key_is_secret_data(key)) {
+        mask_data_keys(trail, map);
+        return;
+    }
+    for (key, child) in map.iter_mut() {
+        mask_member(trail.enter(SECRET_MARKERS, key), key, child);
+    }
+}
+
+/// Mask array elements in place. `trail` covers the path of the array, and
+/// `name` is the verdict all its elements share, nested arrays included.
+fn mask_elements(trail: Trail, name: Name, items: &mut [Value]) {
+    let trail = trail.enter_index();
+    for item in items {
+        match item {
+            Value::Object(map) => mask_object(trail, map),
+            Value::Array(nested) => mask_elements(trail, name, nested),
+            leaf => mask_leaf(trail, name, leaf),
+        }
+    }
+}
+
+/// Mask one object member in place. `trail` covers its path, `key` included.
+fn mask_member(trail: Trail, key: &str, child: &mut Value) {
     match child {
-        Value::Object(_) | Value::Array(_) => mask_string_secrets(child_path, child),
+        Value::Object(map) => mask_object(trail, map),
+        Value::Array(items) => mask_elements(trail, Name::of_elements(key), items),
+        leaf => mask_leaf(trail, Name::of(key), leaf),
+    }
+}
+
+/// Mask a leaf when its name or path makes it secret.
+fn mask_leaf(trail: Trail, name: Name, leaf: &mut Value) {
+    match leaf {
         Value::String(text)
-            if key_is_secret_data(key)
-                || value_is_secret(child_path, text)
-                || path_is_secret(key) =>
+            if trail.matched || name.data || value_has_userinfo_credentials(text) =>
         {
             *text = mask_secret(text);
         }
         // A masked number is the whole literal, so no digit of a PIN survives.
         // Counts never reach this arm, see `name_is_strong_secret`.
-        Value::Number(_) | Value::Bool(_) if name_is_strong_secret(key) => {
-            *child = Value::String(REDACTED.to_owned());
+        Value::Number(_) | Value::Bool(_) if name.strong => {
+            *leaf = Value::String(REDACTED.to_owned());
         }
         _ => {}
     }
@@ -295,41 +358,33 @@ fn mask_member(child_path: &str, key: &str, child: &mut Value) {
 ///
 /// Every entry is kept: a masked key that another entry already owns gets a
 /// numbered suffix instead of overwriting it.
-fn mask_data_keys(path: &str, map: &mut serde_json::Map<String, Value>) {
-    let entries: Vec<(String, Value)> = std::mem::take(map).into_iter().collect();
-    let mut rebuilt = serde_json::Map::with_capacity(entries.len());
+fn mask_data_keys(trail: Trail, map: &mut serde_json::Map<String, Value>) {
+    let entries = std::mem::take(map);
+    let mut next_suffix = 1;
     for (key, mut child) in entries {
-        mask_member(&join_path(path, &key), &key, &mut child);
+        mask_member(trail.enter(SECRET_MARKERS, &key), &key, &mut child);
         let name = if key_is_secret_data(&key) {
-            unique_key(REDACTED.to_owned(), &rebuilt)
+            masked_key(&mut next_suffix, map)
         } else {
             key
         };
-        rebuilt.insert(name, child);
-    }
-    *map = rebuilt;
-}
-
-fn join_path(path: &str, key: &str) -> String {
-    if path.is_empty() {
-        key.to_owned()
-    } else {
-        format!("{path}.{key}")
+        map.insert(name, child);
     }
 }
 
-/// A candidate key no earlier entry owns; suffixed when a masked form collides.
-fn unique_key(candidate: String, taken: &serde_json::Map<String, Value>) -> String {
-    if !taken.contains_key(&candidate) {
-        return candidate;
-    }
-    let mut n = 2;
+/// The masked key no earlier entry owns: the mask alone, else the mask with
+/// the smallest free suffix from 2 up. Entries are only ever added to `taken`,
+/// so one `next` cursor per map never has to go back.
+fn masked_key(next: &mut usize, taken: &serde_json::Map<String, Value>) -> String {
     loop {
-        let attempt = format!("{candidate}#{n}");
+        let attempt = match *next {
+            1 => REDACTED.to_owned(),
+            n => format!("{REDACTED}#{n}"),
+        };
+        *next += 1;
         if !taken.contains_key(&attempt) {
             return attempt;
         }
-        n += 1;
     }
 }
 
@@ -350,3 +405,7 @@ pub use inline::scrub_inline_secrets;
 #[cfg(test)]
 #[path = "secret_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "secret_walk_tests.rs"]
+mod walk_tests;

@@ -115,7 +115,7 @@ pub(crate) fn read_head(
         // independently, and could otherwise grow an unbounded header block one
         // small chunk at a time without ever declaring a large body.
         buf.extend_from_slice(&chunk[..n]);
-        if let Some(pos) = find_header_end(&buf) {
+        if let Some(pos) = find_header_end(&buf, n) {
             header_end = pos;
             break;
         }
@@ -375,8 +375,14 @@ fn read_bounded(
     }
 }
 
-fn find_header_end(buf: &[u8]) -> Option<usize> {
-    buf.windows(4).position(|w| w == b"\r\n\r\n")
+/// Where the blank line that ends the head starts, once the last `added` bytes
+/// of `buf` arrived. The bytes before them held no blank line, so only one that
+/// ends in the new bytes is looked for, and a head read in many small pieces is
+/// searched once.
+fn find_header_end(buf: &[u8], added: usize) -> Option<usize> {
+    let from = buf.len().saturating_sub(added + 3);
+    let found = buf[from..].windows(4).position(|w| w == b"\r\n\r\n")?;
+    Some(from + found)
 }
 
 #[cfg(test)]
