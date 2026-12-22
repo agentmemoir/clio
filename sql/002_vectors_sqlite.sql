@@ -43,9 +43,11 @@ ON items (corrects_item_id);
 -- UPDATE and DELETE must fail at the database level. The one accepted UPDATE is
 -- the rewrite a verified compliance erasure makes: the free-text detail keys
 -- become a fixed marker, a detail that is not a JSON object becomes a marker as
--- a whole, and an explicit edge id loses its relationship text. Nothing else in
--- the row may change, so no history can be rewritten. Keep the
--- detail expression equal to the one in clio-store::sqlite_erase_notes.
+-- a whole, and an explicit edge id is cut before one of its separators. Nothing
+-- else in the row may change, so no history can be rewritten. The erasure decides
+-- where to cut. The cut is compared as bytes, because text functions stop at a
+-- NUL. Keep the detail expression equal to the one in
+-- clio-store::sqlite_erase_notes.
 -- ---------------------------------------------------------------------------
 CREATE TRIGGER IF NOT EXISTS audit_events_no_rewrite
 BEFORE UPDATE ON audit_events
@@ -67,8 +69,9 @@ WHEN COALESCE
     NEW.item_id IS OLD.item_id
     OR
     (
-      NEW.item_id GLOB 'expl' || char(31) || '*' || char(31) || '*' || char(31) || '*'
-      AND substr(OLD.item_id, 1, length(NEW.item_id) + 1) = NEW.item_id || char(31)
+      substr(CAST(NEW.item_id AS BLOB), 1, 5) = CAST('expl' || char(31) AS BLOB)
+      AND substr(CAST(OLD.item_id AS BLOB), 1, length(CAST(NEW.item_id AS BLOB)) + 1)
+        = CAST(NEW.item_id || char(31) AS BLOB)
     )
   )
   AND NEW.detail_json IS CASE

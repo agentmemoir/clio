@@ -23,12 +23,13 @@
 use crate::compliance_store::ComplianceStore;
 use crate::embedding_space::embedding_space_pg_space_tests::base_url;
 use crate::erase_notes_fixtures::{
-    NOTE_TABLES, Notes, rows_without_an_object, seed_notes, seed_separator_id,
+    NOTE_TABLES, Notes, rows_without_an_object, seed_notes, special_parts,
 };
 use crate::erase_test_support::{local_kms, spec, unique};
 use crate::migrate::IntoAmError;
 use crate::pg_scoped_schema::ScopedSchema;
 use crate::postgres::PostgresStore;
+use crate::store::Store;
 
 fn strings(s: &PostgresStore, sql: &str) -> Vec<String> {
     s.with_client(|client| {
@@ -40,21 +41,20 @@ fn strings(s: &PostgresStore, sql: &str) -> Vec<String> {
 
 /// Every table with a row that holds `text` in any column.
 fn tables_holding(s: &PostgresStore, text: &str) -> Vec<String> {
-    strings(
+    let probes: Vec<String> = strings(
         s,
         "SELECT table_name::text FROM information_schema.tables
-         WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'
-         ORDER BY table_name",
+         WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'",
     )
-    .into_iter()
-    .filter(|table| {
-        let sql = format!(
-            "SELECT 'hit' FROM \"{table}\" t
-             WHERE strpos(row_to_json(t)::text, '{text}') > 0 LIMIT 1"
-        );
-        !strings(s, &sql).is_empty()
+    .iter()
+    .map(|table| {
+        format!(
+            "SELECT '{table}'::text AS name WHERE EXISTS
+               (SELECT 1 FROM \"{table}\" t WHERE strpos(row_to_json(t)::text, '{text}') > 0)"
+        )
     })
-    .collect()
+    .collect();
+    strings(s, &format!("{} ORDER BY name", probes.join(" UNION ALL ")))
 }
 
 /// The parts of the bank's audit rows an erasure keeps.
@@ -70,7 +70,11 @@ fn events(s: &PostgresStore, bank: &str) -> Vec<String> {
 }
 
 fn seeded(s: &PostgresStore) -> Notes {
-    let notes = seed_notes(s);
+    seeded_with(s, "")
+}
+
+fn seeded_with(s: &PostgresStore, part: &str) -> Notes {
+    let notes = seed_notes(s, part);
     s.correct_belief_context(
         &notes.bank,
         &notes.belief,
@@ -123,13 +127,85 @@ fn postgres_detail_that_is_not_an_object_becomes_a_marker() {
 }
 
 #[test]
-fn postgres_an_item_id_with_a_separator_does_not_stop_an_erasure() {
+fn postgres_erasure_is_complete_whatever_the_ids_and_notes_hold() {
     let _guard = crate::lock_pg_test();
     let schema = ScopedSchema::new(&base_url());
     let s = schema.open();
-    let (bank, subject) = seed_separator_id(&s);
-    s.erase_subject(&spec(&bank, &subject, &unique("req")))
-        .expect("erase");
+    for part in special_parts() {
+        let notes = seeded_with(&s, &part);
+        assert_eq!(tables_holding(&s, &notes.erased), NOTE_TABLES, "{part:?}");
+        s.erase_subject(&spec(&notes.bank, &notes.subject, &unique("req")))
+            .unwrap_or_else(|err| panic!("{part:?}: {err:?}"));
+        assert_eq!(tables_holding(&s, &notes.erased), [""; 0], "{part:?}");
+        assert_eq!(tables_holding(&s, &notes.kept), NOTE_TABLES, "{part:?}");
+    }
+}
+
+#[test]
+fn postgres_audit_table_refuses_the_rewrite_with_any_other_change() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    let s = schema.open();
+    let notes = seeded(&s);
+    s.record_audit_event(
+        &notes.bank,
+        "graph_link",
+        Some("other\u{1f}id"),
+        "agent",
+        &serde_json::json!({}),
+    )
+    .expect("another id with a separator");
+    let rewrite = "UPDATE audit_events SET detail_json = audit_detail_without_notes(detail_json)";
+    let edges = "WHERE item_id LIKE 'expl%'";
+    for change in [
+        "item_id = NULL",
+        "item_id = 'expl'",
+        "item_id = item_id || 'other'",
+        "item_id = 'expl' || chr(31) || 'other'",
+        "item_id = substr(item_id, 1, length(item_id) - 1)",
+        "id = id || 'other'",
+        "bank_id = 'other'",
+        "operation = 'other'",
+        "category = 'other'",
+        "epistemic_kind = 'other'",
+        "confidence = 0.25",
+        "admission_score = 0.25",
+        "actor = 'other'",
+        "hygiene_action = 'other'",
+        "created_at = 'other'",
+    ] {
+        let sql = format!("{rewrite}, {change} {edges}");
+        let err = schema.execute(&sql).expect_err(change);
+        assert!(err.message.contains("append-only"), "{change}: {err:?}");
+    }
+    let err = schema
+        .execute(&format!(
+            "{rewrite}, item_id = 'other' WHERE item_id LIKE 'other%'"
+        ))
+        .expect_err("a cut of another id");
+    assert!(err.message.contains("append-only"), "{err:?}");
+    schema
+        .execute(&format!("{rewrite} {edges}"))
+        .expect("the rewrite alone");
+}
+
+#[test]
+fn postgres_audit_check_uses_only_built_in_functions() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    let s = schema.open();
+    seeded(&s);
+    let name = strings(&s, "SELECT current_schema()::text").remove(0);
+    let err = schema
+        .execute(&format!(
+            "CREATE FUNCTION {name}.jsonb_typeof(jsonb) RETURNS text
+             LANGUAGE sql AS $$ SELECT 'array'::text $$;
+             SET search_path = {name}, pg_catalog;
+             UPDATE audit_events SET detail_json = '{{\"erased\": true}}'
+             WHERE item_id LIKE 'expl%'"
+        ))
+        .expect_err("a function of the caller's schema");
+    assert!(err.message.contains("append-only"), "{err:?}");
 }
 
 #[test]

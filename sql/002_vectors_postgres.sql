@@ -74,7 +74,7 @@ ON items (corrects_item_id);
 -- audit_events immutability: append-only telemetry.
 -- UPDATE and DELETE must fail at the database level. The one accepted UPDATE is
 -- the rewrite a verified compliance erasure makes: the free-text detail keys
--- become a fixed marker, and an explicit edge id loses its relationship text.
+-- become a fixed marker, and an explicit edge id is cut before a separator.
 -- Nothing else in the row may change, so no history can be rewritten.
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION audit_detail_without_notes(detail text)
@@ -116,10 +116,9 @@ BEGIN
     erased := OLD;
     EXECUTE format('SELECT %I.audit_detail_without_notes($1)', TG_TABLE_SCHEMA)
       INTO erased.detail_json USING OLD.detail_json;
-    -- Count the parts of the edge id: an item id can hold the separator, so a
-    -- part can be empty.
-    IF split_part(NEW.item_id, chr(31), 1) = 'expl'
-      AND cardinality(string_to_array(NEW.item_id, chr(31))) >= 4
+    -- An explicit edge id may be cut before any of its separators. The erasure
+    -- decides where to cut.
+    IF left(NEW.item_id, 5) = 'expl' || chr(31)
       AND left(OLD.item_id, length(NEW.item_id) + 1) = NEW.item_id || chr(31)
     THEN
       erased.item_id := NEW.item_id;

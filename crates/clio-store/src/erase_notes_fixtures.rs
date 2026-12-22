@@ -10,7 +10,8 @@
 //! - One marker in every note column and audit detail of the subject's records
 //! - A second marker in the notes of a record that stays
 //! - Audit rows whose detail is not a JSON object
-//! - A linked item whose id contains the edge id separator
+//! - The parts of ids and notes that pattern matching or text functions treat
+//!   in a special way
 //!
 //! ## Does not own
 //! - The whole-database marker scan (each backend's own test module)
@@ -121,23 +122,42 @@ fn conflict(s: &impl SyncStore, bank: &str, edge: &str) {
     .expect("conflict");
 }
 
+/// Text that an id, a bank name, or a note can hold and that a pattern, a quoted
+/// literal, or the edge id format treats in a special way.
+pub(crate) fn special_parts() -> Vec<String> {
+    ["\u{1f}", "%", "_", "*", "?", "[", "'", "\"", "\\"]
+        .map(str::to_owned)
+        .into_iter()
+        .chain(["long".repeat(60)])
+        .collect()
+}
+
 /// Write a marker into every note about the subject's records, and another one
-/// into the notes about a record of a different subject.
-pub(crate) fn seed_notes<S>(s: &S) -> Notes
+/// into the notes about a record of a different subject. The bank name, the item
+/// ids, and the notes all hold `part`.
+pub(crate) fn seed_notes<S>(s: &S, part: &str) -> Notes
 where
     S: Store + HygieneStore + SyncStore + BeliefStore,
 {
     let notes = Notes {
-        bank: unique("bank"),
+        bank: format!("{}{part}", unique("bank")),
         subject: unique("subj"),
         belief: unique("belief"),
         erased: unique("erased-note"),
         kept: unique("kept-note"),
     };
-    let (bank, text) = (notes.bank.as_str(), notes.erased.as_str());
+    let around = |marker: &str| format!("{marker}{part}{marker}");
+    let (bank, text, kept_text) = (
+        notes.bank.as_str(),
+        &around(&notes.erased),
+        &around(&notes.kept),
+    );
     let staying = unique("subj-kept");
-    let [item, prior, fixed] = ["item", "prior", "fixed"].map(unique);
-    let [hub, kept, peer] = ["hub", "kept", "peer"].map(unique);
+    // The ids sort as peer, item, kept, so the item is the first endpoint of one
+    // edge id and the second endpoint of another.
+    let id = |name: &str| format!("{}{part}x{part}", unique(name));
+    let [item, prior, fixed] = ["item", "prior", "fixed"].map(id);
+    let [hub, kept, peer] = ["hub", "kept", "a-peer"].map(id);
     for (id, subject) in [
         (&item, notes.subject.as_str()),
         (&prior, &notes.subject),
@@ -152,7 +172,7 @@ where
         bank_id: bank.into(),
         prior_item_id: prior,
         new_item: memory_item(bank, &fixed, &notes.subject),
-        reason: text.into(),
+        reason: text.clone(),
         actor: "agent".into(),
         timestamp: AT.into(),
     })
@@ -172,13 +192,13 @@ where
         &json!({"source_id": item, "relationship": text}),
     )
     .expect("batch edge audit");
-    conflict(s, bank, &link(s, bank, &kept, &peer, &notes.kept));
+    conflict(s, bank, &link(s, bank, &kept, &peer, kept_text));
 
     s.create_belief(&mk_belief(&notes.belief, bank, &notes.subject), "agent")
         .expect("belief");
     annotate(s, bank, &item, text);
     annotate(s, bank, &hub, text);
-    annotate(s, bank, &kept, &notes.kept);
+    annotate(s, bank, &kept, kept_text);
     notes
 }
 
@@ -205,18 +225,4 @@ pub(crate) fn rows_without_an_object(notes: &Notes) -> String {
     })
     .collect::<Vec<_>>()
     .concat()
-}
-
-/// Link another subject's item, whose id is an erased id plus the separator of
-/// explicit edge ids. Returns the bank and the subject to erase.
-pub(crate) fn seed_separator_id(s: &impl Store) -> (String, String) {
-    let (bank, subject, staying) = (unique("bank"), unique("subj"), unique("subj-kept"));
-    let item = unique("item");
-    let (near, peer) = (format!("{item}\u{1f}"), format!("{item}~"));
-    for (id, subject) in [(&item, &subject), (&near, &staying), (&peer, &staying)] {
-        s.create_memory_item(&memory_item(&bank, id, subject), "agent")
-            .expect("item");
-    }
-    link(s, &bank, &near, &peer, "related");
-    (bank, subject)
 }

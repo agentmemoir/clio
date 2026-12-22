@@ -19,13 +19,15 @@
 //!
 //! Test-only. Never compiled into production builds.
 
+use super::DETAIL_WITHOUT_NOTES;
 use crate::compliance_store::ComplianceStore;
 use crate::erase_notes_fixtures::{
-    NOTE_TABLES, Notes, rows_without_an_object, seed_notes, seed_separator_id,
+    NOTE_TABLES, Notes, rows_without_an_object, seed_notes, special_parts,
 };
 use crate::erase_test_support::{local_kms, spec, unique};
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
+use crate::store::Store;
 use crate::test_unique::scratch_dir;
 
 fn strings(s: &SqliteStore, sql: &str) -> Vec<String> {
@@ -71,7 +73,11 @@ fn events(s: &SqliteStore, bank: &str) -> Vec<String> {
 }
 
 fn seeded(s: &SqliteStore) -> Notes {
-    let notes = seed_notes(s);
+    seeded_with(s, "")
+}
+
+fn seeded_with(s: &SqliteStore, part: &str) -> Notes {
+    let notes = seed_notes(s, part);
     s.correct_belief_context(
         &notes.bank,
         &notes.belief,
@@ -133,11 +139,62 @@ fn detail_that_is_not_an_object_becomes_a_marker() {
 }
 
 #[test]
-fn an_item_id_with_a_separator_does_not_stop_an_erasure() {
+fn erasure_is_complete_whatever_the_ids_and_notes_hold() {
     let s = SqliteStore::open_in_memory(local_kms()).expect("sqlite");
-    let (bank, subject) = seed_separator_id(&s);
-    s.erase_subject(&spec(&bank, &subject, &unique("req")))
-        .expect("erase");
+    let nul = ["\0", "\0\u{1f}"].map(str::to_owned);
+    for part in nul.into_iter().chain(special_parts()) {
+        let notes = seeded_with(&s, &part);
+        assert_eq!(tables_holding(&s, &notes.erased), NOTE_TABLES, "{part:?}");
+        s.erase_subject(&spec(&notes.bank, &notes.subject, &unique("req")))
+            .unwrap_or_else(|err| panic!("{part:?}: {err:?}"));
+        assert_eq!(tables_holding(&s, &notes.erased), [""; 0], "{part:?}");
+        assert_eq!(tables_holding(&s, &notes.kept), NOTE_TABLES, "{part:?}");
+    }
+}
+
+#[test]
+fn the_audit_table_refuses_the_rewrite_with_any_other_change() {
+    let s = SqliteStore::open_in_memory(local_kms()).expect("sqlite");
+    let notes = seeded(&s);
+    s.record_audit_event(
+        &notes.bank,
+        "graph_link",
+        Some("other\u{1f}id"),
+        "agent",
+        &serde_json::json!({}),
+    )
+    .expect("another id with a separator");
+    let rewrite = format!("UPDATE audit_events SET detail_json = {DETAIL_WITHOUT_NOTES}");
+    let edges = "WHERE item_id LIKE 'expl%'";
+    for change in [
+        "item_id = NULL",
+        "item_id = 'expl'",
+        "item_id = item_id || 'other'",
+        "item_id = 'expl' || char(31) || 'other'",
+        "item_id = substr(item_id, 1, length(item_id) - 1)",
+        "id = id || 'other'",
+        "bank_id = 'other'",
+        "operation = 'other'",
+        "category = 'other'",
+        "epistemic_kind = 'other'",
+        "confidence = 0.25",
+        "admission_score = 0.25",
+        "actor = 'other'",
+        "hygiene_action = 'other'",
+        "created_at = 'other'",
+    ] {
+        let sql = format!("{rewrite}, {change} {edges}");
+        let err = s.test_execute(&sql).expect_err(change);
+        assert!(err.message.contains("append-only"), "{change}: {err:?}");
+    }
+    let err = s
+        .test_execute(&format!(
+            "{rewrite}, item_id = 'other' WHERE item_id LIKE 'other%'"
+        ))
+        .expect_err("a cut of another id");
+    assert!(err.message.contains("append-only"), "{err:?}");
+    s.test_execute(&format!("{rewrite} {edges}"))
+        .expect("the rewrite alone");
 }
 
 #[test]

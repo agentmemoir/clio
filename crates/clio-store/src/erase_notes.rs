@@ -22,7 +22,7 @@
 //! Changes to which rows describe an erased record should normally require
 //! changes here. Changes to the rewrite SQL should not.
 
-use crate::assoc::explicit_id_parts;
+use crate::assoc::cut_explicit_id;
 use crate::erase_sync_copies::{KIND_BELIEF, KIND_ITEM, KIND_TRIPLE, SyncErasure};
 use clio_types::AmError;
 use std::collections::{BTreeMap, BTreeSet};
@@ -82,11 +82,10 @@ impl BankNotes<'_> {
     }
 
     /// The id of an explicit edge with an erased endpoint, without its
-    /// relationship text.
+    /// relationship text. This is the only judge of that cut: the audit triggers
+    /// accept any cut before a separator.
     pub(crate) fn bare_edge_id<'i>(&self, bank: &str, id: &'i str) -> Option<&'i str> {
-        explicit_id_parts(bank, id)
-            .filter(|(ends, _)| ends.iter().any(|end| self.items.contains(end)))
-            .map(|(_, bare)| bare)
+        cut_explicit_id(bank, id, |end| self.items.contains(end))
     }
 }
 

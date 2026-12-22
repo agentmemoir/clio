@@ -28,6 +28,9 @@ use clio_types::half_life_factor;
 /// Separator unlikely to appear in opaque item ids, used for deterministic ids.
 const ID_SEP: char = '\u{1f}';
 
+/// Most parts an ambiguous edge id is searched through for an endpoint.
+const MAX_AMBIGUOUS_PARTS: usize = 16;
+
 /// Co-activation policy knobs resolved from the ranking env.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AssocPolicy {
@@ -93,15 +96,36 @@ pub fn explicit_id(bank: &str, a: &str, b: &str, relationship: &str) -> String {
     format!("expl{ID_SEP}{bank}{ID_SEP}{lo}{ID_SEP}{hi}{ID_SEP}{relationship}")
 }
 
-/// The two endpoints of an explicit edge id in `bank`, and the id without its
-/// relationship text. `None` for any other id, and for one already cut.
-pub(crate) fn explicit_id_parts<'a>(bank: &str, id: &'a str) -> Option<([&'a str; 2], &'a str)> {
-    let rest = id.strip_prefix(&format!("expl{ID_SEP}{bank}{ID_SEP}"))?;
-    let mut parts = rest.splitn(3, ID_SEP);
-    let endpoints = [parts.next()?, parts.next()?];
-    let relationship = parts.next()?;
-    let bare = id.len() - relationship.len() - ID_SEP.len_utf8();
-    Some((endpoints, &id[..bare]))
+/// The explicit edge id without its relationship text, when `erased` accepts one
+/// of its endpoints. `None` for any other id, and for one already cut.
+///
+/// Item ids and relationships can hold the separator. An id with more parts than
+/// two endpoints and a relationship does not say where each one ends, so every
+/// run of parts before the last is tried as an endpoint, an id with too many
+/// parts to try counts as a match, and the cut keeps only the bank.
+pub(crate) fn cut_explicit_id<'a>(
+    bank: &str,
+    id: &'a str,
+    erased: impl Fn(&str) -> bool,
+) -> Option<&'a str> {
+    let head = format!("expl{ID_SEP}{bank}");
+    let rest = id.strip_prefix(&head)?.strip_prefix(ID_SEP)?;
+    let parts: Vec<&str> = rest.split(ID_SEP).collect();
+    let (matches, end) = match parts[..] {
+        [] | [_] | [_, _] => return None,
+        [from, to, relationship] => (
+            erased(from) || erased(to),
+            id.len() - relationship.len() - ID_SEP.len_utf8(),
+        ),
+        [ref ends @ .., _] => (
+            parts.len() > MAX_AMBIGUOUS_PARTS
+                || (0..ends.len()).any(|from| {
+                    (from..ends.len()).any(|to| erased(&ends[from..=to].join(&ID_SEP.to_string())))
+                }),
+            head.len(),
+        ),
+    };
+    matches.then(|| &id[..end])
 }
 
 /// One saturating growth step `w ← w + η·(1 − w)`, clamped to `[0, 1]`.
