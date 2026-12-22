@@ -15,7 +15,7 @@
 //!   refusal, under `stale_envelope` or `malformed_stamp`
 //! - The `stale_refused` counter and the `__status` last-refusal line
 //! - The content-free envelope kept for a refusal of an erased subject's
-//!   content
+//!   content, and the content-free record kept for a refused push
 //!
 //! ## Does not own
 //! - The apply matrix and LWW conflict resolution (`apply`)
@@ -73,20 +73,70 @@ pub fn quarantine(
     // inside the credential's own scope, so the row stays visible to the
     // credential that caused it and to the operator, and nothing lands in the
     // other tenant's bank.
-    engine.sync.dead_letter_open(&SyncDeadLetterRow {
-        sync_mutation_id: m.sync_mutation_id.clone(),
-        bank_id: bank_id.to_owned(),
-        reason_code: reason_code.to_owned(),
-        detail: detail.to_owned(),
-        envelope_json: kept_envelope(engine.sync, reason_code, envelope_json)?.to_owned(),
-        status: DeadLetterStatus::Open,
-        first_seen: crate::clock::now_utc(),
-        last_error: None,
-        updated_at: None,
-    })?;
+    open_row(engine, bank_id, m, envelope_json, reason_code, detail)?;
     Ok(ApplyOutcome::DeadLettered {
         reason_code: reason_code.to_owned(),
     })
+}
+
+/// The longest text a refused push keeps in a detail or a status line, in
+/// bytes: enough for every refusal text this node writes, so only a value the
+/// sender chose is ever cut.
+const REFUSED_TEXT_MAX_BYTES: usize = 512;
+
+/// What a refused push's record says in place of a value the sender wrote.
+const NOT_KEPT: &str = "(not kept)";
+
+/// The detail of a refused push the apply effects rejected. Their own message
+/// can quote the payload, which a refused push does not keep.
+const REFUSED_PUSH_DETAIL: &str = "refused on push: the payload did not pass this node's checks. \
+     The reason code names the refusal, and the payload's own text is not kept; the sending node \
+     still holds the record";
+
+/// `true` when the refusal belongs to the push route, which passes the
+/// content-free marker where a pulling client passes the envelope it received.
+fn is_refused_push(envelope_json: &str) -> bool {
+    envelope_json == clio_store::REFUSED_SYNC_PAYLOAD
+}
+
+/// `text` cut to [`REFUSED_TEXT_MAX_BYTES`] at a character boundary.
+fn bounded(text: &str) -> &str {
+    &text[..text.floor_char_boundary(REFUSED_TEXT_MAX_BYTES)]
+}
+
+/// Write one dead-letter row. A refused push stores none when its bank is at the
+/// limit of what a server keeps for refused pushes; the refusal stands. A row this node pulled is always stored, envelope
+/// included, because the frozen pull cursor needs it.
+fn open_row(
+    engine: &ApplyEngine<'_>,
+    bank_id: &str,
+    m: &SyncMutation,
+    envelope_json: &str,
+    reason_code: &str,
+    detail: &str,
+) -> Result<(), AmError> {
+    let refused_push = is_refused_push(envelope_json);
+    let row = SyncDeadLetterRow {
+        sync_mutation_id: m.sync_mutation_id.clone(),
+        bank_id: bank_id.to_owned(),
+        reason_code: reason_code.to_owned(),
+        detail: if refused_push {
+            bounded(detail)
+        } else {
+            detail
+        }
+        .to_owned(),
+        envelope_json: kept_envelope(engine.sync, reason_code, envelope_json)?.to_owned(),
+        status: DeadLetterStatus::Open,
+        first_seen: now_utc(),
+        last_error: None,
+        updated_at: None,
+    };
+    if refused_push {
+        engine.sync.dead_letter_open_refused(&row)?;
+        return Ok(());
+    }
+    engine.sync.dead_letter_open(&row)
 }
 
 /// Content-free envelope kept for a mutation refused because its subject is
@@ -127,17 +177,12 @@ pub(crate) fn dead_letter(
     err: &AmError,
 ) -> Result<ApplyOutcome, AmError> {
     let reason = reason_code_for(err);
-    engine.sync.dead_letter_open(&SyncDeadLetterRow {
-        sync_mutation_id: m.sync_mutation_id.clone(),
-        bank_id: m.bank.clone(),
-        reason_code: reason.to_owned(),
-        detail: err.message.clone(),
-        envelope_json: kept_envelope(engine.sync, reason, envelope_json)?.to_owned(),
-        status: DeadLetterStatus::Open,
-        first_seen: now_utc(),
-        last_error: None,
-        updated_at: None,
-    })?;
+    let detail = if is_refused_push(envelope_json) {
+        REFUSED_PUSH_DETAIL
+    } else {
+        &err.message
+    };
+    open_row(engine, &m.bank, m, envelope_json, reason, detail)?;
     Ok(ApplyOutcome::DeadLettered {
         reason_code: reason.to_owned(),
     })
@@ -155,6 +200,9 @@ pub(crate) fn dead_letter(
 /// would show it. The row lands in `bank_id`, the bank the apply was authorized
 /// for, so a refusal never writes into another bank.
 ///
+/// A refused push past the bank's limit stores no row and still updates the
+/// count and the line. A stamp it could not place is not repeated in either.
+///
 /// # Errors
 /// Storage failures.
 pub(crate) fn quarantine_stale(
@@ -164,39 +212,39 @@ pub(crate) fn quarantine_stale(
     envelope_json: &str,
 ) -> Result<ApplyOutcome, AmError> {
     let at = now_utc();
-    let (reason_code, detail) = match writer_stamp_epoch(&m.transaction_time) {
-        Some(_) => (
+    let placed = writer_stamp_epoch(&m.transaction_time).is_some();
+    let (id, stamp) = match (is_refused_push(envelope_json), placed) {
+        (false, _) => (m.sync_mutation_id.as_str(), m.transaction_time.as_str()),
+        (true, true) => (bounded(&m.sync_mutation_id), bounded(&m.transaction_time)),
+        (true, false) => (bounded(&m.sync_mutation_id), NOT_KEPT),
+    };
+    let (reason_code, detail) = if placed {
+        (
             REASON_STALE_ENVELOPE,
             format!(
-                "refused stale envelope: writer stamp {} is outside this node's freshness bounds at {at}",
-                m.transaction_time
+                "refused stale envelope: writer stamp {stamp} is outside this node's freshness bounds at {at}"
             ),
-        ),
-        None => (
+        )
+    } else {
+        (
             REASON_MALFORMED_STAMP,
             format!(
-                "refused malformed stamp: writer stamp {:?} is not in a writer-stamp form this build accepts, at {at}",
-                m.transaction_time
+                "refused malformed stamp: writer stamp {stamp:?} is not in a writer-stamp form this build accepts, at {at}"
             ),
-        ),
+        )
     };
-    let outcome = quarantine(engine, bank_id, m, envelope_json, reason_code, &detail)?;
-    record_refusal(
-        engine.sync,
-        bank_id,
-        &m.sync_mutation_id,
-        &m.transaction_time,
-        &at,
-        reason_code,
-    )?;
-    Ok(outcome)
+    open_row(engine, bank_id, m, envelope_json, reason_code, &detail)?;
+    record_refusal(engine.sync, bank_id, id, stamp, &at, reason_code)?;
+    Ok(ApplyOutcome::DeadLettered {
+        reason_code: reason_code.to_owned(),
+    })
 }
 
 /// Quarantine an item or edge whose payload stamp is not in a writer-stamp form
 /// this build accepts, before the value can be stored as the row's stamp.
 ///
 /// The refusal names the field and the value, so an operator can see which
-/// payload carried it.
+/// payload carried it. A refused push names the field alone.
 ///
 /// # Errors
 /// Storage failures.
@@ -207,6 +255,11 @@ pub(crate) fn malformed_payload_stamp(
     field: &str,
     value: &str,
 ) -> Result<ApplyOutcome, AmError> {
+    let value = if is_refused_push(envelope_json) {
+        NOT_KEPT
+    } else {
+        value
+    };
     let detail = format!(
         "refused malformed stamp: {field} {value:?} is not in a writer-stamp form this build accepts"
     );

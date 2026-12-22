@@ -78,6 +78,7 @@ fn ciphertext_malformed_or_blanked_envelopes_do_not_match_on_content() {
     let e = erasure();
     assert!(!e.names_envelope(BANK, "not json"));
     assert!(!e.names_envelope(BANK, ERASED_SYNC_PAYLOAD));
+    assert!(!e.names_envelope(BANK, crate::REFUSED_SYNC_PAYLOAD));
     let cipher = json!({"entity_kind": "item", "entity_id": "x", "content": {"mode": "cipher", "data": {"subject_id": "subj-erased"}}});
     assert!(!e.names_envelope(BANK, &cipher.to_string()));
     assert!(!e.names_envelope(

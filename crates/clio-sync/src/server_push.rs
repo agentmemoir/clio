@@ -42,7 +42,7 @@ use crate::protocol::{PushAck, SyncContent, SyncMutation, encode_cursor};
 use crate::server::{ServeOptions, bank_authorized};
 use crate::server_conn::{write_json, write_status_error};
 use crate::tls::Conn;
-use clio_store::DenialVerdict;
+use clio_store::{DenialVerdict, REFUSED_SYNC_PAYLOAD};
 use clio_types::{AmError, ErrorCode};
 
 /// The refusal a served mutation carrying plaintext content gets. It names
@@ -114,7 +114,6 @@ fn check_sealed_subject(
     options: &ServeOptions,
     bank: &str,
     m: &SyncMutation,
-    envelope: &str,
     rejected: &mut Vec<String>,
 ) -> Result<SealedCheck, AmError> {
     let (Some(denial), Some(key)) = (options.denial.as_deref(), options.sync_key.as_deref()) else {
@@ -127,7 +126,6 @@ fn check_sealed_subject(
                 engine,
                 bank,
                 m,
-                envelope,
                 crate::protocol::REASON_ERASED_SUBJECT,
                 SEALED_ERASED_SUBJECT_REFUSAL,
                 rejected,
@@ -143,17 +141,17 @@ fn check_sealed_subject(
 
 /// Quarantine one refused mutation under the envelope's authorized bank and
 /// record its id as rejected, so a refusal never writes into another bank and
-/// never leaves the peer guessing.
+/// never leaves the peer guessing. The record is content-free: the sender still
+/// holds the row, and a valid push of the same id is applied later.
 fn refuse(
     engine: &ApplyEngine<'_>,
     bank: &str,
     m: &SyncMutation,
-    envelope: &str,
     reason_code: &str,
     detail: &str,
     rejected: &mut Vec<String>,
 ) -> Result<(), AmError> {
-    quarantine(engine, bank, m, envelope, reason_code, detail)?;
+    quarantine(engine, bank, m, REFUSED_SYNC_PAYLOAD, reason_code, detail)?;
     rejected.push(m.sync_mutation_id.clone());
     Ok(())
 }
@@ -171,7 +169,6 @@ fn apply_and_record(
     auth: &AuthOutcome,
     bank: &str,
     m: &SyncMutation,
-    envelope: &str,
     accepted: &mut Vec<String>,
     rejected: &mut Vec<String>,
     denial_acks: &mut Vec<DenialAck>,
@@ -189,15 +186,22 @@ fn apply_and_record(
                 denial,
                 Some(&authority),
                 &opened,
-                envelope,
+                REFUSED_SYNC_PAYLOAD,
                 m,
             )?,
             Err(reason) => {
                 let malformed = crate::protocol::REASON_MALFORMED;
-                return refuse(engine, bank, m, envelope, malformed, &reason, rejected);
+                return refuse(engine, bank, m, malformed, &reason, rejected);
             }
         },
-        None => apply_mutation_guarded_relaying(engine, denial, Some(&authority), m, envelope, m)?,
+        None => apply_mutation_guarded_relaying(
+            engine,
+            denial,
+            Some(&authority),
+            m,
+            REFUSED_SYNC_PAYLOAD,
+            m,
+        )?,
     };
     // The durable record is written before this acknowledgement: the proof is
     // the authority's own record of it, never a transport receipt, and a
@@ -216,7 +220,7 @@ fn apply_and_record(
             accepted.push(m.sync_mutation_id.clone());
         }
         ApplyOutcome::Stale => {
-            crate::apply::quarantine_stale(engine, bank, m, envelope)?;
+            crate::apply::quarantine_stale(engine, bank, m, REFUSED_SYNC_PAYLOAD)?;
             rejected.push(m.sync_mutation_id.clone());
         }
         ApplyOutcome::DeadLettered { .. } => rejected.push(m.sync_mutation_id.clone()),
@@ -347,7 +351,6 @@ pub(crate) fn handle_push(
     let mut rejected = Vec::new();
     let mut denial_acks: Vec<DenialAck> = Vec::new();
     for m in mutations {
-        let envelope = serde_json::to_string(&m).expect("serialize mutation");
         // The envelope bank authorized above, but each mutation must also be
         // authorized: a mutation for a bank this credential cannot reach is
         // quarantined under the envelope's authorized bank — a refusal never
@@ -357,7 +360,6 @@ pub(crate) fn handle_push(
                 &engine,
                 &bank,
                 &m,
-                &envelope,
                 crate::protocol::REASON_UNAUTHORIZED_BANK,
                 &format!("mutation targets unauthorized bank {}", m.bank),
                 &mut rejected,
@@ -383,7 +385,6 @@ pub(crate) fn handle_push(
                 &engine,
                 &bank,
                 &m,
-                &envelope,
                 crate::protocol::REASON_MALFORMED,
                 PLAINTEXT_CONTENT_REFUSAL,
                 &mut rejected,
@@ -393,7 +394,7 @@ pub(crate) fn handle_push(
             continue;
         }
         // A sealed row's subject can only be resolved with this peer's own key.
-        match check_sealed_subject(&engine, options, &bank, &m, &envelope, &mut rejected) {
+        match check_sealed_subject(&engine, options, &bank, &m, &mut rejected) {
             Ok(SealedCheck::Apply) => {}
             Ok(SealedCheck::Refused) => continue,
             Err(err) => return answer_unrecorded(stream, &err),
@@ -404,7 +405,6 @@ pub(crate) fn handle_push(
             auth,
             &bank,
             &m,
-            &envelope,
             &mut accepted,
             &mut rejected,
             &mut denial_acks,
@@ -444,3 +444,7 @@ mod server_push_sealed_tests;
 #[cfg(test)]
 #[path = "server_push_lock_tests.rs"]
 mod server_push_lock_tests;
+
+#[cfg(test)]
+#[path = "server_push_refused_tests.rs"]
+mod server_push_refused_tests;

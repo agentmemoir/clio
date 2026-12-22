@@ -111,6 +111,10 @@ impl SyncStore for SqliteStore {
         state::dead_letter_open_sqlite(self, row)
     }
 
+    fn dead_letter_open_refused(&self, row: &SyncDeadLetterRow) -> Result<bool, AmError> {
+        crate::refused_push::dead_letter_open_refused_sqlite(self, row)
+    }
+
     fn dead_letter_status(
         &self,
         sync_mutation_id: &str,

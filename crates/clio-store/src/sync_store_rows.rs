@@ -147,7 +147,9 @@ pub struct SyncDeadLetterRow {
     pub reason_code: String,
     /// Human-readable detail (PII-safe).
     pub detail: String,
-    /// Original envelope JSON for operator review (may hold client ciphertext).
+    /// The envelope JSON for operator review. A row this node pulled holds the
+    /// original (may hold client ciphertext); a refused push and an erased
+    /// subject leave a content-free marker instead.
     pub envelope_json: String,
     /// Open vs acked-skip.
     pub status: DeadLetterStatus,

@@ -722,6 +722,13 @@ CREATE TABLE IF NOT EXISTS sync_dead_letter
   updated_at                                                                                   text
 );
 
+-- The rows the per-bank limit on refused pushes counts. The predicate is
+-- repeated word for word in that count (`refused_push.rs`), so counting never
+-- reads a row that holds a full envelope.
+CREATE INDEX IF NOT EXISTS sync_dead_letter_bank_id_content_free_inx
+  ON sync_dead_letter (bank_id)
+WHERE status = 'open' AND envelope_json IN ('{"erased":true}', '{"refused":true}');
+
 -- ---------------------------------------------------------------------------
 -- Persona-context erasure tombstone: a verified compliance
 -- erasure purges the persona context of every bank it touches (persona rows
