@@ -1,0 +1,181 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for the free-text notes an erasure test writes
+//! about a subject's records, through the same store calls production uses.
+//!
+//! ## Owns
+//! - One marker in every note column and audit detail of the subject's records
+//! - A second marker in the notes of a record that stays
+//!
+//! ## Does not own
+//! - The whole-database marker scan (each backend's own test module)
+//!
+//! ## Boundary
+//!
+//! Test-only. Never compiled into production builds.
+
+use crate::assoc::explicit_id;
+use crate::audit_model::CorrectionSpec;
+use crate::belief_store::BeliefStore;
+use crate::belief_store::belief_store_belief_tests::mk_belief;
+use crate::erase_test_support::{link_hub, memory_item, unique};
+use crate::hygiene_store::{HygieneLogEntry, HygieneStore};
+use crate::model::{AssocEdgeRecord, AssocKind};
+use crate::store::Store;
+use crate::sync_store::{SyncConflictRow, SyncStore};
+use serde_json::json;
+
+const AT: &str = "2026-06-02T00:00:00Z";
+
+/// Tables that hold a marker once [`seed_notes`] has run.
+pub(crate) const NOTE_TABLES: [&str; 5] = [
+    "assoc_edges",
+    "audit_events",
+    "hygiene_audit_logs",
+    "items",
+    "sync_conflicts",
+];
+
+/// The names one seeded bank uses.
+pub(crate) struct Notes {
+    pub(crate) bank: String,
+    pub(crate) subject: String,
+    pub(crate) belief: String,
+    /// Written about the subject's records, and about nothing else.
+    pub(crate) erased: String,
+    /// Written about another subject's records, and about nothing else.
+    pub(crate) kept: String,
+}
+
+fn link(s: &impl Store, bank: &str, source: &str, target: &str, text: &str) -> String {
+    let id = explicit_id(bank, source, target, text);
+    s.put_assoc_edge(&AssocEdgeRecord {
+        id: id.clone(),
+        bank_id: bank.into(),
+        source_id: source.into(),
+        target_id: target.into(),
+        assoc_kind: AssocKind::Explicit,
+        relationship: Some(text.into()),
+        weight: 1.0,
+        last_updated_at: AT.into(),
+    })
+    .expect("edge");
+    s.record_assoc_audit(
+        bank,
+        "graph_link",
+        Some(&id),
+        "agent",
+        &json!({"edge_id": id, "relationship": text, "weight": 1.0}),
+    )
+    .expect("edge audit");
+    id
+}
+
+/// Every note one item can carry, ending with its discard.
+fn annotate<S: Store + HygieneStore>(s: &S, bank: &str, item: &str, text: &str) {
+    s.set_hygiene_flag(bank, item, Some(text), "agent", AT)
+        .expect("flag");
+    s.insert_hygiene_log(&HygieneLogEntry {
+        id: unique("hlg"),
+        bank_id: bank.into(),
+        item_id: item.into(),
+        noise_score: Some(0.5),
+        action: "discard".into(),
+        actor: "agent".into(),
+        confirmed: true,
+        dry_run: false,
+        detail: json!({"result": "discarded", "reason": text, "note": text}),
+        created_at: AT.into(),
+    })
+    .expect("hygiene log");
+    for (operation, detail) in [
+        ("validate_attest", json!({"action": "attest", "note": text})),
+        ("validate_attest", json!({"note": format!("{text}\0")})),
+        ("import_force", json!({"reason": text, "source": "import"})),
+    ] {
+        s.record_audit_event(bank, operation, Some(item), "agent", &detail)
+            .expect("audit");
+    }
+    s.discard_item(bank, item, text, AT, "agent")
+        .expect("discard");
+}
+
+fn conflict(s: &impl SyncStore, bank: &str, edge: &str) {
+    s.conflict_insert(&SyncConflictRow {
+        bank_id: bank.into(),
+        entity_kind: "assoc_edge".into(),
+        entity_id: edge.into(),
+        winner_mutation_id: format!("local:{edge}"),
+        loser_mutation_id: unique("mutation"),
+        winner_transaction_time: AT.into(),
+        loser_transaction_time: AT.into(),
+        winner_device_id: "dev-1".into(),
+        loser_device_id: "dev-2".into(),
+        created_at: AT.into(),
+    })
+    .expect("conflict");
+}
+
+/// Write a marker into every note about the subject's records, and another one
+/// into the notes about a record of a different subject.
+pub(crate) fn seed_notes<S>(s: &S) -> Notes
+where
+    S: Store + HygieneStore + SyncStore + BeliefStore,
+{
+    let notes = Notes {
+        bank: unique("bank"),
+        subject: unique("subj"),
+        belief: unique("belief"),
+        erased: unique("erased-note"),
+        kept: unique("kept-note"),
+    };
+    let (bank, text) = (notes.bank.as_str(), notes.erased.as_str());
+    let staying = unique("subj-kept");
+    let [item, prior, fixed] = ["item", "prior", "fixed"].map(unique);
+    let [hub, kept, peer] = ["hub", "kept", "peer"].map(unique);
+    for (id, subject) in [
+        (&item, notes.subject.as_str()),
+        (&prior, &notes.subject),
+        (&hub, &staying),
+        (&kept, &staying),
+        (&peer, &staying),
+    ] {
+        s.create_memory_item(&memory_item(bank, id, subject), "agent")
+            .expect("item");
+    }
+    s.correct_item(&CorrectionSpec {
+        bank_id: bank.into(),
+        prior_item_id: prior,
+        new_item: memory_item(bank, &fixed, &notes.subject),
+        reason: text.into(),
+        actor: "agent".into(),
+        timestamp: AT.into(),
+    })
+    .expect("correct");
+    link_hub(s, bank, &hub, &item);
+
+    // An edge that is still there, one that is already gone, and one whose
+    // audit row names the other subject's item.
+    conflict(s, bank, &link(s, bank, &item, &kept, text));
+    let gone = link(s, bank, &peer, &item, text);
+    assert!(s.delete_assoc_edge(bank, &gone).expect("delete edge"));
+    s.record_audit_event(
+        bank,
+        "graph_link",
+        Some(&kept),
+        "agent",
+        &json!({"source_id": item, "relationship": text}),
+    )
+    .expect("batch edge audit");
+    conflict(s, bank, &link(s, bank, &kept, &peer, &notes.kept));
+
+    s.create_belief(&mk_belief(&notes.belief, bank, &notes.subject), "agent")
+        .expect("belief");
+    annotate(s, bank, &item, text);
+    annotate(s, bank, &hub, text);
+    annotate(s, bank, &kept, &notes.kept);
+    notes
+}

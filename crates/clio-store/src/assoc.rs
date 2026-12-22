@@ -93,6 +93,17 @@ pub fn explicit_id(bank: &str, a: &str, b: &str, relationship: &str) -> String {
     format!("expl{ID_SEP}{bank}{ID_SEP}{lo}{ID_SEP}{hi}{ID_SEP}{relationship}")
 }
 
+/// The two endpoints of an explicit edge id in `bank`, and the id without its
+/// relationship text. `None` for any other id, and for one already cut.
+pub(crate) fn explicit_id_parts<'a>(bank: &str, id: &'a str) -> Option<([&'a str; 2], &'a str)> {
+    let rest = id.strip_prefix(&format!("expl{ID_SEP}{bank}{ID_SEP}"))?;
+    let mut parts = rest.splitn(3, ID_SEP);
+    let endpoints = [parts.next()?, parts.next()?];
+    let relationship = parts.next()?;
+    let bare = id.len() - relationship.len() - ID_SEP.len_utf8();
+    Some((endpoints, &id[..bare]))
+}
+
 /// One saturating growth step `w ← w + η·(1 − w)`, clamped to `[0, 1]`.
 ///
 /// This is **not** the continuous EMA formula `α·x + (1 − α)·prev`.

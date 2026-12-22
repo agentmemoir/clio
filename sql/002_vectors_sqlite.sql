@@ -40,14 +40,47 @@ ON items (corrects_item_id);
 
 -- ---------------------------------------------------------------------------
 -- audit_events immutability: append-only telemetry.
--- UPDATE and DELETE must fail at the database level; history is never altered
--- outside verified compliance erasure (a later phase).
+-- UPDATE and DELETE must fail at the database level. The one accepted UPDATE is
+-- the rewrite a verified compliance erasure makes: the free-text detail keys
+-- become a fixed marker, and an explicit edge id loses its relationship text.
+-- Nothing else in the row may change, so no history can be rewritten. Keep the
+-- detail expression equal to the one in clio-store::sqlite_erase_notes.
 -- ---------------------------------------------------------------------------
-CREATE TRIGGER IF NOT EXISTS audit_events_no_update
+CREATE TRIGGER IF NOT EXISTS audit_events_no_rewrite
 BEFORE UPDATE ON audit_events
+WHEN COALESCE
+(
+  NEW.id IS OLD.id
+  AND NEW.bank_id IS OLD.bank_id
+  AND NEW.operation IS OLD.operation
+  AND NEW.category IS OLD.category
+  AND NEW.epistemic_kind IS OLD.epistemic_kind
+  AND NEW.confidence IS OLD.confidence
+  AND NEW.admission_score IS OLD.admission_score
+  AND NEW.actor IS OLD.actor
+  AND NEW.hygiene_action IS OLD.hygiene_action
+  AND NEW.created_at IS OLD.created_at
+  AND
+  (
+    NEW.item_id IS OLD.item_id
+    OR
+    (
+      NEW.item_id GLOB 'expl' || char(31) || '*' || char(31) || '*' || char(31) || '*'
+      AND substr(OLD.item_id, 1, length(NEW.item_id) + 1) = NEW.item_id || char(31)
+    )
+  )
+  AND NEW.detail_json IS CASE WHEN json_valid(OLD.detail_json) THEN
+    json_replace(OLD.detail_json, '$.reason', '[erased]', '$.note', '[erased]',
+                 '$.relationship', '[erased]', '$.edge_id', '[erased]')
+    ELSE '{"erased":true}' END,
+  0
+) = 0
 BEGIN
   SELECT RAISE(ABORT, 'audit_events is append-only: UPDATE rejected');
 END;
+
+-- Earlier databases carry a trigger of this name that also refuses the erasure.
+DROP TRIGGER IF EXISTS audit_events_no_update;
 
 CREATE TRIGGER IF NOT EXISTS audit_events_no_delete
 BEFORE DELETE ON audit_events
