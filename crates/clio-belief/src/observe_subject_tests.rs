@@ -3,7 +3,7 @@
 //! Data-subject and telemetry-content tests for `belief_observe`.
 
 use crate::observe::belief_observe;
-use crate::observe::observe_tests::{EmptySignals, args, passing_env, setup};
+use crate::observe::observe_tests::{EmptySignals, args, failing_env, passing_env, setup};
 use clio_admission::AdmissionPolicy;
 use clio_store::BeliefStore;
 use clio_types::ErrorCode;
@@ -69,4 +69,28 @@ fn a_serialized_belief_event_holds_no_proposition_text() {
     belief_observe(&setup.store, &EmptySignals, &a).unwrap();
     let line = serde_json::to_string(&setup.sink.events()[0]).unwrap();
     assert!(!line.contains("coffee"), "{line}");
+}
+
+#[test]
+fn a_blank_subject_is_refused_before_admission_or_telemetry() {
+    let setup = setup();
+    // Admission rejects every create here, so a blank subject that got past
+    // the subject check would return `Ok(Rejected)` and emit telemetry.
+    let env = failing_env();
+    let mut a = args(
+        &setup,
+        AdmissionPolicy::new(&env),
+        "user likes coffee",
+        0.4,
+        "user_stated",
+        None,
+    );
+    a.subject_id = " \t ";
+    let err = belief_observe(&setup.store, &EmptySignals, &a).expect_err("blank subject");
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
+    assert_eq!(err.message, "subject_id is required");
+    assert!(
+        setup.sink.events().is_empty(),
+        "a refused subject emits no telemetry"
+    );
 }
