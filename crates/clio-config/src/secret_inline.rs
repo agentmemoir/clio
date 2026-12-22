@@ -54,21 +54,40 @@ const AUTH_SCHEMES: &[&str] = &["bearer", "basic", "digest", "token"];
 /// Idempotent: a value that is already [`REDACTED`] is left alone, so passing
 /// an exported bundle back through the scrubber cannot mangle the masks the
 /// export already applied. Indexes advance by whole characters so multi-byte
-/// Unicode never splits a code point. Output is owned because masking replaces
-/// substrings in place.
+/// Unicode never splits a code point. The time is linear in the text: one pass
+/// for the addresses, then one for each marker.
 #[must_use]
 pub fn scrub_inline_secrets(text: &str) -> String {
-    let mut out = redact_url_credentials(text);
-    for marker in INLINE_MARKERS {
-        let mut from = 0;
-        while let Some(start) = find_marker(&out, from, marker) {
-            let after = start + marker.len();
-            from = match value_start(&out, after) {
-                Some(value) => mask_at(&mut out, value, *marker == "authorization"),
-                None => after,
-            };
+    INLINE_MARKERS
+        .iter()
+        .fold(redact_url_credentials(text), |out, marker| {
+            mask_marker(&out, marker)
+        })
+}
+
+/// `text` with the value after every `marker` masked, ignoring case and reading
+/// `-` as `_`.
+fn mask_marker(text: &str, marker: &str) -> String {
+    // Both rewrites keep every byte offset, so a position here is one in `text`.
+    let haystack = text.to_ascii_lowercase().replace('-', "_");
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut from = 0;
+    while let Some(found) = haystack[from..].find(marker) {
+        from += found + marker.len();
+        let Some(start) = value_start(text, from) else {
+            continue;
+        };
+        let (begin, end) = secret_span(text, start, marker == "authorization");
+        let value = &text[begin..end];
+        if !value.is_empty() && value != REDACTED {
+            out.push_str(&text[copied..begin]);
+            out.push_str(&mask_secret(value));
+            copied = end;
         }
+        from = end;
     }
+    out.push_str(&text[copied..]);
     out
 }
 
@@ -81,23 +100,17 @@ fn value_start(out: &str, mut index: usize) -> Option<usize> {
     matches!(next_char(out, index), Some(':' | '=')).then(|| skip_gaps(out, index + 1))
 }
 
-/// Mask the value at `start` and return the index the scan resumes from.
+/// The byte span of the secret in the value at `start`.
 ///
-/// With `scheme_first`, a value that is only an auth scheme word keeps the
-/// word and masks the credential after it.
-fn mask_at(out: &mut String, start: usize, scheme_first: bool) -> usize {
+/// With `scheme_first`, a value that is only an auth scheme word is not the
+/// secret; the credential after it is.
+fn secret_span(out: &str, start: usize, scheme_first: bool) -> (usize, usize) {
     let (begin, end) = value_span(out, start);
     let value = &out[begin..end];
     if scheme_first && AUTH_SCHEMES.iter().any(|s| value.eq_ignore_ascii_case(s)) {
-        let next = skip_gaps(out, end);
-        return mask_at(out, next, false);
+        return value_span(out, skip_gaps(out, end));
     }
-    if begin == end || value == REDACTED {
-        return end;
-    }
-    let masked = mask_secret(value);
-    out.replace_range(begin..end, &masked);
-    begin + masked.len()
+    (begin, end)
 }
 
 /// The byte length of the quote at `index`: 1 for `"` or `'`, 2 for a quote
@@ -141,15 +154,6 @@ fn value_span(out: &str, start: usize) -> (usize, usize) {
 
 fn next_char(out: &str, index: usize) -> Option<char> {
     out.get(index..).and_then(|s| s.chars().next())
-}
-
-/// The next occurrence of `marker` at or after `from`, ignoring case and
-/// reading `-` as `_`. Both rewrites keep every byte offset.
-fn find_marker(out: &str, from: usize, marker: &str) -> Option<usize> {
-    debug_assert!(out.is_char_boundary(from));
-    out.get(from..)
-        .and_then(|hay| hay.to_ascii_lowercase().replace('-', "_").find(marker))
-        .map(|rel| from + rel)
 }
 
 fn skip_gaps(out: &str, mut index: usize) -> usize {
