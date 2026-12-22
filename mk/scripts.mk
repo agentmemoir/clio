@@ -83,11 +83,12 @@ scripts-check-gate-install:
 	sh scripts/test_gate_shim_trust.sh
 	python3 scripts/test_install_key_pin.py
 
-# Whether CI runs every suite `scripts-check` runs, and nothing else. A suite added here with no step in the workflow runs on a developer's machine and nowhere else, which is how the gate installer check and the Quick check went unrun. It also names the suites that run in more than one job, so a second runner is added on purpose. Reads this file and the workflow; runs no build.
+# Whether CI runs every suite `scripts-check` runs, and nothing else. A suite added here with no step in the workflow runs on a developer's machine and nowhere else, which is how the gate installer check and the Quick check went unrun. It also names the suites that run in more than one job, so a second runner is added on purpose. It also runs the self-test of `ci_gate.py`, which decides the required check `pr-ok`: the result table, the path matching, and that `pr-ok` needs every job in ci.yml. It runs here, not as a CI step of its own, to keep ci.yml under the 450-line limit. Reads this file and the workflow; runs no build.
 .PHONY: scripts-check-ci-parity
 scripts-check-ci-parity:
 	python3 scripts/ci_parity_check.py --self-test
 	python3 scripts/ci_parity_check.py
+	python3 scripts/ci_gate.py --self-test
 
 # Whether the Makefile's compose path still refuses to start the extract service
 # without its model. `make compose up` runs `docker compose` itself, so the
@@ -129,7 +130,7 @@ scripts-check-exec-tempdir:
 scripts-check-lockfile-diff:
 	python3 scripts/lockfile_diff.py --self-test
 
-# Whether git holds a case-only path collision, a binary above the configured size limit, or a branch with no common ancestor with its base. macOS checks out a case-insensitive volume by default, so two tracked paths that differ only by case silently lose one of them; the binary is copied into every clone and every release archive; and the branch collapses `git blame` when it merges. The self-test creates its own repositories, so no host's filesystem decides the answer. Runs no build.
+# Whether git holds a case-only path collision, a binary above the configured size limit, or a branch with no common ancestor with its base. macOS checks out a case-insensitive volume by default, so two tracked paths that differ only by case silently lose one of them; the binary is copied into every clone and every release archive; and the branch collapses `git blame` when it merges. The self-test creates its own repositories, so no host's filesystem decides the answer. The live check runs in the First Defence workflow, where the base branch is known. Runs no build.
 scripts-check-git-hygiene:
 	python3 scripts/git_hygiene_check.py --self-test
 

@@ -33,7 +33,7 @@ name: CI
 on:
   push:
     branches: [master, main]
-    # The shared entries plus `.github/workflows/**`, so an edit to any workflow file runs the workflow-expression check.
+    # The shared entries plus `.github/workflows/**`, so an edit to any workflow file runs the workflow-expression check. This is also the list the `changes` job reads for a pull request.
     paths:
       - 'crates/**'
       - 'Cargo.toml'
@@ -51,26 +51,9 @@ on:
       - '.github/workflows/scoped-coverage.yml'
       - '.github/workflows/secret-service.yml'
       - '.github/workflows/**'
+  # No path filter: the required check `pr-ok` must report on every pull request. The `changes` job applies the push list above.
   pull_request:
     branches: [master, main]
-    # The shared entries plus `.github/workflows/**`, so an edit to any workflow file runs the workflow-expression check.
-    paths:
-      - 'crates/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'sql/**'
-      - 'Makefile'
-      - 'mk/**'
-      - 'scripts/**'
-      - 'hooks.d/**'
-      - 'rust-toolchain.toml'
-      - '.config/nextest.toml'
-      - 'changelog.d/**'
-      - 'CHANGELOG.md'
-      - '.github/workflows/ci.yml'
-      - '.github/workflows/scoped-coverage.yml'
-      - '.github/workflows/secret-service.yml'
-      - '.github/workflows/**'
 
 env:
   CARGO_TERM_COLOR: always
@@ -88,11 +71,29 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      relevant: ${{ steps.detect.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Match the changed files against the path list
+        id: detect
+        run: python3 scripts/ci_gate.py --changes >> "$GITHUB_OUTPUT"
+
   # Three jobs, not one: the owned lookup builds every test binary (134-199s)
   # while clippy and the static suites wait behind it. Each job keeps its own
   # setup, and all three share one cache key so none starts cold.
   lint:
     name: lint
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -147,6 +148,8 @@ jobs:
 
   acceptance:
     name: acceptance
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -206,6 +209,8 @@ jobs:
 
   scripts:
     name: scripts
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -295,68 +300,28 @@ jobs:
       # No doctest step. It cost 7 of the 11 minutes of a local full gate and ran
       # 0 tests: the workspace has two doc examples, both marked `ignore`.
 
-      # The self-tests and the suites that live under `scripts/`. These files
-      # decide what a gate reports and whether it reports at all: the wrapper
-      # answers a repeated heavy command with a stored verdict, and the scoped
-      # runner decides which packages this job measures. A wrong answer in
-      # either lands on an unrelated check rather than on the thing that is
-      # wrong.
-      #
-      # One step per suite, and `if: always()` on every one of them, because
-      # `make` stops at the first failing command: a single step would report one
-      # failure even when three suites are broken, and one broken suite would
-      # hide the four behind it. The check list then shows one status per suite,
-      # and a reader can see which one went red. `make scripts-check-ci-parity`
-      # fails when this list and the prerequisites of the aggregate
-      # `scripts-check` target in mk/scripts.mk differ.
-      #
-      # The two steps that already existed keep the names they had. The others
-      # are new to this workflow: nothing on master ran them, and one
-      # grouped step for all of them told a reader one thing about many suites.
-      #
-      # `span_verify.py` is not machinery: it is the reference span-grounding
-      # check the extraction harness imports, and running it executes the
-      # self-check in its own `__main__`. It is on this list because nothing
-      # else ran it.
+      # One step per suite, each with `if: always()`: `make` stops at the first failing command, and a status per suite shows which one failed. What each suite checks is written above its target in mk/scripts.mk. `make scripts-check-ci-parity` fails when this list and the prerequisites of `scripts-check` differ.
 
-      # The wrapper's own tests. It answers with a stored exit code and a stored
-      # log for a heavy command asked to run a second time on an unchanged tree,
-      # and every tool in a checkout goes through it.
       - name: Gate self-test
         if: always()
         run: make scripts-check-gate
 
-      # Whether a clippy run can quietly lint less than the file says it does.
-      # The Clippy step above is the one this protects: it used to name no package
-      # selector, so with a narrowed default selection it compiled one crate and
-      # reported success. This step reads the Makefile, this workflow and the root
-      # manifest, so the scope that step depends on is checked rather than assumed.
       - name: Lint scope check
         if: always()
         run: make scripts-check-lint-scope
 
-      # The admission gate-boundary tripwires scan every crate, so they must run
-      # on every change; `scripts-check-ci-parity` keeps this step in place.
       - name: Gate-boundary tripwires
         if: always()
         run: make scripts-check-gate-boundary
 
-      # Whether a workflow installs the compiler the repository pins. The step
-      # above the toolchain install already fails on a mismatch, but it runs on
-      # the runner, so it answers after the push. This one answers before it.
       - name: Toolchain pin check
         if: always()
         run: make scripts-check-toolchain-pin
 
-      # Whether a `run:` body holds a `${{ ... }}` expression. The engine expands
-      # one before the shell sees the line, so the command the runner executes is
-      # not the command in the file; this step answers before the push.
       - name: Workflow expression check
         if: always()
         run: make scripts-check-workflow-expressions
 
-      # Whether the release workflow refuses a tag on a commit that is not on
-      # master or has not passed CI, and keeps the signing job in an environment.
       - name: Release gate check
         if: always()
         run: make scripts-check-release-gate
@@ -373,30 +338,14 @@ jobs:
         if: always()
         run: make scripts-check-precommit
 
-      # Whether the coverage surface can still measure one run and report it
-      # once. The step in the scoped-coverage job is what this protects: its run is
-      # split into a test step and a report step so the gate owns a boundary in
-      # which to drop a profile buffer it cannot read and an instrumented binary
-      # the run did not build, and its report step names a merge failure mode so
-      # one malformed buffer costs its own coverage rather than the verdict every
-      # passing test had earned. None of that is visible from a green run, so
-      # removing any of it would leave this workflow reporting the same result.
       - name: Coverage surface check
         if: always()
         run: make scripts-check-coverage-surface
 
-      # The scoped runner's own tests, including the source matcher that decides a
-      # no-code file. It is the gate this job runs, so a break in its selection or
-      # its judgement would land on every other check.
       - name: Scoped runner self-test
         if: always()
         run: make scripts-check-scoped-runner
 
-      # Whether the tree still holds exactly one coverage rule. The Scoped
-      # coverage step in `scoped-coverage` protects it: the four rules that were
-      # not this one each arrived in a change about something else, and nothing
-      # in the tree would have refused any of them. A lint over a closed list of
-      # shapes, not a proof, and its own header says where it cannot see.
       - name: One coverage rule check
         if: always()
         run: make scripts-check-coverage-policy
@@ -413,73 +362,69 @@ jobs:
         if: always()
         run: make scripts-check-ci-parity
 
-      # Whether the Makefile's compose path still refuses to start the extract
-      # service without its model. That path runs `docker compose` itself, so the
-      # check inside the CLI does not run there, and the parity step above will
-      # not notice a guard that stopped firing.
       - name: Compose extract-model guard
         if: always()
         run: make scripts-check-compose-model
 
-      # Whether every changelog fragment is named and written to the rule, and
-      # whether a change to product code carries one. The base is the same
-      # scoped base the coverage job resolves, so the presence check judges
-      # the same diff.
       - name: Changelog fragments check
         if: always()
         env:
           CHANGELOG_BASE: ${{ env.SCOPED_BASE }}
         run: make scripts-check-changelog
 
-      # The executable-directory helper: parallel probes of one directory do not
-      # collide (issue #323).
       - name: Executable-directory helper self-test
         if: always()
         run: make scripts-check-exec-tempdir
 
-      # Whether the lockfile summary a pull request publishes names the crates that actually moved. The summary workflow is a job of its own, gated by a path filter, so this step is the only place its rules run on every change; the fixtures cover the added, removed, and updated rows and both failure exits. Runs no build.
       - name: Lockfile diff summary
         if: always()
         run: make scripts-check-lockfile-diff
 
-      # Whether prose stays one paragraph per line. Runs no build.
       - name: Prose check
         if: always()
         run: make scripts-check-prose
 
-      # Whether a Rust source file mutates the process-global environment. Its
-      # subject is every crate, like the gate-boundary tripwires, so it runs on
-      # every change; a `set_var` in a test races every test beside it.
       - name: Env mutation check
         if: always()
         run: make scripts-check-env-mutation
 
-      # Whether git holds a case-only path collision, a binary above the configured size limit, or a branch with no common ancestor with its base. macOS checks out a case-insensitive volume, so the first silently loses a file there; the second is copied into every clone and every release archive; and the third collapses `git blame` when it merges. The live check runs in the First Defence workflow, where the base branch is known.
       - name: Git hygiene check
         if: always()
         run: make scripts-check-git-hygiene
 
-      # Whether the summary of an MCP tool surface change names the tools and the parameters that moved. The summary workflow is a job of its own, gated by a path filter, so this step is the only place its rules run on every change; the fixtures cover the added, removed, and changed rows, the description cut, and every failure exit. Runs no build.
       - name: Prompt surface diff summary
         if: always()
         run: make scripts-check-prompt-surface
 
-      # Whether the malicious-diff scan's input filter drops only the exact installer line. The filter runs in the First Defence workflow, so this step is the only place its test runs on every change. Runs no build.
       - name: Malicious diff scan filter
         if: always()
         run: make scripts-check-diff-sentry-filter
 
-      # Whether a code owner's pull request comment allows a malicious-diff scan finding, and only the finding it names. The decision runs from the base branch in the First Defence workflow, so this step is the only place its tests run on every change. Runs no build.
       - name: Malicious diff scan allowances
         if: always()
         run: make scripts-check-diff-scan-allow
 
-      # Whether a pull request policy check runs its checker and reads its allow-list from the base branch, and whether the coverage report job reads only the job result. Runs no build.
       - name: Workflow trust check
         if: always()
         run: make scripts-check-workflow-trust
 
-      # The policy checks run the base branch copy of their scripts, so a change to a script is exercised here, from the pull request's own copy.
       - name: Policy checker self-tests
         if: always()
         run: make scripts-check-policy-checkers
+
+  # The one check the branch rule requires. It runs on every outcome, because GitHub counts a skipped required check as passed.
+  pr-ok:
+    name: pr-ok
+    needs: [changes, lint, acceptance, scripts]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fail unless every job passed or was skipped on purpose
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci_gate.py --verdict
