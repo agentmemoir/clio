@@ -38,6 +38,8 @@ use clio_write::memtree::AttachLeaf;
 use jiff::civil::Date;
 use serde_json::{Map, Value};
 
+pub(crate) use crate::write_tools_bool_arg::opt_bool;
+
 /// Tools whose in-process mutator implements a real no-write `dry_run` path.
 const DRY_RUN_TOOLS: [&str; 9] = [
     "store",
@@ -264,21 +266,6 @@ pub(crate) fn opt_u64(args: &Value, key: &str) -> Result<Option<u64>, AmError> {
     }
 }
 
-/// Optional boolean argument (absent/null -> `default`).
-///
-/// A present value of the wrong JSON type is an error, not a silent fallback to
-/// the default: a caller that asked for `false` must not receive `true`.
-pub(crate) fn opt_bool(args: &Value, key: &str, default: bool) -> Result<bool, AmError> {
-    match args.get(key) {
-        None | Some(Value::Null) => Ok(default),
-        Some(Value::Bool(value)) => Ok(*value),
-        Some(_) => Err(AmError::new(
-            ErrorCode::InvalidType,
-            format!("{key} must be a boolean"),
-        )),
-    }
-}
-
 /// Admission policy snapshot for one call, honoring the bank's retention profile.
 pub(crate) fn admission_policy<'a>(state: &'a McpState, bank: &str) -> AdmissionPolicy<'a> {
     AdmissionPolicy::with_retention(&state.env, state.resolved_retention(bank))
@@ -431,10 +418,6 @@ mod write_tools_context_record_decode_tests;
 #[cfg(test)]
 #[path = "write_tools_context_write_tests.rs"]
 mod write_tools_context_write_tests;
-
-#[cfg(test)]
-#[path = "write_tools_bool_arg_tests.rs"]
-mod write_tools_bool_arg_tests;
 
 #[cfg(test)]
 mod timestamp_bound_format_tests {
