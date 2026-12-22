@@ -42,12 +42,14 @@ scripts-check-toolchain-pin:
 	python3 scripts/toolchain_pin_check.py --self-test
 	python3 scripts/toolchain_pin_check.py
 
-# Whether every `run:` body reads the way the runner reads it: no `${{ ... }}` expression, and every cargo-fuzz build names its target triple. The fuzz check is a file of its own because it answers another question. It runs here, not as a CI step of its own, because ci.yml is over the 450-line limit and this step already reads the run bodies. Reads the workflows, the Makefile, mk/*.mk and scripts/*.sh; runs no build.
+# Whether every `run:` body reads the way the runner reads it: no `${{ ... }}` expression, and every cargo-fuzz build names its target triple. The fuzz check is a file of its own because it answers another question. It runs here, not as a CI step of its own, because ci.yml is over the 450-line limit and this step already reads the run bodies. Reads the workflows, the Makefile, mk/*.mk and scripts/*.sh; runs no build. The runner check, which refuses a macOS runner in any workflow but release.yml, reads the same workflows and runs here for the same reason.
 scripts-check-workflow-expressions:
 	python3 scripts/workflow_expression_check.py --self-test
 	python3 scripts/workflow_expression_check.py
 	python3 scripts/fuzz_target_check.py --self-test
 	python3 scripts/fuzz_target_check.py
+	python3 scripts/workflow_runner_check.py --self-test
+	python3 scripts/workflow_runner_check.py
 
 scripts-check-span:
 	python3 scripts/span_verify.py
