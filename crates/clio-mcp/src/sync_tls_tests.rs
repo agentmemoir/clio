@@ -9,6 +9,7 @@
 //! ## Owns
 //! - The certificate and key read as a pair, and the refusal of half a pair
 //! - The client CA file, and an unset or blank value read as unset
+//! - The refusal when the config cannot be read
 //!
 //! ## Does not own
 //! - The TLS layer itself (`clio-sync` `tls_tests`)
@@ -94,6 +95,24 @@ fn the_settings_reach_the_client_config_and_sync_serve() {
     )
     .expect_err("half a pair refuses the serve call");
     assert!(err.message.contains("sync.tls_key"), "{}", err.message);
+}
+
+/// Serving plain HTTP on an unreadable config would drop TLS the operator asked
+/// for, so the server side refuses; the client side adds no root.
+#[test]
+fn an_unreadable_config_is_refused_and_adds_no_ca_file() {
+    let st = state_with(&json!({ "tls_ca": "/etc/clio/ca.pem" }));
+    let held = Arc::clone(&st);
+    std::thread::spawn(move || {
+        let _config = held.config.lock().expect("config lock");
+        panic!("poison the config lock");
+    })
+    .join()
+    .expect_err("the lock holder panicked");
+
+    let err = server_tls(&st).expect_err("an unreadable config is refused");
+    assert_eq!(err.code, ErrorCode::Internal, "{err:?}");
+    assert_eq!(tls_ca(&st), None);
 }
 
 #[test]

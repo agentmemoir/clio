@@ -130,3 +130,7 @@ pub(crate) fn summary(source: KeySource) -> String {
         KeySource::Keystore => "the operating system's secret store (more secure)".to_owned(),
     }
 }
+
+#[cfg(test)]
+#[path = "setup_key_source_tests.rs"]
+mod tests;
