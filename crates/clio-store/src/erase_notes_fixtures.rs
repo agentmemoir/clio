@@ -203,7 +203,8 @@ pub(crate) fn rows_without_an_object(notes: &Notes) -> String {
             notes.subject
         )
     })
-    .collect()
+    .collect::<Vec<_>>()
+    .concat()
 }
 
 /// Link another subject's item, whose id is an erased id plus the separator of
