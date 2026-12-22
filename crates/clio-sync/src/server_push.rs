@@ -65,8 +65,8 @@ fn answer_undecoded(stream: Conn, err: &AmError) -> Result<(), AmError> {
     write_status_error(stream, if too_large { 413 } else { 400 }, err)
 }
 
-/// Answer a push whose refused mutation the store cannot record. The store's own
-/// error stays off the wire.
+/// Answer a push this node cannot record. The error's code travels and its
+/// message, which can quote the store, stays off the wire.
 fn answer_unrecorded(stream: Conn, err: &AmError) -> Result<(), AmError> {
     let answer = AmError::new(err.code, "push could not be recorded");
     write_status_error(stream, 500, &answer)
@@ -396,7 +396,7 @@ pub(crate) fn handle_push(
         match check_sealed_subject(&engine, options, &bank, &m, &envelope, &mut rejected) {
             Ok(SealedCheck::Apply) => {}
             Ok(SealedCheck::Refused) => continue,
-            Err(err) => return write_status_error(stream, 500, &err),
+            Err(err) => return answer_unrecorded(stream, &err),
         }
         if let Err(err) = apply_and_record(
             &engine,
@@ -412,7 +412,7 @@ pub(crate) fn handle_push(
             // A transient refusal: no ack, the client retries unchanged, so the
             // authority's own code is kept and a damaged authority stays
             // distinguishable from a storage failure.
-            return write_status_error(stream, 500, &err);
+            return answer_unrecorded(stream, &err);
         }
     }
     let cursor = encode_cursor(&bank, options.sync.journal_max_seq(&bank)?);
