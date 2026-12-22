@@ -1,0 +1,1 @@
+The sync server now answers a pull or push it cannot read, including a bad pull cursor, with a 400 and a JSON error instead of closing the connection without a response. A push that holds a refused change the store cannot record now gets a 500 with a JSON error.

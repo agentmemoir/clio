@@ -59,6 +59,19 @@ const PLAINTEXT_CONTENT_REFUSAL: &str = "refused plaintext content: this node st
 const SEALED_ERASED_SUBJECT_REFUSAL: &str = "refused sealed content for a subject a recorded erasure denial covers: the \
      person's data was erased, so the row is quarantined instead of applied";
 
+/// Answer a push the route cannot decode: 413 past a parse bound, else 400.
+fn answer_undecoded(stream: Conn, err: &AmError) -> Result<(), AmError> {
+    let too_large = err.code == ErrorCode::OutOfRange;
+    write_status_error(stream, if too_large { 413 } else { 400 }, err)
+}
+
+/// Answer a push whose refused mutation the store cannot record. The store's own
+/// error stays off the wire.
+fn answer_unrecorded(stream: Conn, err: &AmError) -> Result<(), AmError> {
+    let answer = AmError::new(err.code, "push could not be recorded");
+    write_status_error(stream, 500, &answer)
+}
+
 /// The presented credential's authority over a denial carrier on this route.
 ///
 /// It reads the actor's erasure privilege and the per-bank reach the route
@@ -267,13 +280,11 @@ pub(crate) fn handle_push(
     body: &str,
     auth: &AuthOutcome,
 ) -> Result<(), AmError> {
-    // A push past the parse bounds is answered, so the sender learns the cap
-    // instead of seeing the connection close.
+    // A push that does not decode, or is past the parse bounds, is answered, so
+    // the sender learns why instead of seeing the connection close.
     let (bank, mutations) = match decode_push(body, options.sync_key.as_deref()) {
-        Err(err) if err.code == ErrorCode::OutOfRange => {
-            return write_status_error(stream, 413, &err);
-        }
-        decoded => decoded?,
+        Ok(decoded) => decoded,
+        Err(err) => return answer_undecoded(stream, &err),
     };
     if !bank_authorized(options, auth, &bank) {
         return write_status_error(
@@ -342,7 +353,7 @@ pub(crate) fn handle_push(
         // quarantined under the envelope's authorized bank — a refusal never
         // writes into another bank — and the ack reports it rejected.
         if !bank_authorized(options, auth, &m.bank) {
-            refuse(
+            if let Err(err) = refuse(
                 &engine,
                 &bank,
                 &m,
@@ -350,7 +361,9 @@ pub(crate) fn handle_push(
                 crate::protocol::REASON_UNAUTHORIZED_BANK,
                 &format!("mutation targets unauthorized bank {}", m.bank),
                 &mut rejected,
-            )?;
+            ) {
+                return answer_unrecorded(stream, &err);
+            }
             continue;
         }
         // A denial carrier answers to the credential gate inside the apply
@@ -366,7 +379,7 @@ pub(crate) fn handle_push(
         if matches!(m.content, SyncContent::Plain(_))
             && !matches!(crate::denial::denial_carrier(&m), Ok(Some(_)))
         {
-            refuse(
+            if let Err(err) = refuse(
                 &engine,
                 &bank,
                 &m,
@@ -374,7 +387,9 @@ pub(crate) fn handle_push(
                 crate::protocol::REASON_MALFORMED,
                 PLAINTEXT_CONTENT_REFUSAL,
                 &mut rejected,
-            )?;
+            ) {
+                return answer_unrecorded(stream, &err);
+            }
             continue;
         }
         // A sealed row's subject can only be resolved with this peer's own key.

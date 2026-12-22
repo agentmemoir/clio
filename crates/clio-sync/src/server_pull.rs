@@ -69,8 +69,14 @@ pub(crate) fn handle_pull(
     body: &str,
     auth: &AuthOutcome,
 ) -> Result<(), AmError> {
-    let request: PullRequest = serde_json::from_str(body)
-        .map_err(|e| AmError::new(ErrorCode::InvalidArgument, format!("bad pull body: {e}")))?;
+    // The parse error stays off the wire: it names this server's own types.
+    let Ok(request) = serde_json::from_str::<PullRequest>(body) else {
+        return write_status_error(
+            stream,
+            400,
+            &AmError::new(ErrorCode::InvalidArgument, "bad pull body"),
+        );
+    };
     if !bank_authorized(options, auth, &request.bank) {
         return write_status_error(
             stream,
@@ -81,7 +87,10 @@ pub(crate) fn handle_pull(
     let since = if request.cursor.is_empty() {
         0
     } else {
-        decode_cursor(&request.cursor, &request.bank)?
+        match decode_cursor(&request.cursor, &request.bank) {
+            Ok(seq) => seq,
+            Err(err) => return write_status_error(stream, 400, &err),
+        }
     };
     let limit = request.limit.clamp(1, crate::PULL_PAGE_LIMIT);
     // The bank guard: a bank a recorded denial covers is refused whole, and an
