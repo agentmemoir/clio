@@ -415,3 +415,19 @@ fn stats_counts_stay_bank_scoped() {
     assert_eq!(other["bank"], s.default_bank);
     assert_eq!(other["items_total"], 0);
 }
+
+#[test]
+fn canonical_put_refuses_an_oversized_snapshot_string() {
+    let s = state();
+    let out = call(
+        &s,
+        "canonical_put",
+        json!({
+            "key": "k", "value": "v", "category": "tool_config", "epistemic_kind": "fact",
+            "snapshot": {"entity": "x".repeat(clio_types::MAX_SNAPSHOT_STRING_BYTES + 1)},
+            "source_text": "v", "bank": "b", "actor": "agent"
+        }),
+    );
+    assert_eq!(out["ok"], json!(false));
+    assert_eq!(out["code"], json!("out_of_range"));
+}

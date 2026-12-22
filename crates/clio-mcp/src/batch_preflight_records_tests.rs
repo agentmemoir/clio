@@ -329,3 +329,30 @@ fn records_preflight_refuses_an_unknown_batch_tool() {
     assert_eq!(err.code, ErrorCode::Internal);
     assert!(err.message.contains("no_such_tool"), "{}", err.message);
 }
+
+#[test]
+fn an_oversized_snapshot_string_stages_no_record() {
+    let s = state();
+    let long = "x".repeat(clio_types::MAX_SNAPSHOT_STRING_BYTES + 1);
+    let mut task = task_params();
+    task["steps"] = json!([long]);
+    let mut failure = failure_params();
+    failure["task_id"] = json!(long);
+    for (tool, params) in [("task_upsert", task), ("failure_record", failure)] {
+        let ctx = s.resolve_ctx(&params).expect("ctx");
+        let err = refusal(records_preflight(
+            &s,
+            tool,
+            &ctx,
+            STAMP,
+            &params,
+            &signals(&s, &[]),
+        ));
+        assert_eq!(err.code, ErrorCode::OutOfRange, "{tool}");
+        assert!(
+            err.message.contains("UTF-8 bytes"),
+            "{tool}: {}",
+            err.message
+        );
+    }
+}

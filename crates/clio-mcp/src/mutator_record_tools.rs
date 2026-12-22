@@ -57,6 +57,23 @@ pub(crate) fn attempt_n_arg(args: &Value) -> Result<i64, AmError> {
     }
 }
 
+/// The `task_upsert` arguments its record snapshot is built from.
+pub(crate) const TASK_SNAPSHOT_ARGS: &[&str] = &["task_id", "status", "steps"];
+
+/// The `failure_record` argument its record snapshot is built from.
+pub(crate) const FAILURE_SNAPSHOT_ARGS: &[&str] = &["task_id"];
+
+/// Refuse a record whose snapshot would hold a string over
+/// [`clio_types::MAX_SNAPSHOT_STRING_BYTES`]. Shared with the batch pre-flight
+/// so the two decoders cannot disagree.
+pub(crate) fn check_snapshot_args(args: &Value, names: &[&str]) -> Result<(), AmError> {
+    names.iter().try_for_each(|name| {
+        args.get(name).map_or(Ok(()), |value| {
+            clio_types::check_snapshot_strings(name, value)
+        })
+    })
+}
+
 /// `persona_put_stable`: discrete/categorical stable entry upsert.
 #[inline(never)]
 pub(crate) fn persona_put_stable(state: &McpState, args: &Value) -> Result<Value, AmError> {
@@ -156,6 +173,7 @@ pub(crate) fn persona_observe(state: &McpState, args: &Value) -> Result<Value, A
 /// Gated `task_upsert` (episodic admission).
 #[inline(never)]
 pub(crate) fn task_upsert(state: &McpState, args: &Value) -> Result<Value, AmError> {
+    check_snapshot_args(args, TASK_SNAPSHOT_ARGS)?;
     let ctx = state.resolve_ctx(args)?;
     let ts = state.resolve_timestamp(args)?;
     let task_id = req_str(args, "task_id")?;
@@ -214,6 +232,7 @@ pub(crate) fn task_upsert(state: &McpState, args: &Value) -> Result<Value, AmErr
 /// Gated `failure_record` with the lesson token cap.
 #[inline(never)]
 pub(crate) fn failure_record(state: &McpState, args: &Value) -> Result<Value, AmError> {
+    check_snapshot_args(args, FAILURE_SNAPSHOT_ARGS)?;
     let ctx = state.resolve_ctx(args)?;
     let ts = state.resolve_timestamp(args)?;
     let task_id = req_str(args, "task_id")?;

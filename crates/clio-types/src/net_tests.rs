@@ -398,3 +398,39 @@ fn a_password_holding_a_delimiter_is_redacted() {
     let plain = "cannot reach postgres://db:5432 for admin@a.example";
     assert_eq!(redact_url_credentials(plain), plain);
 }
+
+/// Listed, nested and cut addresses, each with its exact output.
+#[test]
+fn crowded_addresses_redact_to_the_exact_output() {
+    for (raw, want) in [
+        (
+            "a://u:p@h,b://v:q@i, c://w@j",
+            "a://***@h,b://***@i, c://w@j",
+        ),
+        ("a://u:p x@h , b://v:q@i", "a://***@h , b://***@i"),
+        ("a://u:99 x@h", "a://u:99 x@h"),
+        ("a://b://u:p@h", "a://***@h"),
+        ("://u:p@h,://v:q@i", "://***@i"),
+        ("a://u:p,,b,://c@d", "a://***@d"),
+        (
+            "a://[::1]:x y@h `b://u:p\"q@h>",
+            "a://[::1]:x y@h `b://***@h>",
+        ),
+        ("a://é:日@h,\nb://u:p", "a://***@h,\nb://u:p"),
+    ] {
+        assert_eq!(redact_url_credentials(raw), want, "from {raw:?}");
+    }
+}
+
+/// The scan is linear in the text: commas with no address after them, and
+/// addresses whose password is cut with no `@` after it, both read quickly.
+#[test]
+fn a_long_text_of_commas_or_cut_addresses_redacts_quickly() {
+    let commas = format!("a://{}", ",".repeat(64 * 1024));
+    let cut = "a://u:x ".repeat(8 * 1024);
+    let started = std::time::Instant::now();
+    assert_eq!(redact_url_credentials(&commas), commas);
+    assert_eq!(redact_url_credentials(&cut), cut);
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(2), "took {took:?}");
+}

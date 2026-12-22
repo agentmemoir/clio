@@ -371,7 +371,8 @@ pub fn correct_belief_context(
 /// supplied an explicit replacement.
 ///
 /// # Errors
-/// An object value past [`clio_types::MAX_SNAPSHOT_VALUES`].
+/// An object value past [`clio_types::MAX_SNAPSHOT_VALUES`], or one that holds a
+/// string past [`clio_types::MAX_SNAPSHOT_STRING_BYTES`].
 fn build_corrected_item(
     prior: &MemoryItem,
     new_value: &str,

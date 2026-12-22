@@ -3,11 +3,12 @@
 //
 //! # Responsibility
 //!
-//! This module tests the gist decoding of the store-path write: an absent gist
-//! stays absent, and a blank gist is refused before anything is stored.
+//! This module tests how the store-path write reads its arguments: an absent
+//! gist stays absent, and a blank gist, an oversized `source_text` or an
+//! oversized snapshot string is refused before anything is stored.
 //!
 //! ## Owns
-//! - Assertions over `gist_of`
+//! - Assertions over `gist_of`, `source_text_arg` and `snapshot_arg`
 //!
 //! ## Does not own
 //! - The store path itself (see `store_write`)
@@ -140,6 +141,40 @@ fn store_path_refuses_an_oversized_source_text() {
         assert_eq!(error.code, ErrorCode::OutOfRange);
         assert!(
             error.message.contains("source_text must be at most"),
+            "{}",
+            error.message
+        );
+    }
+}
+
+/// A store or preview whose snapshot holds an oversized string is refused; one
+/// at the bound reaches the gates.
+#[test]
+fn store_path_refuses_an_oversized_snapshot_string() {
+    let runtime = clio_config::Runtime::with_env(&|_: &str| None);
+    let state = crate::runtime::McpState::open_with_runtime(
+        &crate::runtime::McpOpenOptions::default(),
+        runtime,
+    )
+    .expect("state");
+    let args = |note: String| {
+        json!({
+            "bank": "snapshot-cap",
+            "item": {"snapshot": {"note": note}},
+            "category": "task_spec",
+            "epistemic_kind": "fact",
+            "source_text": "a short source",
+        })
+    };
+    let at_cap = "x".repeat(clio_types::MAX_SNAPSHOT_STRING_BYTES);
+    let scored = admit_preview(&state, &args(at_cap.clone())).expect("at the bound");
+    assert_eq!(scored["pass"], json!(false), "the gates judged it");
+    let over = args(at_cap + "x");
+    for refused in [admit_preview(&state, &over), store(&state, &over)] {
+        let error = refused.expect_err("oversized snapshot string");
+        assert_eq!(error.code, ErrorCode::OutOfRange);
+        assert!(
+            error.message.contains("a string in snapshot must be"),
             "{}",
             error.message
         );

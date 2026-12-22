@@ -94,6 +94,69 @@ fn json_escaped_inside_a_string_is_scrubbed() {
     assert_eq!(out, "body={\\\"password\\\":\\\"[REDACTED]\\\"}");
 }
 
+/// Adjacent, nested, empty and multi-byte shapes, each with its exact output.
+#[test]
+fn crowded_text_scrubs_to_the_exact_output() {
+    for (raw, want) in [
+        (
+            "Api-Key: a1 API_KEY=b2 apikey c3",
+            "Api-Key: [REDACTED] API_KEY=[REDACTED] apikey c3",
+        ),
+        (
+            "authorization: bearer  t1 token=x",
+            "authorization: bearer  [REDACTED] token=[REDACTED]",
+        ),
+        (
+            "authorization: \"bearer\" tail",
+            "authorization: \"bearer\"[REDACTED]",
+        ),
+        ("authorization: bearer", "authorization: bearer"),
+        (
+            "token: [REDACTED] secret: [REDACTED]x",
+            "token: [REDACTED] secret: [REDACTED]",
+        ),
+        ("token=password=token= b", "token=[REDACTED] b"),
+        ("token=\"\" dek='' password:", "token=\"\" dek='' password:"),
+        (
+            "dek:\tdek:\n credential = é日 dek",
+            "dek:\t[REDACTED]\n credential = [REDACTED] dek",
+        ),
+        (
+            "tokentokensecret:v private-key-token=w",
+            "tokentokensecret:[REDACTED] private-key-token=[REDACTED]",
+        ),
+        (
+            "secret=\"a\\é\" password='it\\'s' z",
+            "secret=\"[REDACTED]\" password='[REDACTED]' z",
+        ),
+        (
+            "token: postgres://u:p@h.example.com/db, http://k:s@i.example.com",
+            "token: [REDACTED] http://***@i.example.com",
+        ),
+    ] {
+        assert_eq!(scrub_inline_secrets(raw), want, "from {raw:?}");
+    }
+}
+
+/// The scan is linear in the text: 64 KiB of nothing but marker words, and a
+/// text where each marker has a value to mask, both scrub quickly.
+#[test]
+fn a_long_text_of_marker_words_scrubs_quickly() {
+    let words = "dek ".repeat(16 * 1024);
+    let pairs = "dek:a ".repeat(8 * 1024);
+    let started = std::time::Instant::now();
+    assert_eq!(scrub_inline_secrets(&words), words);
+    assert_eq!(
+        scrub_inline_secrets(&pairs),
+        "dek:[REDACTED] ".repeat(8 * 1024)
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "scrub took {:?}",
+        started.elapsed()
+    );
+}
+
 #[test]
 fn a_backslash_at_the_end_of_a_line_does_not_carry_the_value_over() {
     let out = scrubbed(&format!("password: \"{PW}\\\nnext line"));

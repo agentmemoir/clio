@@ -22,6 +22,9 @@
 //! Keep this module focused on record-shaped batch pre-flights.
 
 use crate::batch_tools::Staged;
+use crate::mutator_record_tools::{
+    FAILURE_SNAPSHOT_ARGS, TASK_SNAPSHOT_ARGS, attempt_n_arg, check_snapshot_args,
+};
 use crate::runtime::{McpState, StderrSinks};
 use crate::write_tools::{admission_policy, opt_context, opt_num, opt_str, req_str};
 use clio_admission::gated::SignalSource;
@@ -112,6 +115,7 @@ fn task_preflight(
     params: &Value,
     source: &dyn SignalSource,
 ) -> Result<Staged, AmError> {
+    check_snapshot_args(params, TASK_SNAPSHOT_ARGS)?;
     let task_id = req_str(params, "task_id")?;
     let steps: Vec<String> = params
         .get("steps")
@@ -172,6 +176,7 @@ fn failure_preflight(
     params: &Value,
     source: &dyn SignalSource,
 ) -> Result<Staged, AmError> {
+    check_snapshot_args(params, FAILURE_SNAPSHOT_ARGS)?;
     let task_id = req_str(params, "task_id")?;
     let context = opt_context(params, "context")?;
     let f_args = clio_history::FailureRecordArgs {
@@ -179,7 +184,7 @@ fn failure_preflight(
         ctx,
         subject_id: task_id,
         task_id,
-        attempt_n: crate::mutator_record_tools::attempt_n_arg(params)?,
+        attempt_n: attempt_n_arg(params)?,
         what_failed: req_str(params, "what_failed")?,
         lesson: req_str(params, "lesson")?,
         context: context.as_deref(),

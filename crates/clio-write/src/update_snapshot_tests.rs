@@ -80,3 +80,25 @@ fn t_discrete_object_value_past_the_snapshot_bound_is_refused() {
     let prior = s.get_memory_item(&bank, "i1").unwrap().unwrap();
     assert!(prior.tx_until.is_none(), "the prior revision stays open");
 }
+
+/// An object value that holds a string past the byte bound is refused the same
+/// way.
+#[test]
+fn t_discrete_object_value_with_an_oversized_string_is_refused() {
+    let s = store();
+    let bank = unique("b");
+    s.create_memory_item(&item("i1", &bank), "agent").unwrap();
+    let ctx = OpContext::new(Bank::new(&bank), Actor::Agent);
+    let cont = ContinuousVecSink::default();
+    let triple = TripleVecSink::default();
+    let long = "x".repeat(clio_types::MAX_SNAPSHOT_STRING_BYTES + 1);
+    let value = format!(r#"{{"v":"{long}"}}"#);
+    let a = args(&s, &ctx, "i1", &value, UpdateRule::Discrete, &cont, &triple);
+    let Err(err) = update(&a) else {
+        panic!("an oversized string must be refused");
+    };
+    assert_eq!(err.code, clio_types::ErrorCode::OutOfRange);
+    assert!(err.message.contains("UTF-8 bytes"), "{}", err.message);
+    let prior = s.get_memory_item(&bank, "i1").unwrap().unwrap();
+    assert!(prior.tx_until.is_none(), "the prior revision stays open");
+}

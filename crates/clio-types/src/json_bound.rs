@@ -3,14 +3,16 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for an upper bound on the JSON values a request
-//! body parses into, read from the bytes before any parse.
+//! This module is responsible for the size bounds of JSON a caller sends: how
+//! many values a text parses into, read from the bytes before any parse, and
+//! how long one string in a snapshot is.
 //!
 //! ## Owns
 //! - `json_value_bound`, the one-pass count both network listeners use
 //! - `MAX_BODY_VALUES`, the value cap for a request body, a stdio frame, and
 //!   imported or extracted text
 //! - `snapshot_object`, the bounded parse of a text value into a snapshot
+//! - `check_snapshot_strings`, the byte bound of one string in a snapshot
 //!
 //! ## Does not own
 //! - The sync server's caps (`clio-sync`)
@@ -18,10 +20,10 @@
 //!
 //! ## Boundary
 //!
-//! Changes to how the value count is bounded should normally require changes
-//! here. Changes to a listener's cap should not require changes here.
+//! Changes to how the value count or a snapshot string is bounded should
+//! normally require changes here. Changes to a listener's cap should not.
 //!
-//! Keep this module focused on the value bound.
+//! Keep this module focused on JSON size bounds.
 
 use crate::{AmError, ErrorCode};
 use serde_json::{Map, Value};
@@ -30,6 +32,42 @@ use serde_json::{Map, Value};
 /// bound of one MCP HTTP request body, so a snapshot sent as text holds no more
 /// than one sent as an object.
 pub const MAX_SNAPSHOT_VALUES: usize = 64 * 1024;
+
+/// The most UTF-8 bytes one string of a caller's snapshot may hold, a key
+/// included: the bound of `source_text`, the text a snapshot value is read from.
+pub const MAX_SNAPSHOT_STRING_BYTES: usize = 64 * 1024;
+
+/// Refuse a snapshot that holds a string over [`MAX_SNAPSHOT_STRING_BYTES`] at
+/// any depth. `field` names the argument in the message.
+///
+/// # Errors
+/// `OutOfRange` for the first string or key past the bound.
+pub fn check_snapshot_strings(field: &str, snapshot: &Value) -> Result<(), AmError> {
+    let check = |text: &str| {
+        if text.len() <= MAX_SNAPSHOT_STRING_BYTES {
+            return Ok(());
+        }
+        Err(AmError::new(
+            ErrorCode::OutOfRange,
+            format!(
+                "a string in {field} must be at most {MAX_SNAPSHOT_STRING_BYTES} UTF-8 bytes, \
+                 got {}",
+                text.len()
+            ),
+        ))
+    };
+    match snapshot {
+        Value::String(text) => check(text),
+        Value::Array(items) => items
+            .iter()
+            .try_for_each(|item| check_snapshot_strings(field, item)),
+        Value::Object(map) => map.iter().try_for_each(|(key, value)| {
+            check(key)?;
+            check_snapshot_strings(field, value)
+        }),
+        _ => Ok(()),
+    }
+}
 
 /// The JSON object `text` holds, or `None` when it holds another value or no
 /// JSON.
@@ -41,7 +79,8 @@ pub const MAX_SNAPSHOT_VALUES: usize = 64 * 1024;
 ///
 /// # Errors
 /// `InvalidArgument` when the text is a JSON value holding more than
-/// [`MAX_SNAPSHOT_VALUES`] values. `field` names the argument in the message.
+/// [`MAX_SNAPSHOT_VALUES`] values, `OutOfRange` when the object holds a string
+/// over [`MAX_SNAPSHOT_STRING_BYTES`]. `field` names the argument in the message.
 pub fn snapshot_object(field: &str, text: &str) -> Result<Option<Map<String, Value>>, AmError> {
     let text = text.trim_start_matches([' ', '\t', '\n', '\r']);
     if !text.starts_with('{') {
@@ -59,7 +98,14 @@ pub fn snapshot_object(field: &str, text: &str) -> Result<Option<Map<String, Val
             ),
         ));
     }
-    Ok(serde_json::from_str(text).ok())
+    let Ok(value) = serde_json::from_str(text) else {
+        return Ok(None);
+    };
+    check_snapshot_strings(field, &value)?;
+    match value {
+        Value::Object(map) => Ok(Some(map)),
+        _ => Ok(None),
+    }
 }
 
 /// Maximum JSON values one request body, stdio frame, or imported or extracted
