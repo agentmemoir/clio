@@ -29,7 +29,6 @@ use crate::verify_entity::match_entity;
 use crate::verify_number::match_number;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
 use unicode_normalization::UnicodeNormalization;
 
 /// Verifier knobs (deterministic given identical inputs).
@@ -133,14 +132,19 @@ pub fn verify_snapshot(
             }),
         }
     }
+    let mut declared: Vec<&[u8]> = fields.iter().map(|f| f.path.as_bytes()).collect();
+    declared.sort_unstable();
     UnlistedWalk {
-        declared: fields.iter().map(|f| f.path.as_str()).collect(),
-        longest: fields.iter().map(|f| f.path.len()).max().unwrap_or(0),
-        path: String::new(),
         unlisted: 0,
         failures: &mut failures,
     }
-    .visit(snapshot);
+    .visit(
+        snapshot,
+        Matching {
+            declared: &declared,
+            len: 0,
+        },
+    );
     VerifyReport {
         ok: failures.is_empty(),
         failures,
@@ -157,38 +161,70 @@ fn unlisted_field(index: usize) -> String {
     format!("<unlisted leaf #{index}>")
 }
 
+/// The declared paths that start with the path of the value being visited.
+///
+/// The paths are sorted, so those with a common start stand together. The path
+/// of the value is never built: only its byte length is kept.
+#[derive(Clone, Copy)]
+struct Matching<'a, 'p> {
+    declared: &'a [&'p [u8]],
+    len: usize,
+}
+
+impl Matching<'_, '_> {
+    /// Keep the declared paths that go on with `next`.
+    fn narrow(self, next: &[u8]) -> Self {
+        let from = self.declared.partition_point(|p| &p[self.len..] < next);
+        let rest = &self.declared[from..];
+        let to = rest.partition_point(|p| p[self.len..].starts_with(next));
+        Self {
+            declared: &rest[..to],
+            len: self.len + next.len(),
+        }
+    }
+
+    /// The match for the child called `name`.
+    fn child(self, name: &str) -> Self {
+        let parent = if self.len > 0 {
+            self.narrow(b".")
+        } else {
+            self
+        };
+        parent.narrow(name.as_bytes())
+    }
+
+    /// Whether the path of the value is itself declared. It sorts before every
+    /// longer path that starts with it.
+    fn is_declared(self) -> bool {
+        self.declared.first().is_some_and(|p| p.len() == self.len)
+    }
+}
+
 /// The walk that reports every unlisted leaf.
 ///
-/// One path buffer grows and shrinks with the walk, and a path longer than
-/// every declared one is not looked up, so the time is linear in the snapshot.
+/// Each step compares only its own name with a few declared paths, so no name
+/// is read again for the values below it.
 struct UnlistedWalk<'a> {
-    declared: HashSet<&'a str>,
-    /// Byte length of the longest declared path.
-    longest: usize,
-    /// Path of the value being visited.
-    path: String,
     unlisted: usize,
     failures: &'a mut Vec<VerifyFailure>,
 }
 
 impl UnlistedWalk<'_> {
-    fn visit(&mut self, value: &Value) {
+    fn visit(&mut self, value: &Value, matching: Matching<'_, '_>) {
         match value {
             Value::Object(map) => {
                 for (key, child) in map {
-                    self.visit_child(key, child);
+                    self.visit(child, matching.child(key));
                 }
             }
             Value::Array(items) => {
                 for (index, child) in items.iter().enumerate() {
-                    self.visit_child(&index.to_string(), child);
+                    self.visit(child, matching.child(&index.to_string()));
                 }
             }
             leaf => {
                 let empty = leaf.is_null() || leaf.as_str().is_some_and(|s| s.trim().is_empty());
-                let listed =
-                    self.path.len() <= self.longest && self.declared.contains(self.path.as_str());
-                if empty || listed {
+                if empty || matching.is_declared() {
                     return;
                 }
                 self.failures.push(VerifyFailure {
@@ -198,16 +234,6 @@ impl UnlistedWalk<'_> {
                 self.unlisted += 1;
             }
         }
-    }
-
-    fn visit_child(&mut self, segment: &str, child: &Value) {
-        let parent = self.path.len();
-        if parent > 0 {
-            self.path.push('.');
-        }
-        self.path.push_str(segment);
-        self.visit(child);
-        self.path.truncate(parent);
     }
 }
 
@@ -245,3 +271,7 @@ mod verify_tests;
 #[cfg(test)]
 #[path = "verify_edge_tests.rs"]
 mod verify_edge_tests;
+
+#[cfg(test)]
+#[path = "verify_walk_tests.rs"]
+mod verify_walk_tests;
