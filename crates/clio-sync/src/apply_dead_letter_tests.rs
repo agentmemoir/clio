@@ -228,8 +228,7 @@ fn an_erased_subject_refusal_keeps_no_envelope_content() {
         assert_eq!(row.reason_code, REASON_ERASED_SUBJECT);
         assert!(
             !row.envelope_json.contains("secret"),
-            "{}",
-            row.envelope_json
+            "the refused envelope keeps no secret content"
         );
     }
 }
@@ -304,7 +303,8 @@ fn a_refused_copy_of_an_erased_subject_keeps_no_content() {
     let envelope = |m: &crate::protocol::SyncMutation| serde_json::to_string(m).expect("envelope");
     let first = upsert("m-first", BANK, STAMP, "dev-a", "ERASED-GIST");
     quarantine_stale(&engine, BANK, &first, &envelope(&first)).expect("quarantine");
-    let salt = [7u8; 32];
+    // A fresh salt per run: no assertion reads the subject hash.
+    let salt = rand::random::<[u8; 32]>();
     store
         .erase_subject(&SubjectEraseSpec {
             bank_id: BANK,

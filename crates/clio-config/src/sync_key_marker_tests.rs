@@ -86,8 +86,14 @@ fn the_wizard_reader_reports_a_marker_it_cannot_read() {
 
     let err = recorded_source_for(&dir).expect_err("an unknown store is reported");
 
-    assert!(err.message.contains(SYNC_MARKER_NAME), "{}", err.message);
-    assert!(!err.message.contains("smartcard"), "{}", err.message);
+    assert!(
+        err.message.contains(SYNC_MARKER_NAME),
+        "the refusal names the marker"
+    );
+    assert!(
+        !err.message.contains("smartcard"),
+        "the refusal names no other store"
+    );
 }
 
 #[test]
@@ -113,9 +119,15 @@ fn a_marker_naming_an_unknown_store_is_refused_rather_than_defaulted() {
     let get = env(vec![(SYNC_KEY_FILE_ENV, path)]);
 
     let err = load(&get).expect_err("an unknown store is refused, never defaulted");
-    assert!(err.message.contains(SYNC_MARKER_NAME), "{}", err.message);
+    assert!(
+        err.message.contains(SYNC_MARKER_NAME),
+        "the load refusal names the marker"
+    );
     let err = report(&get).expect_err("the report follows the same rule");
-    assert!(err.message.contains(SYNC_MARKER_NAME), "{}", err.message);
+    assert!(
+        err.message.contains(SYNC_MARKER_NAME),
+        "the report refusal names the marker"
+    );
 }
 
 #[test]
@@ -219,8 +231,7 @@ fn generation_records_the_store_before_it_writes_a_key() {
 
         assert!(
             err.message.contains("key-store record"),
-            "the refusal names the record that could not be written: {}",
-            err.message
+            "the refusal names the record that could not be written"
         );
         assert!(
             !dir.key().exists(),
