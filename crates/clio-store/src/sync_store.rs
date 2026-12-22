@@ -145,6 +145,16 @@ pub trait SyncStore: Send + Sync {
     /// Storage failures.
     fn dead_letter_open(&self, row: &SyncDeadLetterRow) -> Result<(), AmError>;
 
+    /// [`Self::dead_letter_open`] for a mutation a push refused, whose row must
+    /// carry a content-free envelope. A new row is stored only while the bank
+    /// is under [`crate::REFUSED_PUSH_MAX_ROWS`] and
+    /// [`crate::REFUSED_PUSH_MAX_BYTES`]; `false` when it was not stored. A row
+    /// of another bank that holds the same mutation id is never changed.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn dead_letter_open_refused(&self, row: &SyncDeadLetterRow) -> Result<bool, AmError>;
+
     /// Read the current dead-letter status of one mutation id.
     ///
     /// # Errors

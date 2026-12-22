@@ -31,6 +31,7 @@
 
 use crate::client::client_tests::{cfg, serve, sqlite};
 use crate::client::push;
+use crate::client_feed::package::{persona_pref_mutation, persona_stable_mutation};
 use crate::client_wire_fixtures::{
     ATTR_NAME, FAILURE_ID, PREF_NAME, RELATIONSHIP, TASK_ID, belief, seed_explicit_edge,
     seed_persona, seed_task_and_failure, stored_bytes,
@@ -263,10 +264,10 @@ fn a_guessed_identifier_confirms_nothing_against_the_stored_idempotency_key() {
 /// A node in the explicit local-development plaintext mode derives the unkeyed
 /// idempotency key a plaintext deployment has always stored, so every existing
 /// redelivery check against a stored row still matches. The relay refuses
-/// plaintext content, so each such row reaches the relay's dead-letter journal
-/// instead of its sync journal, and the id recorded there is that unkeyed key,
-/// checked against the fixture identifier its own shape names, as is the wire
-/// entity id in the same envelope.
+/// plaintext content, so each such row reaches the relay's dead letters instead
+/// of its sync journal, and the id recorded there is that unkeyed key. The
+/// relay keeps no content of a refused push, so the wire entity id is read from
+/// the packager the push uses.
 #[test]
 fn plaintext_mode_stores_the_plain_idempotency_key() {
     let (server, srv, _kms) = serve(&["bp"]);
@@ -277,57 +278,36 @@ fn plaintext_mode_stores_the_plain_idempotency_key() {
     seed_persona(&a, "bp");
     push(&cfg_a, &["bp".to_owned()]).expect("push");
 
+    let stable = a.feed_persona_stable("bp", "", 10).expect("stable feed");
+    let preference = a.feed_persona_preferences("bp", "", 10).expect("pref feed");
+    assert_eq!(
+        (stable.len(), preference.len()),
+        (1, 1),
+        "one of each shape"
+    );
+    let (stamp, entry) = &stable[0];
+    let wire_stable = persona_stable_mutation(&cfg_a, "bp", stamp, entry).expect("package");
+    let (stamp, pref) = &preference[0];
+    let wire_pref = persona_pref_mutation(&cfg_a, "bp", stamp, pref).expect("package");
+    let mut expected = Vec::new();
+    for (wire, name) in [(wire_stable, ATTR_NAME), (wire_pref, PREF_NAME)] {
+        assert!(matches!(wire.content, SyncContent::Plain(_)));
+        assert_eq!(wire.entity_id, name, "the wire names the real identifier");
+        expected.push(clio_store::sha256_hex(
+            crate::keyed_roles::published_mutation_id_salt(),
+            &format!("{name}|{}|upsert", wire.transaction_time),
+        ));
+    }
+
     let refused = srv
         .dead_letter_list("bp", clio_store::DeadLetterStatus::Open, 50)
         .expect("relay dead letters");
-    let mut persona = 0;
-    let (mut stable, mut preference) = (0, 0);
-    for row in &refused {
-        let wire: SyncMutation = serde_json::from_str(&row.envelope_json).expect("envelope");
-        if wire.entity_kind != "persona" {
-            continue;
-        }
-        persona += 1;
-        let SyncContent::Plain(ref document) = wire.content else {
-            panic!(
-                "plaintext mode carries plaintext content: {:?}",
-                wire.content
-            );
-        };
-        let expected = match document["record"].as_str() {
-            Some("stable") => {
-                stable += 1;
-                ATTR_NAME
-            }
-            Some("preference") => {
-                preference += 1;
-                PREF_NAME
-            }
-            other => panic!("unexpected persona record {other:?} in {document}"),
-        };
-        assert_eq!(
-            wire.entity_id, expected,
-            "the plaintext entity id is the identifier its own shape names: {}",
-            wire.entity_id
-        );
-        assert_eq!(
-            wire.sync_mutation_id,
-            clio_store::sha256_hex(
-                crate::keyed_roles::published_mutation_id_salt(),
-                &format!("{expected}|{}|upsert", wire.transaction_time),
-            ),
-            "plaintext mode records the unkeyed hash of the real identifier: {}",
-            wire.sync_mutation_id
-        );
-    }
+    let mut recorded: Vec<_> = refused.into_iter().map(|r| r.sync_mutation_id).collect();
+    recorded.sort_unstable();
+    expected.sort_unstable();
     assert_eq!(
-        persona, 2,
-        "both persona shapes reach the relay and are refused there"
-    );
-    assert_eq!(
-        (stable, preference),
-        (1, 1),
-        "one stable and one preference shape reach the relay"
+        recorded, expected,
+        "both persona shapes are refused under the unkeyed hash of the real identifier"
     );
     server.stop();
 }
