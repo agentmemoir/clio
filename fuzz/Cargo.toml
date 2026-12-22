@@ -1,0 +1,42 @@
+[package]
+name = "clio-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+clio-backup = { path = "../crates/clio-backup" }
+clio-types = { path = "../crates/clio-types" }
+serde_json = "1"
+flate2 = "1"
+
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "backup_container"
+path = "fuzz_targets/backup_container.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "backup_container_tar"
+path = "fuzz_targets/backup_container_tar.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_bound_diff"
+path = "fuzz_targets/json_bound_diff.rs"
+test = false
+doc = false
+bench = false
