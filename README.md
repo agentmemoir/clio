@@ -1,4 +1,4 @@
-<p align="center"><img src=".github/assets/clio-banner.webp" alt="Clio: governed long-term memory for AI agents" width="100%"></p>
+<p align="center"><img src="docs/assets/banner.jpg" alt="Clio: governed long-term memory for AI agents" width="100%"></p>
 
 <p align="center">Runs on your machine. Connects to your agent over MCP.</p>
 
@@ -11,6 +11,8 @@ Clio speaks MCP (the Model Context Protocol), so it works with Claude Code, Code
 **Status:** Clio 0.2.0 is pre-1.0. Commands and interfaces may still change between releases.
 
 ## Quick Start
+
+<p><img src="docs/assets/demo.gif" alt="Two terminal sessions. In session 1, clio remember stores the sentence: We ship on Tuesdays, never Fridays. In session 2, clio recall asks when do we ship and gets the same sentence back." width="816"></p>
 
 You need macOS on Apple Silicon or Linux on x86_64 or arm64. Docker is optional.
 
