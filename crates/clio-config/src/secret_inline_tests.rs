@@ -130,8 +130,8 @@ fn crowded_text_scrubs_to_the_exact_output() {
             "secret=\"[REDACTED]\" password='[REDACTED]' z",
         ),
         (
-            "token: postgres://u:p@h/db, http://k:s@i",
-            "token: [REDACTED] http://***@i",
+            "token: postgres://u:p@h.example.com/db, http://k:s@i.example.com",
+            "token: [REDACTED] http://***@i.example.com",
         ),
     ] {
         assert_eq!(scrub_inline_secrets(raw), want, "from {raw:?}");
