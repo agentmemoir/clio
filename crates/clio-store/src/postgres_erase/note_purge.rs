@@ -72,8 +72,8 @@ fn purge_details(
     for row in &rows {
         let (id, item_id, detail): (&str, Option<&str>, &str) =
             (row.get(0), row.get(1), row.get(2));
-        if notes.describes(bank, item_id, detail) {
-            let item_id = item_id.map(|id| notes.bare_edge_id(bank, id).unwrap_or(id));
+        if notes.describes(item_id, detail) {
+            let item_id = item_id.map(|id| notes.bare_edge_id(id).unwrap_or(id));
             tx.execute(&update, &[&id, &item_id])
                 .am("erase notes update")
                 .map_err(name_trigger_remedy)?;
@@ -98,7 +98,7 @@ fn purge_conflict_ids(
         .am("erase conflict query")?;
     for row in &rows {
         let id: &str = row.get(0);
-        if let Some(bare) = notes.bare_edge_id(bank, id) {
+        if let Some(bare) = notes.bare_edge_id(id) {
             tx.execute(
                 "UPDATE sync_conflicts SET entity_id = $4, winner_mutation_id = 'local:' || $4
                  WHERE bank_id = $1 AND entity_kind = $2 AND entity_id = $3",

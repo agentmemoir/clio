@@ -166,7 +166,10 @@ fn the_audit_table_refuses_the_rewrite_with_any_other_change() {
     .expect("another id with a separator");
     let rewrite = format!("UPDATE audit_events SET detail_json = {DETAIL_WITHOUT_NOTES}");
     let edges = "WHERE item_id LIKE 'expl%'";
+    let cut = "substr(item_id, 1, instr(substr(item_id, 6), char(31)) + 4)";
+    let blob = format!("item_id = CAST({cut} AS BLOB)");
     for change in [
+        blob.as_str(),
         "item_id = NULL",
         "item_id = 'expl'",
         "item_id = item_id || 'other'",
@@ -195,6 +198,8 @@ fn the_audit_table_refuses_the_rewrite_with_any_other_change() {
     assert!(err.message.contains("append-only"), "{err:?}");
     s.test_execute(&format!("{rewrite} {edges}"))
         .expect("the rewrite alone");
+    s.test_execute(&format!("{rewrite}, item_id = {cut} {edges}"))
+        .expect("the cut as text");
 }
 
 #[test]

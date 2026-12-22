@@ -69,7 +69,8 @@ WHEN COALESCE
     NEW.item_id IS OLD.item_id
     OR
     (
-      substr(CAST(NEW.item_id AS BLOB), 1, 5) = CAST('expl' || char(31) AS BLOB)
+      typeof(NEW.item_id) = 'text'
+      AND substr(CAST(NEW.item_id AS BLOB), 1, 5) = CAST('expl' || char(31) AS BLOB)
       AND substr(CAST(OLD.item_id AS BLOB), 1, length(CAST(NEW.item_id AS BLOB)) + 1)
         = CAST(NEW.item_id || char(31) AS BLOB)
     )

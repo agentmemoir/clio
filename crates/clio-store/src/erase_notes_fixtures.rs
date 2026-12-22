@@ -20,7 +20,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use crate::assoc::explicit_id;
+use crate::assoc::{coactivation_id, explicit_id};
 use crate::audit_model::CorrectionSpec;
 use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
@@ -55,8 +55,14 @@ pub(crate) struct Notes {
 
 fn link(s: &impl Store, bank: &str, source: &str, target: &str, text: &str) -> String {
     let id = explicit_id(bank, source, target, text);
+    link_as(s, bank, &id, [source, target], text);
+    id
+}
+
+/// A link under a given id, as an import writes it.
+fn link_as(s: &impl Store, bank: &str, id: &str, [source, target]: [&str; 2], text: &str) {
     s.put_assoc_edge(&AssocEdgeRecord {
-        id: id.clone(),
+        id: id.into(),
         bank_id: bank.into(),
         source_id: source.into(),
         target_id: target.into(),
@@ -69,12 +75,52 @@ fn link(s: &impl Store, bank: &str, source: &str, target: &str, text: &str) -> S
     s.record_assoc_audit(
         bank,
         "graph_link",
-        Some(&id),
+        Some(id),
         "agent",
         &json!({"edge_id": id, "relationship": text, "weight": 1.0}),
     )
     .expect("edge audit");
-    id
+}
+
+/// Links whose ids were built for another bank: two that are still there, one of
+/// them with endpoints no item has, one that is already gone, and one between
+/// records that stay. The reason of a forced import is on a co-activation link.
+fn import_links(
+    s: &(impl Store + SyncStore),
+    bank: &str,
+    source: &str,
+    ends: [&str; 3],
+    text: [&str; 2],
+) {
+    let [item, kept, peer] = ends;
+    // A pair of items holds each relationship once.
+    let [text, kept_text] = &text.map(|text| format!("{text} imported"));
+    let imported = |from: &str, to: &str, text: &str| {
+        format!("{}#{bank}", explicit_id("source-bank", from, to, text))
+    };
+    for (id, ends, text) in [
+        (imported(source, kept, text), [item, kept], text),
+        (imported("x", "y", text), [item, peer], text),
+        (imported(kept, peer, kept_text), [kept, peer], kept_text),
+    ] {
+        link_as(s, bank, &id, ends, text);
+        conflict(s, bank, &id);
+    }
+    let gone = imported(peer, source, text);
+    link_as(s, bank, &gone, [peer, item], text);
+    conflict(s, bank, &gone);
+    assert!(s.delete_assoc_edge(bank, &gone).expect("delete edge"));
+
+    s.reinforce_assoc_edge(bank, item, kept, 1_000, 0.5)
+        .expect("reinforce");
+    s.record_audit_event(
+        bank,
+        "import_force",
+        Some(&coactivation_id(bank, item, kept)),
+        "agent",
+        &json!({"reason": text, "source": "import"}),
+    )
+    .expect("forced import audit");
 }
 
 /// Every note one item can carry, ending with its discard.
@@ -156,7 +202,8 @@ where
     // The ids sort as peer, item, kept, so the item is the first endpoint of one
     // edge id and the second endpoint of another.
     let id = |name: &str| format!("{}{part}x{part}", unique(name));
-    let [item, prior, fixed] = ["item", "prior", "fixed"].map(id);
+    let [source, prior, fixed] = ["item", "prior", "fixed"].map(id);
+    let item = format!("{source}#{bank}");
     let [hub, kept, peer] = ["hub", "kept", "a-peer"].map(id);
     for (id, subject) in [
         (&item, notes.subject.as_str()),
@@ -193,6 +240,7 @@ where
     )
     .expect("batch edge audit");
     conflict(s, bank, &link(s, bank, &kept, &peer, kept_text));
+    import_links(s, bank, &source, [&item, &kept, &peer], [text, kept_text]);
 
     s.create_belief(&mk_belief(&notes.belief, bank, &notes.subject), "agent")
         .expect("belief");

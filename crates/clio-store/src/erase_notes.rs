@@ -23,7 +23,7 @@
 //! changes here. Changes to the rewrite SQL should not.
 
 use crate::assoc::cut_explicit_id;
-use crate::erase_sync_copies::{KIND_BELIEF, KIND_ITEM, KIND_TRIPLE, SyncErasure};
+use crate::erase_sync_copies::{KIND_ASSOC, KIND_BELIEF, KIND_ITEM, KIND_TRIPLE, SyncErasure};
 use clio_types::AmError;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -47,7 +47,7 @@ pub(crate) fn notes_by_bank(erasure: &SyncErasure) -> BTreeMap<&str, BankNotes<'
         if *kind == KIND_ITEM {
             notes.items.insert(id);
         }
-        if [KIND_ITEM, KIND_BELIEF, KIND_TRIPLE].contains(kind) {
+        if [KIND_ITEM, KIND_BELIEF, KIND_TRIPLE, KIND_ASSOC].contains(kind) {
             notes.ids.insert(id);
         }
     }
@@ -71,8 +71,8 @@ impl BankNotes<'_> {
     /// Whether an audit row describes an erased record. An edge row matches
     /// through either endpoint, so the row of an edge removed before the
     /// erasure still matches.
-    pub(crate) fn describes(&self, bank: &str, item_id: Option<&str>, detail: &str) -> bool {
-        item_id.is_some_and(|id| self.ids.contains(id) || self.bare_edge_id(bank, id).is_some())
+    pub(crate) fn describes(&self, item_id: Option<&str>, detail: &str) -> bool {
+        item_id.is_some_and(|id| self.ids.contains(id) || self.bare_edge_id(id).is_some())
             || serde_json::from_str::<serde_json::Value>(detail).is_ok_and(|detail| {
                 detail
                     .get("source_id")
@@ -81,11 +81,22 @@ impl BankNotes<'_> {
             })
     }
 
-    /// The id of an explicit edge with an erased endpoint, without its
-    /// relationship text. This is the only judge of that cut: the audit triggers
+    /// The id of an explicit edge that was erased or has an erased endpoint,
+    /// without its relationship text. An import into another bank adds the same
+    /// suffix to the edge id and the item id, but not to the endpoints inside the
+    /// edge id, so an endpoint also matches with a suffix the edge id ends in. This is the only judge of that cut: the audit triggers
     /// accept any cut before a separator.
-    pub(crate) fn bare_edge_id<'i>(&self, bank: &str, id: &'i str) -> Option<&'i str> {
-        cut_explicit_id(bank, id, |end| self.items.contains(end))
+    pub(crate) fn bare_edge_id<'i>(&self, id: &'i str) -> Option<&'i str> {
+        cut_explicit_id(id, |end| {
+            let imported = format!("{end}#");
+            self.ids.contains(id)
+                || self.items.contains(end)
+                || self
+                    .items
+                    .range(imported.as_str()..)
+                    .take_while(|item| item.starts_with(&imported))
+                    .any(|item| id.ends_with(&item[end.len()..]))
+        })
     }
 }
 

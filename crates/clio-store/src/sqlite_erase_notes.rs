@@ -87,7 +87,7 @@ fn purge_details(
         .am("erase notes query")?
         .filter(|row| {
             row.as_ref().map_or(true, |(_, item_id, detail)| {
-                notes.describes(bank, item_id.as_deref(), detail)
+                notes.describes(item_id.as_deref(), detail)
             })
         })
         .collect::<Result<Vec<_>, _>>()
@@ -95,7 +95,7 @@ fn purge_details(
     for (id, item_id, _) in &rows {
         let item_id = item_id
             .as_deref()
-            .map(|id| notes.bare_edge_id(bank, id).unwrap_or(id));
+            .map(|id| notes.bare_edge_id(id).unwrap_or(id));
         update
             .execute(params![id, item_id])
             .am("erase notes update")
@@ -123,7 +123,7 @@ fn purge_conflict_ids(
         .collect::<Result<Vec<_>, _>>()
         .am("erase conflict rows")?;
     for id in &ids {
-        if let Some(bare) = notes.bare_edge_id(bank, id) {
+        if let Some(bare) = notes.bare_edge_id(id) {
             tx.execute(
                 "UPDATE sync_conflicts SET entity_id = ?4, winner_mutation_id = 'local:' || ?4
                  WHERE bank_id = ?1 AND entity_kind = ?2 AND entity_id = ?3",

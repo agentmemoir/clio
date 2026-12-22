@@ -102,14 +102,14 @@ pub fn explicit_id(bank: &str, a: &str, b: &str, relationship: &str) -> String {
 /// Item ids and relationships can hold the separator. An id with more parts than
 /// two endpoints and a relationship does not say where each one ends, so every
 /// run of parts before the last is tried as an endpoint, an id with too many
-/// parts to try counts as a match, and the cut keeps only the bank.
-pub(crate) fn cut_explicit_id<'a>(
-    bank: &str,
-    id: &'a str,
-    erased: impl Fn(&str) -> bool,
-) -> Option<&'a str> {
-    let head = format!("expl{ID_SEP}{bank}");
-    let rest = id.strip_prefix(&head)?.strip_prefix(ID_SEP)?;
+/// parts to try counts as a match, and the cut keeps only the first part of the
+/// bank. The bank is read from the id: an imported edge keeps the bank it was
+/// built for.
+pub(crate) fn cut_explicit_id(id: &str, erased: impl Fn(&str) -> bool) -> Option<&str> {
+    let (_, rest) = id
+        .strip_prefix("expl")?
+        .strip_prefix(ID_SEP)?
+        .split_once(ID_SEP)?;
     let parts: Vec<&str> = rest.split(ID_SEP).collect();
     let (matches, end) = match parts[..] {
         [] | [_] | [_, _] => return None,
@@ -122,7 +122,7 @@ pub(crate) fn cut_explicit_id<'a>(
                 || (0..ends.len()).any(|from| {
                     (from..ends.len()).any(|to| erased(&ends[from..=to].join(&ID_SEP.to_string())))
                 }),
-            head.len(),
+            id.len() - rest.len() - ID_SEP.len_utf8(),
         ),
     };
     matches.then(|| &id[..end])
