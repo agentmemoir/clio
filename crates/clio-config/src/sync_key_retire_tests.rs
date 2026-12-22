@@ -46,8 +46,15 @@ fn the_current_key_is_refused_and_kept() {
 
     let err = retire(&get, &current.fingerprint()).expect_err("the current key stays");
 
-    assert_eq!(err.code, ErrorCode::Forbidden, "{}", err.message);
-    assert!(err.message.contains("clio sync keygen"), "{}", err.message);
+    assert_eq!(
+        err.code,
+        ErrorCode::Forbidden,
+        "the current key is refused as forbidden"
+    );
+    assert!(
+        err.message.contains("clio sync keygen"),
+        "the refusal names the keygen command"
+    );
     let list = load_all_base64(&get).expect("load every key");
     assert_eq!(list, vec![current.base64()]);
 }
@@ -61,7 +68,11 @@ fn an_unknown_fingerprint_is_not_found_and_changes_nothing() {
 
     let err = retire(&get, "0123456789abcdef").expect_err("no such key");
 
-    assert_eq!(err.code, ErrorCode::NotFound, "{}", err.message);
+    assert_eq!(
+        err.code,
+        ErrorCode::NotFound,
+        "an unknown key is reported as not found"
+    );
     assert_eq!(load_all_base64(&get).expect("load every key").len(), 2);
 }
 

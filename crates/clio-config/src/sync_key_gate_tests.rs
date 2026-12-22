@@ -83,13 +83,11 @@ fn a_fifo_at_the_archive_path_is_refused_without_hanging() {
     assert_eq!(err.code, clio_types::ErrorCode::Forbidden);
     assert!(
         err.message.contains("not a regular file"),
-        "the FIFO is refused as the wrong shape of file: {}",
-        err.message
+        "the FIFO is refused as the wrong shape of file"
     );
     assert!(
         err.message.contains("sync key archive"),
-        "the refusal names the archive: {}",
-        err.message
+        "the refusal names the archive"
     );
 }
 
@@ -123,8 +121,7 @@ fn a_fifo_at_the_key_path_is_refused_without_hanging() {
     assert_eq!(err.code, clio_types::ErrorCode::Forbidden);
     assert!(
         err.message.contains("not a regular file"),
-        "{}",
-        err.message
+        "the refusal names the wrong shape of file"
     );
 }
 
@@ -413,16 +410,14 @@ fn an_archive_that_cannot_be_opened_is_neither_read_as_empty_nor_replaced() {
     assert!(
         read.message
             .contains("cannot read the Clio sync key archive"),
-        "{}",
-        read.message
+        "the read refusal names the archive"
     );
     assert_eq!(append.code, clio_types::ErrorCode::Internal);
     assert!(
         append
             .message
             .contains("cannot write the Clio sync key archive"),
-        "{}",
-        append.message
+        "the append refusal names the archive"
     );
     assert_eq!(
         std::fs::read(&archive).expect("the archive"),

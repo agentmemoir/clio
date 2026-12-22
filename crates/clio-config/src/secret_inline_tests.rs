@@ -7,7 +7,7 @@ const PW: &str = "Pw-VAL54-q7Z";
 
 fn scrubbed(raw: &str) -> String {
     let out = scrub_inline_secrets(raw);
-    assert!(!out.contains(PW), "secret survived: {out}");
+    assert!(!out.contains(PW), "the secret survived scrubbing");
     assert_eq!(
         scrub_inline_secrets(&out),
         out,

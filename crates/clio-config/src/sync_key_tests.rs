@@ -97,7 +97,10 @@ fn generation_refuses_to_replace_a_file_key() {
     let err = generate_with(&NoKeystore, KeySource::File, Some(dir.key()))
         .expect_err("a second key is refused");
 
-    assert!(err.message.contains("already exists"), "{}", err.message);
+    assert!(
+        err.message.contains("already exists"),
+        "the refusal names the existing key"
+    );
     let loaded = load_with(&NoKeystore, KeySource::File, Some(dir.key()))
         .expect("load")
         .expect("the first key is still there");
@@ -146,7 +149,10 @@ fn keystore_generation_refuses_an_existing_entry() {
     let err = generate_with(&store, KeySource::Keystore, None)
         .expect_err("an existing key is not replaced");
 
-    assert!(err.message.contains("already exists"), "{}", err.message);
+    assert!(
+        err.message.contains("already exists"),
+        "the refusal names the existing key"
+    );
 }
 
 #[test]
@@ -165,7 +171,7 @@ fn an_unreachable_keystore_is_an_error_not_an_absent_key() {
     let err = load_with(&store, KeySource::Keystore, None).expect_err("locked store");
 
     assert_eq!(err.code, clio_types::ErrorCode::Internal);
-    assert!(err.message.contains(SYNC_KEY), "{}", err.message);
+    assert!(err.message.contains(SYNC_KEY), "the refusal names the key");
 }
 
 // ------------------------------------------------------------------ report
@@ -306,8 +312,7 @@ fn a_keystore_that_refuses_its_attributes_is_an_error_not_an_absent_time() {
     assert_eq!(err.code, clio_types::ErrorCode::Internal);
     assert!(
         err.message.contains("read the attributes of"),
-        "{}",
-        err.message
+        "the refusal names the failed attribute read"
     );
 }
 
@@ -329,8 +334,7 @@ fn a_key_stored_where_its_time_cannot_be_recorded_is_still_reported_as_a_refusal
     let err = report_with(&store, KeySource::Keystore, None).expect_err("the store now refuses");
     assert!(
         err.message.contains("read the attributes of"),
-        "the refused write reaches the operator as a refusal, not as a missing time: {}",
-        err.message
+        "the refused write reaches the operator as a refusal, not as a missing time"
     );
 }
 
@@ -342,7 +346,10 @@ fn a_key_file_of_the_wrong_length_is_refused_before_it_can_be_replaced() {
     let err = generate_with(&NoKeystore, KeySource::File, Some(dir.key()))
         .expect_err("an existing file is never replaced");
 
-    assert!(err.message.contains("already exists"), "{}", err.message);
+    assert!(
+        err.message.contains("already exists"),
+        "the refusal names the existing key"
+    );
     assert_eq!(std::fs::read(dir.key()).expect("read"), [1_u8; 3]);
 }
 

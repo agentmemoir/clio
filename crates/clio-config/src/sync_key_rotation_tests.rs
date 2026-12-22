@@ -79,7 +79,10 @@ fn a_damaged_archive_line_is_refused_not_skipped() {
     let err = read_entries(Some(&dir.key())).expect_err("a damaged record is refused");
 
     assert_eq!(err.code, clio_types::ErrorCode::ConfigCorrupt);
-    assert!(err.message.contains("damaged"), "{}", err.message);
+    assert!(
+        err.message.contains("damaged"),
+        "the refusal names the damaged record"
+    );
 }
 
 #[cfg(unix)]
@@ -162,8 +165,7 @@ fn append_entry_without_a_directory_is_refused() {
     assert_eq!(err.code, clio_types::ErrorCode::ConfigCorrupt);
     assert!(
         err.message.contains("CLIO_SYNC_KEY_FILE"),
-        "{}",
-        err.message
+        "the refusal names the key file variable"
     );
 }
 
@@ -211,8 +213,7 @@ fn an_archive_that_cannot_be_opened_for_writing_is_refused() {
         assert!(
             err.message
                 .contains("cannot write the Clio sync key archive"),
-            "the archive reports under its own name, not the key file's: {}",
-            err.message
+            "the archive reports under its own name, not the key file's"
         );
     }
 }
@@ -301,13 +302,11 @@ fn an_unreadable_archive_is_refused_not_read_as_empty() {
         assert_eq!(err.code, clio_types::ErrorCode::Forbidden);
         assert!(
             err.message.contains("not a regular file"),
-            "{}",
-            err.message
+            "the refusal names the wrong shape of file"
         );
         assert!(
             err.message.contains("sync key archive"),
-            "the refusal names the archive, not the key file: {}",
-            err.message
+            "the refusal names the archive, not the key file"
         );
     }
     #[cfg(not(unix))]
@@ -316,8 +315,7 @@ fn an_unreadable_archive_is_refused_not_read_as_empty() {
         assert!(
             err.message
                 .contains("cannot read the Clio sync key archive"),
-            "{}",
-            err.message
+            "the refusal names the archive"
         );
     }
 }
