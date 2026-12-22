@@ -316,3 +316,26 @@ fn mixed_declared_and_unlisted_failures() {
     assert!(fields.contains(&"<unlisted leaf #0>"), "{report:?}");
     assert!(!fields.contains(&"invented_note"), "{report:?}");
 }
+
+#[test]
+fn a_leaf_is_listed_by_its_exact_path_only() {
+    // An empty key adds nothing at the top and an empty segment below it, a
+    // dotted key reads as the path it spells, and a sibling after a deeper or
+    // longer branch is judged by its own path again.
+    let fields = [
+        FieldSpec::new("a.b", ExtractiveKind::Number, false),
+        FieldSpec::new("list.0", ExtractiveKind::Number, false),
+    ];
+    let snapshot = json!({
+        "": {"a.b": 7},
+        "a": {"": 7, "a much longer key": {"b": 7}, "b": 7, "bb": 7},
+        "list": [7, 7]
+    });
+    let report = verify_snapshot("7", &snapshot, &fields, &VerifyConfig::default());
+    let unlisted = report
+        .failures
+        .iter()
+        .filter(|f| f.field.starts_with("<unlisted leaf #"))
+        .count();
+    assert_eq!(unlisted, 4, "{report:?}");
+}

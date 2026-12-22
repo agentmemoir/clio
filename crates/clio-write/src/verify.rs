@@ -29,7 +29,6 @@ use crate::verify_entity::match_entity;
 use crate::verify_number::match_number;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
 use unicode_normalization::UnicodeNormalization;
 
 /// Verifier knobs (deterministic given identical inputs).
@@ -133,9 +132,19 @@ pub fn verify_snapshot(
             }),
         }
     }
-    let declared: HashSet<&str> = fields.iter().map(|f| f.path.as_str()).collect();
-    let mut unlisted = 0usize;
-    push_unlisted_leaves(snapshot, "", &declared, &mut unlisted, &mut failures);
+    let mut declared: Vec<&[u8]> = fields.iter().map(|f| f.path.as_bytes()).collect();
+    declared.sort_unstable();
+    UnlistedWalk {
+        unlisted: 0,
+        failures: &mut failures,
+    }
+    .visit(
+        snapshot,
+        Matching {
+            declared: &declared,
+            len: 0,
+        },
+    );
     VerifyReport {
         ok: failures.is_empty(),
         failures,
@@ -152,44 +161,78 @@ fn unlisted_field(index: usize) -> String {
     format!("<unlisted leaf #{index}>")
 }
 
-fn push_unlisted_leaves(
-    value: &Value,
-    path: &str,
-    declared: &HashSet<&str>,
-    unlisted: &mut usize,
-    failures: &mut Vec<VerifyFailure>,
-) {
-    match value {
-        Value::Object(map) => {
-            for (key, child) in map {
-                let child_path = if path.is_empty() {
-                    key.clone()
-                } else {
-                    format!("{path}.{key}")
-                };
-                push_unlisted_leaves(child, &child_path, declared, unlisted, failures);
-            }
+/// The declared paths that start with the path of the value being visited.
+///
+/// The paths are sorted, so those with a common start stand together. The path
+/// of the value is never built: only its byte length is kept.
+#[derive(Clone, Copy)]
+struct Matching<'a, 'p> {
+    declared: &'a [&'p [u8]],
+    len: usize,
+}
+
+impl Matching<'_, '_> {
+    /// Keep the declared paths that go on with `next`.
+    fn narrow(self, next: &[u8]) -> Self {
+        let from = self.declared.partition_point(|p| &p[self.len..] < next);
+        let rest = &self.declared[from..];
+        let to = rest.partition_point(|p| p[self.len..].starts_with(next));
+        Self {
+            declared: &rest[..to],
+            len: self.len + next.len(),
         }
-        Value::Array(items) => {
-            for (index, child) in items.iter().enumerate() {
-                let child_path = if path.is_empty() {
-                    index.to_string()
-                } else {
-                    format!("{path}.{index}")
-                };
-                push_unlisted_leaves(child, &child_path, declared, unlisted, failures);
+    }
+
+    /// The match for the child called `name`.
+    fn child(self, name: &str) -> Self {
+        let parent = if self.len > 0 {
+            self.narrow(b".")
+        } else {
+            self
+        };
+        parent.narrow(name.as_bytes())
+    }
+
+    /// Whether the path of the value is itself declared. It sorts before every
+    /// longer path that starts with it.
+    fn is_declared(self) -> bool {
+        self.declared.first().is_some_and(|p| p.len() == self.len)
+    }
+}
+
+/// The walk that reports every unlisted leaf.
+///
+/// Each step compares only its own name with a few declared paths, so no name
+/// is read again for the values below it.
+struct UnlistedWalk<'a> {
+    unlisted: usize,
+    failures: &'a mut Vec<VerifyFailure>,
+}
+
+impl UnlistedWalk<'_> {
+    fn visit(&mut self, value: &Value, matching: Matching<'_, '_>) {
+        match value {
+            Value::Object(map) => {
+                for (key, child) in map {
+                    self.visit(child, matching.child(key));
+                }
             }
-        }
-        leaf => {
-            let empty = leaf.is_null() || leaf.as_str().is_some_and(|s| s.trim().is_empty());
-            if empty || declared.contains(path) {
-                return;
+            Value::Array(items) => {
+                for (index, child) in items.iter().enumerate() {
+                    self.visit(child, matching.child(&index.to_string()));
+                }
             }
-            failures.push(VerifyFailure {
-                field: unlisted_field(*unlisted),
-                reason: "unlisted snapshot leaf rejected".into(),
-            });
-            *unlisted += 1;
+            leaf => {
+                let empty = leaf.is_null() || leaf.as_str().is_some_and(|s| s.trim().is_empty());
+                if empty || matching.is_declared() {
+                    return;
+                }
+                self.failures.push(VerifyFailure {
+                    field: unlisted_field(self.unlisted),
+                    reason: "unlisted snapshot leaf rejected".into(),
+                });
+                self.unlisted += 1;
+            }
         }
     }
 }
@@ -228,3 +271,7 @@ mod verify_tests;
 #[cfg(test)]
 #[path = "verify_edge_tests.rs"]
 mod verify_edge_tests;
+
+#[cfg(test)]
+#[path = "verify_walk_tests.rs"]
+mod verify_walk_tests;

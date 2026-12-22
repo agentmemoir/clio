@@ -198,3 +198,18 @@ fn non_secret_run_preview_discloses_no_edge_characters() {
         "the prose around the run is still visible"
     );
 }
+
+#[test]
+fn a_known_prefix_is_measured_from_the_first_of_its_run() {
+    let body = "a".repeat(24);
+    // A prefix repeated inside a body, one after a finished run, and one that
+    // follows a run too short to be a key.
+    for text in [
+        format!("sk-sk-{body}"),
+        format!("sk-short sk-{body}"),
+        format!("sk-sk- then sk-{body}"),
+    ] {
+        assert!(detect_noise(&text).secret_hit(), "{text}");
+    }
+    assert!(!detect_noise("sk-sk-sk-").secret_hit());
+}

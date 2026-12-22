@@ -1,0 +1,1 @@
+Masking secrets in a JSON document, checking a snapshot for unlisted values, scoring text for known key formats and finding the end of an HTTP request head now take time in step with the size of the input. The masked output, the verification results and the scores are unchanged.
