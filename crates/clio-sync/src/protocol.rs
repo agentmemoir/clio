@@ -238,7 +238,7 @@ pub struct PullResponse {
 /// Cursors are opaque to clients; only the issuing peer decodes them.
 ///
 /// # Errors
-/// Malformed token or checksum mismatch.
+/// Malformed token, a sequence some store cannot hold, or checksum mismatch.
 pub fn decode_cursor(token: &str, bank: &str) -> Result<i64, AmError> {
     let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(token)
@@ -248,16 +248,16 @@ pub fn decode_cursor(token: &str, bank: &str) -> Result<i64, AmError> {
     let (seq, sum) = text
         .split_once(':')
         .ok_or_else(|| AmError::new(ErrorCode::InvalidArgument, "malformed sync cursor"))?;
-    let seq: i64 = seq
+    let seq: i32 = seq // the Postgres journal sequence is a 32-bit column
         .parse()
         .map_err(|_| AmError::new(ErrorCode::InvalidArgument, "malformed sync cursor"))?;
-    if checksum(bank, seq) != sum {
+    if checksum(bank, seq.into()) != sum {
         return Err(AmError::new(
             ErrorCode::InvalidArgument,
             "sync cursor checksum mismatch",
         ));
     }
-    Ok(seq)
+    Ok(seq.into())
 }
 
 /// Encode a sequence number as an opaque per-bank cursor token.

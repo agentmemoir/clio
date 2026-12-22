@@ -87,7 +87,7 @@ pub(crate) fn decode_push(
         ));
     }
     let mut payload: Value = serde_json::from_str(body)
-        .map_err(|e| AmError::new(ErrorCode::InvalidArgument, format!("bad push body: {e}")))?;
+        .map_err(|_| AmError::new(ErrorCode::InvalidArgument, "bad push body"))?;
     let bank = payload
         .get("bank")
         .and_then(Value::as_str)
@@ -106,7 +106,7 @@ pub(crate) fn decode_push(
         .into_iter()
         .map(serde_json::from_value)
         .collect::<Result<Vec<SyncMutation>, _>>()
-        .map_err(|e| AmError::new(ErrorCode::InvalidArgument, format!("bad mutation: {e}")))?;
+        .map_err(|_| AmError::new(ErrorCode::InvalidArgument, "bad mutation"))?;
     if mutations
         .iter()
         .any(|m| serialized_len(m) > MAX_PUSH_ROW_BYTES)

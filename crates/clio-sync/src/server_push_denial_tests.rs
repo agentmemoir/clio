@@ -287,9 +287,9 @@ fn a_bank_token_without_erasure_privilege_cannot_record_a_denial() {
     s.server.stop();
 }
 
-/// A push the authority refuses mid-batch answers with the refusal's own code
-/// and message, so a client can tell a damaged authority (`config_corrupt`)
-/// from a transient storage failure; nothing is applied behind the refusal.
+/// A push the authority refuses mid-batch answers with the refusal's own code,
+/// so a client can tell a damaged authority (`config_corrupt`) from a transient
+/// storage failure; nothing is applied behind the refusal.
 /// The row rides as a denial carrier, the one plaintext shape the route
 /// accepts, so the authority is consulted and the refusal under test is its
 /// own rather than the route's.
@@ -305,11 +305,7 @@ fn a_push_refused_by_an_unreadable_authority_answers_its_own_code() {
         value["code"], "config_corrupt",
         "the authority refusal keeps its code: {value}"
     );
-    let message = value["message"].as_str().unwrap_or_default();
-    assert!(
-        message.contains("denial authority is unavailable"),
-        "the authority's own refusal travels, not a generic one: {value}"
-    );
+    assert_eq!(value["message"], "push could not be recorded", "{value}");
     assert!(
         s.store
             .journal_get("b-a", &op.sync_mutation_id)

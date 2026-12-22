@@ -1,0 +1,1 @@
+The sync server now answers a pull or push it cannot read, including a bad or out-of-range pull cursor, with a 400 and a JSON error instead of closing the connection without a response. A push the server cannot record gets a 500 with a JSON error that keeps the error code and no longer quotes the store.
