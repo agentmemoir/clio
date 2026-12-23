@@ -361,7 +361,7 @@ fn belief_context_rule_omitted_preserves_and_differing_corrects() {
 fn belief_shredded_subject_dead_letters() {
     let (store, _kms) = fixture();
     store
-        .upsert_subject_key_ref("s-gone", "shredded", "shredded")
+        .upsert_subject_key_ref("b-rec", "s-gone", "shredded", "shredded")
         .expect("shred marker");
     let m = mut_for(
         "m-bs",

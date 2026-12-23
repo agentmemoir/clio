@@ -281,11 +281,11 @@ fn subject_is_shredded_only_for_a_shredded_subject_key() {
     let store = store();
     assert!(!store.subject_is_shredded("subj-absent").expect("probe"));
     store
-        .upsert_subject_key_ref("subj-live", "dek-live", "active")
+        .upsert_subject_key_ref("b", "subj-live", "dek-live", "active")
         .expect("key");
     assert!(!store.subject_is_shredded("subj-live").expect("probe"));
     store
-        .upsert_subject_key_ref("subj-gone", "dek-gone", "shredded")
+        .upsert_subject_key_ref("b", "subj-gone", "dek-gone", "shredded")
         .expect("key");
     assert!(store.subject_is_shredded("subj-gone").expect("probe"));
 }

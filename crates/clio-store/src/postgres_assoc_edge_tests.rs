@@ -136,10 +136,10 @@ fn postgres_validation_empty_cipher() {
         ErrorCode::UnreadableContent
     );
     store
-        .upsert_subject_key_ref("s2", "local:s2:v1", "active")
+        .upsert_subject_key_ref("b", "s2", "local:s2:v1", "active")
         .unwrap();
     store
-        .upsert_subject_key_ref("s2", "local:s2:v1", "shredded")
+        .upsert_subject_key_ref("b", "s2", "local:s2:v1", "shredded")
         .unwrap();
     let shredded_hits = store.knn("b", &vec![0.0_f32; EMBEDDING_DIMS], 0).unwrap();
     assert!(shredded_hits.is_empty(), "{shredded_hits:?}");
@@ -181,7 +181,7 @@ fn postgres_sql_errors_via_empty_schema() {
     assert!(store.knn("b", &vec![0.0_f32; EMBEDDING_DIMS], 1).is_err());
     assert!(
         store
-            .upsert_subject_key_ref("s", "local:s:v1", "active")
+            .upsert_subject_key_ref("b", "s", "local:s:v1", "active")
             .is_err()
     );
     assert!(store.inspect_content_ciphertext("b", "x").is_err());

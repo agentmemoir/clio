@@ -28,6 +28,7 @@ use crate::item_persist::{
 };
 use crate::migrate::{IntoAmError, close_stamp, refuse_close_before_start};
 use crate::sqlite::SqliteStore;
+use crate::subject_slot::{begin_subject_write, record_subject_key_sqlite};
 use clio_types::{AmError, ErrorCode, MemoryItem};
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -46,13 +47,6 @@ impl SqliteStore {
         }
         require_actor(&spec.actor)?;
         spec.new_item.validate()?;
-        let dek_ref = self.kms().ensure_dek(&spec.new_item.subject_id)?;
-        let cipher = seal_dual(
-            self.kms().as_ref(),
-            &spec.new_item.id,
-            &spec.new_item.subject_id,
-            &spec.new_item,
-        )?;
         let (category, episodic_type) = kind_columns(&spec.new_item);
         let source_type = source_type_sql(&spec.new_item);
         let ts = spec.timestamp.clone();
@@ -69,7 +63,10 @@ impl SqliteStore {
             "corrects_item_id",
         );
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("correct begin")?;
+            let tx = begin_subject_write(conn, "correct begin")?;
+            let new_item = &spec.new_item;
+            let key = self.subject_key(&tx, &new_item.bank_id, &new_item.subject_id)?;
+            let cipher = seal_dual(self.kms().as_ref(), &new_item.id, &key.slot, new_item)?;
             let prior: Option<(
                 Option<String>,
                 Option<String>,
@@ -132,22 +129,12 @@ impl SqliteStore {
                 // Lost a concurrent supersession race; nothing was written.
                 return Ok(already_superseded(spec));
             }
-            let sk_rows = tx
-                .execute(
-                    "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at)
-                 VALUES (?1, ?2, 'active', ?3, ?3)
-                 ON CONFLICT(subject_id) DO UPDATE SET
-                   dek_ref = excluded.dek_ref,
-                   status = 'active',
-                   shredded_at = NULL,
-                   updated_at = excluded.updated_at
-                   WHERE subject_keys.shredded_at IS NULL",
-                    params![spec.new_item.subject_id, dek_ref, spec.new_item.created_at],
-                )
-                .am("subject_keys upsert")?;
-            crate::item_persist::check_subject_reactivation(
-                sk_rows as u64,
-                &spec.new_item.subject_id,
+            record_subject_key_sqlite(
+                &tx,
+                &new_item.bank_id,
+                &new_item.subject_id,
+                &key.dek_ref,
+                &new_item.created_at,
             )?;
             map_item_insert(
                 tx.execute(

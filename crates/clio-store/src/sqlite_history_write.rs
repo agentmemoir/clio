@@ -26,6 +26,7 @@ use crate::item_persist::{
 };
 use crate::migrate::{IntoAmError, now_iso};
 use crate::sqlite::SqliteStore;
+use crate::subject_slot::{begin_subject_write, record_subject_key_sqlite};
 use clio_types::{AmError, ErrorCode, FailureRecord, MemoryItem, TaskRecord};
 use rusqlite::{Transaction, params};
 
@@ -50,7 +51,7 @@ fn map_history_insert(result: Result<u64, rusqlite::Error>) -> Result<(), AmErro
     }
 }
 
-/// Upsert `subject_keys` and insert the encrypted carrier item row.
+/// Record the subject's key row and insert the encrypted carrier item row.
 fn insert_carrier(
     tx: &Transaction<'_>,
     item: &MemoryItem,
@@ -58,20 +59,7 @@ fn insert_carrier(
     dek_ref: &str,
     ts: &str,
 ) -> Result<(), AmError> {
-    let sk_rows = tx
-        .execute(
-            "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at)
-         VALUES (?1, ?2, 'active', ?3, ?3)
-         ON CONFLICT(subject_id) DO UPDATE SET
-           dek_ref = excluded.dek_ref,
-           status = 'active',
-           shredded_at = NULL,
-           updated_at = excluded.updated_at
-           WHERE subject_keys.shredded_at IS NULL",
-            params![item.subject_id, dek_ref, ts],
-        )
-        .am("subject_keys upsert")?;
-    crate::item_persist::check_subject_reactivation(sk_rows as u64, &item.subject_id)?;
+    record_subject_key_sqlite(tx, &item.bank_id, &item.subject_id, dek_ref, ts)?;
     let (category, episodic_type) = kind_columns(item);
     let source_type = source_type_sql(item);
     map_item_insert(
@@ -268,31 +256,26 @@ impl SqliteStore {
         validate_task_carrier(item, draft)?;
         require_nonempty(&item.bank_id, "bank_id")?;
         require_nonempty(&draft.task_id, "task_id")?;
-        let dek_ref = self.kms().ensure_dek(&item.subject_id)?;
-        let cipher = seal_dual(self.kms().as_ref(), &item.id, &item.subject_id, item)?;
-        let definition = seal_history_text(
-            self.kms().as_ref(),
-            "task.definition",
-            &draft.id,
-            &item.subject_id,
-            &draft.definition,
-        )?;
-        let steps = seal_steps(
-            self.kms().as_ref(),
-            "task.steps",
-            &draft.id,
-            &item.subject_id,
-            &draft.steps,
-        )?;
         let version = self.with_conn(|conn| {
-            let tx = conn.transaction().am("task upsert begin")?;
+            let tx = begin_subject_write(conn, "task upsert begin")?;
+            let key = self.subject_key(&tx, &item.bank_id, &item.subject_id)?;
+            let kms = self.kms().as_ref();
+            let cipher = seal_dual(kms, &item.id, &key.slot, item)?;
+            let definition = seal_history_text(
+                kms,
+                "task.definition",
+                &draft.id,
+                &key.slot,
+                &draft.definition,
+            )?;
+            let steps = seal_steps(kms, "task.steps", &draft.id, &key.slot, &draft.steps)?;
             let version = commit_task_upsert_tx(
                 &tx,
                 item,
                 draft,
                 actor,
                 &cipher,
-                &dek_ref,
+                &key.dek_ref,
                 &definition,
                 &steps,
             )?;
@@ -316,31 +299,27 @@ impl SqliteStore {
         draft.validate()?;
         require_actor(actor)?;
         validate_failure_carrier(item, draft)?;
-        let dek_ref = self.kms().ensure_dek(&item.subject_id)?;
-        let cipher = seal_dual(self.kms().as_ref(), &item.id, &item.subject_id, item)?;
-        let what_failed = seal_history_text(
-            self.kms().as_ref(),
-            "failure.what_failed",
-            &draft.id,
-            &item.subject_id,
-            &draft.what_failed,
-        )?;
-        let lesson = seal_history_text(
-            self.kms().as_ref(),
-            "failure.lesson",
-            &draft.id,
-            &item.subject_id,
-            &draft.lesson,
-        )?;
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("failure record begin")?;
+            let tx = begin_subject_write(conn, "failure record begin")?;
+            let key = self.subject_key(&tx, &item.bank_id, &item.subject_id)?;
+            let kms = self.kms().as_ref();
+            let cipher = seal_dual(kms, &item.id, &key.slot, item)?;
+            let what_failed = seal_history_text(
+                kms,
+                "failure.what_failed",
+                &draft.id,
+                &key.slot,
+                &draft.what_failed,
+            )?;
+            let lesson =
+                seal_history_text(kms, "failure.lesson", &draft.id, &key.slot, &draft.lesson)?;
             commit_failure_record_tx(
                 &tx,
                 item,
                 draft,
                 actor,
                 &cipher,
-                &dek_ref,
+                &key.dek_ref,
                 &what_failed,
                 &lesson,
             )?;

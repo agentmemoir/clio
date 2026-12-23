@@ -111,10 +111,10 @@ fn sqlite_knn_filters_other_bank_and_active_key_ref() {
     let hits = store.knn("bank-a", &q, 2).unwrap();
     assert!(hits.iter().all(|h| h.item_id == "a1"));
     store
-        .upsert_subject_key_ref("s", "local:s:v1", "active")
+        .upsert_subject_key_ref("b", "s", "local:s:v1", "active")
         .unwrap();
     store
-        .upsert_subject_key_ref("s", "local:s:v1", "shredded")
+        .upsert_subject_key_ref("b", "s", "local:s:v1", "shredded")
         .unwrap();
     assert!(
         store
@@ -212,7 +212,7 @@ fn sqlite_sql_errors_after_drop() {
     );
     assert!(
         store
-            .upsert_subject_key_ref("s", "local:s:v1", "active")
+            .upsert_subject_key_ref("b", "s", "local:s:v1", "active")
             .is_err()
     );
 }

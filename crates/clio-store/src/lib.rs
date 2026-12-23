@@ -223,6 +223,7 @@ mod sqlite_window;
 mod store;
 mod store_lock;
 mod store_lock_pids;
+mod subject_slot;
 mod sync_records;
 mod sync_store;
 #[path = "sync_store_rows.rs"]

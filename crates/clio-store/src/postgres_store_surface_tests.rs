@@ -398,10 +398,10 @@ fn subject_key_refs_and_ciphertext_inspection() {
     let subject = unique("surface-key");
     let dek_ref = format!("local:{subject}:v1");
     store
-        .upsert_subject_key_ref(&subject, &dek_ref, "active")
+        .upsert_subject_key_ref("b-key", &subject, &dek_ref, "active")
         .unwrap();
     store
-        .upsert_subject_key_ref(&subject, &dek_ref, "shredded")
+        .upsert_subject_key_ref("b-key", &subject, &dek_ref, "shredded")
         .unwrap();
 
     let bank = unique("surface-cipher");

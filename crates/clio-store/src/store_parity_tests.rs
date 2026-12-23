@@ -138,7 +138,7 @@ pub fn run_parity_suite(store: &dyn Store, kms: &dyn DekProvider) {
         ErrorCode::ErasedSubject
     );
     store
-        .upsert_subject_key_ref(&subject, "local:x:v1", "shredded")
+        .upsert_subject_key_ref(&bank_a, &subject, "local:x:v1", "shredded")
         .unwrap();
     let diag = kms.diagnose_masked(&subject);
     assert!(diag.contains("shredded"));

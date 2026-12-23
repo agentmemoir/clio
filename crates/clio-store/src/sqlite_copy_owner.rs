@@ -24,8 +24,8 @@
 use crate::copy_owner::{CopyOwnerStore, CopyTable, OwnedCopy};
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
-use crate::sqlite_memory::subject_is_shredded_sqlite;
 use crate::sqlite_sync_rows::{read_dlq_row, read_journal_row};
+use crate::subject_slot::subject_is_shredded_sqlite;
 use crate::sync_store::{DLQ_COLS, JOURNAL_COLS, SyncDeadLetterRow, SyncJournalRow};
 use crate::triple_cipher::object_matches;
 use clio_types::AmError;
@@ -117,7 +117,7 @@ impl CopyOwnerStore for SqliteStore {
             for copy in copies {
                 let mut erased = false;
                 for subject in &copy.owner.subjects {
-                    erased = erased || subject_is_shredded_sqlite(&tx, subject)?;
+                    erased = erased || subject_is_shredded_sqlite(&tx, &copy.bank_id, subject)?;
                 }
                 if erased {
                     tx.execute(

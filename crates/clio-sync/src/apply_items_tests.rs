@@ -138,7 +138,7 @@ fn an_item_payload_id_must_match_the_envelope_entity() {
 fn t24_09_erased_subject_resurrection_dead_letters() {
     let (store, _kms) = fixture();
     store
-        .upsert_subject_key_ref("subj-gone", "shredded", "shredded")
+        .upsert_subject_key_ref("b-erase", "subj-gone", "shredded", "shredded")
         .expect("shred marker");
     let m = env(
         "m-res",

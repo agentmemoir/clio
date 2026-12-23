@@ -40,15 +40,20 @@ use crate::sqlite_memory::{active_item_id_by_subject_tx, create_memory_item_tx};
 use crate::sqlite_persona::{put_preference_state_tx_audited, put_stable_entry_tx_audited};
 use crate::sqlite_triple::commit_triple_add_tx;
 use crate::sqlite_triple_invalidate::invalidate_item_tx;
+use crate::subject_slot::{SubjectKey, begin_subject_write};
 use clio_types::{AmError, ErrorCode};
 
 impl SqliteStore {
     /// Validate + seal an admitted carrier item (batch prelude).
-    fn seal_item(&self, item: &clio_types::MemoryItem) -> Result<(String, String), AmError> {
+    fn seal_item(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        item: &clio_types::MemoryItem,
+    ) -> Result<(String, SubjectKey), AmError> {
         item.validate()?;
-        let dek_ref = self.kms().ensure_dek(&item.subject_id)?;
-        let cipher = seal_dual(self.kms().as_ref(), &item.id, &item.subject_id, item)?;
-        Ok((cipher, dek_ref))
+        let key = self.subject_key(tx, &item.bank_id, &item.subject_id)?;
+        let cipher = seal_dual(self.kms().as_ref(), &item.id, &key.slot, item)?;
+        Ok((cipher, key))
     }
 }
 
@@ -61,7 +66,7 @@ impl BatchStore for SqliteStore {
             ));
         }
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("batch begin")?;
+            let tx = begin_subject_write(conn, "batch begin")?;
             for write in writes {
                 apply_one(self, &tx, write)?;
             }
@@ -80,8 +85,8 @@ fn apply_one(
 ) -> Result<(), AmError> {
     match write {
         BatchWrite::CreateItem { item, actor } => {
-            let (cipher, dek_ref) = store.seal_item(item)?;
-            create_memory_item_tx(tx, item, &cipher, &dek_ref, actor)
+            let (cipher, key) = store.seal_item(tx, item)?;
+            create_memory_item_tx(tx, item, &cipher, &key.dek_ref, actor)
         }
         BatchWrite::CanonicalPut { item, key, actor } => {
             let prior = active_item_id_by_subject_tx(tx, &item.bank_id, &item.subject_id)?
@@ -97,8 +102,8 @@ fn apply_one(
                     actor,
                 )?;
             }
-            let (cipher, dek_ref) = store.seal_item(item)?;
-            create_memory_item_tx(tx, item, &cipher, &dek_ref, actor)?;
+            let (cipher, subject_key) = store.seal_item(tx, item)?;
+            create_memory_item_tx(tx, item, &cipher, &subject_key.dek_ref, actor)?;
             record_audit_event_tx(
                 tx,
                 &item.bank_id,
@@ -132,17 +137,17 @@ fn apply_one(
                     "triple carrier item must have episodic_type=triple",
                 ));
             }
-            let (cipher, dek_ref) = store.seal_item(item)?;
+            let (cipher, key) = store.seal_item(tx, item)?;
             let object_cipher = crate::triple_cipher::seal_object(
                 store.kms().as_ref(),
                 &edge.id,
-                &item.subject_id,
+                &key.slot,
                 &edge.object,
             )?;
             let seal = crate::triple_cipher::TripleSeal {
                 carrier: &cipher,
                 object: &object_cipher,
-                dek_ref: &dek_ref,
+                dek_ref: &key.dek_ref,
             };
             commit_triple_add_tx(tx, item, edge, *supersede, actor, &seal)?;
             Ok(())
@@ -171,19 +176,19 @@ fn apply_one(
             record,
             actor,
         } => {
-            let (cipher, dek_ref) = store.seal_item(item)?;
+            let (cipher, key) = store.seal_item(tx, item)?;
             let definition = seal_history_text(
                 store.kms().as_ref(),
                 "task.definition",
                 &record.id,
-                &item.subject_id,
+                &key.slot,
                 &record.definition,
             )?;
             let steps = seal_steps(
                 store.kms().as_ref(),
                 "task.steps",
                 &record.id,
-                &item.subject_id,
+                &key.slot,
                 &record.steps,
             )?;
             commit_task_upsert_tx(
@@ -192,7 +197,7 @@ fn apply_one(
                 record,
                 actor,
                 &cipher,
-                &dek_ref,
+                &key.dek_ref,
                 &definition,
                 &steps,
             )?;
@@ -203,19 +208,19 @@ fn apply_one(
             record,
             actor,
         } => {
-            let (cipher, dek_ref) = store.seal_item(item)?;
+            let (cipher, key) = store.seal_item(tx, item)?;
             let what_failed = seal_history_text(
                 store.kms().as_ref(),
                 "failure.what_failed",
                 &record.id,
-                &item.subject_id,
+                &key.slot,
                 &record.what_failed,
             )?;
             let lesson = seal_history_text(
                 store.kms().as_ref(),
                 "failure.lesson",
                 &record.id,
-                &item.subject_id,
+                &key.slot,
                 &record.lesson,
             )?;
             commit_failure_record_tx(
@@ -224,7 +229,7 @@ fn apply_one(
                 record,
                 actor,
                 &cipher,
-                &dek_ref,
+                &key.dek_ref,
                 &what_failed,
                 &lesson,
             )?;
@@ -272,7 +277,7 @@ fn apply_one(
             put_assoc_edge_tx(tx, edge)
         }
         BatchWrite::UpsertMemoryItem { item, actor } => {
-            let (cipher, _dek_ref) = store.seal_item(item)?;
+            let (cipher, _key) = store.seal_item(tx, item)?;
             update_memory_item_sqlite_tx(tx, item, &cipher, actor)
         }
         BatchWrite::PutOpaqueItem { item, .. } => put_opaque_item_sqlite_tx(tx, item),
@@ -295,27 +300,28 @@ fn apply_one(
         }
         BatchWrite::CreateBelief { belief, actor } => {
             validate_belief_create(belief, actor)?;
-            let dek_ref = store.kms().ensure_dek(&belief.subject_id)?;
+            let key = store.subject_key(tx, &belief.bank_id, &belief.subject_id)?;
             let cipher = seal_proposition(
                 store.kms().as_ref(),
                 &belief.id,
-                &belief.subject_id,
+                &key.slot,
                 &belief.proposition,
             )?;
             let context_cipher = seal_belief_context(
                 store.kms().as_ref(),
                 &belief.id,
-                &belief.subject_id,
+                &key.slot,
                 belief.context.as_deref(),
             )?;
-            let key = crate::belief_key::stored_key(store.kms().as_ref(), &belief.proposition)?;
+            let blind_key =
+                crate::belief_key::stored_key(store.kms().as_ref(), &belief.proposition)?;
             create_belief_sqlite_tx(
                 tx,
                 belief,
                 &cipher,
                 context_cipher.as_deref(),
-                &dek_ref,
-                &key,
+                &key.dek_ref,
+                &blind_key,
                 actor,
             )
         }

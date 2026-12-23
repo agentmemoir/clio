@@ -253,7 +253,7 @@ fn a_refused_store_write_leaves_no_untracked_unit() {
     // item+record transaction now refuses. The read path still works, so the
     // failure is the write and not the scan.
     store
-        .upsert_subject_key_ref("subj", "local:dead:v1", "shredded")
+        .upsert_subject_key_ref("bank", "subj", "local:dead:v1", "shredded")
         .unwrap();
     assert!(
         store.get_memory_item("bank", "hub").unwrap().is_some(),

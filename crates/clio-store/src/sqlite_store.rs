@@ -25,6 +25,7 @@ use crate::model::{AssocEdgeRecord, KnnHit, VectorSlot};
 use crate::sqlite::SqliteStore;
 use crate::sqlite_knn::knn_in_bank;
 use crate::store::Store;
+use crate::subject_slot::begin_subject_write;
 use crate::vector_backend;
 use clio_types::{AmError, MemoryItem};
 use rusqlite::{OptionalExtension, params};
@@ -165,6 +166,7 @@ impl Store for SqliteStore {
 
     fn upsert_subject_key_ref(
         &self,
+        bank_id: &str,
         subject_id: &str,
         dek_ref: &str,
         status: &str,
@@ -176,18 +178,30 @@ impl Store for SqliteStore {
             None
         };
         self.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO subject_keys (subject_id, dek_ref, status, shredded_at, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)
-                 ON CONFLICT(subject_id) DO UPDATE SET
-                   dek_ref = excluded.dek_ref,
-                   status = excluded.status,
-                   shredded_at = excluded.shredded_at,
-                   updated_at = excluded.updated_at",
-                params![subject_id, dek_ref, status, shredded, ts],
-            )
-            .am("subject_keys")?;
-            Ok(())
+            let tx = begin_subject_write(conn, "subject_keys begin")?;
+            let own_rows = tx
+                .execute(
+                    "UPDATE subject_bank_keys
+                     SET dek_ref = ?3, status = ?4, shredded_at = ?5, updated_at = ?6
+                     WHERE bank_id = ?1 AND subject_id = ?2",
+                    params![bank_id, subject_id, dek_ref, status, shredded, ts],
+                )
+                .am("subject_bank_keys")?;
+            if own_rows == 0 {
+                tx.execute(
+                    "INSERT INTO subject_keys
+                       (subject_id, dek_ref, status, shredded_at, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+                     ON CONFLICT(subject_id) DO UPDATE SET
+                       dek_ref = excluded.dek_ref,
+                       status = excluded.status,
+                       shredded_at = excluded.shredded_at,
+                       updated_at = excluded.updated_at",
+                    params![subject_id, dek_ref, status, shredded, ts],
+                )
+                .am("subject_keys")?;
+            }
+            tx.commit().am("subject_keys commit")
         })
     }
 

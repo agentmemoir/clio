@@ -212,7 +212,7 @@ fn postgres_list_tombstones_returns_rows_for_the_bank() {
     let key_only = unique("key-only");
     store.kms().ensure_dek(&key_only).unwrap();
     store
-        .upsert_subject_key_ref(&key_only, "local:key-only:v1", "active")
+        .upsert_subject_key_ref(&bank, &key_only, "local:key-only:v1", "active")
         .unwrap();
     let key_request = unique("req");
     store

@@ -23,6 +23,7 @@ use crate::item_persist::{
 };
 use crate::migrate::{IntoAmError, now_iso};
 use crate::sqlite::SqliteStore;
+use crate::subject_slot::{begin_subject_write, record_subject_key_sqlite};
 use clio_types::{
     AmError, EpisodicType, EpistemicKind, ItemKind, MemoryItem, SemanticCategory, SourceType,
 };
@@ -61,25 +62,6 @@ type ItemRow = (
     String,
     String,
 );
-
-/// Return whether `subject_id` has been crypto-shredded.
-///
-/// A missing `subject_keys` row is not treated as erased, because erasure
-/// retains a shredded row; returning `false` for a missing row is deliberate.
-pub(crate) fn subject_is_shredded_sqlite(
-    conn: &rusqlite::Connection,
-    subject_id: &str,
-) -> Result<bool, AmError> {
-    conn.query_row(
-        "SELECT EXISTS (
-            SELECT 1 FROM subject_keys
-            WHERE subject_id = ?1 AND shredded_at IS NOT NULL
-        )",
-        rusqlite::params![subject_id],
-        |row| row.get::<_, bool>(0),
-    )
-    .am("check subject erasure")
-}
 
 /// Read the shared column projection from one row.
 fn map_item_columns(r: &rusqlite::Row<'_>) -> rusqlite::Result<ItemRow> {
@@ -161,7 +143,7 @@ fn map_item_row(
     }))
 }
 
-/// Transaction-scoped item create: subject_keys upsert + items insert +
+/// Transaction-scoped item create: key-row write + items insert +
 /// audit row + index-pending enqueue. Shared by the single-op path and the
 /// atomic batch executor (`batch_sqlite`).
 pub(crate) fn create_memory_item_tx(
@@ -180,20 +162,7 @@ pub(crate) fn create_memory_item_tx(
         params![item.bank_id, item.created_at],
     )
     .am("bank register")?;
-    let sk_rows = tx
-        .execute(
-            "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at)
-         VALUES (?1, ?2, 'active', ?3, ?3)
-         ON CONFLICT(subject_id) DO UPDATE SET
-           dek_ref = excluded.dek_ref,
-           status = 'active',
-           shredded_at = NULL,
-           updated_at = excluded.updated_at
-           WHERE subject_keys.shredded_at IS NULL",
-            params![item.subject_id, dek_ref, ts],
-        )
-        .am("subject_keys upsert")?;
-    crate::item_persist::check_subject_reactivation(sk_rows as u64, &item.subject_id)?;
+    record_subject_key_sqlite(tx, &item.bank_id, &item.subject_id, dek_ref, &ts)?;
     map_item_insert(
         tx.execute(
             "INSERT INTO items (
@@ -280,11 +249,11 @@ impl SqliteStore {
     ) -> Result<(), AmError> {
         item.validate()?;
         require_actor(actor)?;
-        let dek_ref = self.kms().ensure_dek(&item.subject_id)?;
-        let cipher = seal_dual(self.kms().as_ref(), &item.id, &item.subject_id, item)?;
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("item create begin")?;
-            create_memory_item_tx(&tx, item, &cipher, &dek_ref, actor)?;
+            let tx = begin_subject_write(conn, "item create begin")?;
+            let key = self.subject_key(&tx, &item.bank_id, &item.subject_id)?;
+            let cipher = seal_dual(self.kms().as_ref(), &item.id, &key.slot, item)?;
+            create_memory_item_tx(&tx, item, &cipher, &key.dek_ref, actor)?;
             tx.commit().am("item create commit")?;
             Ok(())
         })
@@ -298,10 +267,10 @@ impl SqliteStore {
     ) -> Result<(), AmError> {
         item.validate()?;
         require_actor(actor)?;
-        let _ = self.kms().ensure_dek(&item.subject_id)?;
-        let cipher = seal_dual(self.kms().as_ref(), &item.id, &item.subject_id, item)?;
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("item update begin")?;
+            let tx = begin_subject_write(conn, "item update begin")?;
+            let key = self.subject_key(&tx, &item.bank_id, &item.subject_id)?;
+            let cipher = seal_dual(self.kms().as_ref(), &item.id, &key.slot, item)?;
             crate::item_update::update_memory_item_sqlite_tx(&tx, item, &cipher, actor)?;
             tx.commit().am("item update commit")?;
             Ok(())

@@ -22,6 +22,7 @@
 use crate::migrate::IntoAmError;
 use crate::model::ItemIdentity;
 use crate::sqlite::SqliteStore;
+use crate::subject_slot::begin_subject_write;
 use clio_types::{AmError, ErrorCode};
 use rusqlite::{OptionalExtension, params};
 
@@ -80,7 +81,7 @@ impl SqliteStore {
         let ts = crate::migrate::now_iso8601();
         let detail = serde_json::json!({ "reason": reason }).to_string();
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("discard begin")?;
+            let tx = begin_subject_write(conn, "discard begin")?;
             let row: Option<(Option<String>, String, Option<String>)> = tx
                 .query_row(
                     "SELECT category, epistemic_kind, discarded_at FROM items

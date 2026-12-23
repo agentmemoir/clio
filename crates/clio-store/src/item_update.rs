@@ -96,7 +96,7 @@ pub(crate) fn update_memory_item_sqlite_tx(
     if stored != item.subject_id {
         return Err(crate::item_persist::subject_immutable_err(&item.id));
     }
-    if crate::sqlite_memory::subject_is_shredded_sqlite(tx, &stored)? {
+    if crate::subject_slot::subject_is_shredded_sqlite(tx, &item.bank_id, &stored)? {
         return Err(crate::item_persist::shredded_subject_err(&stored));
     }
     let (valid_from, valid_until): (String, Option<String>) = tx

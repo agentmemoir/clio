@@ -75,7 +75,7 @@ fn an_edge_to_an_erased_subject_is_refused(store: &dyn Store, bank: &str, erased
             .expect("seed an endpoint");
     }
     store
-        .upsert_subject_key_ref(erased, "shredded", "shredded")
+        .upsert_subject_key_ref(bank, erased, "shredded", "shredded")
         .expect("shred the subject");
     let (a, b, gone) = (
         format!("{bank}-live-a"),

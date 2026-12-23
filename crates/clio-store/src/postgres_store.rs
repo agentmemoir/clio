@@ -217,6 +217,7 @@ impl Store for PostgresStore {
 
     fn upsert_subject_key_ref(
         &self,
+        _bank_id: &str,
         subject_id: &str,
         dek_ref: &str,
         status: &str,

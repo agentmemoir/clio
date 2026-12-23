@@ -129,7 +129,7 @@ async fn blocking_adapter_round_trip() {
             .unwrap()
     );
     async_store
-        .upsert_subject_key_ref("s".into(), "local:s:v1".into(), "active".into())
+        .upsert_subject_key_ref("b".into(), "s".into(), "local:s:v1".into(), "active".into())
         .await
         .unwrap();
     assert!(
