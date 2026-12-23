@@ -93,6 +93,26 @@ pub fn explicit_id(bank: &str, a: &str, b: &str, relationship: &str) -> String {
     format!("expl{ID_SEP}{bank}{ID_SEP}{lo}{ID_SEP}{hi}{ID_SEP}{relationship}")
 }
 
+/// The explicit edge id without its relationship text. `None` for any other
+/// id, and for one already cut.
+///
+/// Bank names, item ids and relationships can hold the separator. Only an id with
+/// one bank part, two endpoint parts and one relationship part says where the
+/// relationship starts. An id with more parts is cut after the first part of
+/// its bank.
+pub(crate) fn cut_explicit_id(id: &str) -> Option<&str> {
+    let (_, rest) = id
+        .strip_prefix("expl")?
+        .strip_prefix(ID_SEP)?
+        .split_once(ID_SEP)?;
+    let end = match rest.matches(ID_SEP).count() {
+        0 | 1 => return None,
+        2 => id.len() - rest.rsplit(ID_SEP).next()?.len() - ID_SEP.len_utf8(),
+        _ => id.len() - rest.len() - ID_SEP.len_utf8(),
+    };
+    Some(&id[..end])
+}
+
 /// One saturating growth step `w ← w + η·(1 − w)`, clamped to `[0, 1]`.
 ///
 /// This is **not** the continuous EMA formula `α·x + (1 − α)·prev`.

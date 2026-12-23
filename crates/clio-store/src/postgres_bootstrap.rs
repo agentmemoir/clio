@@ -38,7 +38,7 @@ use clio_types::{AmError, ErrorCode};
 use postgres::Client;
 
 // Increment when the complete bootstrap changes independently of schema_version.
-const PG_BOOTSTRAP_VERSION: &str = "1";
+const PG_BOOTSTRAP_VERSION: &str = "2";
 
 /// Run the open-time schema, trigger, and embedding-space work on one connection.
 ///

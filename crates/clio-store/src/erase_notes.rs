@@ -1,0 +1,169 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for deciding which audit, hygiene-log, and sync
+//! conflict rows keep the free text a caller wrote, in a bank an erasure works
+//! in.
+//!
+//! ## Owns
+//! - The rule: a row keeps its text only when it is about the bank itself, or
+//!   every record it is about is still stored
+//! - The operations that are about a bank and not about a record
+//! - The detail keys that hold free text, as the rewrite SQL also lists them
+//! - The remedy an operator reads when the audit trigger refuses the rewrite
+//!
+//! ## Does not own
+//! - The SQL that reads the stored records and rewrites the rows
+//!   (`sqlite_erase_notes`, `postgres_erase::note_purge`)
+//! - Where an explicit edge id is cut (`assoc`)
+//!
+//! ## Boundary
+//!
+//! Changes to which rows keep their text should normally require changes here.
+//! Changes to the rewrite SQL should not.
+
+use crate::assoc::cut_explicit_id;
+use crate::erase_sync_copies::{ERASED_SYNC_PAYLOAD, KIND_ITEM, SyncErasure};
+use clio_types::AmError;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Replacement for a free-text note about an erased record.
+pub(crate) const ERASED_NOTE: &str = "[erased]";
+
+/// Detail keys that hold caller free text. The rewrite SQL of each backend and
+/// the audit triggers list the same keys.
+pub(crate) const NOTE_KEYS: [&str; 4] = ["reason", "note", "relationship", "edge_id"];
+
+/// Operations about a bank or its configuration. Their rows name no record, so
+/// they keep their text. Any other operation, also one added later, counts as
+/// an operation about a record.
+const BANK_OPERATIONS: [&str; 5] = [
+    "assoc_reinforce",
+    "compliance_erase",
+    "continuous_observe",
+    "hub_distill_complete",
+    "hub_distill_enqueue",
+];
+
+/// Operations on a subject request all start with this. Their rows name the
+/// request, and their reason is a fixed word.
+const REQUEST_OPERATIONS: &str = "subject_request_";
+
+/// The records an erasure destroyed in one bank.
+#[derive(Debug, Default)]
+pub(crate) struct BankNotes<'a> {
+    /// Erased items and purged derived items. Their rows stay in `items`.
+    pub(crate) items: BTreeSet<&'a str>,
+    /// Every erased id.
+    ids: BTreeSet<&'a str>,
+}
+
+/// The records a bank still stores once the erasure has purged it.
+#[derive(Debug, Default)]
+pub(crate) struct Stored {
+    /// Ids of items and beliefs.
+    pub(crate) records: BTreeSet<String>,
+    /// Endpoints of each link, by link id.
+    pub(crate) links: BTreeMap<String, [String; 2]>,
+}
+
+/// Group the erased records by bank. The bank the erasure was asked in is
+/// always there: an earlier erasure can have left notes in it.
+pub(crate) fn notes_by_bank<'a>(
+    erasure: &'a SyncErasure,
+    request_bank: &'a str,
+) -> BTreeMap<&'a str, BankNotes<'a>> {
+    let mut banks: BTreeMap<&str, BankNotes<'_>> = BTreeMap::new();
+    banks.entry(request_bank).or_default();
+    for (bank, kind, id) in &erasure.entities {
+        let notes = banks.entry(bank).or_default();
+        if *kind == KIND_ITEM {
+            notes.items.insert(id);
+        }
+        notes.ids.insert(id);
+    }
+    banks
+}
+
+/// Name the way out when the audit trigger refuses the rewrite: an earlier Clio
+/// version that opens the same database puts its own trigger back, and opening
+/// the database with this version replaces it.
+pub(crate) fn name_trigger_remedy(mut err: AmError) -> AmError {
+    if err.message.contains("append-only") {
+        err.message.push_str(
+            "; an earlier Clio version may have opened this database and put its audit trigger \
+             back. Stop that version, restart this node, then run the erasure again",
+        );
+    }
+    err
+}
+
+/// Whether the rewrite would change a row: its detail holds a free-text key or
+/// is not a JSON object, or its id holds relationship text. A detail with an
+/// escaped NUL counts, because Postgres does not read it as JSON.
+pub(crate) fn holds_text(item_id: Option<&str>, detail: &str) -> bool {
+    item_id.is_some_and(|id| cut_explicit_id(id).is_some())
+        || detail.contains("\\u0000")
+        || match serde_json::from_str(detail) {
+            Ok(Value::Object(keys)) => NOTE_KEYS
+                .iter()
+                .any(|key| keys.get(*key).is_some_and(|text| text != ERASED_NOTE)),
+            _ => detail.replace(' ', "") != ERASED_SYNC_PAYLOAD,
+        }
+}
+
+fn names_any(value: &Value, ids: &BTreeSet<&str>) -> bool {
+    match value {
+        Value::String(text) => ids.contains(text.as_str()),
+        Value::Array(values) => values.iter().any(|value| names_any(value, ids)),
+        Value::Object(keys) => keys.values().any(|value| names_any(value, ids)),
+        _ => false,
+    }
+}
+
+impl BankNotes<'_> {
+    fn is_stored(&self, stored: &Stored, id: &str) -> bool {
+        stored.records.contains(id) && !self.ids.contains(id)
+    }
+
+    /// Whether a link is still stored between two records that are still stored.
+    pub(crate) fn keeps_link(&self, stored: &Stored, id: &str) -> bool {
+        stored
+            .links
+            .get(id)
+            .is_some_and(|ends| ends.iter().all(|end| self.is_stored(stored, end)))
+    }
+
+    /// Whether an audit or hygiene-log row keeps its text. A row that names an
+    /// erased record never does. A row about the bank does. Any other row does
+    /// only when the record or link it is about is still stored, and so is the
+    /// source item its detail names. A row whose record cannot be found does
+    /// not keep its text: the record can be one an erasure destroyed.
+    pub(crate) fn keeps(
+        &self,
+        stored: &Stored,
+        operation: &str,
+        item_id: Option<&str>,
+        detail: &str,
+    ) -> bool {
+        let detail: Value = serde_json::from_str(detail).unwrap_or_default();
+        if item_id.is_some_and(|id| self.ids.contains(id)) || names_any(&detail, &self.ids) {
+            return false;
+        }
+        if BANK_OPERATIONS.contains(&operation) || operation.starts_with(REQUEST_OPERATIONS) {
+            return true;
+        }
+        let source_stays = detail
+            .get("source_id")
+            .is_none_or(|id| id.as_str().is_some_and(|id| self.is_stored(stored, id)));
+        source_stays
+            && item_id.is_some_and(|id| self.is_stored(stored, id) || self.keeps_link(stored, id))
+    }
+}
+
+#[cfg(test)]
+#[path = "erase_notes_tests.rs"]
+mod erase_notes_tests;
