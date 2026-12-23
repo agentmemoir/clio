@@ -10,9 +10,11 @@
 //! - The journal rows, dead letters, and push watermarks of an erased bank
 //! - A bank whose only trace of the subject is a sync copy
 //! - A push, an erasure, and the next push
+//! - One SQLite run of each scenario
 //!
 //! ## Does not own
 //! - That no row of an uncovered bank changes (`sqlite_erase_slot_tests`)
+//! - The PostgreSQL runs (`postgres_erase::slot`)
 //! - Which copies name a subject (`erase_sync_copies_tests`)
 //!
 //! ## Boundary
@@ -23,27 +25,24 @@
 //! Test-only. Never compiled into production builds.
 
 use super::sqlite_erase_slot_fixtures::{
-    WATERMARK, bank_rows, fill, fill_copies, name_shared_slot,
+    EraseStore, Open, WATERMARK, fill, fill_copies, name_shared_slot,
 };
 use crate::ERASED_SYNC_PAYLOAD;
-use crate::compliance_store::ComplianceStore;
+use crate::dek::DekProvider;
 use crate::erase_test_support::{local_kms, spec, unique};
 use crate::push_watermark::decode_watermark;
 use crate::sqlite::SqliteStore;
-use crate::store::Store;
-use crate::subject_slot::subject_slot_fixtures::{
-    LATER, SlotStore, give_own_key, semantic, shred_own_key,
-};
-use crate::sync_store::SyncStore;
+use crate::subject_slot::subject_slot_fixtures::{LATER, give_own_key, semantic, shred_own_key};
 use crate::sync_store_rows::WM_ENTITY_SEP;
 use clio_types::ErrorCode;
+use std::sync::Arc;
 
-fn store() -> SqliteStore {
-    SqliteStore::open_in_memory(local_kms()).unwrap()
+fn in_memory(kms: Arc<dyn DekProvider>) -> SqliteStore {
+    SqliteStore::open_in_memory(kms).unwrap()
 }
 
 /// The stored content of every journal row and dead letter of `bank`.
-fn copies(store: &SqliteStore, bank: &str) -> Vec<String> {
+fn copies(store: &impl EraseStore, bank: &str) -> Vec<String> {
     store.strings(
         "SELECT content_sealed FROM sync_mutations WHERE bank_id = $1
          UNION ALL SELECT envelope_json FROM sync_dead_letter WHERE bank_id = $1",
@@ -54,14 +53,13 @@ fn copies(store: &SqliteStore, bank: &str) -> Vec<String> {
 /// The sync copies follow the slot: a bank with a live slot of its own keeps
 /// them when another bank is erased, and loses them with its own erasure. A bank
 /// already erased under its own slot is not kept from the shared erasure.
-#[test]
-fn sync_copies_are_blanked_only_in_covered_banks() {
+pub(crate) fn copies_of_covered_banks<S: EraseStore>(open: Open<'_, S>) {
     let subject = unique("subject");
     for (from, covered) in [
         ("shared", vec!["other", "shared", "was-own"]),
         ("own", vec!["own"]),
     ] {
-        let store = store();
+        let store = open(local_kms());
         for own in ["own", "was-own"] {
             give_own_key(&store, own, &subject);
         }
@@ -101,9 +99,8 @@ fn sync_copies_are_blanked_only_in_covered_banks() {
 
 /// A live key row that names the shared slot is not a slot of the bank's own:
 /// the erasure of the shared slot blanks the copies of that bank too.
-#[test]
-fn a_bank_whose_key_row_names_the_shared_slot_loses_its_copies() {
-    let store = store();
+pub(crate) fn copies_of_a_bank_named_on_the_shared_slot<S: EraseStore>(open: Open<'_, S>) {
+    let store = open(local_kms());
     let subject = unique("subject");
     name_shared_slot(&store, "named", &subject);
     fill_copies(&store, "named", &subject);
@@ -119,14 +116,13 @@ fn a_bank_whose_key_row_names_the_shared_slot_loses_its_copies() {
 }
 
 /// A sync copy makes its own bank a holder of the subject, and no other bank.
-#[test]
-fn a_sync_copy_is_erasable_from_its_own_bank_only() {
-    let store = store();
+pub(crate) fn copy_erasable_from_its_bank<S: EraseStore>(open: Open<'_, S>) {
+    let store = open(local_kms());
     let subject = unique("subject");
     give_own_key(&store, "own", &subject);
     fill(&store, "own", &subject);
     fill_copies(&store, "relay", &subject);
-    let kept = bank_rows(&store, "own");
+    let kept = store.bank_rows("own");
 
     let elsewhere = store.erase_subject(&spec("empty", &subject, "request-1"));
     assert_eq!(elsewhere.unwrap_err().code, ErrorCode::NotFound);
@@ -140,11 +136,11 @@ fn a_sync_copy_is_erasable_from_its_own_bank_only() {
             .iter()
             .all(|copy| copy == ERASED_SYNC_PAYLOAD)
     );
-    assert_eq!(bank_rows(&store, "own"), kept);
+    assert_eq!(store.bank_rows("own"), kept);
 }
 
 /// The ids of the items the next push of `bank` reads, each of them readable.
-fn pushed(store: &SqliteStore, bank: &str) -> Vec<String> {
+fn pushed(store: &impl EraseStore, bank: &str) -> Vec<String> {
     let token = store.cursor_get(bank, WATERMARK).unwrap().unwrap();
     let since = decode_watermark(bank, &token).unwrap();
     let ids: Vec<String> = store
@@ -162,11 +158,10 @@ fn pushed(store: &SqliteStore, bank: &str) -> Vec<String> {
 /// An erased item keeps its row, so the push after an erasure must leave it out
 /// and still send the other rows of the bank, and a bank that keeps the subject
 /// must still send it.
-#[test]
-fn a_push_after_an_erasure_sends_only_what_its_bank_still_reads() {
+pub(crate) fn push_after_an_erasure<S: EraseStore>(open: Open<'_, S>) {
     let subject = unique("subject");
     for from in ["own", "shared"] {
-        let store = store();
+        let store = open(local_kms());
         give_own_key(&store, "own", &subject);
         for bank in ["own", "shared"] {
             fill_copies(&store, bank, &subject);
@@ -194,4 +189,24 @@ fn a_push_after_an_erasure_sends_only_what_its_bank_still_reads() {
             assert!(after.contains(&other), "{from} {bank}: {after:?}");
         }
     }
+}
+
+#[test]
+fn sync_copies_are_blanked_only_in_covered_banks() {
+    copies_of_covered_banks(&in_memory);
+}
+
+#[test]
+fn a_bank_whose_key_row_names_the_shared_slot_loses_its_copies() {
+    copies_of_a_bank_named_on_the_shared_slot(&in_memory);
+}
+
+#[test]
+fn a_sync_copy_is_erasable_from_its_own_bank_only() {
+    copy_erasable_from_its_bank(&in_memory);
+}
+
+#[test]
+fn a_push_after_an_erasure_sends_only_what_its_bank_still_reads() {
+    push_after_an_erasure(&in_memory);
 }

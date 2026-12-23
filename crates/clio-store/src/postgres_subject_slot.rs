@@ -13,6 +13,7 @@
 //! - `lock_subject_writes_tx`, the locks of a write that reaches several subjects
 //! - `record_subject_key_postgres`, the key-row write with its erased guard
 //! - `subject_is_shredded_postgres_tx`, the erased marker of a bank and subject
+//! - `slot_in_use_postgres`, the slot of a bank and subject, erased or not
 //! - The body of `PostgresStore::upsert_subject_key_ref`
 //!
 //! ## Does not own
@@ -25,9 +26,10 @@
 //! Changes to which slot or key row a bank and subject use should normally
 //! require changes here and in `subject_slot`.
 //!
-//! Every read takes the subject write lock first and locks the row it reads, so
-//! an erasure or another writer cannot change it before the commit. A write that
-//! locks other rows takes the subject lock before them.
+//! Every read but `slot_in_use_postgres` takes the subject write lock first and
+//! locks the row it reads, so an erasure or another writer cannot change it
+//! before the commit. A write that locks other rows takes the subject lock
+//! before them.
 
 use crate::item_persist::{check_subject_reactivation, shredded_subject_err};
 use crate::migrate::{IntoAmError, now_iso};
@@ -35,7 +37,7 @@ use crate::postgres::PostgresStore;
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::subject_slot::SubjectKey;
 use clio_types::AmError;
-use postgres::Transaction;
+use postgres::{GenericClient, Transaction};
 
 /// The locked row of the pair, when it has one: its slot and erased marker.
 fn own_row(
@@ -52,6 +54,26 @@ fn own_row(
         )
         .am("subject slot lookup")?;
     Ok(row.map(|row| (row.get(0), row.get(1))))
+}
+
+/// The slot `bank_id` uses for `subject_id`, also when it is erased. Takes no
+/// lock: an erasure holds the subject write lock around it, and a probe reads
+/// the committed row.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn slot_in_use_postgres(
+    client: &mut impl GenericClient,
+    bank_id: &str,
+    subject_id: &str,
+) -> Result<String, AmError> {
+    let row = client
+        .query_opt(
+            "SELECT slot FROM subject_bank_keys WHERE bank_id = $1 AND subject_id = $2",
+            &[&bank_id, &subject_id],
+        )
+        .am("subject slot in use")?;
+    Ok(row.map_or_else(|| subject_id.to_owned(), |row| row.get(0)))
 }
 
 /// The key slot `bank_id` uses for `subject_id`, read inside the write

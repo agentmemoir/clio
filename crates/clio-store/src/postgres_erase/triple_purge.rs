@@ -11,7 +11,8 @@
 //! - Blanking the sync-journal payloads and dead-letter envelopes that still
 //!   hold an erased record's content (triples, items, edges, tasks, failures,
 //!   beliefs)
-//! - Dropping the entity id from every stored push watermark
+//! - Dropping the entity id from the stored push watermarks
+//! - Reading copies and watermarks only in the banks the erasure covers
 //!
 //! ## Does not own
 //! - The rest of the derived-row purge (`postgres_erase::derived_purge`)
@@ -26,7 +27,7 @@
 
 use crate::compliance_store::PurgedTriples;
 use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, CopyOwner};
-use crate::erase_sync_copies::{SyncErasure, UNKNOWN_JOURNAL, owner_unknown};
+use crate::erase_sync_copies::{CopyBanks, SyncErasure, UNKNOWN_JOURNAL, owner_unknown};
 use crate::migrate::IntoAmError;
 use crate::push_watermark::without_entity;
 use clio_types::AmError;
@@ -69,41 +70,57 @@ pub(crate) fn purge_item_triples(
     })
 }
 
-/// Whether any sync copy, in any bank, is the subject's. See
+/// Whether any sync copy of `bank_id` is the subject's. See
 /// `crate::sqlite_erase_triples::sync_copy_holds_subject`.
 pub(crate) fn sync_copy_holds_subject(
     tx: &mut postgres::Transaction<'_>,
+    bank_id: &str,
     subject_id: &str,
 ) -> Result<bool, AmError> {
+    let banks = CopyBanks::Only(bank_id.to_owned());
     let erasure = SyncErasure::new(subject_id);
     let owned_by = erasure.owner_match();
-    let journaled = owned_journal_rows(tx)?
+    let journaled = owned_journal_rows(tx, &banks)?
         .iter()
         .any(|row| CopyOwner::decode(row.get(2)).is_some_and(|owner| owned_by(row.get(1), &owner)));
     Ok(journaled
-        || dead_letters(tx)?.iter().any(|row| {
+        || dead_letters(tx, &banks)?.iter().any(|row| {
             erasure.names_envelope(row.get(1), row.get(2))
                 || CopyOwner::decode(row.get(3)).is_some_and(|owner| owned_by(row.get(1), &owner))
         }))
 }
 
-/// Mutation id, bank, and owner of every journal row that records an owner.
-fn owned_journal_rows(tx: &mut postgres::Transaction<'_>) -> Result<Vec<postgres::Row>, AmError> {
-    tx.query(
-        "SELECT sync_mutation_id, bank_id, copy_owner FROM sync_mutations
-         WHERE copy_owner IS NOT NULL",
-        &[],
-    )
-    .am("erase owned journal query")
+/// Mutation id, bank, and owner of every journal row of `banks` that records an
+/// owner.
+fn owned_journal_rows(
+    tx: &mut postgres::Transaction<'_>,
+    banks: &CopyBanks,
+) -> Result<Vec<postgres::Row>, AmError> {
+    let mut rows = tx
+        .query(
+            "SELECT sync_mutation_id, bank_id, copy_owner FROM sync_mutations
+             WHERE copy_owner IS NOT NULL",
+            &[],
+        )
+        .am("erase owned journal query")?;
+    rows.retain(|row| banks.covers(row.get(1)));
+    Ok(rows)
 }
 
-/// Mutation id, bank, envelope, and recorded owner of every dead letter.
-fn dead_letters(tx: &mut postgres::Transaction<'_>) -> Result<Vec<postgres::Row>, AmError> {
-    tx.query(
-        "SELECT sync_mutation_id, bank_id, envelope_json, copy_owner FROM sync_dead_letter",
-        &[],
-    )
-    .am("erase dead letter query")
+/// Mutation id, bank, envelope, and recorded owner of every dead letter of
+/// `banks`.
+fn dead_letters(
+    tx: &mut postgres::Transaction<'_>,
+    banks: &CopyBanks,
+) -> Result<Vec<postgres::Row>, AmError> {
+    let mut rows = tx
+        .query(
+            "SELECT sync_mutation_id, bank_id, envelope_json, copy_owner FROM sync_dead_letter",
+            &[],
+        )
+        .am("erase dead letter query")?;
+    rows.retain(|row| banks.covers(row.get(1)));
+    Ok(rows)
 }
 
 /// Blank the sync-derived copies of every record an erasure destroyed.
@@ -132,7 +149,7 @@ pub(crate) fn purge_sync_copies(
             .am("erase sync journal")?;
     }
     let owned_by = erasure.owner_match();
-    for row in owned_journal_rows(tx)? {
+    for row in owned_journal_rows(tx, &erasure.banks)? {
         let (mutation_id, bank_id): (String, String) = (row.get(0), row.get(1));
         if CopyOwner::decode(row.get(2)).is_some_and(|owner| owned_by(&bank_id, &owner)) {
             purged += tx
@@ -144,7 +161,7 @@ pub(crate) fn purge_sync_copies(
             banks.insert(bank_id);
         }
     }
-    for row in dead_letters(tx)? {
+    for row in dead_letters(tx, &erasure.banks)? {
         let (mutation_id, bank_id, envelope): (String, String, String) =
             (row.get(0), row.get(1), row.get(2));
         let owner = CopyOwner::decode(row.get(3));
@@ -172,15 +189,18 @@ pub(crate) fn purge_sync_copies(
             )
             .am("erase unknown sync journal")?;
     }
-    purge_push_watermarks(tx)?;
+    purge_push_watermarks(tx, &erasure.banks)?;
     Ok(usize::try_from(purged).unwrap_or(usize::MAX))
 }
 
-/// Drop the entity id from every stored push watermark, in every bank. See
+/// Drop the entity id from every stored push watermark of `banks`. See
 /// `crate::sqlite_erase_triples` for why no id is matched. The rows are locked
 /// in one order, so a push that advances a cursor meanwhile keeps its advance
 /// and two erasures cannot deadlock here.
-fn purge_push_watermarks(tx: &mut postgres::Transaction<'_>) -> Result<(), AmError> {
+fn purge_push_watermarks(
+    tx: &mut postgres::Transaction<'_>,
+    banks: &CopyBanks,
+) -> Result<(), AmError> {
     let cursors = tx
         .query(
             "SELECT bank_id, peer_id, cursor_token FROM sync_cursors
@@ -191,7 +211,9 @@ fn purge_push_watermarks(tx: &mut postgres::Transaction<'_>) -> Result<(), AmErr
     for row in cursors {
         let (bank_id, label, token): (String, String, String) =
             (row.get(0), row.get(1), row.get(2));
-        if let Some(stripped) = without_entity(&bank_id, &token) {
+        if banks.covers(&bank_id)
+            && let Some(stripped) = without_entity(&bank_id, &token)
+        {
             tx.execute(
                 "UPDATE sync_cursors SET cursor_token = $3 WHERE bank_id = $1 AND peer_id = $2",
                 &[&bank_id, &label, &stripped],

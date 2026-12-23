@@ -3,16 +3,18 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for proving that a SQLite erasure destroys the
-//! slot its bank uses for the subject, and reaches only the banks on that slot.
+//! This module is responsible for proving that an erasure destroys the slot its
+//! bank uses for the subject, and reaches only the banks on that slot.
 //!
 //! ## Owns
 //! - One bank erased under a slot of its own, once and over a retry
 //! - Banks on the shared slot erased beside a bank with a slot of its own
 //! - The answer for a bank that holds nothing of the subject
+//! - One SQLite run of each scenario
 //!
 //! ## Does not own
 //! - The sync copies and the push feed (`sqlite_erase_slot_copies_tests`)
+//! - The PostgreSQL runs (`postgres_erase::slot`)
 //! - What a purge removes in one bank (`sqlite_erase_purge_tests`)
 //!
 //! ## Boundary
@@ -22,40 +24,45 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::sqlite_erase_slot_fixtures::{bank_rows, fill, name_shared_slot};
+use super::sqlite_erase_slot_fixtures::{EraseStore, Open, fill, name_shared_slot};
 use crate::compliance_store::erase_crash_window_fixtures::{DestroyWindow, Scratch};
 use crate::compliance_store::{
-    ComplianceStore, ComplianceTombstoneView, ERASE_KEY_STORE_REFUSAL, SubjectEraseOutcome,
+    ComplianceTombstoneView, ERASE_KEY_STORE_REFUSAL, SubjectEraseOutcome,
 };
+use crate::dek::DekProvider;
 use crate::erase_test_support::{local_kms, seed, spec, unique};
 use crate::sqlite::SqliteStore;
-use crate::store::Store;
 use crate::subject_slot::subject_slot_fixtures::{
-    NO_REFS, SlotStore, give_own_key, semantic, shared_refs, shred_shared_key,
+    NO_REFS, give_own_key, semantic, shared_refs, shred_shared_key,
 };
 use crate::subject_slot::subject_slot_tests::assert_values_read_back;
 use clio_types::{AmError, ErrorCode};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
+
+fn in_memory(kms: Arc<dyn DekProvider>) -> SqliteStore {
+    SqliteStore::open_in_memory(kms).unwrap()
+}
 
 const ITEMS: &str = "SELECT id FROM items WHERE bank_id = $1 ORDER BY id";
 
-fn store() -> SqliteStore {
-    SqliteStore::open_in_memory(local_kms()).unwrap()
-}
-
-fn erase(store: &SqliteStore, bank: &str, subject: &str) -> Result<SubjectEraseOutcome, AmError> {
+fn erase(
+    store: &impl EraseStore,
+    bank: &str,
+    subject: &str,
+) -> Result<SubjectEraseOutcome, AmError> {
     store.erase_subject(&spec(bank, subject, "request"))
 }
 
 /// The status of the key row of the pair, empty without one.
-fn own_status(store: &SqliteStore, bank: &str) -> Vec<String> {
+fn own_status(store: &impl EraseStore, bank: &str) -> Vec<String> {
     let status = "SELECT status FROM subject_bank_keys WHERE bank_id = $1";
     store.strings(status, bank)
 }
 
 /// `bank` holds the subject under `slot`, with a live key: every value reads
 /// back and a new write is accepted.
-fn assert_live(store: &SqliteStore, bank: &str, subject: &str) {
+fn assert_live(store: &impl EraseStore, bank: &str, subject: &str) {
     assert_values_read_back(store, bank);
     assert!(!store.subject_dek_destroyed(bank, subject).unwrap());
     let late = semantic(bank, subject, &unique("late"));
@@ -65,7 +72,7 @@ fn assert_live(store: &SqliteStore, bank: &str, subject: &str) {
 
 /// `bank` keeps no readable value and no purged row of the subject, and takes
 /// no new write of it.
-fn assert_erased(store: &SqliteStore, bank: &str, subject: &str) {
+fn assert_erased(store: &impl EraseStore, bank: &str, subject: &str) {
     assert!(store.subject_dek_destroyed(bank, subject).unwrap());
     let items = store.strings(ITEMS, bank);
     assert_ne!(items, NO_REFS);
@@ -91,7 +98,7 @@ fn assert_erased(store: &SqliteStore, bank: &str, subject: &str) {
 }
 
 /// Two banks that each hold `subject` under a slot of their own.
-fn two_own_banks(store: &SqliteStore, subject: &str) -> ([String; 2], [String; 2]) {
+fn two_own_banks(store: &impl EraseStore, subject: &str) -> ([String; 2], [String; 2]) {
     let banks = ["bank-a", "bank-b"].map(str::to_owned);
     let slots = [&banks[0], &banks[1]].map(|bank| give_own_key(store, bank, subject));
     for bank in &banks {
@@ -100,15 +107,14 @@ fn two_own_banks(store: &SqliteStore, subject: &str) -> ([String; 2], [String; 2
     (banks, slots)
 }
 
-#[test]
-fn an_erasure_under_an_own_slot_leaves_the_other_bank_untouched() {
-    let store = store();
+pub(crate) fn own_slot_alone<S: EraseStore>(open: Open<'_, S>) {
+    let store = open(local_kms());
     let subject = unique("subject");
     let ([a, b], [slot_a, slot_b]) = two_own_banks(&store, &subject);
     for bank in [&a, &b] {
         seed(&store, bank, &subject);
     }
-    let (items_a, rows_b) = (store.strings(ITEMS, &a), bank_rows(&store, &b));
+    let (items_a, rows_b) = (store.strings(ITEMS, &a), store.bank_rows(&b));
 
     let outcome = erase(&store, &a, &subject).unwrap();
 
@@ -123,7 +129,7 @@ fn an_erasure_under_an_own_slot_leaves_the_other_bank_untouched() {
     assert!(store.keys().dek_destroyed(&slot_a).unwrap());
 
     assert_eq!(
-        bank_rows(&store, &b),
+        store.bank_rows(&b),
         rows_b,
         "no row of the other bank moves"
     );
@@ -135,7 +141,7 @@ fn an_erasure_under_an_own_slot_leaves_the_other_bank_untouched() {
 /// What an erasure reports and records, without the counts of rows an attempt
 /// cleared: a retry finds those rows gone.
 fn reported(
-    store: &SqliteStore,
+    store: &impl EraseStore,
     bank: &str,
     outcome: SubjectEraseOutcome,
 ) -> (SubjectEraseOutcome, Vec<ComplianceTombstoneView>) {
@@ -154,43 +160,44 @@ fn reported(
 /// The erasure stops after the marker commit and is retried: the marker of the
 /// slot is durable before the key goes, the bank is closed in between, and the
 /// retry ends where one run ends.
-#[test]
-fn an_interrupted_erasure_under_an_own_slot_completes_on_a_retry() {
+///
+/// `store` destroys its keys through `window`.
+pub(crate) fn interrupted_own_slot<S: EraseStore>(
+    open: Open<'_, S>,
+    store: &S,
+    window: &DestroyWindow,
+) {
+    window.refuse_until.store(1, Ordering::SeqCst);
     let subject = unique("subject");
-    let once = store();
+    let once = open(local_kms());
     let ([a, _], _) = two_own_banks(&once, &subject);
     let outcome = erase(&once, &a, &subject).unwrap();
     let expected = reported(&once, &a, outcome);
 
-    let scratch = Scratch::new();
-    let window = DestroyWindow::on_disk(&scratch.db());
-    window.refuse_until.store(1, Ordering::SeqCst);
-    let store = SqliteStore::open(&scratch.db(), window.as_provider()).unwrap();
-    let ([a, b], [slot_a, _]) = two_own_banks(&store, &subject);
-    let rows_b = bank_rows(&store, &b);
+    let ([a, b], [slot_a, _]) = two_own_banks(store, &subject);
+    let rows_b = store.bank_rows(&b);
 
-    let stopped = erase(&store, &a, &subject).unwrap_err();
+    let stopped = erase(store, &a, &subject).unwrap_err();
     assert_eq!(stopped.code, ErrorCode::Internal);
-    assert_eq!(own_status(&store, &a), ["shredded"]);
+    assert_eq!(own_status(store, &a), ["shredded"]);
     assert!(!store.keys().dek_destroyed(&slot_a).unwrap());
     assert_eq!(store.list_tombstones(&a).unwrap().first(), None);
     let refused = store.create_memory_item(&semantic(&a, &subject, "late"), "agent");
     assert_eq!(refused.unwrap_err().code, ErrorCode::ErasedSubject);
 
-    let outcome = erase(&store, &a, &subject).unwrap();
-    assert_eq!(reported(&store, &a, outcome), expected);
+    let outcome = erase(store, &a, &subject).unwrap();
+    assert_eq!(reported(store, &a, outcome), expected);
     assert_eq!(window.destroy_calls.load(Ordering::SeqCst), 2);
-    assert_erased(&store, &a, &subject);
-    assert_eq!(bank_rows(&store, &b), rows_b);
-    assert_live(&store, &b, &subject);
+    assert_erased(store, &a, &subject);
+    assert_eq!(store.bank_rows(&b), rows_b);
+    assert_live(store, &b, &subject);
 }
 
 /// A provider that destroys the key of the slot and then reports a failure: the
 /// retry reads the marker of that slot and is not stopped by the next refusal.
-#[test]
-fn a_retry_over_a_destroyed_own_slot_completes() {
+pub(crate) fn retry_over_a_destroyed_slot<S: EraseStore>(open: Open<'_, S>) {
     let window = DestroyWindow::failing_after_once(1);
-    let store = SqliteStore::open_in_memory(window.as_provider()).unwrap();
+    let store = open(window.as_provider());
     let subject = unique("subject");
     let ([a, _], _) = two_own_banks(&store, &subject);
 
@@ -200,9 +207,8 @@ fn a_retry_over_a_destroyed_own_slot_completes() {
     assert_eq!(outcome.item_ids, store.strings(ITEMS, &a));
 }
 
-#[test]
-fn an_erasure_under_the_shared_slot_covers_every_bank_on_it() {
-    let store = store();
+pub(crate) fn every_bank_on_the_shared_slot<S: EraseStore>(open: Open<'_, S>) {
+    let store = open(local_kms());
     let subject = unique("subject");
     let [a, b, named] = ["bank-a", "bank-b", "bank-named"];
     // A key row of the pair can name the shared slot too.
@@ -225,10 +231,9 @@ fn an_erasure_under_the_shared_slot_covers_every_bank_on_it() {
     assert_eq!(own_status(&store, named), ["shredded"]);
 }
 
-#[test]
-fn the_shared_slot_and_an_own_slot_are_erased_apart() {
+pub(crate) fn shared_and_own_slot_apart<S: EraseStore>(open: Open<'_, S>) {
     for own_first in [false, true] {
-        let store = store();
+        let store = open(local_kms());
         let subject = unique("subject");
         let (shared, own) = ("bank-shared", "bank-own");
         give_own_key(&store, own, &subject);
@@ -240,12 +245,12 @@ fn the_shared_slot_and_an_own_slot_are_erased_apart() {
         } else {
             (shared, own)
         };
-        let (rows, refs) = (bank_rows(&store, second), shared_refs(&store, &subject));
+        let (rows, refs) = (store.bank_rows(second), shared_refs(&store, &subject));
 
         erase(&store, first, &subject).unwrap();
 
         assert_erased(&store, first, &subject);
-        assert_eq!(bank_rows(&store, second), rows, "{first} erased first");
+        assert_eq!(store.bank_rows(second), rows, "{first} erased first");
         assert_live(&store, second, &subject);
         if own_first {
             assert_eq!(shared_refs(&store, &subject), refs);
@@ -263,14 +268,13 @@ fn the_shared_slot_and_an_own_slot_are_erased_apart() {
 
 /// A bank that holds nothing of a subject answers the same whether another bank
 /// holds it under a slot of its own or no bank does.
-#[test]
-fn a_subject_of_another_bank_is_answered_like_an_unknown_one() {
-    let store = store();
+pub(crate) fn subject_of_another_bank<S: EraseStore>(open: Open<'_, S>) {
+    let store = open(local_kms());
     let subject = unique("subject");
     let holder = "bank-holder";
     give_own_key(&store, holder, &subject);
     fill(&store, holder, &subject);
-    let rows = bank_rows(&store, holder);
+    let rows = store.bank_rows(holder);
 
     let held = erase(&store, "bank-empty", &subject).unwrap_err();
     let unknown = erase(&store, "bank-empty", "nobody").unwrap_err();
@@ -278,15 +282,14 @@ fn a_subject_of_another_bank_is_answered_like_an_unknown_one() {
     assert_eq!(held.code, ErrorCode::NotFound);
     assert_eq!(unknown.code, held.code);
     assert_eq!(unknown.message, held.message.replace(&subject, "nobody"));
-    assert_eq!(bank_rows(&store, holder), rows);
+    assert_eq!(store.bank_rows(holder), rows);
     assert_eq!(shared_refs(&store, &subject), NO_REFS);
 }
 
 /// The live key row of the pair names a slot this key store never held: the
 /// erasure is refused before it changes a row.
-#[test]
-fn an_own_slot_of_another_key_store_is_refused() {
-    let store = store();
+pub(crate) fn slot_of_another_key_store<S: EraseStore>(open: Open<'_, S>) {
+    let store = open(local_kms());
     let subject = unique("subject");
     let bank = "bank-a";
     give_own_key(&store, bank, &subject);
@@ -301,9 +304,8 @@ fn an_own_slot_of_another_key_store_is_refused() {
 
 /// Two key rows name one slot and only one is marked erased: the slot still has
 /// a live row, so the erasure needs the key store that holds it.
-#[test]
-fn a_slot_with_one_live_key_row_is_not_already_erased() {
-    let store = store();
+pub(crate) fn slot_with_one_live_key_row<S: EraseStore>(open: Open<'_, S>) {
+    let store = open(local_kms());
     let subject = unique("subject");
     let bank = "bank-named";
     name_shared_slot(&store, bank, &subject);
@@ -315,4 +317,47 @@ fn a_slot_with_one_live_key_row_is_not_already_erased() {
     assert_eq!(refused.code, ErrorCode::Forbidden);
     assert_eq!(refused.message, ERASE_KEY_STORE_REFUSAL);
     assert_eq!(own_status(&store, bank), ["active"]);
+}
+
+#[test]
+fn an_erasure_under_an_own_slot_leaves_the_other_bank_untouched() {
+    own_slot_alone(&in_memory);
+}
+
+#[test]
+fn an_interrupted_erasure_under_an_own_slot_completes_on_a_retry() {
+    let scratch = Scratch::new();
+    let window = DestroyWindow::on_disk(&scratch.db());
+    let store = SqliteStore::open(&scratch.db(), window.as_provider()).unwrap();
+    interrupted_own_slot(&in_memory, &store, &window);
+}
+
+#[test]
+fn a_retry_over_a_destroyed_own_slot_completes() {
+    retry_over_a_destroyed_slot(&in_memory);
+}
+
+#[test]
+fn an_erasure_under_the_shared_slot_covers_every_bank_on_it() {
+    every_bank_on_the_shared_slot(&in_memory);
+}
+
+#[test]
+fn the_shared_slot_and_an_own_slot_are_erased_apart() {
+    shared_and_own_slot_apart(&in_memory);
+}
+
+#[test]
+fn a_subject_of_another_bank_is_answered_like_an_unknown_one() {
+    subject_of_another_bank(&in_memory);
+}
+
+#[test]
+fn an_own_slot_of_another_key_store_is_refused() {
+    slot_of_another_key_store(&in_memory);
+}
+
+#[test]
+fn a_slot_with_one_live_key_row_is_not_already_erased() {
+    slot_with_one_live_key_row(&in_memory);
 }

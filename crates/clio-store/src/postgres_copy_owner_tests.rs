@@ -8,7 +8,7 @@
 //!
 //! ## Owns
 //! - One test per rule in a private schema: the backfill reads every bank
-//! - The erasure of a relayed copy from a bank that holds nothing
+//! - The erasure of a relayed copy from its own bank and from no other
 //! - The upgrade of a database that predates the column
 //!
 //! ## Does not own
@@ -24,6 +24,7 @@ use crate::embedding_space::embedding_space_pg_space_tests::base_url;
 use crate::erase_test_support::{spec, unique};
 use crate::pg_scoped_schema::ScopedSchema;
 use crate::sync_store::SyncStore;
+use clio_types::ErrorCode;
 
 #[test]
 fn pg_an_erasure_takes_owned_and_unknown_copies() {
@@ -39,10 +40,11 @@ fn pg_a_relayed_copy_alone_is_erased() {
     rules::a_relayed_copy_alone_is_erased(&schema.open());
 }
 
-/// On Postgres a subject whose only trace is a relayed copy, in the journal or
-/// among the dead letters, is erasable from a bank that holds nothing of it.
+/// A subject whose only trace is a relayed copy, in the journal or among the
+/// dead letters, is erasable from the bank that keeps the copy. A bank that holds
+/// nothing of it is answered as for an unknown subject, and the copy stays.
 #[test]
-fn pg_a_relayed_copy_alone_is_erasable_from_a_bank_that_holds_nothing() {
+fn pg_a_relayed_copy_alone_is_erasable_from_its_own_bank_only() {
     let _guard = crate::lock_pg_test();
     let schema = ScopedSchema::new(&base_url());
     let store = schema.open();
@@ -65,14 +67,21 @@ fn pg_a_relayed_copy_alone_is_erasable_from_a_bank_that_holds_nothing() {
         ))
         .expect("dead letter");
 
+    for subject in [&journaled, &refused] {
+        let elsewhere = store.erase_subject(&spec(&home, subject, &unique("request")));
+        assert_eq!(elsewhere.unwrap_err().code, ErrorCode::NotFound);
+    }
+    assert!(!rules::journal_blanked(&store, &relay, "copy"));
+    assert!(!rules::letter_blanked(&store, &relay, "copy"));
+
     store
-        .erase_subject(&spec(&home, &journaled, &unique("request")))
+        .erase_subject(&spec(&relay, &journaled, &unique("request")))
         .expect("a journaled copy is erasable content");
     assert!(rules::journal_blanked(&store, &relay, "copy"));
     assert!(!rules::letter_blanked(&store, &relay, "copy"));
 
     store
-        .erase_subject(&spec(&home, &refused, &unique("request")))
+        .erase_subject(&spec(&relay, &refused, &unique("request")))
         .expect("a dead letter is erasable content");
     assert!(rules::letter_blanked(&store, &relay, "copy"));
 }

@@ -4,11 +4,11 @@
 //! # Responsibility
 //!
 //! This module is responsible for the Postgres erasure transaction's
-//! derived-row purge SQL: item/bank selection plus deletion of vectors,
+//! derived-row purge SQL: item selection plus deletion of vectors,
 //! tsvector, index-outbox rows, association edges, and MemTree nodes per bank.
 //!
 //! ## Owns
-//! - Postgres item/bank selection for erasure
+//! - Postgres item selection for erasure
 //! - The Postgres derived-row purge (vectors, tsvector, assoc edges, MemTree)
 //! - Hub-distilled referrer detection and its derived-item purge
 //!
@@ -57,34 +57,6 @@ pub(crate) fn select_items(
             category: r.get(1),
         })
         .collect())
-}
-
-/// Every bank (including the requesting one) holding items for the subject.
-pub(crate) fn select_subject_banks(
-    tx: &mut postgres::Transaction<'_>,
-    subject_id: &str,
-) -> Result<Vec<String>, AmError> {
-    let rows = tx
-        .query(
-            "SELECT DISTINCT bank_id FROM items WHERE subject_id = $1 ORDER BY bank_id",
-            &[&subject_id],
-        )
-        .am("erase banks")?;
-    Ok(rows.iter().map(|r| r.get(0)).collect())
-}
-
-/// Every bank holding beliefs of the subject.
-pub(crate) fn select_belief_banks(
-    tx: &mut postgres::Transaction<'_>,
-    subject_id: &str,
-) -> Result<Vec<String>, AmError> {
-    let rows = tx
-        .query(
-            "SELECT DISTINCT bank_id FROM beliefs WHERE subject_id = $1 ORDER BY bank_id",
-            &[&subject_id],
-        )
-        .am("erase belief banks")?;
-    Ok(rows.iter().map(|r| r.get(0)).collect())
 }
 
 /// Purge one bank's index rows for the subject's items and their distilled

@@ -208,10 +208,10 @@ pub struct SubjectEraseOutcome {
 /// marker. They then insert the tombstone rows with no plaintext kept in the
 /// ledger.
 ///
-/// SQLite erases the slot the requesting bank uses for the subject. A slot of
-/// that bank alone is erased with the bank's rows and leaves every other bank
+/// An erasure destroys the slot the requesting bank uses for the subject. A slot
+/// of that bank alone is erased with the bank's rows and leaves every other bank
 /// readable; the shared slot is erased with the rows of every bank that uses
-/// it. Postgres always erases the shared slot, with the rows of every bank.
+/// it.
 pub trait ComplianceStore: Send + Sync {
     /// Bank-scoped item identities belonging to a data subject (no content/DEK).
     ///
@@ -233,8 +233,8 @@ pub trait ComplianceStore: Send + Sync {
     /// Returns [`clio_types::ErrorCode::NotFound`] when the requesting bank has
     /// neither items, nor beliefs, nor sync copies of the subject, nor persona
     /// context rows, and the slot it uses has no key record (no invalid
-    /// tombstone is written). SQLite answers so also when another bank holds
-    /// the subject under a slot of its own. Persona context is bank-scoped, so
+    /// tombstone is written), also when another bank holds the subject under a
+    /// slot of its own. Persona context is bank-scoped, so
     /// a bank holding persona context rows is treated as holding erasable
     /// content and the erase proceeds with a context purge.
     ///
@@ -247,7 +247,7 @@ pub trait ComplianceStore: Send + Sync {
     fn erase_subject(&self, spec: &SubjectEraseSpec<'_>) -> Result<SubjectEraseOutcome, AmError>;
 
     /// True when the DEK `bank_id` uses for the subject has already been destroyed
-    /// (negative probe). Postgres always probes the shared DEK.
+    /// (negative probe).
     ///
     /// # Errors
     /// KMS provider failures other than a destroyed key.
@@ -295,8 +295,7 @@ pub trait BankScopeStore: Send + Sync {
 
     /// Every bank that holds the subject's items or beliefs under the key slot
     /// `bank_id` uses, sorted. `bank_id` is in it only when it holds the subject;
-    /// the set is empty when no bank on that slot does. Postgres erases every
-    /// bank together, so there the set is every bank that holds the subject.
+    /// the set is empty when no bank on that slot does.
     ///
     /// # Errors
     /// Storage failures.
