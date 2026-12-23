@@ -20,6 +20,7 @@ use crate::item_persist::{kind_columns, require_actor, seal_dual, source_type_sq
 use crate::migrate::{IntoAmError, close_stamp, now_iso, refuse_close_before_start};
 use crate::postgres::PostgresStore;
 use crate::postgres_memory::lock_subject_write_tx;
+use crate::postgres_subject_slot::record_subject_key_postgres;
 use crate::triple_cipher::TripleSeal;
 use crate::triple_map::wrong_update_rule_attr;
 use clio_types::{AmError, ErrorCode, MemoryItem, TripleAddOutcome, TripleRecord};
@@ -28,8 +29,8 @@ use clio_types::{AmError, ErrorCode, MemoryItem, TripleAddOutcome, TripleRecord}
 /// carrier item insert, SPO insert, audit row, and index enqueue. Shared by
 /// the single-op path and the atomic batch executor (`batch_postgres`).
 ///
-/// `seal.object` is the asserted VALUE already sealed under
-/// `item.subject_id`'s DEK by the caller (see `triple_cipher`); `subject` and
+/// `seal.object` is the asserted VALUE already sealed under the key the bank
+/// uses for `item.subject_id` by the caller (see `triple_cipher`); `subject` and
 /// `predicate` bind in plaintext because makes them the identity key.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn commit_triple_add_tx(
@@ -117,20 +118,7 @@ pub(crate) fn commit_triple_add_tx(
         ));
     }
     let prior_edge_ids: Vec<String> = prior_edges.into_iter().map(|(id, _)| id).collect();
-    let sk_rows = tx
-        .execute(
-            "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at)
-         VALUES ($1, $2, 'active', $3, $3)
-         ON CONFLICT (subject_id) DO UPDATE SET
-           dek_ref = EXCLUDED.dek_ref,
-           status = 'active',
-           shredded_at = NULL,
-           updated_at = EXCLUDED.updated_at
-           WHERE subject_keys.shredded_at IS NULL",
-            &[&item.subject_id, &seal.dek_ref, &ts],
-        )
-        .am("subject_keys upsert")?;
-    crate::item_persist::check_subject_reactivation(sk_rows, &item.subject_id)?;
+    record_subject_key_postgres(tx, &item.bank_id, &item.subject_id, seal.dek_ref, &ts)?;
     crate::postgres_memory::map_pg_item_insert(tx.execute(
         "INSERT INTO items (
                 id, bank_id, kind, category, episodic_type, epistemic_kind, source_type,
@@ -244,21 +232,18 @@ impl PostgresStore {
                 "triple carrier item must have episodic_type=triple",
             ));
         }
-        let dek_ref = self.kms().ensure_dek(&item.subject_id)?;
-        let cipher = seal_dual(self.kms().as_ref(), &item.id, &item.subject_id, item)?;
-        let object_cipher = crate::triple_cipher::seal_object(
-            self.kms().as_ref(),
-            &edge.id,
-            &item.subject_id,
-            &edge.object,
-        )?;
-        let seal = TripleSeal {
-            carrier: &cipher,
-            object: &object_cipher,
-            dek_ref: &dek_ref,
-        };
         self.with_client(|client| {
             let mut tx = client.transaction().am("triple add begin")?;
+            let key = self.subject_key(&mut tx, &item.bank_id, &item.subject_id)?;
+            let kms = self.kms().as_ref();
+            let cipher = seal_dual(kms, &item.id, &key.slot, item)?;
+            let object_cipher =
+                crate::triple_cipher::seal_object(kms, &edge.id, &key.slot, &edge.object)?;
+            let seal = TripleSeal {
+                carrier: &cipher,
+                object: &object_cipher,
+                dek_ref: &key.dek_ref,
+            };
             let outcome = commit_triple_add_tx(&mut tx, item, edge, supersede, actor, &seal)?;
             tx.commit().am("triple add commit")?;
             Ok(outcome)

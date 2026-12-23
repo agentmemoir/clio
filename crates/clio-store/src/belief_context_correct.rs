@@ -31,6 +31,8 @@ use crate::belief_store::{
 use crate::item_persist::shredded_subject_err;
 use crate::migrate::{IntoAmError, now_iso, now_iso8601};
 use crate::postgres::PostgresStore;
+use crate::postgres_memory::lock_subject_write_tx;
+use crate::postgres_subject_slot::{subject_is_shredded_postgres_tx, subject_slot_postgres};
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::{begin_subject_write, subject_is_shredded_sqlite, subject_slot_sqlite};
 use clio_types::AmError;
@@ -133,6 +135,18 @@ impl PostgresStore {
         validate_belief_context_correction(bank_id, belief_id, new_context, reason, actor)?;
         self.with_client(|client| {
             let mut tx = client.transaction().am("belief correct begin")?;
+            // An erasure holds the subject lock while it rewrites belief rows,
+            // so the subject lock is taken before the row lock.
+            let subject: Option<String> = tx
+                .query_opt(
+                    "SELECT subject_id FROM beliefs WHERE id = $1 AND bank_id = $2",
+                    &[&belief_id, &bank_id],
+                )
+                .am("belief correct subject")?
+                .map(|r| r.get(0));
+            if let Some(subject) = subject {
+                lock_subject_write_tx(&mut tx, &subject)?;
+            }
             let row: Option<(String, Option<String>)> = tx
                 .query_opt(
                     "SELECT subject_id, context_cipher
@@ -149,13 +163,14 @@ impl PostgresStore {
             // enters the audit row, so the prior context is unrecoverable.
             let detail =
                 belief_context_correction_detail(prior_plain.as_deref(), new_context, reason);
-            let new_cipher = seal_belief_context(
-                self.kms().as_ref(),
-                belief_id,
-                &subject_id,
-                Some(new_context),
-            )?
-            .expect("sealing a present context yields a cipher");
+            // A correction records no key row, so the marker is read here.
+            if subject_is_shredded_postgres_tx(&mut tx, bank_id, &subject_id)? {
+                return Err(shredded_subject_err(&subject_id));
+            }
+            let slot = subject_slot_postgres(&mut tx, bank_id, &subject_id)?;
+            let new_cipher =
+                seal_belief_context(self.kms().as_ref(), belief_id, &slot, Some(new_context))?
+                    .expect("sealing a present context yields a cipher");
             // A correction is a change the change feed must see: bump the row's
             // change stamp so peers replicate the corrected context (the ISO
             // stamp keeps the same ordering axis as the confidence-entry times).

@@ -153,6 +153,7 @@ mod postgres_persona;
 mod postgres_restore;
 mod postgres_restore_state;
 mod postgres_store;
+mod postgres_subject_slot;
 mod postgres_sync;
 mod postgres_sync_records;
 mod postgres_sync_rows;

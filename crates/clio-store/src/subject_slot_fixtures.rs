@@ -3,10 +3,11 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for the write set that reaches every SQLite site
-//! sealing under a subject key, and for the key rows those writes meet.
+//! This module is responsible for the write set that reaches every site sealing
+//! under a subject key, and for the key rows those writes meet.
 //!
 //! ## Owns
+//! - `SlotStore`, what a scenario needs from a backend, and its SQLite form
 //! - One write per single-operation site and per batch entry
 //! - The own-key and erased-marker row fixtures
 //!
@@ -16,22 +17,28 @@
 //!
 //! ## Boundary
 //!
-//! A new SQLite write that seals subject content should normally add an entry to
-//! the write set here.
+//! A new write that seals subject content should normally add an entry to the
+//! write set here.
 //!
 //! Test-only. Never compiled into production builds.
 
+use super::{begin_subject_write, record_subject_key_sqlite, subject_is_shredded_sqlite};
 use crate::audit_model::CorrectionSpec;
 use crate::bank_slot::subject_bank_slot;
 use crate::batch_model::{BatchStore, BatchWrite};
 use crate::batch_test_support_tests::{item, triple, triple_item};
+use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
+use crate::dek::DekProvider;
 use crate::dek_envelope::CiphertextEnvelope;
 use crate::distilled_unit::distilled_unit_reconcile_tests::record;
 use crate::distilled_unit::distilled_unit_tests::hub_item;
+use crate::history_store::HistoryStore;
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
 use crate::sqlite::sqlite_history_tests::{failure_draft, item as episodic, task_draft};
+use crate::store::Store;
+use crate::sync_store::SyncStore;
 use clio_types::{AmError, BeliefObject, EpisodicType, MemoryItem, TripleRecord};
 
 /// One write by name, with what it returned.
@@ -42,76 +49,109 @@ pub(crate) const NO_REFS: [&str; 0] = [];
 
 pub(crate) const LATER: &str = "2026-07-01T00:00:00Z";
 
-/// Every string the first column of `sql` holds, bound to one bank.
-pub(crate) fn strings(store: &SqliteStore, sql: &str, bank: &str) -> Vec<String> {
-    store
-        .with_conn(|conn| {
-            conn.prepare(sql)
+/// What a scenario needs from a backend. A statement names its parameter
+/// `$1`, which both backends bind to the first value.
+pub(crate) trait SlotStore:
+    Store + BatchStore + BeliefStore + HistoryStore + SyncStore
+{
+    fn keys(&self) -> &dyn DekProvider;
+    fn sql(&self, statement: &str);
+    /// Every string the first column of `query` holds.
+    fn strings(&self, query: &str, param: &str) -> Vec<String>;
+    fn correct_context(&self, bank: &str, belief_id: &str, text: &str) -> Result<(), AmError>;
+    /// The key-row write alone, in a transaction of its own.
+    fn record_key(&self, bank: &str, subject: &str, dek_ref: &str) -> Result<(), AmError>;
+    fn erased(&self, bank: &str, subject: &str) -> bool;
+}
+
+impl SlotStore for SqliteStore {
+    fn keys(&self) -> &dyn DekProvider {
+        self.kms().as_ref()
+    }
+
+    fn sql(&self, statement: &str) {
+        self.test_execute(statement).unwrap();
+    }
+
+    fn strings(&self, query: &str, param: &str) -> Vec<String> {
+        self.with_conn(|conn| {
+            conn.prepare(query)
                 .am("test prepare")?
-                .query_map([bank], |r| r.get(0))
+                .query_map([param], |r| r.get(0))
                 .am("test query")?
                 .collect::<Result<_, _>>()
                 .am("test rows")
         })
         .unwrap()
+    }
+
+    fn correct_context(&self, bank: &str, belief_id: &str, text: &str) -> Result<(), AmError> {
+        self.correct_belief_context(bank, belief_id, text, "a better value", "agent")
+    }
+
+    fn record_key(&self, bank: &str, subject: &str, dek_ref: &str) -> Result<(), AmError> {
+        self.with_conn(|conn| {
+            let tx = begin_subject_write(conn, "test begin")?;
+            let recorded = record_subject_key_sqlite(&tx, bank, subject, dek_ref, "t2");
+            tx.commit().am("test commit")?;
+            recorded
+        })
+    }
+
+    fn erased(&self, bank: &str, subject: &str) -> bool {
+        self.with_conn(|conn| subject_is_shredded_sqlite(conn, bank, subject))
+            .unwrap()
+    }
 }
 
 /// Give `bank` a live key of its own for `subject` and return its slot.
-pub(crate) fn give_own_key(store: &SqliteStore, bank: &str, subject: &str) -> String {
-    let slot = subject_bank_slot(store.kms().as_ref(), bank, subject).unwrap();
-    store
-        .test_execute(&format!(
-            "INSERT INTO subject_bank_keys (bank_id, subject_id, slot, dek_ref, created_at)
-             VALUES ('{bank}', '{subject}', '{slot}', 'unset', 't0')"
-        ))
-        .unwrap();
+pub(crate) fn give_own_key(store: &impl SlotStore, bank: &str, subject: &str) -> String {
+    let slot = subject_bank_slot(store.keys(), bank, subject).unwrap();
+    store.sql(&format!(
+        "INSERT INTO subject_bank_keys (bank_id, subject_id, slot, dek_ref, created_at)
+         VALUES ('{bank}', '{subject}', '{slot}', 'unset', 't0')"
+    ));
     slot
 }
 
 /// Mark the row of the pair erased and keep its key, so only the marker can
 /// refuse a write.
-pub(crate) fn shred_own_key(store: &SqliteStore, bank: &str, subject: &str) {
-    store
-        .test_execute(&format!(
-            "UPDATE subject_bank_keys SET status = 'shredded', shredded_at = 't1'
-             WHERE bank_id = '{bank}' AND subject_id = '{subject}'"
-        ))
-        .unwrap();
+pub(crate) fn shred_own_key(store: &impl SlotStore, bank: &str, subject: &str) {
+    store.sql(&format!(
+        "UPDATE subject_bank_keys SET status = 'shredded', shredded_at = 't1'
+         WHERE bank_id = '{bank}' AND subject_id = '{subject}'"
+    ));
 }
 
 /// Mark the shared row of `subject` erased, creating it when it is missing.
-pub(crate) fn shred_shared_key(store: &SqliteStore, subject: &str) {
-    store
-        .test_execute(&format!(
-            "INSERT INTO subject_keys (subject_id, dek_ref, status, shredded_at, created_at)
-             VALUES ('{subject}', 'gone', 'shredded', 't1', 't0')
-             ON CONFLICT (subject_id) DO UPDATE SET status = 'shredded', shredded_at = 't1'"
-        ))
-        .unwrap();
+pub(crate) fn shred_shared_key(store: &impl SlotStore, subject: &str) {
+    store.sql(&format!(
+        "INSERT INTO subject_keys (subject_id, dek_ref, status, shredded_at, created_at)
+         VALUES ('{subject}', 'gone', 'shredded', 't1', 't0')
+         ON CONFLICT (subject_id) DO UPDATE SET status = 'shredded', shredded_at = 't1'"
+    ));
 }
 
 /// The refs in `subject_keys` for `subject`.
-pub(crate) fn shared_refs(store: &SqliteStore, subject: &str) -> Vec<String> {
-    strings(
-        store,
-        "SELECT dek_ref FROM subject_keys WHERE subject_id = ?1",
+pub(crate) fn shared_refs(store: &impl SlotStore, subject: &str) -> Vec<String> {
+    store.strings(
+        "SELECT dek_ref FROM subject_keys WHERE subject_id = $1",
         subject,
     )
 }
 
 /// Each stored subject envelope of `bank`, sorted.
-pub(crate) fn envelopes(store: &SqliteStore, bank: &str) -> Vec<String> {
-    let mut stored = strings(
-        store,
-        "SELECT content_ciphertext FROM items WHERE bank_id = ?1
-         UNION ALL SELECT object_ciphertext FROM triples WHERE bank_id = ?1
-         UNION ALL SELECT definition_cipher FROM task_records WHERE bank_id = ?1
-         UNION ALL SELECT steps_cipher FROM task_records WHERE bank_id = ?1
-         UNION ALL SELECT what_failed_cipher FROM failure_records WHERE bank_id = ?1
-         UNION ALL SELECT lesson_cipher FROM failure_records WHERE bank_id = ?1
-         UNION ALL SELECT proposition_ciphertext FROM beliefs WHERE bank_id = ?1
+pub(crate) fn envelopes(store: &impl SlotStore, bank: &str) -> Vec<String> {
+    let mut stored = store.strings(
+        "SELECT content_ciphertext FROM items WHERE bank_id = $1
+         UNION ALL SELECT object_ciphertext FROM triples WHERE bank_id = $1
+         UNION ALL SELECT definition_cipher FROM task_records WHERE bank_id = $1
+         UNION ALL SELECT steps_cipher FROM task_records WHERE bank_id = $1
+         UNION ALL SELECT what_failed_cipher FROM failure_records WHERE bank_id = $1
+         UNION ALL SELECT lesson_cipher FROM failure_records WHERE bank_id = $1
+         UNION ALL SELECT proposition_ciphertext FROM beliefs WHERE bank_id = $1
          UNION ALL SELECT context_cipher FROM beliefs
-           WHERE bank_id = ?1 AND context_cipher IS NOT NULL",
+           WHERE bank_id = $1 AND context_cipher IS NOT NULL",
         bank,
     );
     stored.sort_unstable();
@@ -119,7 +159,7 @@ pub(crate) fn envelopes(store: &SqliteStore, bank: &str) -> Vec<String> {
 }
 
 /// The slot each stored subject envelope of `bank` names.
-pub(crate) fn envelope_slots(store: &SqliteStore, bank: &str) -> Vec<String> {
+pub(crate) fn envelope_slots(store: &impl SlotStore, bank: &str) -> Vec<String> {
     envelopes(store, bank)
         .iter()
         .map(|raw| {
@@ -163,24 +203,22 @@ fn history_item(bank: &str, subject: &str, id: &str, kind: EpisodicType) -> Memo
 }
 
 /// The rows the later writes correct, update, or revise.
-pub(crate) fn seed(store: &SqliteStore, bank: &str, subject: &str) {
+pub(crate) fn seed(store: &impl SlotStore, bank: &str, subject: &str) {
     for id in ["to-correct", "to-update", "to-upsert"] {
         let prior = semantic(bank, subject, id);
-        store.create_memory_item_impl(&prior, "agent").unwrap();
+        store.create_memory_item(&prior, "agent").unwrap();
     }
     let unit_id = format!("hub-distill:{bank}:revised");
     let first = hub_item(bank, &unit_id, subject, "revised", &[]);
     let unit = record(bank, &unit_id, "revised", &[]);
+    store.commit_distilled_unit(&first, &unit, "agent").unwrap();
     store
-        .commit_distilled_unit_impl(&first, &unit, "agent")
-        .unwrap();
-    store
-        .create_belief_impl(&belief(bank, subject, "seeded"), "agent")
+        .create_belief(&belief(bank, subject, "seeded"), "agent")
         .unwrap();
 }
 
 /// One write per single-operation site, each with its own outcome.
-fn single_writes(store: &SqliteStore, bank: &str, subject: &str) -> Vec<Outcome> {
+fn single_writes(store: &impl SlotStore, bank: &str, subject: &str) -> Vec<Outcome> {
     let mut updated = semantic(bank, subject, "to-update");
     updated.gist = Some("updated gist".into());
     let correction = CorrectionSpec {
@@ -212,31 +250,31 @@ fn single_writes(store: &SqliteStore, bank: &str, subject: &str) -> Vec<Outcome>
     vec![
         (
             "item",
-            store.create_memory_item_impl(&semantic(bank, subject, "item"), "agent"),
+            store.create_memory_item(&semantic(bank, subject, "item"), "agent"),
         ),
-        ("update", store.update_memory_item_impl(&updated, "agent")),
-        ("correction", store.correct_item_impl(&correction).map(drop)),
+        ("update", store.update_memory_item(&updated, "agent")),
+        ("correction", store.correct_item(&correction).map(drop)),
         (
             "triple",
             store
-                .commit_triple_add_impl(&carrier, &edge, false, "agent")
+                .commit_triple_add(&carrier, &edge, false, "agent")
                 .map(drop),
         ),
         (
             "task",
             store
-                .commit_task_upsert_impl(&task, &task_record, "agent")
+                .commit_task_upsert(&task, &task_record, "agent")
                 .map(drop),
         ),
         (
             "failure",
             store
-                .commit_failure_record_impl(&failure, &failure_record, "agent")
+                .commit_failure_record(&failure, &failure_record, "agent")
                 .map(drop),
         ),
         (
             "distilled unit",
-            store.commit_distilled_unit_impl(
+            store.commit_distilled_unit(
                 &hub_item(bank, &unit_id, subject, "new", &[]),
                 &record(bank, &unit_id, "new", &[]),
                 "agent",
@@ -244,27 +282,21 @@ fn single_writes(store: &SqliteStore, bank: &str, subject: &str) -> Vec<Outcome>
         ),
         (
             "distilled revision",
-            store.revise_distilled_unit_impl(&revision, &revised, "agent"),
+            store.revise_distilled_unit(&revision, &revised, "agent"),
         ),
         (
             "belief",
-            store.create_belief_impl(&belief(bank, subject, "belief"), "agent"),
+            store.create_belief(&belief(bank, subject, "belief"), "agent"),
         ),
         (
             "belief context",
-            store.correct_belief_context(
-                bank,
-                &format!("{bank}-seeded"),
-                "corrected context",
-                "a better value",
-                "agent",
-            ),
+            store.correct_context(bank, &format!("{bank}-seeded"), "corrected context"),
         ),
     ]
 }
 
 /// One batch per write that seals subject content, each with its own outcome.
-fn batch_writes(store: &SqliteStore, bank: &str, subject: &str) -> Vec<Outcome> {
+fn batch_writes(store: &impl SlotStore, bank: &str, subject: &str) -> Vec<Outcome> {
     let actor = || "agent".to_owned();
     // It closes the newest active item of the subject, so it starts later.
     let mut canonical = semantic(bank, subject, "batch-canonical");
@@ -338,7 +370,7 @@ fn batch_writes(store: &SqliteStore, bank: &str, subject: &str) -> Vec<Outcome> 
     .collect()
 }
 
-pub(crate) fn all_writes(store: &SqliteStore, bank: &str, subject: &str) -> Vec<Outcome> {
+pub(crate) fn all_writes(store: &impl SlotStore, bank: &str, subject: &str) -> Vec<Outcome> {
     let mut outcomes = single_writes(store, bank, subject);
     outcomes.extend(batch_writes(store, bank, subject));
     outcomes
