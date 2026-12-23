@@ -646,6 +646,20 @@ CREATE TABLE IF NOT EXISTS subject_keys
   updated_at                                                                                   text
 );
 
+-- One bank's own key and erased marker for one subject.
+CREATE TABLE IF NOT EXISTS subject_bank_keys
+(
+  bank_id                                                                                      text NOT NULL,
+  subject_id                                                                                   text NOT NULL,
+  slot                                                                                         text NOT NULL,
+  dek_ref                                                                                      text NOT NULL,
+  status                                                                                       text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'shredded')),
+  shredded_at                                                                                  text,
+  created_at                                                                                   text NOT NULL,
+  updated_at                                                                                   text,
+  PRIMARY KEY (bank_id, subject_id)
+);
+
 -- ---------------------------------------------------------------------------
 -- Sync cursors (additive) — harmless on single-host
 -- ---------------------------------------------------------------------------
@@ -840,6 +854,7 @@ FROM (
   UNION SELECT bank_id FROM persona_erase_tombstones
   UNION SELECT bank_id FROM distilled_units
   UNION SELECT bank_id FROM distill_intents
+  UNION SELECT bank_id FROM subject_bank_keys
 ) AS durable_bank_ids
 WHERE NOT EXISTS
 (

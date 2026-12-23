@@ -142,6 +142,23 @@ fn compare_table_sets_refuses_a_table_only_the_target_has() {
 }
 
 #[test]
+fn compare_table_sets_accepts_only_a_table_added_since_a_release() {
+    let (target, archive) = sets(
+        &[("items", &["id"]), ("subject_bank_keys", &["bank_id"])],
+        &[("items", &["id"])],
+    );
+    compare_table_sets(&target, &archive).expect("an archive of an earlier release");
+    // The other way round, the archive's rows would have nowhere to go.
+    let error = compare_table_sets(&archive, &target).unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidArgument);
+    assert!(
+        error
+            .message
+            .contains("the archive carries \"subject_bank_keys\"")
+    );
+}
+
+#[test]
 fn compare_table_sets_refuses_a_missing_target_column() {
     let (target, archive) = sets(&[("items", &["id"])], &[("items", &["id", "bank_id"])]);
     let error = compare_table_sets(&target, &archive).unwrap_err();

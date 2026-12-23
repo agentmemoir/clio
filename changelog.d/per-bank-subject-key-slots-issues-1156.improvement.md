@@ -1,0 +1,1 @@
+Storage gains the `subject_bank_keys` table, empty for now and listed by the compliance inventory, and a key-slot name for one subject in one bank. A write refuses a subject id shaped like such a name, and an erasure refuses one that names a slot of this key store.

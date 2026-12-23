@@ -16,6 +16,7 @@
 //! - The confirmed space switch recreating the vector table at the new width
 //! - The width-appropriate distance expression, and the pre-`halfvec` refusal
 //! - An open that runs the bootstrap again when a declared table is missing
+//! - The empty pair key table on a new and on an existing database
 //!
 //! ## Does not own
 //! - The bootstrap advisory lock (`postgres_bootstrap_lock_tests`)
@@ -167,4 +168,35 @@ fn the_bootstrap_table_list_reads_every_declared_table() {
         ),
         vec!["a".to_owned(), "b".to_owned()]
     );
+}
+
+#[test]
+fn an_open_creates_the_empty_pair_key_table_and_a_second_open_keeps_its_rows() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    // The table's identity and row count.
+    let state = || {
+        schema
+            .query_value(
+                "SELECT 'subject_bank_keys'::regclass::oid::text || ' ' || COUNT(*)
+                   FROM subject_bank_keys",
+            )
+            .expect("the table exists")
+            .expect("one row")
+    };
+    let _new = schema.open();
+    assert!(state().ends_with(" 0"), "{}", state());
+    // A database from a build without the table.
+    schema.execute("DROP TABLE subject_bank_keys").unwrap();
+    let _existing = schema.open();
+    let added = state();
+    let table = added.strip_suffix(" 0").expect("an empty table");
+    schema
+        .execute(
+            "INSERT INTO subject_bank_keys (bank_id, subject_id, slot, dek_ref, status, created_at)
+             VALUES ('b', 's', 'slot', 'ref', 'active', 't')",
+        )
+        .unwrap();
+    let _again = schema.open();
+    assert_eq!(state(), format!("{table} 1"), "a second open keeps the row");
 }

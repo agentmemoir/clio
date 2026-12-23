@@ -49,6 +49,7 @@ const CLASS_MAP: &[(&str, FamilyClass)] = &[
     ("events", FamilyClass::OtherOnly),
     ("sync_state", FamilyClass::InseparableShared),
     ("subject_keys", FamilyClass::OtherOnly),
+    ("subject_bank_keys", FamilyClass::OtherOnly),
     ("persona_erase_tombstones", FamilyClass::InseparableShared),
     ("legacy_tasks", FamilyClass::InseparableShared),
     ("legacy_failures", FamilyClass::InseparableShared),
@@ -171,7 +172,7 @@ fn the_fixture_store_gives_exact_per_family_counts() {
         .collect();
     assert_eq!(observed, FIXTURE_COUNTS, "the pinned per-family counts");
     assert_eq!(mapping.selected_total, 10);
-    assert_eq!(mapping.omitted_total, 66);
+    assert_eq!(mapping.omitted_total, 67);
     assert!(!mapping.complete, "named omissions keep the mapping open");
     for name in ["items", "triples", "tasks", "failures", "beliefs"] {
         assert!(

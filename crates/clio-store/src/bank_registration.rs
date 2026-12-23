@@ -51,6 +51,7 @@ pub(crate) const BANK_SCOPED_TABLES: &[&str] = &[
     "persona_erase_tombstones",
     "distilled_units",
     "distill_intents",
+    "subject_bank_keys",
 ];
 
 pub(crate) fn install_sqlite_triggers(conn: &Connection) -> Result<(), AmError> {

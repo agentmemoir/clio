@@ -135,7 +135,7 @@ fn inventory_pg_ledger_names_the_same_families_as_sqlite() {
     let mut sqlite_names: Vec<&str> = sqlite.rows.iter().map(|row| row.family).collect();
     sqlite_names.sort_unstable();
     assert_eq!(postgres_names, sqlite_names, "same family set");
-    assert_eq!(postgres_names.len(), 35, "the pinned family set is 35 rows");
+    assert_eq!(postgres_names.len(), 36, "the pinned family set is 36 rows");
     for family in [
         "items",
         "triples",

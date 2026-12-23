@@ -3,11 +3,12 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for naming a bank's own key slot in one key
-//! store, and for keeping an erasure away from those slots.
+//! This module is responsible for naming a bank's key slots in one key store,
+//! and for keeping an erasure away from those slots.
 //!
 //! ## Owns
 //! - `bank_slot` and `existing_bank_slot`, the slot name with the store's tag
+//! - `subject_bank_slot`, the name of a bank's slot for one subject
 //! - `refuse_bank_slot`, the erasure check against this store's bank slots
 //!
 //! ## Does not own
@@ -27,7 +28,10 @@
 //! key.
 
 use crate::dek::DekProvider;
-use clio_types::{AmError, ErrorCode, bank_key_slot, names_bank_slot};
+use clio_types::{
+    AmError, ErrorCode, bank_key_slot, names_bank_slot, names_subject_bank_slot,
+    subject_bank_key_slot,
+};
 
 /// The key slot of `bank_id`'s own key, creating the key store's bank-slot tag
 /// when it has none. This is the write-path half.
@@ -50,18 +54,36 @@ pub(crate) fn existing_bank_slot(
     Ok(kms.bank_slot_tag()?.map(|tag| bank_key_slot(&tag, bank_id)))
 }
 
+/// The key slot of `bank_id`'s own key for `subject_id`, creating the key
+/// store's bank-slot tag when it has none. This is the write-path half.
+///
+/// # Errors
+/// The key store cannot be created, written, or read.
+pub fn subject_bank_slot(
+    kms: &dyn DekProvider,
+    bank_id: &str,
+    subject_id: &str,
+) -> Result<String, AmError> {
+    let tag = kms.ensure_bank_slot_tag()?;
+    Ok(subject_bank_key_slot(&tag, bank_id, subject_id))
+}
+
 /// Refuse an erasure of `subject_id` when it names one of this key store's
-/// bank slots, in any letter case.
+/// slots of a bank, or of a bank and subject, in any letter case.
 ///
 /// # Errors
 /// [`ErrorCode::InvalidArgument`] for such an id, or a key store that cannot
 /// be read.
 pub(crate) fn refuse_bank_slot(kms: &dyn DekProvider, subject_id: &str) -> Result<(), AmError> {
     match kms.bank_slot_tag()? {
-        Some(tag) if names_bank_slot(&tag, subject_id) => Err(AmError::new(
-            ErrorCode::InvalidArgument,
-            "subject_id names a reserved key slot",
-        )),
+        Some(tag)
+            if names_bank_slot(&tag, subject_id) || names_subject_bank_slot(&tag, subject_id) =>
+        {
+            Err(AmError::new(
+                ErrorCode::InvalidArgument,
+                "subject_id names a reserved key slot",
+            ))
+        }
         _ => Ok(()),
     }
 }

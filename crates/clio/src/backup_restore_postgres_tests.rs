@@ -197,6 +197,50 @@ fn a_target_with_an_extra_table_is_refused_naming_both_sets() {
 }
 
 #[test]
+fn an_archive_from_before_the_pair_key_table_restores_and_leaves_it_empty() {
+    let _guard = lock_pg_test();
+    let base = base_url();
+    let a = ScopedSchema::new(&base);
+    let b = ScopedSchema::new(&base);
+    let scratch = Scratch::new("restore-pg-released");
+    seed(&a, &scratch.join("kms-a.json"), 2);
+    seed(&b, &scratch.join("kms-b.json"), 1);
+    // A becomes a store of a release without the table; B holds a row in it.
+    a.execute("DROP TABLE subject_bank_keys")
+        .expect("drop the table from A");
+    b.execute(
+        "INSERT INTO subject_bank_keys (bank_id, subject_id, slot, dek_ref, status, created_at)
+         VALUES ('b', 's', 'slot', 'ref', 'active', 't')",
+    )
+    .expect("fill the table in B");
+
+    let backup_dir = scratch.join("backups");
+    std::fs::create_dir_all(&backup_dir).expect("create the backup directory");
+    let mut staged_paths: Vec<std::path::PathBuf> = Vec::new();
+    let mut stage = |_t: &clio_store::PgTable,
+                     _ordinal: usize|
+     -> Result<(std::path::PathBuf, std::fs::File), clio_types::AmError> {
+        let (path, file) = clio_backup::staging::begin_staged(&backup_dir, "dump-table")?;
+        staged_paths.push(path.clone());
+        Ok((path, file))
+    };
+    let facts = clio_store::snapshot_postgres_into(a.url(), &mut stage).expect("dump A");
+    assert!(facts.tables.iter().all(|t| t.table != "subject_bank_keys"));
+    let id = assemble_pg_archive(&backup_dir, &facts, &staged_paths, None, false);
+
+    let (code, payload, err) = run_json_in_with(
+        &scratch,
+        &["restore", &id, "--yes", "--allow-missing-keys"],
+        &[("CLIO_DATABASE_URL", b.url())],
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert_eq!(payload["result"], "restored", "{payload}");
+    let after = clio_store::postgres_target_state(b.url()).expect("measure B");
+    assert_eq!(after.count_of("items"), Some(2), "{after:?}");
+    assert_eq!(after.count_of("subject_bank_keys"), Some(0), "{after:?}");
+}
+
+#[test]
 fn an_archive_whose_counts_overshoot_the_load_is_reported_as_a_count_mismatch() {
     let _guard = lock_pg_test();
     let base = base_url();

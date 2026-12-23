@@ -113,14 +113,19 @@ pub fn member_name(ordinal: usize, table: &str) -> Result<String, AmError> {
     Ok(name)
 }
 
+/// Tables added since a release. An archive that release made does not carry
+/// them, and a restore of it leaves them empty.
+const TABLES_ADDED_SINCE_A_RELEASE: &[&str] = &["subject_bank_keys"];
+
 /// Compare the archive's table set with the target's discovered set.
 ///
 /// Both sides are `(table name, ordered column names)` pairs. Three rules:
 /// a table the archive carries and the target does not refuses, a table the
-/// target has and the archive does not refuses, and a target table that is
-/// missing a column the archive records refuses. A target column the archive
-/// does not record is fine: the load names its columns explicitly, so an
-/// added, defaulted target column cannot shift a positional load.
+/// target has and the archive does not refuses unless a release lacks that
+/// table, and a target table that is missing a column the archive records
+/// refuses. A target column the archive does not record is fine: the load
+/// names its columns explicitly, so an added, defaulted target column cannot
+/// shift a positional load.
 ///
 /// Both sets are named in the refusal, so an operator can see the drift
 /// without opening anything.
@@ -156,7 +161,7 @@ pub fn compare_table_sets(
         }
     }
     for name in &target_names {
-        if !archive_names.contains(name) {
+        if !archive_names.contains(name) && !TABLES_ADDED_SINCE_A_RELEASE.contains(name) {
             return refused(format!(
                 "the archive's table set does not match the target: the target has {name:?}, \
                  the archive does not (archive: {archive_names:?}; target: {target_names:?})"

@@ -173,7 +173,7 @@ fn every_planned_family_is_carried_in_the_bytes_and_manifest() {
         .collect();
     assert_eq!(observed, FIXTURE_COUNTS, "the pinned per-family counts");
     assert_eq!(bundle.manifest.selected_total, 10);
-    assert_eq!(bundle.manifest.omitted_total, 66);
+    assert_eq!(bundle.manifest.omitted_total, 67);
     assert!(!bundle.manifest.complete, "named omissions keep it open");
     assert_eq!(
         bundle.manifest.content_sha256,
