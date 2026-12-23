@@ -22,7 +22,9 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::sqlite_erase_slot_fixtures::{WATERMARK, bank_rows, fill, fill_copies};
+use super::sqlite_erase_slot_fixtures::{
+    WATERMARK, bank_rows, fill, fill_copies, name_shared_slot,
+};
 use crate::ERASED_SYNC_PAYLOAD;
 use crate::compliance_store::ComplianceStore;
 use crate::erase_test_support::{local_kms, spec, unique};
@@ -95,6 +97,25 @@ fn sync_copies_are_blanked_only_in_covered_banks() {
             );
         }
     }
+}
+
+/// A live key row that names the shared slot is not a slot of the bank's own:
+/// the erasure of the shared slot blanks the copies of that bank too.
+#[test]
+fn a_bank_whose_key_row_names_the_shared_slot_loses_its_copies() {
+    let store = store();
+    let subject = unique("subject");
+    name_shared_slot(&store, "named", &subject);
+    fill_copies(&store, "named", &subject);
+    store
+        .create_memory_item(&semantic("shared", &subject, "item"), "agent")
+        .unwrap();
+
+    store
+        .erase_subject(&spec("shared", &subject, "request"))
+        .unwrap();
+
+    assert_eq!(copies(&store, "named"), [ERASED_SYNC_PAYLOAD; 4]);
 }
 
 /// A sync copy makes its own bank a holder of the subject, and no other bank.

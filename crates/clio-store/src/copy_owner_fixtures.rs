@@ -108,7 +108,7 @@ fn letter(store: &impl SyncStore, bank: &str, id: &str) -> SyncDeadLetterRow {
 
 /// Whether the row was blanked, and with the content its owner and any text the
 /// payload could leave in the other columns.
-fn journal_blanked(store: &impl SyncStore, bank: &str, id: &str) -> bool {
+pub(crate) fn journal_blanked(store: &impl SyncStore, bank: &str, id: &str) -> bool {
     let row = row(store, bank, id);
     let blanked = row.content_sealed.as_deref() == Some(crate::ERASED_SYNC_PAYLOAD);
     assert_eq!(blanked, row.copy_owner.is_none() && !row.client_encrypted);
@@ -116,7 +116,7 @@ fn journal_blanked(store: &impl SyncStore, bank: &str, id: &str) -> bool {
 }
 
 /// The dead-letter twin of [`journal_blanked`].
-fn letter_blanked(store: &impl SyncStore, bank: &str, id: &str) -> bool {
+pub(crate) fn letter_blanked(store: &impl SyncStore, bank: &str, id: &str) -> bool {
     let row = letter(store, bank, id);
     let blanked = row.envelope_json == crate::ERASED_SYNC_PAYLOAD;
     assert_eq!(

@@ -22,7 +22,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::sqlite_erase_slot_fixtures::{bank_rows, fill};
+use super::sqlite_erase_slot_fixtures::{bank_rows, fill, name_shared_slot};
 use crate::compliance_store::erase_crash_window_fixtures::{DestroyWindow, Scratch};
 use crate::compliance_store::{
     ComplianceStore, ComplianceTombstoneView, ERASE_KEY_STORE_REFUSAL, SubjectEraseOutcome,
@@ -31,7 +31,7 @@ use crate::erase_test_support::{local_kms, seed, spec, unique};
 use crate::sqlite::SqliteStore;
 use crate::store::Store;
 use crate::subject_slot::subject_slot_fixtures::{
-    NO_REFS, SlotStore, give_own_key, semantic, shared_refs,
+    NO_REFS, SlotStore, give_own_key, semantic, shared_refs, shred_shared_key,
 };
 use crate::subject_slot::subject_slot_tests::assert_values_read_back;
 use clio_types::{AmError, ErrorCode};
@@ -206,10 +206,7 @@ fn an_erasure_under_the_shared_slot_covers_every_bank_on_it() {
     let subject = unique("subject");
     let [a, b, named] = ["bank-a", "bank-b", "bank-named"];
     // A key row of the pair can name the shared slot too.
-    store.sql(&format!(
-        "INSERT INTO subject_bank_keys (bank_id, subject_id, slot, dek_ref, created_at)
-         VALUES ('{named}', '{subject}', '{subject}', 'unset', 't0')"
-    ));
+    name_shared_slot(&store, named, &subject);
     for bank in [a, b, named] {
         fill(&store, bank, &subject);
     }
@@ -294,6 +291,24 @@ fn an_own_slot_of_another_key_store_is_refused() {
     let bank = "bank-a";
     give_own_key(&store, bank, &subject);
     store.keys().ensure_dek(&subject).unwrap();
+
+    let refused = erase(&store, bank, &subject).unwrap_err();
+
+    assert_eq!(refused.code, ErrorCode::Forbidden);
+    assert_eq!(refused.message, ERASE_KEY_STORE_REFUSAL);
+    assert_eq!(own_status(&store, bank), ["active"]);
+}
+
+/// Two key rows name one slot and only one is marked erased: the slot still has
+/// a live row, so the erasure needs the key store that holds it.
+#[test]
+fn a_slot_with_one_live_key_row_is_not_already_erased() {
+    let store = store();
+    let subject = unique("subject");
+    let bank = "bank-named";
+    name_shared_slot(&store, bank, &subject);
+    shred_shared_key(&store, &subject);
+    store.keys().ensure_dek("another-subject").unwrap();
 
     let refused = erase(&store, bank, &subject).unwrap_err();
 

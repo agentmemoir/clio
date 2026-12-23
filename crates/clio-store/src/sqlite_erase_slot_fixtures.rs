@@ -9,6 +9,7 @@
 //! ## Owns
 //! - `fill`, which writes the subject's records, sync copies, conflicts, push
 //!   watermarks, and persona context of one bank
+//! - `name_shared_slot`, a key row of a bank that names the shared slot
 //! - `bank_rows`, every row of a bank in every table with a bank column
 //!
 //! ## Does not own
@@ -76,6 +77,14 @@ pub(crate) fn fill_copies(store: &SqliteStore, bank: &str, subject: &str) {
         .unwrap();
     let token = encode_watermark(bank, &format!("{LATER}{WM_ENTITY_SEP}{bank}-item"));
     store.cursor_set(bank, WATERMARK, &token).unwrap();
+}
+
+/// Give `bank` a live key row that names the shared slot of `subject`.
+pub(crate) fn name_shared_slot(store: &SqliteStore, bank: &str, subject: &str) {
+    store.sql(&format!(
+        "INSERT INTO subject_bank_keys (bank_id, subject_id, slot, dek_ref, created_at)
+         VALUES ('{bank}', '{subject}', '{subject}', 'unset', 't0')"
+    ));
 }
 
 /// Every row of `bank`, in every table with a bank column, sorted.
