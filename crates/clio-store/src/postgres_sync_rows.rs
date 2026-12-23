@@ -100,3 +100,7 @@ pub(crate) fn feed_item_row(
         transaction_time: stamp.to_owned(),
     }
 }
+
+#[cfg(test)]
+#[path = "postgres_sync_rows_tests.rs"]
+mod postgres_sync_rows_tests;

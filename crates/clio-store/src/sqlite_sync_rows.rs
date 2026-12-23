@@ -99,3 +99,7 @@ pub(crate) fn feed_item_row(
         transaction_time: stamp.to_owned(),
     }
 }
+
+#[cfg(test)]
+#[path = "sqlite_sync_rows_tests.rs"]
+mod sqlite_sync_rows_tests;

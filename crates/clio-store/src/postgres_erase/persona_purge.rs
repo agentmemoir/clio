@@ -230,3 +230,7 @@ pub(crate) fn purge_persona_context(
     purged += purge_sync_persona_copies(tx, bank_id)?;
     Ok(purged)
 }
+
+#[cfg(test)]
+#[path = "postgres_persona_purge_tests.rs"]
+mod postgres_persona_purge_tests;

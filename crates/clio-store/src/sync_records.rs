@@ -232,3 +232,7 @@ pub(crate) fn journal_append_sqlite(
         })
     })
 }
+
+#[cfg(test)]
+#[path = "sync_records_tests.rs"]
+mod sync_records_tests;
