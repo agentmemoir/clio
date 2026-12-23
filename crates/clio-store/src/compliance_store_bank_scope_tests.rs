@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - The bank-set scenario: items across banks plus the requesting bank
+//! - The bank set of each slot when one bank has a slot of its own
 //!
 //! ## Does not own
 //! - Test fixtures or the erasure transaction (`erase_test_support`, `*_erase`)
@@ -19,12 +20,13 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use crate::compliance_store::BankScopeStore;
+use crate::compliance_store::{BankScopeStore, SubjectBankSlot};
 use crate::dek::{DekProvider, LocalDevKms};
 use crate::erase_test_support::{memory_item, unique};
 use crate::postgres::PostgresStore;
 use crate::sqlite::SqliteStore;
 use crate::store::Store;
+use crate::subject_slot::subject_slot_fixtures::{SlotStore, give_own_key};
 use std::sync::Arc;
 
 fn seed_subject_items(store: &dyn Store, banks: &[String], subject: &str) {
@@ -48,10 +50,13 @@ fn run_bank_scope<T: Store + BankScopeStore>(store: &T) {
     let scoped: &dyn BankScopeStore = store;
     let mut holders = vec![bank_a.clone(), bank_b.clone()];
     holders.sort();
-    assert_eq!(scoped.subject_bank_set(&subject).unwrap(), holders);
+    assert_eq!(
+        scoped.subject_bank_set(&requesting, &subject).unwrap(),
+        holders
+    );
     assert!(
         scoped
-            .subject_bank_set(&unique("bank-scope-none"))
+            .subject_bank_set(&requesting, &unique("bank-scope-none"))
             .unwrap()
             .is_empty(),
         "no bank holds an unknown subject"
@@ -112,4 +117,59 @@ fn postgres_bank_scope_keeps_requesting_bank_once_and_excludes_other_subject() {
     let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
     let store = PostgresStore::open(&url, kms).unwrap_or_else(|e| panic!("postgres required: {e}"));
     run_bank_scope_duplicate_and_other_subject(&store);
+}
+
+/// Two banks on the shared slot and one with a slot of its own: every holder is
+/// listed with its slot. Returns the bank set of a bank on the shared slot and
+/// the one of the bank with its own slot, by the names `shared`, `other`, `own`.
+fn run_bank_slots(store: &(impl SlotStore + BankScopeStore)) -> [Vec<&'static str>; 2] {
+    let subject = unique("bank-slot-subject");
+    let names = ["shared", "other", "own"];
+    let banks = names.map(|name| unique(&format!("bank-slot-{name}")));
+    let slot = give_own_key(store, &banks[2], &subject);
+    seed_subject_items(store, &banks, &subject);
+
+    let mut expected: Vec<SubjectBankSlot> = banks
+        .iter()
+        .zip([&subject, &subject, &slot])
+        .map(|(bank, slot)| SubjectBankSlot {
+            bank_id: bank.clone(),
+            slot: slot.clone(),
+        })
+        .collect();
+    expected.sort_by(|a, b| a.bank_id.cmp(&b.bank_id));
+    let scoped: &dyn BankScopeStore = store;
+    assert_eq!(scoped.subject_bank_slots(&subject).unwrap(), expected);
+    [&banks[0], &banks[2]].map(|from| {
+        let held = scoped.subject_bank_set(from, &subject).unwrap();
+        assert_eq!(scoped.erase_bank_set(from, &subject).unwrap(), held);
+        let mut held: Vec<&str> = (0..3)
+            .filter(|i| held.contains(&banks[*i]))
+            .map(|i| names[i])
+            .collect();
+        held.sort_unstable();
+        held
+    })
+}
+
+/// A bank with a slot of its own is erased alone and is not part of the set of
+/// the shared slot.
+#[test]
+fn sqlite_bank_scope_keeps_each_slot_apart() {
+    let store = SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).unwrap();
+    assert_eq!(
+        run_bank_slots(&store),
+        [vec!["other", "shared"], vec!["own"]]
+    );
+}
+
+/// An erasure covers every holding bank here, whatever slot each one uses.
+#[test]
+fn postgres_bank_scope_covers_every_slot() {
+    let _guard = crate::lock_pg_test();
+    let url = crate::db_url::postgres_url_from_env();
+    let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
+    let store = PostgresStore::open(&url, kms).unwrap_or_else(|e| panic!("postgres required: {e}"));
+    let all = vec!["other", "own", "shared"];
+    assert_eq!(run_bank_slots(&store), [all.clone(), all]);
 }

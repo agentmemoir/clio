@@ -349,7 +349,7 @@ pub fn readback<S: Store + ?Sized>(store: &S, item_id: &str) -> Readback {
 /// Whether the subject's DEK is destroyed in the store's key material.
 pub fn subject_key_destroyed(store: &dyn ComplianceStore, subject: &str) -> bool {
     store
-        .subject_dek_destroyed(subject)
+        .subject_dek_destroyed(BANK, subject)
         .expect("probe the subject's key")
 }
 

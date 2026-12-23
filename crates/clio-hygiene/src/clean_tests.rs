@@ -132,7 +132,7 @@ fn t21_04_discard_and_delete_alias_keep_dek_alive() {
         "discarded item no longer resolves as active"
     );
     // DEK / content untouched: the subject DEK was not destroyed.
-    assert!(!s.subject_dek_destroyed("subj-itm-1").unwrap());
+    assert!(!s.subject_dek_destroyed(bank, "subj-itm-1").unwrap());
     // `delete` is a pure alias of `discard`, never erase (no tombstone).
     let tombstones = s.read_tombstones(bank, "any").unwrap();
     assert!(tombstones.is_empty(), "hygiene never writes tombstones");

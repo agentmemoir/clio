@@ -96,7 +96,7 @@ impl ComplianceStore for FaultStore {
         })
     }
 
-    fn subject_dek_destroyed(&self, _: &str) -> Result<bool, AmError> {
+    fn subject_dek_destroyed(&self, _: &str, _: &str) -> Result<bool, AmError> {
         if self.probe_error.load(Ordering::SeqCst) {
             return Err(AmError::new(
                 ErrorCode::Internal,
@@ -274,7 +274,9 @@ fn reconcile_settles_denied_when_the_preflight_refuses_without_effect_evidence()
     assert_eq!(rows[0].state, LocalEventState::Denied);
     assert_eq!(rows[0].result.as_deref(), Some(OUTCOME_RECONCILED));
     assert!(
-        !store.subject_dek_destroyed(&attempt.subject).expect("key"),
+        !store
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
+            .expect("key"),
         "the denial observed no effect"
     );
 }

@@ -216,7 +216,7 @@ fn compliance_cli_partial_bank_scope_refuses_before_effects() {
     let (code, _out, err) = retry(&s, request);
     assert_refusal(code, &err, "forbidden");
     assert!(
-        !s.compliance.subject_dek_destroyed(SUBJECT).unwrap(),
+        !s.compliance.subject_dek_destroyed(BANK, SUBJECT).unwrap(),
         "a refused partial-bank erasure destroys no key"
     );
     assert!(
@@ -246,7 +246,7 @@ fn compliance_cli_owner_erasure_covers_every_holding_bank() {
 
     let (code, out, err) = retry(&s, request);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
-    assert!(s.compliance.subject_dek_destroyed(SUBJECT).unwrap());
+    assert!(s.compliance.subject_dek_destroyed(BANK, SUBJECT).unwrap());
     for (bank, id) in items {
         assert!(!gist_readable(&s, bank, id), "{bank}/{id} still reads back");
     }

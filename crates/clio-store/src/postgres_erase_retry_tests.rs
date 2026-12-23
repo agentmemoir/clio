@@ -161,7 +161,7 @@ fn erased_after_a_direct_key_loss(env: PgEnv) -> DirectKeyLoss {
     // The key loss happens outside the store's transaction, so the store's own
     // rows do not move: the two effects are independent.
     env.kms.destroy_dek(&subject).unwrap();
-    assert!(env.store.subject_dek_destroyed(&subject).unwrap());
+    assert!(env.store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(subject_key_rows(&env.store, &subject), key_rows);
     assert!(
         !env.store.subject_is_shredded(&subject).unwrap(),
@@ -212,7 +212,7 @@ fn postgres_erase_after_a_direct_key_loss_completes_and_refuses_a_new_key() {
     assert_eq!(erased_key_rows[0].0, "shredded", "{erased_key_rows:?}");
     assert!(erased_key_rows[0].2.is_some(), "{erased_key_rows:?}");
     assert!(env.store.subject_is_shredded(&subject).unwrap());
-    assert!(env.store.subject_dek_destroyed(&subject).unwrap());
+    assert!(env.store.subject_dek_destroyed(&bank, &subject).unwrap());
 
     // A new content key is refused for the erased subject.
     let err = env
@@ -241,7 +241,7 @@ fn postgres_erase_after_a_direct_key_loss_completes_and_refuses_a_new_key() {
     );
     assert!(
         !env.store
-            .subject_dek_destroyed(&unique("pg-untouched"))
+            .subject_dek_destroyed(&bank, &unique("pg-untouched"))
             .unwrap()
     );
 }
@@ -270,7 +270,7 @@ fn postgres_erase_after_a_direct_key_loss_never_recreates_the_key_on_a_retry() {
         "the repeat adds no key row"
     );
     assert!(env.store.subject_is_shredded(&subject).unwrap());
-    assert!(env.store.subject_dek_destroyed(&subject).unwrap());
+    assert!(env.store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(
         env.kms.ensure_dek(&subject).unwrap_err().code,
         ErrorCode::ErasedSubject
@@ -308,7 +308,7 @@ fn postgres_duplicate_erase_creates_no_second_effect() {
         key_rows,
         "the duplicate adds no key row"
     );
-    assert!(env.store.subject_dek_destroyed(&subject).unwrap());
+    assert!(env.store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(
         env.kms.ensure_dek(&subject).unwrap_err().code,
         ErrorCode::ErasedSubject
@@ -351,7 +351,7 @@ fn postgres_concurrent_duplicate_erase_creates_one_key_and_one_ledger() {
     let key_rows = subject_key_rows(&verify, &subject);
     assert_eq!(key_rows.len(), 1, "{key_rows:?}");
     assert_eq!(key_rows[0].0, "shredded", "{key_rows:?}");
-    assert!(verify.subject_dek_destroyed(&subject).unwrap());
+    assert!(verify.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(
         verify.read_tombstones(&bank, &request).unwrap().len(),
         2,

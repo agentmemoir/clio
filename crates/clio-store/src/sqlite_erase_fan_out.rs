@@ -8,9 +8,10 @@
 //!
 //! ## Owns
 //! - The fan-out bank set: every other bank that holds the subject's items or
-//!   beliefs, each listed once
+//!   beliefs under the slot being erased, each listed once
 //!
 //! ## Does not own
+//! - Which banks use the slot (`sqlite_erase_slot`)
 //! - The per-bank purge SQL (`sqlite_erase_purge`)
 //! - The erasure transaction order (`sqlite_erase`)
 //!
@@ -22,7 +23,7 @@
 //! Keep this module focused on the SQLite erasure fan-out bank set.
 
 /// The banks other than the requesting one that the derived-structure purge
-/// fans out to: every bank holding the subject's items or beliefs, once each.
+/// fans out to, once each. Both lists hold only banks on the erased slot.
 pub(crate) fn fan_out_banks(
     requested: &str,
     item_banks: &[String],

@@ -170,7 +170,7 @@ fn erase_request_refuses_a_document_divergent_from_the_deployment() {
 
     // Nothing was shredded, no denial was written, and the item stays readable.
     assert!(
-        !st.compliance.subject_dek_destroyed(SUBJECT).unwrap(),
+        !st.compliance.subject_dek_destroyed(BANK, SUBJECT).unwrap(),
         "a refused erase must not destroy the subject key"
     );
     assert!(

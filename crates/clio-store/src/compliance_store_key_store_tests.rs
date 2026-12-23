@@ -53,12 +53,12 @@ fn assert_second_key_store_refused(
     assert_eq!(err.message, ERASE_KEY_STORE_REFUSAL);
     let kept = sealing.get_memory_item(bank, &item).unwrap().expect("item");
     assert_eq!(kept.gist.as_deref(), Some("secret gist text"));
-    assert!(!sealing.subject_dek_destroyed(&subject).unwrap());
+    assert!(!sealing.subject_dek_destroyed(bank, &subject).unwrap());
 
     sealing
         .erase_subject(&spec(bank, &subject, &unique("req")))
         .unwrap();
-    assert!(sealing.subject_dek_destroyed(&subject).unwrap());
+    assert!(sealing.subject_dek_destroyed(bank, &subject).unwrap());
     // A retry after the shred stays idempotent through either key store.
     other
         .erase_subject(&spec(bank, &subject, &unique("req")))

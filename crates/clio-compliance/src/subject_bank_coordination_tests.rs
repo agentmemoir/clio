@@ -155,7 +155,7 @@ impl ComplianceStore for CountingStore {
         })
     }
 
-    fn subject_dek_destroyed(&self, _subject_id: &str) -> Result<bool, AmError> {
+    fn subject_dek_destroyed(&self, _: &str, _subject_id: &str) -> Result<bool, AmError> {
         Ok(false)
     }
 

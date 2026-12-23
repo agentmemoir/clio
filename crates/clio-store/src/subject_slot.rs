@@ -8,6 +8,7 @@
 //! key reference and the erased marker of that slot.
 //!
 //! ## Owns
+//! - `slot_in_use_sqlite`, the lookup that also answers for an erased pair
 //! - `subject_slot_sqlite`, the resolver, and `SqliteStore::subject_key`, the
 //!   resolved slot with its live key
 //! - `live_subject_slot_sqlite`, the slot of a subject no erasure reached
@@ -75,7 +76,25 @@ pub(crate) fn subject_slot_sqlite(
     bank_id: &str,
     subject_id: &str,
 ) -> Result<String, AmError> {
-    let row: Option<(String, bool)> = conn
+    let (slot, shredded) = slot_in_use_sqlite(conn, bank_id, subject_id)?;
+    if shredded {
+        return Err(shredded_subject_err(subject_id));
+    }
+    Ok(slot)
+}
+
+/// The key slot `bank_id` uses for `subject_id`, also after an erasure, and
+/// whether the row of the pair is marked shredded. An erasure and its retry
+/// need the slot of an erased pair; a write must use [`subject_slot_sqlite`].
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn slot_in_use_sqlite(
+    conn: &Connection,
+    bank_id: &str,
+    subject_id: &str,
+) -> Result<(String, bool), AmError> {
+    let row = conn
         .query_row(
             "SELECT slot, shredded_at IS NOT NULL FROM subject_bank_keys
              WHERE bank_id = ?1 AND subject_id = ?2",
@@ -84,11 +103,7 @@ pub(crate) fn subject_slot_sqlite(
         )
         .optional()
         .am("subject slot lookup")?;
-    match row {
-        Some((_, true)) => Err(shredded_subject_err(subject_id)),
-        Some((slot, false)) => Ok(slot),
-        None => Ok(subject_id.to_owned()),
-    }
+    Ok(row.unwrap_or_else(|| (subject_id.to_owned(), false)))
 }
 
 /// The key slot `bank_id` uses for `subject_id`, for a write that records no key

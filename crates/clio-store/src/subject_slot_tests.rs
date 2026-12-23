@@ -50,7 +50,7 @@ fn assert_all_refused(outcomes: Vec<Outcome>, slot: &str) {
     assert_eq!(accepted, Vec::<String>::new());
 }
 
-fn assert_values_read_back(store: &impl SlotStore, bank: &str) {
+pub(crate) fn assert_values_read_back(store: &impl SlotStore, bank: &str) {
     for id in store.strings("SELECT id FROM items WHERE bank_id = $1", bank) {
         let read = store.get_memory_item(bank, &id).unwrap().expect("item");
         assert!(read.snapshot.is_some() && read.gist.is_some(), "{id}");

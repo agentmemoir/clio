@@ -242,7 +242,7 @@ fn postgres_tombstone_failure_after_the_shred_marker_leaves_the_subject_closed()
         .unwrap();
 
     // The key destroyed between the two transactions stays destroyed.
-    assert!(env.store.subject_dek_destroyed(&subject).unwrap());
+    assert!(env.store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(
         env.kms.ensure_dek(&subject).unwrap_err().code,
         ErrorCode::ErasedSubject
@@ -331,7 +331,7 @@ fn postgres_the_shred_marker_is_committed_before_the_dek_destroy() {
         "the shred marker is committed"
     );
     assert!(
-        env.store.subject_dek_destroyed(&subject).unwrap(),
+        env.store.subject_dek_destroyed(&bank, &subject).unwrap(),
         "the key is destroyed"
     );
     assert_eq!(
@@ -363,7 +363,7 @@ fn postgres_a_retry_tolerates_a_destroy_error_over_the_committed_marker() {
     assert_eq!(err.code, ErrorCode::Internal, "{err:?}");
     assert!(env.store.subject_is_shredded(&subject).unwrap());
     assert!(
-        !env.store.subject_dek_destroyed(&subject).unwrap(),
+        !env.store.subject_dek_destroyed(&bank, &subject).unwrap(),
         "the refused destroy left the key alive"
     );
     assert!(
@@ -381,7 +381,7 @@ fn postgres_a_retry_tolerates_a_destroy_error_over_the_committed_marker() {
         .erase_subject(&spec(&bank, &subject, &request))
         .expect("the retry completes although the destroy reported an error");
     assert_eq!(outcome.tombstones_written, 2, "{outcome:?}");
-    assert!(env.store.subject_dek_destroyed(&subject).unwrap());
+    assert!(env.store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(env.store.read_tombstones(&bank, &request).unwrap().len(), 2);
 }
 
@@ -417,7 +417,7 @@ fn postgres_a_retry_with_a_live_key_still_reports_the_destroy_error() {
     assert_eq!(err.code, ErrorCode::Internal, "{err:?}");
     assert!(env.store.subject_is_shredded(&subject).unwrap());
     assert!(
-        !env.store.subject_dek_destroyed(&subject).unwrap(),
+        !env.store.subject_dek_destroyed(&bank, &subject).unwrap(),
         "the refused destroy left the key alive"
     );
     assert!(
@@ -434,6 +434,6 @@ fn postgres_a_retry_with_a_live_key_still_reports_the_destroy_error() {
         .erase_subject(&spec(&bank, &subject, &request))
         .expect("the third attempt completes");
     assert_eq!(outcome.tombstones_written, 2, "{outcome:?}");
-    assert!(env.store.subject_dek_destroyed(&subject).unwrap());
+    assert!(env.store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(env.store.read_tombstones(&bank, &request).unwrap().len(), 2);
 }

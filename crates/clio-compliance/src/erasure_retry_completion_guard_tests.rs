@@ -139,7 +139,7 @@ fn a_bank_scoped_resume_does_not_settle_over_another_subjects_purge() {
     assert!(rows[0].result.is_none(), "no outcome is written");
     assert!(
         !store
-            .subject_dek_destroyed(&other_subject)
+            .subject_dek_destroyed(&bank, &other_subject)
             .expect("probe the other subject's key"),
         "the other subject's key survives"
     );
@@ -249,7 +249,9 @@ fn a_denied_racing_intent_winner_refuses_the_retry() {
     );
     assert!(!attempt.journal.exists(), "the refusal precedes the denial");
     assert!(
-        !store.subject_dek_destroyed(&attempt.subject).expect("key"),
+        !store
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
+            .expect("key"),
         "the refusal loses no key"
     );
     assert_eq!(tombstone_count(&attempt, &store), 0, "no store effect ran");
@@ -301,7 +303,9 @@ fn a_failed_journal_denial_refuses_and_a_later_pass_retries_it() {
     assert_eq!(rows[0].state, LocalEventState::Pending);
     assert!(rows[0].result.is_none(), "no outcome is written");
     assert!(
-        !store.subject_dek_destroyed(&attempt.subject).expect("key"),
+        !store
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
+            .expect("key"),
         "the refusal loses no key"
     );
     assert_eq!(
@@ -325,7 +329,9 @@ fn a_failed_journal_denial_refuses_and_a_later_pass_retries_it() {
     let rows = action_rows(&store, &action_id(&attempt));
     assert_eq!(rows[0].state, LocalEventState::Allowed);
     assert!(
-        store.subject_dek_destroyed(&attempt.subject).expect("key"),
+        store
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
+            .expect("key"),
         "the retry destroys the key"
     );
     assert!(

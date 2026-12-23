@@ -70,7 +70,7 @@ pub(crate) fn probe_erasure_steps(
     request_id: &str,
     salt: &[u8],
 ) -> Result<ErasureStepStatus, AmError> {
-    let key_destruction_done = store.subject_dek_destroyed(subject_id)?;
+    let key_destruction_done = store.subject_dek_destroyed(bank_id, subject_id)?;
     let tombstones = store.read_tombstones(bank_id, request_id)?;
     let subject_hash = sha256_hex(salt, subject_id);
     Ok(ErasureStepStatus {
@@ -81,3 +81,7 @@ pub(crate) fn probe_erasure_steps(
             .any(|tombstone| tombstone.subject_hash == subject_hash),
     })
 }
+
+#[cfg(test)]
+#[path = "erasure_step_probe_tests.rs"]
+mod erasure_step_probe_tests;

@@ -323,7 +323,9 @@ fn an_erasure_intent_failure_refuses_with_no_effect_or_action_row() {
         "no effect"
     );
     assert!(
-        !store.subject_dek_destroyed(DENIED_SUBJECT).expect("key"),
+        !store
+            .subject_dek_destroyed(BANK, DENIED_SUBJECT)
+            .expect("key"),
         "no key loss"
     );
     assert!(!journal.exists(), "no journal denial is recorded");

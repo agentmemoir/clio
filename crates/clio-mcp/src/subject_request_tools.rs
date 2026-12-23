@@ -149,17 +149,16 @@ fn retry(state: &McpState, args: &Value) -> Result<Value, AmError> {
     Ok(retry_value(&report))
 }
 
-/// The bank set an erasure of `subject_id` from `ctx.bank` fans out to: the
-/// requesting bank plus every bank holding the subject's items or beliefs.
+/// The banks an erasure of `subject_id` from `ctx.bank` fans out to: that bank
+/// and every bank with the subject's items or beliefs under the same key.
 ///
-/// The subject key is shared by every bank holding the subject, so a bound
-/// privileged credential may erase it only when its grant covers every one of
-/// those banks, and only when at least one bank holds the subject. Both
-/// refusals use one fixed text and run before any request row is written, so
-/// the answer never tells the caller whether the subject lives in a bank
-/// outside its grant. An unprivileged actor is left to the request service,
-/// which refuses it with its own fixed text before reading any subject data.
-/// An unbound (local owner) state has no grant and keeps the full set.
+/// A bound privileged credential may erase a key only when its grant covers
+/// every bank on it and one of them holds the subject. A bank with a key of
+/// its own is not reached. Both refusals use one fixed text and run before any
+/// request row is written, so the answer never tells whether a bank outside
+/// the grant holds the subject. An unprivileged actor is left to the request
+/// service, which refuses it with its own fixed text before reading any
+/// subject data. An unbound (local owner) state keeps the full set.
 ///
 /// # Errors
 /// [`ErrorCode::Forbidden`] as above, or a storage failure.
@@ -168,23 +167,24 @@ pub(crate) fn granted_erase_banks(
     ctx: &clio_types::OpContext,
     subject_id: &str,
 ) -> Result<Vec<String>, AmError> {
-    let mut banks = state.bank_scope.subject_bank_set(subject_id)?;
+    let bank = ctx.bank.as_str();
+    let mut banks = state.bank_scope.subject_bank_set(bank, subject_id)?;
     if let Some(principal) = state.principal.as_deref()
         && ctx.actor.is_privileged()
         && (banks.is_empty() || !banks.iter().all(|bank| principal.covers_bank(bank)))
     {
         return Err(AmError::new(ErrorCode::Forbidden, ERASE_SCOPE_REFUSAL));
     }
-    if !banks.iter().any(|bank| bank == ctx.bank.as_str()) {
-        banks.push(ctx.bank.as_str().to_owned());
+    if !banks.iter().any(|held| held == bank) {
+        banks.push(bank.to_owned());
         banks.sort();
     }
     Ok(banks)
 }
 
-/// Add every other bank holding the subject to the `peer_banks` an erasure
-/// request records, when the caller reaches all of them (the local owner, or a
-/// credential covering each), so the erasure covers each bank sharing the key.
+/// Add every other bank holding the subject under the same key to the recorded
+/// `peer_banks`, when the caller reaches all of them (the local owner, or a
+/// grant on each).
 ///
 /// # Errors
 /// A storage failure.
@@ -194,10 +194,11 @@ pub(crate) fn holding_erasure_banks(
     subject_id: &str,
     banks: &mut BTreeSet<String>,
 ) -> Result<(), AmError> {
-    let holding = state.bank_scope.subject_bank_set(subject_id)?;
+    let bank = ctx.bank.as_str();
+    let holding = state.bank_scope.subject_bank_set(bank, subject_id)?;
     let covered = |p: &crate::principal::Principal| holding.iter().all(|b| p.covers_bank(b));
     if state.principal.as_deref().is_none_or(covered) {
-        banks.extend(holding.into_iter().filter(|b| b != ctx.bank.as_str()));
+        banks.extend(holding.into_iter().filter(|b| b != bank));
     }
     Ok(())
 }

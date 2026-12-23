@@ -108,7 +108,7 @@ fn letter(store: &impl SyncStore, bank: &str, id: &str) -> SyncDeadLetterRow {
 
 /// Whether the row was blanked, and with the content its owner and any text the
 /// payload could leave in the other columns.
-fn journal_blanked(store: &impl SyncStore, bank: &str, id: &str) -> bool {
+pub(crate) fn journal_blanked(store: &impl SyncStore, bank: &str, id: &str) -> bool {
     let row = row(store, bank, id);
     let blanked = row.content_sealed.as_deref() == Some(crate::ERASED_SYNC_PAYLOAD);
     assert_eq!(blanked, row.copy_owner.is_none() && !row.client_encrypted);
@@ -116,7 +116,7 @@ fn journal_blanked(store: &impl SyncStore, bank: &str, id: &str) -> bool {
 }
 
 /// The dead-letter twin of [`journal_blanked`].
-fn letter_blanked(store: &impl SyncStore, bank: &str, id: &str) -> bool {
+pub(crate) fn letter_blanked(store: &impl SyncStore, bank: &str, id: &str) -> bool {
     let row = letter(store, bank, id);
     let blanked = row.envelope_json == crate::ERASED_SYNC_PAYLOAD;
     assert_eq!(
@@ -190,7 +190,7 @@ pub(crate) fn an_erasure_takes_owned_and_unknown_copies(
 /// A subject whose only trace is a relayed copy is still erasable, and the
 /// blanked row keeps no id a caller chose. A redelivery of it stays a duplicate.
 pub(crate) fn a_relayed_copy_alone_is_erased(store: &(impl Store + SyncStore + ComplianceStore)) {
-    let [bank, relay] = ["owner-home", "owner-relay"].map(unique);
+    let relay = unique("owner-relay");
     let subject = unique("subject");
     let kinds = ["assoc_edge", "persona", "task", "failure", "item", "triple"];
     for kind in kinds {
@@ -200,7 +200,7 @@ pub(crate) fn a_relayed_copy_alone_is_erased(store: &(impl Store + SyncStore + C
     }
 
     store
-        .erase_subject(&spec(&bank, &subject, &unique("request")))
+        .erase_subject(&spec(&relay, &subject, &unique("request")))
         .expect("a relayed copy is erasable content");
 
     for kind in kinds {

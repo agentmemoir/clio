@@ -294,7 +294,9 @@ fn compliance_cli_refusals_leave_the_request_unchanged() {
     );
     assert_refusal(code, &err, "forbidden");
     assert!(
-        !s.compliance.subject_dek_destroyed("subject-cli-a").unwrap(),
+        !s.compliance
+            .subject_dek_destroyed(BANK, "subject-cli-a")
+            .unwrap(),
         "a refused retry destroys no key"
     );
     assert!(

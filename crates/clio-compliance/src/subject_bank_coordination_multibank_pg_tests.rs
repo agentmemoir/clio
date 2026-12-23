@@ -119,7 +119,10 @@ fn assert_pending_peer_keeps_completion_open_across_attempts(
             "a pending peer holds the completion open"
         );
         assert!(
-            fixture.store.subject_dek_destroyed(SUBJECT).expect("key"),
+            fixture
+                .store
+                .subject_dek_destroyed(BANK_A, SUBJECT)
+                .expect("key"),
             "the fault loses the key before the commit fails"
         );
         assert_eq!(
@@ -339,7 +342,10 @@ fn postgres_shared_derivative_summary_drops_the_erased_gist_after_the_retry() {
     )
     .expect_err("the outcome failure leaves the action pending");
     assert!(
-        fixture.store.subject_dek_destroyed(SUBJECT).expect("key"),
+        fixture
+            .store
+            .subject_dek_destroyed(BANK_A, SUBJECT)
+            .expect("key"),
         "the effect destroys the key"
     );
     assert!(

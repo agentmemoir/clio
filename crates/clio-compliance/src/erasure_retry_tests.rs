@@ -258,7 +258,9 @@ fn an_intent_write_failure_loses_no_key() {
     let err = intent_write_failure(&attempt, &store);
     assert_eq!(err.code, ErrorCode::Internal, "the injected intent fault");
     assert!(
-        !store.subject_dek_destroyed(&attempt.subject).expect("key"),
+        !store
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
+            .expect("key"),
         "a refused intent loses no key"
     );
 }
@@ -338,7 +340,9 @@ fn a_same_scope_repeat_is_idempotent() {
         .expect("a same-scope repeat is idempotent");
     assert_eq!(repeat.status, "COMPLETED");
     assert!(
-        store.subject_dek_destroyed(&attempt.subject).expect("key"),
+        store
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
+            .expect("key"),
         "the key stays destroyed"
     );
     assert_eq!(
