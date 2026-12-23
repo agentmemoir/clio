@@ -10,6 +10,8 @@
 //! - The PostgreSQL form of `SlotStore`
 //! - One run of each scenario of `subject_slot_tests` and
 //!   `subject_slot_guard_tests`
+//! - The checks of an erased subject that only PostgreSQL has: the resolver
+//!   refuses the pair, and a write refused by the shared row makes no key
 //!
 //! ## Does not own
 //! - The scenarios and their assertions (those modules)
@@ -21,15 +23,18 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::{record_subject_key_postgres, subject_is_shredded_postgres_tx};
+use super::{record_subject_key_postgres, subject_is_shredded_postgres_tx, subject_slot_postgres};
 use crate::dek::DekProvider;
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::postgres_distilled_unit::postgres_distilled_unit_tests::pg_store;
-use crate::subject_slot::subject_slot_fixtures::SlotStore;
+use crate::subject_slot::subject_slot_fixtures::{
+    SlotStore, give_own_key, semantic, shred_own_key, shred_shared_key,
+};
 use crate::subject_slot::subject_slot_guard_tests as guards;
 use crate::subject_slot::subject_slot_tests as slots;
-use clio_types::AmError;
+use crate::test_unique::unique;
+use clio_types::{AmError, ErrorCode};
 
 impl SlotStore for PostgresStore {
     fn keys(&self) -> &dyn DekProvider {
@@ -94,6 +99,34 @@ fn an_erased_own_key_refuses_every_write_of_that_bank_only() {
 #[test]
 fn a_write_refused_for_an_erased_pair_leaves_no_key() {
     run(slots::a_write_refused_for_an_erased_pair_makes_no_key);
+}
+
+/// The shared row is marked and the key store holds no slot for the subject,
+/// as after a change of key store.
+fn a_write_refused_by_the_shared_row_makes_no_key(store: &impl SlotStore) {
+    let (bank, subject) = (unique("b-unkeyed"), unique("s-unkeyed"));
+    shred_shared_key(store, &subject);
+    let refused = store.create_memory_item(&semantic(&bank, &subject, "late"), "agent");
+    assert_eq!(refused.unwrap_err().code, ErrorCode::ErasedSubject);
+    assert!(!store.keys().dek_held(&subject).unwrap(), "a key was made");
+}
+
+#[test]
+fn a_write_refused_for_a_marked_shared_row_leaves_no_key() {
+    run(a_write_refused_by_the_shared_row_makes_no_key);
+}
+
+#[test]
+fn the_resolver_refuses_an_erased_pair() {
+    let (_guard, store) = pg_store();
+    let (bank, subject) = (unique("b-resolver"), unique("s-resolver"));
+    give_own_key(&store, &bank, &subject);
+    shred_own_key(&store, &bank, &subject);
+    let refused = store.with_client(|client| {
+        let mut tx = client.transaction().am("test begin")?;
+        subject_slot_postgres(&mut tx, &bank, &subject)
+    });
+    assert_eq!(refused.unwrap_err().code, ErrorCode::ErasedSubject);
 }
 
 #[test]

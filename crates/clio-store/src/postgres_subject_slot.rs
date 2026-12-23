@@ -141,6 +141,11 @@ impl PostgresStore {
         bank_id: &str,
         subject_id: &str,
     ) -> Result<SubjectKey, AmError> {
+        // An erased subject gets no key. The resolver reads the row of the pair
+        // only; without one the shared row decides, so it is read here too.
+        if subject_is_shredded_postgres_tx(tx, bank_id, subject_id)? {
+            return Err(shredded_subject_err(subject_id));
+        }
         let slot = subject_slot_postgres(tx, bank_id, subject_id)?;
         let dek_ref = self.kms().ensure_dek(&slot)?;
         Ok(SubjectKey { slot, dek_ref })
