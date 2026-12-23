@@ -144,7 +144,7 @@ fn postgres_erase_validation_ghost_and_probe_arms() {
     let key_only = unique("key-only");
     store.kms().ensure_dek(&key_only).unwrap();
     store
-        .upsert_subject_key_ref(&key_only, "local:key-only:v1", "active")
+        .upsert_subject_key_ref(&bank, &key_only, "local:key-only:v1", "active")
         .unwrap();
     let ko_request = unique("req");
     let outcome = store

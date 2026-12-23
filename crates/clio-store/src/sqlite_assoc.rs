@@ -103,7 +103,8 @@ pub(crate) fn erased_endpoint_err() -> AmError {
     )
 }
 
-/// Refuse an edge whose `a` or `b` endpoint belongs to an erased subject.
+/// Refuse an edge whose `a` or `b` endpoint belongs to an erased subject. The
+/// key row of the bank and subject decides, and the shared one without it.
 fn refuse_erased_endpoint(
     tx: &rusqlite::Transaction<'_>,
     bank_id: &str,
@@ -113,8 +114,11 @@ fn refuse_erased_endpoint(
     let erased: bool = tx
         .query_row(
             "SELECT EXISTS (SELECT 1 FROM items i \
-             JOIN subject_keys k ON k.subject_id = i.subject_id \
-             WHERE i.bank_id = ?1 AND i.id IN (?2, ?3) AND k.status = 'shredded')",
+             LEFT JOIN subject_bank_keys b \
+               ON b.bank_id = i.bank_id AND b.subject_id = i.subject_id \
+             LEFT JOIN subject_keys k ON k.subject_id = i.subject_id \
+             WHERE i.bank_id = ?1 AND i.id IN (?2, ?3) \
+               AND COALESCE(b.status, k.status) = 'shredded')",
             params![bank_id, a, b],
             |r| r.get(0),
         )

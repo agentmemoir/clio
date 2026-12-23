@@ -77,9 +77,10 @@ pub trait AsyncStore: Send + Sync {
     /// Exact/brute-force KNN (cosine).
     async fn knn(&self, bank_id: String, query: Vec<f32>, k: usize)
     -> Result<Vec<KnnHit>, AmError>;
-    /// Persist / refresh `subject_keys.dek_ref`.
+    /// Persist / refresh the key row `bank_id` uses for `subject_id`.
     async fn upsert_subject_key_ref(
         &self,
+        bank_id: String,
         subject_id: String,
         dek_ref: String,
         status: String,
@@ -269,13 +270,14 @@ impl<S: Store + 'static> AsyncStore for BlockingAsyncStore<S> {
 
     async fn upsert_subject_key_ref(
         &self,
+        bank_id: String,
         subject_id: String,
         dek_ref: String,
         status: String,
     ) -> Result<(), AmError> {
         let inner = Arc::clone(&self.inner);
         tokio::task::spawn_blocking(move || {
-            inner.upsert_subject_key_ref(&subject_id, &dek_ref, &status)
+            inner.upsert_subject_key_ref(&bank_id, &subject_id, &dek_ref, &status)
         })
         .await
         .expect("store blocking task")

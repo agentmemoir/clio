@@ -194,12 +194,15 @@ pub trait Store:
     /// Storage failures.
     fn embedding_space(&self) -> Result<EmbeddingSpace, AmError>;
 
-    /// Persist / refresh the `subject_keys.dek_ref` row (never stores raw DEK bytes).
+    /// Persist / refresh the key row `bank_id` uses for `subject_id` (never
+    /// stores raw DEK bytes): its own row in `subject_bank_keys` when it has
+    /// one, else the `subject_keys` row.
     ///
     /// # Errors
     /// Storage failures.
     fn upsert_subject_key_ref(
         &self,
+        bank_id: &str,
         subject_id: &str,
         dek_ref: &str,
         status: &str,

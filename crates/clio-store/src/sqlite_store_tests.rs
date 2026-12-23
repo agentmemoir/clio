@@ -356,7 +356,7 @@ fn inspection_reports_rows_and_windows_in_deterministic_pages() {
         "the ciphertext inspect must answer for an existing item"
     );
     store
-        .upsert_subject_key_ref(&format!("subject-{bank}"), "dek-ref-1", "active")
+        .upsert_subject_key_ref(&bank, &format!("subject-{bank}"), "dek-ref-1", "active")
         .expect("subject key ref");
 }
 

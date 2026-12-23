@@ -217,7 +217,7 @@ fn an_erased_subject_still_dead_letters_with_the_cipher_on() {
         SyncCipherKey::from_secret(&crate::credential_fixtures::secret("receipt-erasure-key"));
     let cfg_a = cfg("dev-a", &a, &addr, vec![key.clone()]);
     let cfg_b = cfg("dev-b", &b, &addr, vec![key]);
-    b.upsert_subject_key_ref("s-victim", "shredded", "shredded")
+    b.upsert_subject_key_ref(BANK, "s-victim", "shredded", "shredded")
         .expect("shred marker");
     a.create_memory_item(&item(BANK, "i-1", "s-victim", STAMP, "doomed"), "actor")
         .expect("item");

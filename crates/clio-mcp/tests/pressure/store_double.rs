@@ -165,7 +165,7 @@ impl Store for CountingStore {
         record_audit_event(bank_id: &str, operation: &str, item_id: Option<&str>, actor: &str, detail: &Value) -> Result<(), AmError>;
         upsert_vector(slot: &VectorSlot) -> Result<(), AmError>;
         delete_vector(bank_id: &str, item_id: &str) -> Result<bool, AmError>;
-        upsert_subject_key_ref(subject_id: &str, dek_ref: &str, status: &str) -> Result<(), AmError>;
+        upsert_subject_key_ref(bank_id: &str, subject_id: &str, dek_ref: &str, status: &str) -> Result<(), AmError>;
         upsert_memtree_node(node: &MemTreeNodeRecord) -> Result<(), AmError>;
         commit_triple_add(item: &MemoryItem, edge: &TripleRecord, supersede: bool, actor: &str) -> Result<TripleAddOutcome, AmError>;
         triple_end(bank_id: &str, subject: &str, predicate: &str, object: Option<&str>, valid_until: &str, tx_until: &str) -> Result<TripleEndOutcome, AmError>;

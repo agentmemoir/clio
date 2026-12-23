@@ -71,6 +71,7 @@ impl Store for FaultyStore {
         knn(bank_id: &str, query: &[f32], k: usize) -> Result<Vec<KnnHit>, AmError>;
         embedding_space() -> Result<clio_store::EmbeddingSpace, AmError>;
         upsert_subject_key_ref(
+            bank_id: &str,
             subject_id: &str,
             dek_ref: &str,
             status: &str,

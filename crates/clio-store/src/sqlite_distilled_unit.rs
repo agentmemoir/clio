@@ -35,6 +35,8 @@ use crate::distilled_unit::{
 use crate::item_persist::{open_dual, require_actor, seal_dual, seal_dual_content};
 use crate::migrate::{IntoAmError, close_stamp, refuse_close_before_start};
 use crate::sqlite::SqliteStore;
+use crate::sqlite_memory::create_memory_item_tx;
+use crate::subject_slot::{begin_subject_write, subject_slot_sqlite};
 use clio_types::{AmError, ErrorCode, MemoryItem};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -227,15 +229,17 @@ pub(crate) fn reproject_snapshot_tx(
     // workspace predicate covering a malformed envelope, a shredded subject,
     // and a missing or mismatched key. Any other failure — a backend that is
     // down, say — still propagates and rolls the discard back.
-    let dual = match open_dual(kms, &item_id, &cipher) {
-        Ok(dual) => dual,
+    let opened = open_dual(kms, &item_id, &cipher)
+        .and_then(|dual| Ok((dual, subject_slot_sqlite(tx, &record.bank_id, &subject)?)));
+    let (dual, slot) = match opened {
+        Ok(opened) => opened,
         Err(err) if crate::content_read_errors::is_unreadable_content(&err) => return Ok(false),
         Err(err) => return Err(err),
     };
     let sealed = seal_dual_content(
         kms,
         &item_id,
-        &subject,
+        &slot,
         Some(snapshot_projection(record)),
         dual.gist,
         dual.context,
@@ -261,11 +265,11 @@ impl SqliteStore {
         item.validate()?;
         record.validate_for_item(item)?;
         require_actor(actor)?;
-        let dek_ref = self.kms().ensure_dek(&item.subject_id)?;
-        let cipher = seal_dual(self.kms().as_ref(), &item.id, &item.subject_id, item)?;
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("distilled unit commit begin")?;
-            crate::sqlite_memory::create_memory_item_tx(&tx, item, &cipher, &dek_ref, actor)?;
+            let tx = begin_subject_write(conn, "distilled unit commit begin")?;
+            let key = self.subject_key(&tx, &item.bank_id, &item.subject_id)?;
+            let cipher = seal_dual(self.kms().as_ref(), &item.id, &key.slot, item)?;
+            create_memory_item_tx(&tx, item, &cipher, &key.dek_ref, actor)?;
             insert_tx(&tx, record)?;
             tx.commit().am("distilled unit commit")?;
             Ok(())
@@ -304,17 +308,12 @@ impl SqliteStore {
     ) -> Result<(), AmError> {
         validate_revision(record, new_item)?;
         require_actor(actor)?;
-        let dek_ref = self.kms().ensure_dek(&new_item.subject_id)?;
-        let cipher = seal_dual(
-            self.kms().as_ref(),
-            &new_item.id,
-            &new_item.subject_id,
-            new_item,
-        )?;
         let ts = record.distilled_at.clone();
-        let prior_id = revision_prior_id(record)?;
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("distilled revision begin")?;
+            let tx = begin_subject_write(conn, "distilled revision begin")?;
+            let key = self.subject_key(&tx, &new_item.bank_id, &new_item.subject_id)?;
+            let cipher = seal_dual(self.kms().as_ref(), &new_item.id, &key.slot, new_item)?;
+            let prior_id = revision_prior_id(record)?;
             let (prior_from, prior_valid_from): (String, String) = tx
                 .query_row(
                     "SELECT tx_from, valid_from FROM items WHERE id = ?1 AND bank_id = ?2",
@@ -342,7 +341,7 @@ impl SqliteStore {
             }
             // The create body handles subject keys, the audit row and the index
             // enqueue; lineage points at the closed prior, as in a correction.
-            crate::sqlite_memory::create_memory_item_tx(&tx, new_item, &cipher, &dek_ref, actor)?;
+            create_memory_item_tx(&tx, new_item, &cipher, &key.dek_ref, actor)?;
             tx.execute(
                 "UPDATE items SET corrects_item_id = ?1 WHERE id = ?2 AND bank_id = ?3",
                 params![prior_id, new_item.id, record.bank_id],

@@ -218,7 +218,7 @@ fn exercise_vector_and_memtree_writers(d: &CountingStore, bank: &str, n: &mut us
     counted_write(d, n, "upsert_vector", || d.upsert_vector(&dummy_slot()));
     counted_write(d, n, "delete_vector", || d.delete_vector(bank, "missing"));
     counted_write(d, n, "upsert_subject_key_ref", || {
-        d.upsert_subject_key_ref("subject", "dek-ref", "active")
+        d.upsert_subject_key_ref(bank, "subject", "dek-ref", "active")
     });
     counted_write(d, n, "upsert_memtree_node", || {
         d.upsert_memtree_node(&dummy_node())

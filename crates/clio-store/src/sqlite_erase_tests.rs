@@ -104,7 +104,7 @@ fn sqlite_list_tombstones_orders_nulls_last_then_hash() {
     let key_only = unique("key-only");
     store.kms().ensure_dek(&key_only).unwrap();
     store
-        .upsert_subject_key_ref(&key_only, "local:key-only:v1", "active")
+        .upsert_subject_key_ref(&bank, &key_only, "local:key-only:v1", "active")
         .unwrap();
     store
         .erase_subject(&spec(&bank, &key_only, &unique("req")))

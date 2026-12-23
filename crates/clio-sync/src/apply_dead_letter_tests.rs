@@ -370,7 +370,7 @@ fn a_dead_letter_records_the_owner_of_the_content_it_keeps() {
     let pushed = refuse("m-pushed", Some(clio_store::REFUSED_SYNC_PAYLOAD));
     assert_eq!(pushed.copy_owner, None);
 
-    clio_store::Store::upsert_subject_key_ref(store.as_ref(), "s1", "shredded", "shredded")
+    clio_store::Store::upsert_subject_key_ref(store.as_ref(), BANK, "s1", "shredded", "shredded")
         .expect("shred");
     let erased = refuse("m-erased", None);
     assert_eq!(erased.envelope_json, clio_store::ERASED_SYNC_PAYLOAD);

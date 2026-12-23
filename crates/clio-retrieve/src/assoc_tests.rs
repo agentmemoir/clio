@@ -193,7 +193,7 @@ fn a_hit_of_an_erased_subject_is_skipped_by_reinforce() {
         store.create_memory_item(&item, "actor").expect("seed");
     }
     store
-        .upsert_subject_key_ref("gone", "shredded", "shredded")
+        .upsert_subject_key_ref("bank", "gone", "shredded", "shredded")
         .expect("shred");
     let engine =
         AssociationEngine::new(Arc::clone(&store) as Arc<dyn Store>, AssocPolicy::default());

@@ -138,7 +138,7 @@ fn missing_content_halves_and_shredded_subject_fail_closed() {
     owned.subject_id.clone_from(&subject);
     store.create_memory_item(&owned, "agent").unwrap();
     let fresh = store
-        .with_conn(|conn| crate::sqlite_memory::subject_is_shredded_sqlite(conn, &subject))
+        .with_conn(|conn| crate::subject_slot::subject_is_shredded_sqlite(conn, &bank, &subject))
         .unwrap();
     assert!(!fresh);
     store
@@ -148,7 +148,7 @@ fn missing_content_halves_and_shredded_subject_fail_closed() {
         ))
         .unwrap();
     let shredded = store
-        .with_conn(|conn| crate::sqlite_memory::subject_is_shredded_sqlite(conn, &subject))
+        .with_conn(|conn| crate::subject_slot::subject_is_shredded_sqlite(conn, &bank, &subject))
         .unwrap();
     assert!(shredded);
 }

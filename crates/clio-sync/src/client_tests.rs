@@ -400,7 +400,7 @@ fn p_dlq_blocks_pull_cursor_until_key_or_ack_context() {
     // The peer shreds the subject, so the incoming create must dead-letter on
     // the erasure check rather than on the wire refusal: both nodes hold the
     // sync key, so the row opens and apply is what rejects it.
-    b.upsert_subject_key_ref("s-victim", "shredded", "shredded")
+    b.upsert_subject_key_ref("b1", "s-victim", "shredded", "shredded")
         .expect("shred marker");
     a.create_memory_item(
         &item("b1", "i-1", "s-victim", "2026-01-01T00:00:00Z", "g"),

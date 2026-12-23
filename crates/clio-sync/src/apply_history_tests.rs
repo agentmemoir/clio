@@ -220,7 +220,7 @@ fn failure_records_apply_slot_lww_and_duplicate() {
 fn history_records_shredded_subject_dead_letter() {
     let (store, _kms) = fixture();
     store
-        .upsert_subject_key_ref("s1", "shredded", "shredded")
+        .upsert_subject_key_ref("b-hist", "s1", "shredded", "shredded")
         .expect("shred marker");
     let task = mut_for(
         "m-ts",

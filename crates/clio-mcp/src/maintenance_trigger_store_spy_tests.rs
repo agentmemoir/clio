@@ -81,7 +81,7 @@ impl Store for CountingStore {
         delete_vector(bank_id: &str, item_id: &str) -> Result<bool, AmError>;
         knn(bank_id: &str, query: &[f32], k: usize) -> Result<Vec<KnnHit>, AmError>;
         embedding_space() -> Result<EmbeddingSpace, AmError>;
-        upsert_subject_key_ref(subject_id: &str, dek_ref: &str, status: &str) -> Result<(), AmError>;
+        upsert_subject_key_ref(bank_id: &str, subject_id: &str, dek_ref: &str, status: &str) -> Result<(), AmError>;
         inspect_content_ciphertext(bank_id: &str, item_id: &str) -> Result<Option<String>, AmError>;
         upsert_memtree_node(node: &MemTreeNodeRecord) -> Result<(), AmError>;
         get_memtree_node(bank_id: &str, node_id: &str) -> Result<Option<MemTreeNodeRecord>, AmError>;

@@ -73,7 +73,7 @@ fn a_sealed_row_for_a_shredded_subject_still_dead_letters() {
     let b: TestStore = sqlite();
     let key = SyncCipherKey::from_secret(&crate::credential_fixtures::secret("shred-key"));
     let cfg_b = cfg("dev-b", &b, &addr, vec![key.clone()]);
-    b.upsert_subject_key_ref("subj-gone", "shredded", "shredded")
+    b.upsert_subject_key_ref("bs", "subj-gone", "shredded", "shredded")
         .expect("shred marker");
 
     let fixture = item(

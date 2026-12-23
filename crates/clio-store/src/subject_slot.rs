@@ -1,0 +1,186 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for the one rule that maps a bank and a subject
+//! to the key slot their content is sealed under, and to the row that holds the
+//! key reference and the erased marker of that slot.
+//!
+//! ## Owns
+//! - `subject_slot_sqlite`, the resolver, and `SqliteStore::subject_key`, the
+//!   resolved slot with its live key
+//! - `begin_subject_write`, the transaction both run in
+//! - `record_subject_key_sqlite`, the key-row write with its erased guard
+//! - `subject_is_shredded_sqlite`, the erased marker of a bank and subject
+//!
+//! ## Does not own
+//! - The slot names (`bank_slot`) and the keys behind them (the key store)
+//! - Sealing content (callers seal under the slot they get here)
+//! - The slot of a bank itself, used for persona and `MemTree` content
+//!
+//! ## Boundary
+//!
+//! Changes to which slot or key row a bank and subject use should normally
+//! require changes here. Changes to what is sealed should not.
+//!
+//! Keep this module focused on resolving the slot of a bank and subject.
+//!
+//! A row in `subject_bank_keys` for the pair decides everything: the slot, the
+//! key reference, and the erased marker. Without one, the pair uses the shared
+//! slot, which is named by the subject id and recorded in `subject_keys`. This
+//! module creates no row for a pair.
+
+use crate::item_persist::{check_subject_reactivation, shredded_subject_err};
+use crate::migrate::IntoAmError;
+use crate::sqlite::SqliteStore;
+use clio_types::AmError;
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+
+/// The key a bank seals one subject's content under.
+pub(crate) struct SubjectKey {
+    /// Key-store slot name, passed to every seal as the key name.
+    pub(crate) slot: String,
+    /// Opaque key reference for the key row.
+    pub(crate) dek_ref: String,
+}
+
+/// Open the transaction of a write that resolves a slot first.
+///
+/// It takes the write lock at once. A transaction that starts with a read and
+/// then writes fails without waiting when another process wrote in between.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn begin_subject_write<'c>(
+    conn: &'c mut Connection,
+    what: &'static str,
+) -> Result<Transaction<'c>, AmError> {
+    conn.transaction_with_behavior(TransactionBehavior::Immediate)
+        .am(what)
+}
+
+/// The key slot `bank_id` uses for `subject_id`.
+///
+/// Call it inside the write transaction that stores the sealed value, so the
+/// row it reads cannot change before the commit.
+///
+/// # Errors
+/// [`clio_types::ErrorCode::ErasedSubject`] when the row of the pair is marked
+/// shredded, or storage failures.
+pub(crate) fn subject_slot_sqlite(
+    conn: &Connection,
+    bank_id: &str,
+    subject_id: &str,
+) -> Result<String, AmError> {
+    let row: Option<(String, bool)> = conn
+        .query_row(
+            "SELECT slot, shredded_at IS NOT NULL FROM subject_bank_keys
+             WHERE bank_id = ?1 AND subject_id = ?2",
+            params![bank_id, subject_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .am("subject slot lookup")?;
+    match row {
+        Some((_, true)) => Err(shredded_subject_err(subject_id)),
+        Some((slot, false)) => Ok(slot),
+        None => Ok(subject_id.to_owned()),
+    }
+}
+
+impl SqliteStore {
+    /// The slot `bank_id` uses for `subject_id`, with a live key in it.
+    ///
+    /// # Errors
+    /// An erased subject, or storage and key-store failures.
+    pub(crate) fn subject_key(
+        &self,
+        conn: &Connection,
+        bank_id: &str,
+        subject_id: &str,
+    ) -> Result<SubjectKey, AmError> {
+        let slot = subject_slot_sqlite(conn, bank_id, subject_id)?;
+        let dek_ref = self.kms().ensure_dek(&slot)?;
+        Ok(SubjectKey { slot, dek_ref })
+    }
+}
+
+/// Record `dek_ref` in the key row `bank_id` uses for `subject_id`, and refuse
+/// the write when that row is marked shredded.
+///
+/// # Errors
+/// [`clio_types::ErrorCode::ErasedSubject`] for an erased subject, or storage
+/// failures.
+pub(crate) fn record_subject_key_sqlite(
+    tx: &Transaction<'_>,
+    bank_id: &str,
+    subject_id: &str,
+    dek_ref: &str,
+    ts: &str,
+) -> Result<(), AmError> {
+    let has_own_row: bool = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM subject_bank_keys
+             WHERE bank_id = ?1 AND subject_id = ?2)",
+            params![bank_id, subject_id],
+            |r| r.get(0),
+        )
+        .am("subject_bank_keys lookup")?;
+    let rows = if has_own_row {
+        tx.execute(
+            "UPDATE subject_bank_keys SET dek_ref = ?3, updated_at = ?4
+             WHERE bank_id = ?1 AND subject_id = ?2 AND shredded_at IS NULL",
+            params![bank_id, subject_id, dek_ref, ts],
+        )
+        .am("subject_bank_keys update")?
+    } else {
+        tx.execute(
+            "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at)
+             VALUES (?1, ?2, 'active', ?3, ?3)
+             ON CONFLICT(subject_id) DO UPDATE SET
+               dek_ref = excluded.dek_ref,
+               status = 'active',
+               shredded_at = NULL,
+               updated_at = excluded.updated_at
+               WHERE subject_keys.shredded_at IS NULL",
+            params![subject_id, dek_ref, ts],
+        )
+        .am("subject_keys upsert")?
+    };
+    check_subject_reactivation(rows as u64, subject_id)
+}
+
+/// Return whether `subject_id` has been crypto-shredded in `bank_id`.
+///
+/// The row of the pair decides; without one, the `subject_keys` row does. A
+/// subject with neither row is not treated as erased, because erasure retains a
+/// shredded row.
+pub(crate) fn subject_is_shredded_sqlite(
+    conn: &Connection,
+    bank_id: &str,
+    subject_id: &str,
+) -> Result<bool, AmError> {
+    conn.query_row(
+        "SELECT COALESCE(
+            (SELECT shredded_at IS NOT NULL FROM subject_bank_keys
+             WHERE bank_id = ?1 AND subject_id = ?2),
+            (SELECT shredded_at IS NOT NULL FROM subject_keys WHERE subject_id = ?2),
+            0)",
+        params![bank_id, subject_id],
+        |row| row.get(0),
+    )
+    .am("check subject erasure")
+}
+
+#[cfg(test)]
+#[path = "subject_slot_fixtures.rs"]
+mod subject_slot_fixtures;
+
+#[cfg(test)]
+#[path = "subject_slot_tests.rs"]
+mod subject_slot_tests;
+
+#[cfg(test)]
+#[path = "subject_slot_guard_tests.rs"]
+mod subject_slot_guard_tests;

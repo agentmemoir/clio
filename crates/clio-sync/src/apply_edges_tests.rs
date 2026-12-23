@@ -358,7 +358,7 @@ fn assoc_to_an_erased_subject_dead_letters_as_erased_subject() {
     let bank = "b-edge-erased";
     seed_endpoints(&store, bank);
     store
-        .upsert_subject_key_ref("s1", "shredded", "shredded")
+        .upsert_subject_key_ref(bank, "s1", "shredded", "shredded")
         .expect("shred the endpoints' subject");
     let up = env(
         "m-erased",

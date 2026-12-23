@@ -27,6 +27,7 @@ use crate::belief_store::{
 };
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
+use crate::subject_slot::begin_subject_write;
 use clio_types::{AmError, BeliefObject, ConfidenceEntry, ErrorCode, SourceType};
 use rusqlite::{OptionalExtension, params};
 
@@ -37,29 +38,21 @@ impl SqliteStore {
         actor: &str,
     ) -> Result<(), AmError> {
         crate::belief_tx::validate_belief_create(belief, actor)?;
-        let dek_ref = self.kms().ensure_dek(&belief.subject_id)?;
-        let cipher = seal_proposition(
-            self.kms().as_ref(),
-            &belief.id,
-            &belief.subject_id,
-            &belief.proposition,
-        )?;
-        let context_cipher = seal_belief_context(
-            self.kms().as_ref(),
-            &belief.id,
-            &belief.subject_id,
-            belief.context.as_deref(),
-        )?;
-        let key = crate::belief_key::stored_key(self.kms().as_ref(), &belief.proposition)?;
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("belief create begin")?;
+            let tx = begin_subject_write(conn, "belief create begin")?;
+            let key = self.subject_key(&tx, &belief.bank_id, &belief.subject_id)?;
+            let kms = self.kms().as_ref();
+            let cipher = seal_proposition(kms, &belief.id, &key.slot, &belief.proposition)?;
+            let context_cipher =
+                seal_belief_context(kms, &belief.id, &key.slot, belief.context.as_deref())?;
+            let blind_key = crate::belief_key::stored_key(kms, &belief.proposition)?;
             crate::belief_tx::create_belief_sqlite_tx(
                 &tx,
                 belief,
                 &cipher,
                 context_cipher.as_deref(),
-                &dek_ref,
-                &key,
+                &key.dek_ref,
+                &blind_key,
                 actor,
             )?;
             tx.commit().am("belief create commit")?;
