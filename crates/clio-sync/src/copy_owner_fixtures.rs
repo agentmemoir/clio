@@ -35,7 +35,7 @@ use crate::protocol::{
 };
 use clio_store::{
     AssocEdgeRecord, AssocKind, ComplianceStore, CopyTable, DekProvider, Store, SubjectEraseSpec,
-    SyncStore,
+    SyncStore, explicit_id,
 };
 use clio_types::{
     BeliefObject, EpisodicType, EpistemicKind, FailureRecord, ItemKind, MemoryItem,
@@ -172,12 +172,14 @@ impl Subject {
             }
             ENTITY_KIND_ASSOC => {
                 let (source, target) = (self.name("source"), self.name("target"));
+                // The id of a link a caller made holds the relationship text.
+                let id = explicit_id(&bank_id, &source, &target, &self.marker);
                 let edge = AssocEdgeRecord {
                     assoc_kind: AssocKind::Explicit,
                     relationship: Some(self.marker.clone()),
-                    ..edge(&bank_id, &chosen, &source, &target, STAMP)
+                    ..edge(&bank_id, &id, &source, &target, STAMP)
                 };
-                (name, chosen, json(serde_json::to_value(edge)))
+                (name, id, json(serde_json::to_value(edge)))
             }
             ENTITY_KIND_TRIPLE => {
                 let mut close = close;

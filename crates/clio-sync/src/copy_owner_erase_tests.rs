@@ -9,6 +9,7 @@
 //! ## Owns
 //! - Every kind of change, in every table that stores copies, sealed and plain,
 //!   on both backends
+//! - A contested link's journal row, conflict row, and dead letter together
 //! - The copies of other owners an erasure keeps
 //!
 //! ## Does not own
@@ -21,10 +22,12 @@
 //! Test-only. Never compiled into production builds.
 
 use super::{journal_content, opened_content};
-use crate::apply_fixtures::fixture;
+use crate::apply::ApplyOutcome;
+use crate::apply::apply_freshness::test_engine;
+use crate::apply_fixtures::{fixture, run_apply};
 use crate::client::client_tests::paired_key;
-use crate::copy_owner_fixtures::{CHANGES, Subject, store_copy};
-use crate::protocol::ENTITY_KIND_TRIPLE;
+use crate::copy_owner_fixtures::{CHANGES, STAMP, Subject, store_copy};
+use crate::protocol::{ENTITY_KIND_ASSOC, ENTITY_KIND_TRIPLE, SyncContent};
 use clio_store::{
     ComplianceStore, CopyTable, DeadLetterStatus, DekProvider, LocalDevKms, PostgresStore,
     ScopedSchema, Store, SyncStore,
@@ -100,15 +103,75 @@ fn an_erasure_leaves_no_readable_copy_on_sqlite() {
 
 #[test]
 fn an_erasure_leaves_no_readable_copy_on_postgres() {
+    on_postgres(|store, kms| an_erasure_leaves_no_readable_copy(store, kms));
+}
+
+/// Run `check` in a private schema: the shared one holds beliefs of other
+/// tests, and a triple is not looked up in a database whose beliefs this key
+/// store did not seal.
+fn on_postgres(check: impl FnOnce(&PostgresStore, &dyn DekProvider)) {
     let _guard = clio_store::lock_pg_test();
     let url =
         std::env::var("CLIO_DATABASE_URL").expect("CLIO_DATABASE_URL names the test database");
-    // A private schema: the shared one holds beliefs of other tests, and a triple
-    // is not looked up in a database whose beliefs this key store did not seal.
     let schema = ScopedSchema::new(&url);
     let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
     let store = PostgresStore::open(schema.url(), Arc::clone(&kms)).expect("postgres");
-    an_erasure_leaves_no_readable_copy(&store, kms.as_ref());
+    check(&store, kms.as_ref());
+}
+
+/// A plain link's id holds its relationship. One link that was applied,
+/// contested, and refused leaves that id in the journal, the conflict list, and
+/// the dead letters, and one erasure clears all three.
+fn an_erasure_leaves_no_relationship_of_a_contested_link(
+    store: &(impl Store + SyncStore + ComplianceStore),
+    kms: &dyn DekProvider,
+) {
+    let subject = Subject::seed(store);
+    let link = subject.change(ENTITY_KIND_ASSOC);
+    store_copy(store, kms, CopyTable::Journal, link.clone(), false);
+    let mut older = link.clone();
+    older.sync_mutation_id = subject.name("older change");
+    older.transaction_time = "2025-12-31T00:00:00Z".into();
+    let mut content = older.content_value().clone();
+    content["last_updated_at"] = serde_json::json!(older.transaction_time);
+    older.content_hash = crate::apply_fixtures::hash_of(&content);
+    older.content = SyncContent::Plain(content);
+    let engine = test_engine(store, store, "node-1", Some(kms), STAMP);
+    assert_eq!(
+        run_apply(&engine, &older).expect("apply"),
+        ApplyOutcome::ConflictLoser
+    );
+    let mut refused = link;
+    refused.sync_mutation_id = subject.name("refused change");
+    store_copy(store, kms, CopyTable::DeadLetter, refused, false);
+    let copies = || {
+        let conflicts = store.conflict_list(&subject.bank, 50).expect("conflicts");
+        [
+            readable(store, kms, CopyTable::Journal, &subject.bank).join("\n"),
+            readable(store, kms, CopyTable::DeadLetter, &subject.bank).join("\n"),
+            format!("{conflicts:?}"),
+        ]
+    };
+    for copy in copies() {
+        assert!(copy.contains(&subject.marker), "{copy}");
+    }
+
+    subject.erase(store);
+
+    for copy in copies() {
+        assert!(!copy.contains(&subject.marker), "{copy}");
+    }
+}
+
+#[test]
+fn an_erasure_leaves_no_relationship_of_a_contested_link_on_sqlite() {
+    let (store, kms) = fixture();
+    an_erasure_leaves_no_relationship_of_a_contested_link(store.as_ref(), kms.as_ref());
+}
+
+#[test]
+fn an_erasure_leaves_no_relationship_of_a_contested_link_on_postgres() {
+    on_postgres(|store, kms| an_erasure_leaves_no_relationship_of_a_contested_link(store, kms));
 }
 
 /// The copies of another subject stay readable in the same tables, and so does a
