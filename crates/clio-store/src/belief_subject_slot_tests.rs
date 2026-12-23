@@ -73,20 +73,28 @@ fn a_move_seals_under_the_slot_of_the_pair<S: SlotStore>(open: &dyn Fn() -> S) {
     }
 }
 
+/// A real subject, and a generated one that is its belief's own already: the
+/// proposition is the belief id, so both forms of the subject are one.
 fn a_belief_under_the_slot_of_its_pair_stays<S: SlotStore>(open: &dyn Fn() -> S) {
-    let bank = unique("b-real");
-    let belief = mk_belief(&unique("bel-real"), &bank, &unique("belief:someone"));
-    let store = open();
-    let slot = give_own_key(&store, &bank, &belief.subject_id);
-    store.create_belief(&belief, "agent").unwrap();
-    let stored = envelopes(&store, &bank);
-    drop(store);
+    for is_generated in [false, true] {
+        let bank = unique("b-real");
+        let mut belief = mk_belief(&unique("bel-real"), &bank, &unique("belief:someone"));
+        if is_generated {
+            belief.proposition.clone_from(&belief.id);
+            belief.subject_id = format!("belief:{}", belief.proposition);
+        }
+        let store = open();
+        let slot = give_own_key(&store, &bank, &belief.subject_id);
+        store.create_belief(&belief, "agent").unwrap();
+        let stored = envelopes(&store, &bank);
+        drop(store);
 
-    let store = open();
-    assert_eq!(envelopes(&store, &bank), stored);
-    assert!(envelope_slots(&store, &bank).iter().all(|s| *s == slot));
-    let read = store.get_belief(&bank, &belief.id).unwrap().unwrap();
-    assert_eq!(read.proposition, belief.proposition);
+        let store = open();
+        assert_eq!(envelopes(&store, &bank), stored, "{is_generated}");
+        assert!(envelope_slots(&store, &bank).iter().all(|s| *s == slot));
+        let read = store.get_belief(&bank, &belief.id).unwrap().unwrap();
+        assert_eq!(read.proposition, belief.proposition);
+    }
 }
 
 /// The marker of the keyed subject stops the move, and no key is made.
@@ -118,18 +126,26 @@ fn an_erased_keyed_subject_stops_the_move<S: SlotStore>(open: &dyn Fn() -> S) {
 /// An interrupted erasure of the text subject: its row is marked and its key is
 /// live. The move would take the belief out of the erasure's reach.
 fn an_erased_text_subject_stops_the_move<S: SlotStore>(open: &dyn Fn() -> S) {
-    let bank = unique("b-erased-from");
-    let belief = generated(&bank);
-    let store = open();
-    give_own_key(&store, &bank, &belief.subject_id);
-    store.create_belief(&belief, "agent").unwrap();
-    shred_own_key(&store, &bank, &belief.subject_id);
-    let stored = envelopes(&store, &bank);
-    drop(store);
+    for own_key in [false, true] {
+        let bank = unique("b-erased-from");
+        let belief = generated(&bank);
+        let store = open();
+        if own_key {
+            give_own_key(&store, &bank, &belief.subject_id);
+        }
+        store.create_belief(&belief, "agent").unwrap();
+        if own_key {
+            shred_own_key(&store, &bank, &belief.subject_id);
+        } else {
+            shred_shared_key(&store, &belief.subject_id);
+        }
+        let stored = envelopes(&store, &bank);
+        drop(store);
 
-    let store = open();
-    assert_eq!(subjects(&store, &bank), [belief.subject_id.as_str()]);
-    assert_eq!(envelopes(&store, &bank), stored);
+        let store = open();
+        assert_eq!(subjects(&store, &bank), [belief.subject_id.as_str()]);
+        assert_eq!(envelopes(&store, &bank), stored, "own key: {own_key}");
+    }
 }
 
 #[test]

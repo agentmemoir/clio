@@ -25,7 +25,7 @@ use crate::postgres::PostgresStore;
 use crate::postgres_subject_slot::postgres_subject_slot_tests::on_postgres;
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::subject_slot_fixtures::{
-    NO_REFS, SlotStore, give_own_key, on_sqlite, shared_refs, shred_shared_key,
+    NO_REFS, SlotStore, give_own_key, on_sqlite, shared_refs, shred_own_key, shred_shared_key,
 };
 use crate::sync_store::SyncStore;
 use crate::test_unique::{scratch_dir, unique};
@@ -123,9 +123,10 @@ fn postgres_a_belief_erased_before_the_move_leaves_no_text_key_row() {
     assert!(store.subject_is_shredded(&belief.subject_id).unwrap());
     assert!(store.create_belief(&belief, "agent").is_err());
 }
-/// The shared row decides only for a bank without a row of its own.
+
+/// The shared row decides only for a bank without a live row of its own.
 fn an_own_key_keeps_its_beliefs<S: SlotStore>(open: &dyn Fn() -> S) {
-    let (own, other) = (unique("b-keeps"), unique("b-loses"));
+    let (own, other, erased) = (unique("b-keeps"), unique("b-loses"), unique("b-erased"));
     let subject = unique("belief:someone");
     let kept = mk_belief(&unique("bel-kept"), &own, &subject);
     let store = open();
@@ -133,6 +134,10 @@ fn an_own_key_keeps_its_beliefs<S: SlotStore>(open: &dyn Fn() -> S) {
     store.create_belief(&kept, "agent").unwrap();
     let left = mk_belief(&unique("bel-left"), &other, &subject);
     store.create_belief(&left, "agent").unwrap();
+    give_own_key(&store, &erased, &subject);
+    let gone = mk_belief(&unique("bel-gone"), &erased, &subject);
+    store.create_belief(&gone, "agent").unwrap();
+    shred_own_key(&store, &erased, &subject);
     store.keys().destroy_dek(&subject).unwrap();
     shred_shared_key(&store, &subject);
     drop(store);
@@ -141,8 +146,10 @@ fn an_own_key_keeps_its_beliefs<S: SlotStore>(open: &dyn Fn() -> S) {
     let read = store.get_belief(&own, &kept.id).unwrap().expect("belief");
     assert_eq!(read.proposition, kept.proposition);
     assert_eq!(store.list_beliefs(&other).unwrap().len(), 0);
+    assert_eq!(store.list_beliefs(&erased).unwrap().len(), 0);
     let keyed = |id: &str| store.keys().dek_destroyed(&format!("belief:{id}"));
-    assert!(!keyed(&kept.id).unwrap() && keyed(&left.id).unwrap());
+    assert!(!keyed(&kept.id).unwrap());
+    assert!(keyed(&left.id).unwrap() && keyed(&gone.id).unwrap());
 }
 
 #[test]

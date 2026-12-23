@@ -14,10 +14,10 @@
 //! Test-only. Never compiled into production builds.
 
 use super::journal_seal_tests::{open_row, sealed_row, slot_of};
-use super::{journal_seal_slot, reseal_postgres};
+use super::{BATCH, journal_seal_slot, reseal_postgres};
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{
-    connect, is_waited_for, session_of,
+    connect, is_waited_for, session_of, waiter_for,
 };
 use crate::postgres_subject_slot::postgres_subject_slot_tests::on_postgres;
 use crate::subject_slot::subject_slot_fixtures::{
@@ -27,15 +27,15 @@ use crate::test_unique::unique;
 use clio_types::ErrorCode;
 use serde_json::{Value, json};
 
-const FIXED: &str = "sync-journal";
+pub(super) const FIXED: &str = "sync-journal";
 
-fn append(store: &impl SlotStore, bank: &str, id: &str, slot: &str, payload: &Value) {
+pub(super) fn append(store: &impl SlotStore, bank: &str, id: &str, slot: &str, payload: &Value) {
     let row = sealed_row(store.keys(), bank, id, slot, payload);
     store.journal_append(&row).unwrap();
 }
 
 /// The stored payload of the one row of `bank` with this mutation id.
-fn sealed_of(store: &impl SlotStore, id: &str) -> String {
+pub(super) fn sealed_of(store: &impl SlotStore, id: &str) -> String {
     let query = "SELECT content_sealed FROM sync_mutations WHERE sync_mutation_id = $1";
     store.strings(query, id).remove(0)
 }
@@ -87,29 +87,6 @@ fn the_pass_uses_the_slot_of_the_pair<S: SlotStore>(open: &dyn Fn() -> S) {
     assert_eq!(sealed_of(&store, &own), kept);
 }
 
-/// The marker that decides for the pair stops the move, and no key is made.
-fn an_erased_subject_stops_the_pass<S: SlotStore>(open: &dyn Fn() -> S) {
-    for own_key in [false, true] {
-        let (bank, subject, id) = (unique("b-gone"), unique("s-gone"), unique("m-gone"));
-        let store = open();
-        append(&store, &bank, &id, FIXED, &json!({"subject_id": subject}));
-        let slot = if own_key {
-            let slot = give_own_key(&store, &bank, &subject);
-            shred_own_key(&store, &bank, &subject);
-            slot
-        } else {
-            shred_shared_key(&store, &subject);
-            subject
-        };
-        let stored = sealed_of(&store, &id);
-        drop(store);
-
-        let store = open();
-        assert_eq!(sealed_of(&store, &id), stored, "own key: {own_key}");
-        assert!(!store.keys().dek_held(&slot).unwrap(), "a key was made");
-    }
-}
-
 #[test]
 fn a_payload_is_sealed_under_the_slot_of_the_pair() {
     on_sqlite(|open| the_slot_of_the_pair_seals_a_payload(open));
@@ -128,16 +105,6 @@ fn the_open_time_pass_uses_the_slot_of_the_pair() {
 #[test]
 fn postgres_the_open_time_pass_uses_the_slot_of_the_pair() {
     on_postgres(|open| the_pass_uses_the_slot_of_the_pair(open));
-}
-
-#[test]
-fn a_row_of_an_erased_subject_stays_and_gets_no_key() {
-    on_sqlite(|open| an_erased_subject_stops_the_pass(open));
-}
-
-#[test]
-fn postgres_a_row_of_an_erased_subject_stays_and_gets_no_key() {
-    on_postgres(|open| an_erased_subject_stops_the_pass(open));
 }
 
 /// An erasure holds its subject lock while it goes on to the rows, so the pass
@@ -177,5 +144,48 @@ fn postgres_the_pass_locks_every_subject_before_a_row() {
             });
             tx.rollback().unwrap();
         }
+    });
+}
+
+/// The server keeps every held lock in one table of fixed size, so the locks the
+/// pass holds at once do not grow with the journal.
+#[test]
+fn postgres_the_pass_holds_a_bounded_number_of_subject_locks() {
+    on_postgres(|open| {
+        let store = open();
+        let bank = unique("b-many");
+        let rows = 2 * BATCH + 2;
+        let subject = |n: usize| format!("{bank}-s-{n:04}");
+        for n in 0..rows {
+            let payload = json!({"subject_id": subject(n)});
+            append(&store, &bank, &format!("{bank}-m-{n}"), FIXED, &payload);
+        }
+        // The pass locks in byte order, so it waits for this one last.
+        let mut other = connect();
+        let mut tx = other.transaction().unwrap();
+        let holder = session_of(&mut tx);
+        lock_subject_write_tx(&mut tx, &subject(rows - 1)).unwrap();
+        std::thread::scope(|scope| {
+            let kms = store.keys();
+            let pass = scope.spawn(move || reseal_postgres(&mut connect(), kms));
+            let held = waiter_for(holder, || pass.is_finished()).map(|pid| {
+                let locks = "SELECT count(*) FROM pg_locks
+                     WHERE pid = $1 AND locktype = 'advisory' AND granted";
+                connect()
+                    .query_one(locks, &[&pid])
+                    .unwrap()
+                    .get::<_, i64>(0)
+            });
+            tx.rollback().unwrap();
+            assert!(pass.join().unwrap().unwrap() >= rows);
+            let held = usize::try_from(held.expect("the pass waited")).unwrap();
+            assert!(held <= 2 * BATCH, "{held} locks held at once");
+        });
+        let left = store.strings(
+            "SELECT sync_mutation_id FROM sync_mutations WHERE bank_id = $1
+             AND content_sealed LIKE '{\"subject_id\":\"sync-journal\"%'",
+            &bank,
+        );
+        assert_eq!(left.len(), 0, "every batch is sealed again");
     });
 }

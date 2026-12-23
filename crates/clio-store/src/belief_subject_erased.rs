@@ -40,13 +40,13 @@ const SCAN_ERASED: &str = "SELECT subject_id FROM subject_keys \
      WHERE shredded_at IS NOT NULL AND substr(subject_id, 1, 7) = 'belief:' \
      AND substr(subject_id, 8, 4) <> 'bel-'";
 
-/// The beliefs an erased subject left behind. A bank with a key row of its own
-/// for the subject is left out: that row decides for its beliefs.
+/// The beliefs an erased subject left behind. A bank with a live key row of
+/// its own for the subject is left out: that row decides for its beliefs.
 fn left_behind(p: &str) -> String {
     format!(
         "FROM beliefs WHERE subject_id = {p} AND NOT EXISTS \
          (SELECT 1 FROM subject_bank_keys k WHERE k.bank_id = beliefs.bank_id \
-         AND k.subject_id = beliefs.subject_id)"
+         AND k.subject_id = beliefs.subject_id AND k.shredded_at IS NULL)"
     )
 }
 

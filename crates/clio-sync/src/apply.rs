@@ -64,7 +64,9 @@ pub(crate) mod apply_freshness;
 mod apply_items;
 
 use apply_edges::{apply_assoc, apply_triple_invalidate};
-use apply_items::{apply_item_discard, apply_item_invalidate, apply_item_upsert};
+use apply_items::{
+    apply_item_discard, apply_item_invalidate, apply_item_upsert, refuse_erased_close,
+};
 
 pub use apply_dead_letter::quarantine;
 
@@ -301,6 +303,12 @@ fn guarded(
         )?
     {
         return Ok(result);
+    }
+    if m.entity_kind == ENTITY_KIND_ITEM
+        && matches!(m.op.as_str(), OP_INVALIDATE | OP_DISCARD)
+        && let Some(refused) = refuse_erased_close(engine, m, envelope_json, journal_as)?
+    {
+        return Ok(ApplyResult::plain(refused));
     }
     let outcome = match (m.entity_kind.as_str(), m.op.as_str()) {
         (ENTITY_KIND_ITEM, OP_UPSERT) => apply_item_upsert(engine, m, envelope_json)?,
