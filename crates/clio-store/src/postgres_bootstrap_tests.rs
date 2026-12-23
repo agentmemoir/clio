@@ -171,7 +171,7 @@ fn the_bootstrap_table_list_reads_every_declared_table() {
 }
 
 #[test]
-fn an_open_creates_the_empty_pair_key_table_and_a_second_open_changes_nothing() {
+fn an_open_creates_the_empty_pair_key_table_and_a_second_open_keeps_its_rows() {
     let _guard = crate::lock_pg_test();
     let schema = ScopedSchema::new(&base_url());
     // The table's identity and row count.
@@ -190,7 +190,13 @@ fn an_open_creates_the_empty_pair_key_table_and_a_second_open_changes_nothing() 
     schema.execute("DROP TABLE subject_bank_keys").unwrap();
     let _existing = schema.open();
     let added = state();
-    assert!(added.ends_with(" 0"), "{added}");
+    let table = added.strip_suffix(" 0").expect("an empty table");
+    schema
+        .execute(
+            "INSERT INTO subject_bank_keys (bank_id, subject_id, slot, dek_ref, status, created_at)
+             VALUES ('b', 's', 'slot', 'ref', 'active', 't')",
+        )
+        .unwrap();
     let _again = schema.open();
-    assert_eq!(state(), added, "a second open changes nothing");
+    assert_eq!(state(), format!("{table} 1"), "a second open keeps the row");
 }

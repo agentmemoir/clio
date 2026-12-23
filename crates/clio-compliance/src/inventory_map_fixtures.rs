@@ -58,7 +58,7 @@ pub(crate) const FIXTURE_COUNTS: &[(&str, u64, u64, bool)] = &[
     ("beliefs", 1, 3, true),
     ("tombstones", 0, 2, true),
     ("derived_item_structures", 0, 16, true),
-    ("bank_structures", 0, 6, true),
+    ("bank_structures", 0, 7, true),
     ("events", 0, 16, true),
     ("sync_state", 0, 5, true),
     ("subject_keys", 0, 4, true),

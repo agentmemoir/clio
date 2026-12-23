@@ -110,7 +110,7 @@ fn sql_assets_and_error_mappers() {
 }
 
 #[test]
-fn an_open_creates_the_empty_pair_key_table_and_a_second_open_changes_nothing() {
+fn an_open_creates_the_empty_pair_key_table_and_a_second_open_keeps_its_rows() {
     let dir = crate::test_unique::scratch_dir("subject-bank-keys");
     let path = dir.join("clio.db");
     let open = || {
@@ -137,8 +137,16 @@ fn an_open_creates_the_empty_pair_key_table_and_a_second_open_changes_nothing() 
     // A database from a build without the table.
     new.test_execute("DROP TABLE subject_bank_keys").unwrap();
     drop(new);
-    assert_eq!(state(&open()).expect("the open adds it"), created);
-    assert_eq!(state(&open()).expect("a second open"), created);
+    let existing = open();
+    assert_eq!(state(&existing).expect("the open adds it"), created);
+    existing
+        .test_execute(
+            "INSERT INTO subject_bank_keys (bank_id, subject_id, slot, dek_ref, status, created_at)
+             VALUES ('b', 's', 'slot', 'ref', 'active', 't')",
+        )
+        .unwrap();
+    drop(existing);
+    assert_eq!(state(&open()).expect("a second open"), (1, created.1));
     std::fs::remove_dir_all(&dir).ok();
 }
 
