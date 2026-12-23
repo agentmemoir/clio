@@ -337,3 +337,43 @@ fn a_refused_copy_of_an_erased_subject_keeps_no_content() {
         );
     }
 }
+
+/// A quarantined change records its owner beside the envelope. A refused push,
+/// which keeps no content, records none, and neither does a copy of an erased
+/// subject, whose refusal text goes too.
+#[test]
+fn a_dead_letter_records_the_owner_of_the_content_it_keeps() {
+    let (store, _kms) = fixture();
+    let engine = crate::apply::apply_freshness::test_engine_at(
+        store.as_ref(),
+        store.as_ref(),
+        "node-1",
+        None,
+        NOW,
+    );
+    let refuse = |id: &str, envelope: Option<&str>| {
+        let m = upsert(id, BANK, STAMP, "dev-a", "gist");
+        let wire = crate::copy_owner_fixtures::wire(&m, true);
+        let sealed = serde_json::to_string(&wire).expect("envelope");
+        let err = AmError::new(ErrorCode::InvalidArgument, "quotes the payload");
+        dead_letter(&engine, &m, envelope.unwrap_or(&sealed), &err).expect("dead letter");
+        store
+            .dead_letter_list(BANK, DeadLetterStatus::Open, 10)
+            .expect("rows")
+            .into_iter()
+            .find(|row| row.sync_mutation_id == id)
+            .expect("row")
+    };
+    let kept = refuse("m-kept", None);
+    assert_eq!(kept.detail, "quotes the payload");
+    assert_eq!(kept.copy_owner.expect("owner").subjects, ["s1"]);
+    let pushed = refuse("m-pushed", Some(clio_store::REFUSED_SYNC_PAYLOAD));
+    assert_eq!(pushed.copy_owner, None);
+
+    clio_store::Store::upsert_subject_key_ref(store.as_ref(), "s1", "shredded", "shredded")
+        .expect("shred");
+    let erased = refuse("m-erased", None);
+    assert_eq!(erased.envelope_json, clio_store::ERASED_SYNC_PAYLOAD);
+    assert_eq!(erased.detail, "content erased");
+    assert_eq!(erased.copy_owner, None);
+}

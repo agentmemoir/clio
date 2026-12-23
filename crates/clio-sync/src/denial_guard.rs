@@ -43,7 +43,8 @@ use crate::denial::{
 };
 use crate::protocol::{
     ENTITY_KIND_BELIEF, ENTITY_KIND_FAILURE, ENTITY_KIND_ITEM, ENTITY_KIND_TASK,
-    REASON_UNAUTHORIZED_ACTOR, REASON_UNAUTHORIZED_BANK, SyncContent, SyncMutation,
+    ENTITY_KIND_TRIPLE, REASON_UNAUTHORIZED_ACTOR, REASON_UNAUTHORIZED_BANK, SyncContent,
+    SyncMutation,
 };
 use clio_store::{DenialVerdict, ErasureDenial};
 use clio_types::{AmError, ErrorCode};
@@ -106,14 +107,14 @@ fn carrier_refusal(
 }
 
 /// The subject id one payload carries, for the record kinds that are
-/// subject-keyed: an item or belief record carries it at the top level, a task
-/// or failure carries it on its carrier item. `None` for a kind that carries
-/// no subject id at all — associations, triples, personas, denial carriers —
-/// and for an opaque client-encrypted payload, which carries nothing readable.
+/// subject-keyed: an item, belief, or triple record carries it at the top level,
+/// a task or failure carries it on its carrier item. `None` for a kind that
+/// carries no subject id at all — associations, personas, denial carriers — and
+/// for an opaque client-encrypted payload, which carries nothing readable.
 #[must_use]
 pub fn content_subject_id<'a>(entity_kind: &str, content: &'a Value) -> Option<&'a str> {
     let value = match entity_kind {
-        ENTITY_KIND_ITEM | ENTITY_KIND_BELIEF => content.get("subject_id"),
+        ENTITY_KIND_ITEM | ENTITY_KIND_BELIEF | ENTITY_KIND_TRIPLE => content.get("subject_id"),
         ENTITY_KIND_TASK | ENTITY_KIND_FAILURE => {
             content.get("item").and_then(|item| item.get("subject_id"))
         }
@@ -124,8 +125,7 @@ pub fn content_subject_id<'a>(entity_kind: &str, content: &'a Value) -> Option<&
         .filter(|subject_id| !subject_id.is_empty())
 }
 
-/// The verdict for the subject a mutation carries: `Clear` when the payload
-/// carries no readable subject id.
+/// The verdict for the subject a mutation carries, `Clear` when it has none.
 #[must_use]
 pub fn subject_verdict(
     denial: &dyn ErasureDenial,
@@ -304,7 +304,7 @@ pub(crate) fn apply_carrier(
     // same proof: the authority write above repeated no effect.
     let _ = engine
         .sync
-        .journal_append(&crate::journal_row::journal_row(engine, journal_as)?)?;
+        .journal_append(&crate::journal_row::journal_row(engine, m, journal_as)?)?;
     Ok(Some(ApplyResult::proven(ApplyOutcome::Applied, proof)))
 }
 

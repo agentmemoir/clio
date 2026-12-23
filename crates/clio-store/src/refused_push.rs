@@ -73,6 +73,8 @@ const REFUSE_SQLITE: &str = r#"INSERT INTO sync_dead_letter (sync_mutation_id, b
       reason_code = excluded.reason_code, detail = excluded.detail,
       envelope_json = CASE WHEN excluded.envelope_json = ?10
         THEN excluded.envelope_json ELSE sync_dead_letter.envelope_json END,
+      copy_owner = CASE WHEN excluded.envelope_json = ?10
+        THEN NULL ELSE sync_dead_letter.copy_owner END,
       last_error = NULL, updated_at = excluded.updated_at
     WHERE sync_dead_letter.bank_id = excluded.bank_id"#;
 
@@ -91,6 +93,8 @@ const REFUSE_PG: &str = r#"INSERT INTO sync_dead_letter (sync_mutation_id, bank_
       reason_code = excluded.reason_code, detail = excluded.detail,
       envelope_json = CASE WHEN excluded.envelope_json = $10
         THEN excluded.envelope_json ELSE sync_dead_letter.envelope_json END,
+      copy_owner = CASE WHEN excluded.envelope_json = $10
+        THEN NULL ELSE sync_dead_letter.copy_owner END,
       last_error = NULL, updated_at = excluded.updated_at
     WHERE sync_dead_letter.bank_id = excluded.bank_id"#;
 

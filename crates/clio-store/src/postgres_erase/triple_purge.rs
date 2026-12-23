@@ -24,9 +24,11 @@
 //! ordering should require `postgres_erase`.
 
 use crate::compliance_store::PurgedTriples;
-use crate::erase_sync_copies::{ERASED_SYNC_PAYLOAD, SyncErasure};
+use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, CopyOwner};
+use crate::erase_sync_copies::{SyncErasure, UNKNOWN_JOURNAL, owner_unknown};
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
+use std::collections::BTreeSet;
 
 /// Delete the SPO triple rows carried by one item (issue 20).
 ///
@@ -65,64 +67,109 @@ pub(crate) fn purge_item_triples(
     })
 }
 
-/// Whether any dead-letter envelope, in any bank, holds plaintext content the
-/// subject owns. See `crate::sqlite_erase_triples::dead_letter_holds_subject`.
-pub(crate) fn dead_letter_holds_subject(
+/// Whether any sync copy, in any bank, is the subject's. See
+/// `crate::sqlite_erase_triples::sync_copy_holds_subject`.
+pub(crate) fn sync_copy_holds_subject(
     tx: &mut postgres::Transaction<'_>,
     subject_id: &str,
 ) -> Result<bool, AmError> {
     let erasure = SyncErasure::new(subject_id);
-    Ok(tx
-        .query("SELECT bank_id, envelope_json FROM sync_dead_letter", &[])
-        .am("erase dead letter probe")?
+    let owned_by = erasure.owner_match();
+    let journaled = owned_journal_rows(tx)?
         .iter()
-        .any(|r| erasure.names_envelope(&r.get::<_, String>(0), &r.get::<_, String>(1))))
+        .any(|row| CopyOwner::decode(row.get(2)).is_some_and(|owner| owned_by(row.get(1), &owner)));
+    Ok(journaled
+        || dead_letters(tx)?.iter().any(|row| {
+            erasure.names_envelope(row.get(1), row.get(2))
+                || CopyOwner::decode(row.get(3)).is_some_and(|owner| owned_by(row.get(1), &owner))
+        }))
+}
+
+/// Mutation id, bank, and owner of every journal row that records an owner.
+fn owned_journal_rows(tx: &mut postgres::Transaction<'_>) -> Result<Vec<postgres::Row>, AmError> {
+    tx.query(
+        "SELECT sync_mutation_id, bank_id, copy_owner FROM sync_mutations
+         WHERE copy_owner IS NOT NULL",
+        &[],
+    )
+    .am("erase owned journal query")
+}
+
+/// Mutation id, bank, envelope, and recorded owner of every dead letter.
+fn dead_letters(tx: &mut postgres::Transaction<'_>) -> Result<Vec<postgres::Row>, AmError> {
+    tx.query(
+        "SELECT sync_mutation_id, bank_id, envelope_json, copy_owner FROM sync_dead_letter",
+        &[],
+    )
+    .am("erase dead letter query")
 }
 
 /// Blank the sync-derived copies of every record an erasure destroyed.
 ///
 /// See `crate::sqlite_erase_triples::purge_sync_copies` for why each copy
-/// outlives the subject DEK and why every bank's dead letters are read. Both
-/// rows keep their bookkeeping columns so sync's own replay and ack accounting
-/// stay sane; only the payload is replaced with [`ERASED_SYNC_PAYLOAD`], which
-/// a pull skips. Returns the number of journal and dead-letter rows blanked.
+/// outlives the subject DEK, which copies are the subject's, and what becomes
+/// of a copy whose owner is unknown. Both rows keep their bookkeeping columns
+/// so sync's own replay and ack accounting stay sane. Returns the number of
+/// journal and dead-letter rows blanked.
 pub(crate) fn purge_sync_copies(
     tx: &mut postgres::Transaction<'_>,
     erasure: &SyncErasure,
 ) -> Result<usize, AmError> {
-    let mut purged = 0usize;
+    let mut purged = 0u64;
+    let mut banks: BTreeSet<String> = BTreeSet::new();
     for (bank_id, kind, id) in &erasure.entities {
+        banks.insert(bank_id.clone());
         purged += tx
             .execute(
-                "UPDATE sync_mutations SET content_sealed = $4, encrypted = 0
-                 WHERE bank_id = $1 AND entity_kind = $2 AND entity_id = $3",
-                &[bank_id, kind, id, &ERASED_SYNC_PAYLOAD],
+                &format!(
+                    "{BLANK_JOURNAL} WHERE bank_id = $1 AND entity_kind = $2 AND entity_id = $3"
+                ),
+                &[bank_id, kind, id],
             )
-            .am("erase sync journal")?
-            .try_into()
-            .unwrap_or(0usize);
+            .am("erase sync journal")?;
     }
-    let rows = tx
-        .query(
-            "SELECT sync_mutation_id, bank_id, envelope_json FROM sync_dead_letter",
-            &[],
-        )
-        .am("erase dead letter query")?;
-    for row in &rows {
-        let (mutation_id, bank_id, envelope): (String, String, String) =
-            (row.get(0), row.get(1), row.get(2));
-        if erasure.names_envelope(&bank_id, &envelope) {
+    let owned_by = erasure.owner_match();
+    for row in owned_journal_rows(tx)? {
+        let (mutation_id, bank_id): (String, String) = (row.get(0), row.get(1));
+        if CopyOwner::decode(row.get(2)).is_some_and(|owner| owned_by(&bank_id, &owner)) {
             purged += tx
                 .execute(
-                    "UPDATE sync_dead_letter SET envelope_json = $2 WHERE sync_mutation_id = $1",
-                    &[&mutation_id, &ERASED_SYNC_PAYLOAD],
+                    &format!("{BLANK_JOURNAL} WHERE bank_id = $1 AND sync_mutation_id = $2"),
+                    &[&bank_id, &mutation_id],
                 )
-                .am("erase dead letter blank")?
-                .try_into()
-                .unwrap_or(0usize);
+                .am("erase owned sync journal")?;
+            banks.insert(bank_id);
         }
     }
-    Ok(purged)
+    for row in dead_letters(tx)? {
+        let (mutation_id, bank_id, envelope): (String, String, String) =
+            (row.get(0), row.get(1), row.get(2));
+        let owner = CopyOwner::decode(row.get(3));
+        let named = erasure.names_envelope(&bank_id, &envelope)
+            || owner
+                .as_ref()
+                .is_some_and(|owner| owned_by(&bank_id, owner));
+        if named || (owner.is_none() && owner_unknown(&envelope)) {
+            purged += tx
+                .execute(
+                    &format!("{BLANK_DEAD_LETTER} WHERE sync_mutation_id = $1"),
+                    &[&mutation_id],
+                )
+                .am("erase dead letter blank")?;
+        }
+        if named {
+            banks.insert(bank_id);
+        }
+    }
+    for bank_id in &banks {
+        purged += tx
+            .execute(
+                &format!("{BLANK_JOURNAL} WHERE bank_id = $1 AND {UNKNOWN_JOURNAL}"),
+                &[bank_id],
+            )
+            .am("erase unknown sync journal")?;
+    }
+    Ok(usize::try_from(purged).unwrap_or(usize::MAX))
 }
 
 #[cfg(test)]

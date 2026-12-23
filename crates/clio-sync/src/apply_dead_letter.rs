@@ -34,11 +34,12 @@
 use crate::apply::apply_freshness::writer_stamp_epoch;
 use crate::apply::{ApplyEngine, ApplyOutcome};
 use crate::clock::now_utc;
+use crate::copy_owner::copy_owner;
 use crate::protocol::{
     REASON_ERASED_SUBJECT, REASON_MALFORMED_STAMP, REASON_STALE_ENVELOPE, SyncMutation,
     reason_code_for,
 };
-use clio_store::{DeadLetterStatus, SyncDeadLetterRow, SyncStore};
+use clio_store::{CopyOwner, DeadLetterStatus, SyncDeadLetterRow, SyncStore};
 use clio_types::AmError;
 
 /// The per-bank cursor label that holds the monotonic stale-refusal count.
@@ -116,21 +117,31 @@ fn open_row(
     detail: &str,
 ) -> Result<(), AmError> {
     let refused_push = is_refused_push(envelope_json);
+    let owner = if refused_push {
+        None
+    } else {
+        copy_owner(engine.sync, m)?
+    };
+    let envelope = kept_envelope(engine.sync, reason_code, owner.as_ref(), envelope_json)?;
     let row = SyncDeadLetterRow {
         sync_mutation_id: m.sync_mutation_id.clone(),
         bank_id: bank_id.to_owned(),
         reason_code: reason_code.to_owned(),
         detail: if refused_push {
             bounded(detail)
+        } else if envelope == ERASED_ENVELOPE && reason_code != REASON_ERASED_SUBJECT {
+            // The refusal's own text can quote the payload.
+            "content erased"
         } else {
             detail
         }
         .to_owned(),
-        envelope_json: kept_envelope(engine.sync, reason_code, envelope_json)?.to_owned(),
+        envelope_json: envelope.to_owned(),
         status: DeadLetterStatus::Open,
         first_seen: now_utc(),
         last_error: None,
         updated_at: None,
+        copy_owner: owner.filter(|_| envelope != ERASED_ENVELOPE),
     };
     if refused_push {
         engine.sync.dead_letter_open_refused(&row)?;
@@ -147,21 +158,24 @@ pub(crate) const ERASED_ENVELOPE: &str = clio_store::ERASED_SYNC_PAYLOAD;
 
 /// The envelope a dead-letter row may keep. A mutation refused because its
 /// subject is erased keeps none of its content, and neither does any other
-/// refusal (stale, malformed, invalid) of plaintext an erased subject owns, so
-/// a late sync copy cannot put erased content back on this node.
+/// refusal (stale, malformed, invalid) of a change an erased subject owns,
+/// whether its envelope is plaintext or this node opened it, so a late sync copy
+/// cannot put erased content back on this node.
 ///
 /// # Errors
 /// Storage failures of the shred probe.
 fn kept_envelope<'a>(
     sync: &dyn SyncStore,
     reason_code: &str,
+    owner: Option<&CopyOwner>,
     envelope_json: &'a str,
 ) -> Result<&'a str, AmError> {
     if reason_code == REASON_ERASED_SUBJECT {
         return Ok(ERASED_ENVELOPE);
     }
-    for subject in clio_store::dead_letter_subjects(envelope_json) {
-        if sync.subject_is_shredded(&subject)? {
+    let named = clio_store::dead_letter_subjects(envelope_json);
+    for subject in named.iter().chain(owner.iter().flat_map(|o| &o.subjects)) {
+        if sync.subject_is_shredded(subject)? {
             return Ok(ERASED_ENVELOPE);
         }
     }

@@ -19,6 +19,7 @@
 //! Changes to the sync row shapes should normally require changes here and in
 //! `sync_store.rs` together. Keep this module focused on Postgres row mapping.
 
+use crate::copy_owner::CopyOwner;
 use crate::sync_store::{
     DeadLetterStatus, SyncConflictRow, SyncDeadLetterRow, SyncFeedRow, SyncJournalRow,
 };
@@ -43,6 +44,7 @@ pub(crate) fn read_journal_row(row: &postgres::Row) -> SyncJournalRow {
         client_encrypted: row.get::<_, i32>(10) != 0,
         admission_receipt: row.get(11),
         created_at: row.get(12),
+        copy_owner: CopyOwner::decode(row.get(13)),
     }
 }
 
@@ -72,6 +74,7 @@ pub(crate) fn read_dlq_row(row: &postgres::Row) -> SyncDeadLetterRow {
         first_seen: row.get(6),
         last_error: row.get(7),
         updated_at: row.get(8),
+        copy_owner: CopyOwner::decode(row.get(9)),
     }
 }
 

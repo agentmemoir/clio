@@ -53,6 +53,7 @@ pub(crate) fn sealed_row(
         client_encrypted: false,
         admission_receipt: None,
         created_at: "2026-09-10T00:00:00Z".into(),
+        copy_owner: None,
     }
 }
 

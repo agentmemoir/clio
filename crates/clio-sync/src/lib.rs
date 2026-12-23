@@ -71,6 +71,7 @@ mod client_feed;
 mod client_refusal;
 pub mod clock;
 mod conn_pool;
+mod copy_owner;
 mod credential;
 pub mod crypto;
 pub mod delivery;
@@ -96,6 +97,8 @@ mod apply_fixtures;
 mod client_feed_package_fixtures;
 #[cfg(test)]
 mod client_wire_fixtures;
+#[cfg(test)]
+mod copy_owner_fixtures;
 #[cfg(test)]
 mod credential_fixtures;
 #[cfg(test)]

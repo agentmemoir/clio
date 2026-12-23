@@ -25,6 +25,7 @@
 //!
 //! Keep this module focused on SQLite sync state persistence.
 
+use crate::copy_owner::{CopyOwner, REOPENED_OWNER};
 use crate::migrate::{IntoAmError, now_iso8601};
 use crate::sqlite::SqliteStore;
 use crate::sqlite_sync_rows::{read_conflict_row, read_dlq_row, read_journal_row};
@@ -256,9 +257,10 @@ pub(crate) fn dead_letter_open_sqlite(
             .unwrap_or_else(|| row.first_seen.clone());
         let status = row.status.as_str();
         tx.execute(
-            "INSERT INTO sync_dead_letter (sync_mutation_id, bank_id, reason_code, detail, \
-             envelope_json, status, first_seen, last_error, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+            &format!(
+                "INSERT INTO sync_dead_letter (sync_mutation_id, bank_id, reason_code, detail, \
+             envelope_json, status, first_seen, last_error, updated_at, copy_owner) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11) \
              ON CONFLICT (sync_mutation_id) DO UPDATE SET \
              reason_code = excluded.reason_code, detail = excluded.detail, \
              envelope_json = CASE WHEN excluded.envelope_json = ?10 \
@@ -266,7 +268,8 @@ pub(crate) fn dead_letter_open_sqlite(
              status = CASE WHEN sync_dead_letter.status = 'acked_skip' \
                THEN sync_dead_letter.status ELSE excluded.status END, \
              last_error = excluded.last_error, \
-             updated_at = excluded.updated_at",
+             updated_at = excluded.updated_at, copy_owner = {REOPENED_OWNER}"
+            ),
             params![
                 row.sync_mutation_id,
                 row.bank_id,
@@ -278,6 +281,7 @@ pub(crate) fn dead_letter_open_sqlite(
                 row.last_error,
                 now,
                 crate::ERASED_SYNC_PAYLOAD,
+                row.copy_owner.as_ref().map(CopyOwner::encode),
             ],
         )
         .am("sync dlq upsert")?;

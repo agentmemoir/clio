@@ -67,6 +67,8 @@ mod content_read_errors;
 mod continuous;
 mod copy_inventory;
 mod copy_inventory_converge;
+mod copy_owner;
+pub use copy_owner::{CopyOwner, CopyOwnerStore, CopyTable, OwnedCopy};
 mod db_url;
 mod dek;
 mod dek_envelope;
@@ -123,6 +125,7 @@ mod postgres_backup_model;
 mod postgres_belief;
 mod postgres_bootstrap;
 mod postgres_bootstrap_objects;
+mod postgres_copy_owner;
 mod postgres_correct;
 mod postgres_coverage;
 mod postgres_discard;
@@ -175,6 +178,7 @@ mod sqlite_attribute_context;
 mod sqlite_audit;
 mod sqlite_belief;
 mod sqlite_content;
+mod sqlite_copy_owner;
 mod sqlite_correct;
 mod sqlite_coverage;
 mod sqlite_discard;
@@ -272,7 +276,7 @@ pub use erasure_denial::{DenialVerdict, ErasureDenial};
 pub use history_store::HistoryStore;
 pub use hygiene_store::{HygieneLogEntry, HygieneStore};
 pub use index_store::IndexStore;
-pub use journal_seal::journal_seal_slot;
+pub use journal_seal::{journal_seal_slot, journal_subject};
 pub use keyed_digest::{keyed_digest, keyed_digest_hex};
 pub use local_events::{LocalEventIntent, LocalEventState, LocalEventStore, LocalEventView};
 pub use memtree_model::{MemTreeNodeRecord, MemTreeQuery};
@@ -336,6 +340,8 @@ pub use clio_types::{
 };
 pub use zeroize::Zeroizing;
 
+#[cfg(test)]
+mod copy_owner_fixtures;
 #[cfg(test)]
 mod erase_test_support;
 #[cfg(test)]

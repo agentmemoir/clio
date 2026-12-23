@@ -44,8 +44,9 @@ use std::path::Path;
 /// for every other table with a subject column (beliefs, task and failure
 /// records), so every table that carries one is read, not a named list: a
 /// table this classifier did not name would otherwise prove no subject at all.
-/// A dead-letter envelope has no subject column but can carry a subject's
-/// content in plaintext, so its owners are read from the envelope itself.
+/// A stored sync copy has no subject column but can carry a subject's content in
+/// plaintext or under the sync key, so its owners are read from the dead-letter
+/// envelope itself and from the owner either table records.
 pub(super) fn classify_sqlite_payload(
     salt: &[u8],
     payload: &Path,
@@ -64,12 +65,23 @@ pub(super) fn classify_sqlite_payload(
         }
     }
     let mut facts = facts_from_hashes(hashes, live, keys_present);
+    let mut owners = sqlite_column(payload, DEAD_LETTER_TABLE, OWNER_COLUMN)?;
+    owners.extend(sqlite_column(payload, JOURNAL_TABLE, OWNER_COLUMN)?);
     facts.extend(plain_content_facts(
         salt,
         sqlite_column(payload, DEAD_LETTER_TABLE, ENVELOPE_COLUMN)?,
+        owners,
     ));
     Ok(facts)
 }
+
+/// The sync journal table, whose rows can carry a subject's content under the
+/// sync key.
+pub(super) const JOURNAL_TABLE: &str = "sync_mutations";
+
+/// The column of both sync tables that records whose content a row holds. An
+/// archive of an earlier release has none.
+pub(super) const OWNER_COLUMN: &str = "copy_owner";
 
 /// The sync quarantine table, whose envelopes can carry a subject's content in
 /// plaintext with no subject column.
@@ -78,16 +90,23 @@ pub(super) const DEAD_LETTER_TABLE: &str = "sync_dead_letter";
 /// The dead-letter column holding the whole quarantined mutation.
 pub(super) const ENVELOPE_COLUMN: &str = "envelope_json";
 
-/// One [`MemberFacts::PlainContent`] per distinct subject that owns the
-/// plaintext content of a dead-letter envelope, by the rule the erasure
-/// blanks with ([`clio_store::dead_letter_subjects`]).
+/// One [`MemberFacts::PlainContent`] per distinct subject that owns a stored
+/// sync copy, by the rules the erasure blanks with: the plaintext content of a
+/// dead-letter envelope ([`clio_store::dead_letter_subjects`]) and the owner a
+/// row records ([`clio_store::CopyOwner`]).
 pub(super) fn plain_content_facts(
     salt: &[u8],
-    envelopes: impl IntoIterator<Item = String>,
+    envelopes: Vec<String>,
+    owners: Vec<String>,
 ) -> Vec<MemberFacts> {
+    let owned = owners
+        .into_iter()
+        .filter_map(|owner| clio_store::CopyOwner::decode(Some(&owner)))
+        .flat_map(|owner| owner.subjects);
     envelopes
         .into_iter()
         .flat_map(|envelope| clio_store::dead_letter_subjects(&envelope))
+        .chain(owned)
         .map(|subject| sha256_hex(salt, &subject))
         .collect::<BTreeSet<_>>()
         .into_iter()

@@ -86,6 +86,7 @@ fn journal_row(bank: &str, edge_id: &str) -> SyncJournalRow {
         client_encrypted: false,
         admission_receipt: None,
         created_at: "2024-02-01T00:00:00Z".into(),
+        copy_owner: None,
     }
 }
 
@@ -106,6 +107,7 @@ fn dead_letter_row(bank: &str, edge_id: &str) -> SyncDeadLetterRow {
         first_seen: "2024-02-01T00:00:00Z".into(),
         last_error: Some("boom".into()),
         updated_at: None,
+        copy_owner: None,
     }
 }
 
@@ -195,7 +197,7 @@ fn the_erase_blanks_the_sync_journal_and_dead_letter_copies() {
     );
     let envelope = dead_letter_envelope(&s, &bank, "e-1");
     assert!(!envelope.contains(NEEDLE), "envelope must be blanked");
-    assert_eq!(envelope, crate::sqlite_erase_purge::ERASED_SYNC_ENVELOPE);
+    assert_eq!(envelope, crate::ERASED_SYNC_PAYLOAD);
     assert_eq!(
         s.dead_letter_status("dlq-e-1").expect("status"),
         Some(crate::sync_store::DeadLetterStatus::Open),
@@ -219,6 +221,7 @@ fn the_purge_only_touches_the_purged_triples_own_copies() {
     let mut other = journal_row(&bank, "e-1");
     other.sync_mutation_id = "mut-other-triple".into();
     other.entity_id = "e-other".into();
+    other.copy_owner = Some(crate::copy_owner_fixtures::owned_by("another-subject"));
     s.journal_append(&other).expect("journal append");
     let mut belief = journal_row(&bank, "e-1");
     belief.sync_mutation_id = "mut-belief".into();
@@ -227,6 +230,7 @@ fn the_purge_only_touches_the_purged_triples_own_copies() {
     s.journal_append(&belief).expect("journal append");
     let mut other_dead = dead_letter_row(&bank, "e-1");
     other_dead.sync_mutation_id = "dlq-other".into();
+    other_dead.copy_owner = Some(crate::copy_owner_fixtures::owned_by("another-subject"));
     other_dead.envelope_json = serde_json::json!({
         "entity_kind": "triple",
         "entity_id": "e-other",

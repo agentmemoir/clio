@@ -68,6 +68,7 @@ fn journal(bank: &str, mutation: &str, kind: &str, id: &str) -> SyncJournalRow {
         client_encrypted: false,
         admission_receipt: None,
         created_at: "2026-06-02T00:00:00Z".into(),
+        copy_owner: None,
     }
 }
 
@@ -92,6 +93,7 @@ fn dead_letter(
         first_seen: "2026-06-02T00:00:00Z".into(),
         last_error: None,
         updated_at: None,
+        copy_owner: None,
     }
 }
 

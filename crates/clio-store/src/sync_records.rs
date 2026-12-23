@@ -170,6 +170,7 @@ pub(crate) fn journal_append_sqlite(
     store: &SqliteStore,
     row: &crate::sync_store::SyncJournalRow,
 ) -> Result<crate::sync_store::JournalAppendOutcome, AmError> {
+    use crate::copy_owner::CopyOwner;
     use crate::sync_store::JournalAppendOutcome;
     use rusqlite::OptionalExtension;
     store.with_conn(|conn| {
@@ -200,8 +201,8 @@ pub(crate) fn journal_append_sqlite(
         tx.execute(
             "INSERT INTO sync_mutations (bank_id, seq, sync_mutation_id, entity_kind, \
              entity_id, op, transaction_time, device_id, content_hash, content_sealed, \
-             encrypted, admission_receipt, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+             encrypted, admission_receipt, created_at, copy_owner) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 row.bank_id,
                 seq,
@@ -216,6 +217,7 @@ pub(crate) fn journal_append_sqlite(
                 encrypted,
                 row.admission_receipt,
                 row.created_at,
+                row.copy_owner.as_ref().map(CopyOwner::encode),
             ],
         )
         .am("sync journal insert")?;

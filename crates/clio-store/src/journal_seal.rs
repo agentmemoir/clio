@@ -33,6 +33,7 @@
 //! destroyed: `sync-journal` can be a real subject's key.
 
 use crate::belief_subject::keyed_generated_subject;
+use crate::copy_owner::BLANK_JOURNAL;
 use crate::dek::{CiphertextEnvelope, DekProvider, composite_row_id};
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
@@ -55,7 +56,8 @@ pub(crate) const BELIEF_HEAD: &str = r#"{"subject_id":"belief:"#;
 /// payload nests the subject under `item`), so the subject's erasure shreds
 /// the copy. A belief under a generated `belief:<proposition>` subject is
 /// sealed under its keyed form, so no slot name holds the proposition.
-pub(crate) fn journal_subject(content: &Value) -> Option<String> {
+#[must_use]
+pub fn journal_subject(content: &Value) -> Option<String> {
     let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
     let subject = text(content, "subject_id")
         .or_else(|| content.get("item").and_then(|i| text(i, "subject_id")))?;
@@ -189,32 +191,31 @@ pub(crate) fn reseal_postgres(
     usize::try_from(moved).map_err(|e| AmError::new(clio_types::ErrorCode::Internal, e.to_string()))
 }
 
-/// Blank the server-sealed journal rows still sealed under `slot`, whose key
-/// is destroyed, with the erasure's content-free marker. Their plain envelope
-/// names the slot.
-const BLANK_SQLITE: &str = "UPDATE sync_mutations SET content_sealed = ?1 \
-     WHERE encrypted = 0 AND substr(content_sealed, 1, length(?2)) = ?2";
-const BLANK_POSTGRES: &str = "UPDATE sync_mutations SET content_sealed = $1 \
-     WHERE encrypted = 0 AND substr(content_sealed, 1, length($2::text)) = $2::text";
+/// The server-sealed journal rows still sealed under `slot`, whose key is
+/// destroyed. Their plain envelope names the slot. Each is blanked with the
+/// erasure's content-free marker.
+const SEALED_SQLITE: &str = "WHERE encrypted = 0 AND substr(content_sealed, 1, length(?1)) = ?1";
+const SEALED_POSTGRES: &str =
+    "WHERE encrypted = 0 AND substr(content_sealed, 1, length($1::text)) = $1::text";
 
 /// The head of an envelope sealed under `slot`.
 fn envelope_head(slot: &str) -> String {
     format!(r#"{{"subject_id":{},"#, Value::from(slot))
 }
 
-/// [`BLANK_SQLITE`] inside the caller's transaction.
+/// Blank the [`SEALED_SQLITE`] rows inside the caller's transaction.
 ///
 /// # Errors
 /// Storage failures.
 pub(crate) fn blank_sqlite(tx: &rusqlite::Transaction<'_>, slot: &str) -> Result<usize, AmError> {
     tx.execute(
-        BLANK_SQLITE,
-        [crate::ERASED_SYNC_PAYLOAD, &envelope_head(slot)],
+        &format!("{BLANK_JOURNAL} {SEALED_SQLITE}"),
+        [envelope_head(slot)],
     )
     .am("journal blank")
 }
 
-/// [`BLANK_POSTGRES`] inside the caller's transaction.
+/// Blank the [`SEALED_POSTGRES`] rows inside the caller's transaction.
 ///
 /// # Errors
 /// Storage failures.
@@ -223,8 +224,8 @@ pub(crate) fn blank_postgres(
     slot: &str,
 ) -> Result<u64, AmError> {
     tx.execute(
-        BLANK_POSTGRES,
-        &[&crate::ERASED_SYNC_PAYLOAD, &envelope_head(slot)],
+        &format!("{BLANK_JOURNAL} {SEALED_POSTGRES}"),
+        &[&envelope_head(slot)],
     )
     .am("journal blank")
 }

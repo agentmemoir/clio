@@ -105,8 +105,8 @@ pub(crate) fn assoc_mutation(
     finish_mutation(cfg, m, &plain, None)
 }
 
-/// Package one closed triple as an `invalidate` mutation. Open triples (not yet
-/// closed on either time axis) are not outbound changes.
+/// Package one closed triple as an `invalidate` mutation that names its carrier
+/// item's data subject. An open triple is not an outbound change.
 pub(crate) fn triple_mutation(
     cfg: &SyncClientConfig,
     bank: &str,
@@ -126,6 +126,7 @@ pub(crate) fn triple_mutation(
         "subject": triple.subject,
         "predicate": triple.predicate,
         "object": triple.object,
+        "subject_id": cfg.sync.item_subjects(bank, &[triple.item_id])?.first(),
     });
     let content_hash = content_hash(cfg, &plain);
     let m = SyncMutation {
@@ -386,8 +387,7 @@ fn wire_receipt(cfg: &SyncClientConfig, receipt: Option<&Value>) -> Option<Value
     }
 }
 
-/// Canonicalise `m`'s writer stamp and seal its content: the stamp is the one
-/// encoding the wire carries, and every other envelope field is already final.
+/// Canonicalise `m`'s writer stamp and seal its content.
 fn finish_mutation(
     cfg: &SyncClientConfig,
     mut m: SyncMutation,

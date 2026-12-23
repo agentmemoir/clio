@@ -19,7 +19,7 @@
 //! Test-only. Never compiled into production builds.
 
 use super::{
-    converge_context_columns_sqlite, converge_distilled_state_sqlite,
+    converge_context_columns_sqlite, converge_copy_owner_sqlite, converge_distilled_state_sqlite,
     converge_lineage_columns_sqlite,
 };
 
@@ -261,4 +261,25 @@ fn an_absent_distilled_units_table_is_a_noop() {
     converge_distilled_state_sqlite(&conn).unwrap();
     let distilled_cols = columns(&conn, "distilled_units");
     assert!(distilled_cols.is_empty(), "{distilled_cols:?}");
+}
+
+#[test]
+fn adds_the_copy_owner_to_both_sync_tables_and_is_idempotent() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE sync_mutations (sync_mutation_id text PRIMARY KEY);
+         CREATE TABLE sync_dead_letter (sync_mutation_id text PRIMARY KEY);
+         INSERT INTO sync_mutations VALUES ('m-1');",
+    )
+    .unwrap();
+    for _ in 0..2 {
+        converge_copy_owner_sqlite(&conn).unwrap();
+        for table in ["sync_mutations", "sync_dead_letter"] {
+            assert_eq!(columns(&conn, table), ["sync_mutation_id", "copy_owner"]);
+        }
+    }
+    let owner: Option<String> = conn
+        .query_row("SELECT copy_owner FROM sync_mutations", [], |r| r.get(0))
+        .expect("the pre-existing row");
+    assert_eq!(owner, None, "an existing row is of unknown owner");
 }

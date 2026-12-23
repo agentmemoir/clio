@@ -259,6 +259,7 @@ fn over_bound_record(row: &SyncJournalRow, count: usize) -> SyncDeadLetterRow {
         first_seen: row.created_at.clone(),
         last_error: None,
         updated_at: None,
+        copy_owner: row.copy_owner.clone(),
     }
 }
 /// Read one journal row back into its wire mutation.

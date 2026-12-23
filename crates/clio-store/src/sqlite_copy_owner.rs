@@ -1,0 +1,171 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for the SQLite side of the stored sync copies'
+//! owner: finding the local records an owner is resolved from, listing the
+//! copies that name none, and recording what was found.
+//!
+//! ## Owns
+//! - The SQLite statements behind [`CopyOwnerStore`]
+//!
+//! ## Does not own
+//! - The owner's shape and the blanking statements (`copy_owner`)
+//! - Which copies an erasure blanks (`sqlite_erase_triples`)
+//!
+//! ## Boundary
+//!
+//! Changes to how an owner is looked up or written on SQLite should normally
+//! require changes here. Changes to what an owner is should not.
+//!
+//! Keep this module focused on the SQLite copy-owner statements.
+
+use crate::copy_owner::{CopyOwnerStore, CopyTable, OwnedCopy};
+use crate::migrate::IntoAmError;
+use crate::sqlite::SqliteStore;
+use crate::sqlite_memory::subject_is_shredded_sqlite;
+use crate::sqlite_sync_rows::{read_dlq_row, read_journal_row};
+use crate::sync_store::{DLQ_COLS, JOURNAL_COLS, SyncDeadLetterRow, SyncJournalRow};
+use crate::triple_cipher::object_matches;
+use clio_types::AmError;
+use rusqlite::{OptionalExtension, Row, params};
+
+impl CopyOwnerStore for SqliteStore {
+    fn triple_carriers(
+        &self,
+        bank_id: &str,
+        subject: &str,
+        predicate: &str,
+        object: Option<&str>,
+    ) -> Result<Vec<String>, AmError> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, item_id, object_ciphertext FROM triples
+                     WHERE bank_id = ?1 AND subject = ?2 AND predicate = ?3 ORDER BY id",
+                )
+                .am("triple carriers prepare")?;
+            let mut rows = stmt
+                .query(params![bank_id, subject, predicate])
+                .am("triple carriers query")?;
+            let mut carriers = Vec::new();
+            while let Some(row) = rows.next().am("triple carriers row")? {
+                let id: String = row.get(0).am("triple carriers id")?;
+                let item: String = row.get(1).am("triple carriers item")?;
+                let cipher: Option<String> = row.get(2).am("triple carriers object")?;
+                match object_matches(self.kms().as_ref(), &id, cipher.as_deref(), object) {
+                    Ok(true) if !carriers.contains(&item) => carriers.push(item),
+                    Err(err) if !crate::is_unreadable_content(&err) => return Err(err),
+                    _ => {}
+                }
+            }
+            Ok(carriers)
+        })
+    }
+
+    fn item_subjects(&self, bank_id: &str, item_ids: &[String]) -> Result<Vec<String>, AmError> {
+        self.with_conn(|conn| {
+            let mut subjects = Vec::new();
+            for item_id in item_ids {
+                let subject: Option<String> = conn
+                    .query_row(
+                        "SELECT subject_id FROM items
+                         WHERE bank_id = ?1 AND id = ?2 AND subject_id <> ''",
+                        params![bank_id, item_id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .am("item subject read")?;
+                subjects.extend(subject.filter(|found| !subjects.contains(found)));
+            }
+            Ok(subjects)
+        })
+    }
+
+    fn unowned_journal_rows(
+        &self,
+        after: (&str, &str),
+        limit: usize,
+        client_sealed: bool,
+    ) -> Result<Vec<SyncJournalRow>, AmError> {
+        let sql = format!(
+            "SELECT {JOURNAL_COLS} FROM sync_mutations WHERE encrypted <= {} AND {}",
+            i32::from(client_sealed),
+            CopyTable::Journal.unowned().1
+        );
+        unowned(self, &sql, after, limit, read_journal_row)
+    }
+
+    fn unowned_dead_letters(
+        &self,
+        after: (&str, &str),
+        limit: usize,
+    ) -> Result<Vec<SyncDeadLetterRow>, AmError> {
+        let sql = format!(
+            "SELECT {DLQ_COLS} FROM sync_dead_letter WHERE {}",
+            CopyTable::DeadLetter.unowned().1
+        );
+        unowned(self, &sql, after, limit, read_dlq_row)
+    }
+
+    fn record_copy_owners(&self, table: CopyTable, copies: &[OwnedCopy]) -> Result<(), AmError> {
+        let (set_owner, needs_owner) = table.unowned();
+        let row = "WHERE bank_id = ?1 AND sync_mutation_id = ?2";
+        self.with_conn(|conn| {
+            let tx = conn.transaction().am("copy owner begin")?;
+            for copy in copies {
+                let mut erased = false;
+                for subject in &copy.owner.subjects {
+                    erased = erased || subject_is_shredded_sqlite(&tx, subject)?;
+                }
+                if erased {
+                    tx.execute(
+                        &format!("{} {row} AND {needs_owner}", table.blank()),
+                        params![copy.bank_id, copy.sync_mutation_id],
+                    )
+                } else {
+                    tx.execute(
+                        &format!("{set_owner} ?3 {row} AND {needs_owner}"),
+                        params![copy.bank_id, copy.sync_mutation_id, copy.owner.encode()],
+                    )
+                }
+                .am("copy owner write")?;
+            }
+            tx.commit().am("copy owner commit")
+        })
+    }
+}
+
+/// One page of the rows `sql` selects, after the `(bank_id, sync_mutation_id)`
+/// position.
+fn unowned<T>(
+    store: &SqliteStore,
+    sql: &str,
+    (bank_id, mutation_id): (&str, &str),
+    limit: usize,
+    read: fn(&Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Vec<T>, AmError> {
+    store.with_conn(|conn| {
+        conn.prepare(&format!(
+            "{sql} AND (bank_id, sync_mutation_id) > (?1, ?2)
+             ORDER BY bank_id, sync_mutation_id LIMIT ?3"
+        ))
+        .am("unowned copies prepare")?
+        .query_map(
+            params![
+                bank_id,
+                mutation_id,
+                i64::try_from(limit).unwrap_or(i64::MAX)
+            ],
+            read,
+        )
+        .am("unowned copies query")?
+        .collect::<Result<_, _>>()
+        .am("unowned copies row")
+    })
+}
+
+#[cfg(test)]
+#[path = "sqlite_copy_owner_tests.rs"]
+mod sqlite_copy_owner_tests;

@@ -155,6 +155,7 @@ impl SqliteStore {
         crate::schema_converge::converge_lineage_columns_sqlite(&conn)?;
         crate::schema_converge::converge_context_columns_sqlite(&conn)?;
         crate::schema_converge::converge_distilled_state_sqlite(&conn)?;
+        crate::schema_converge::converge_copy_owner_sqlite(&conn)?;
         // Duplicate-open-triple guard must run BEFORE the unique index build:
         // a legacy duplicate fails CREATE UNIQUE INDEX with a raw driver error.
         crate::triple_invariant::ensure_no_duplicate_open_triples_sqlite(&conn)?;

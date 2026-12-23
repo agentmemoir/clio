@@ -22,7 +22,9 @@
 //!
 //! Keep this module focused on the Postgres side of one archive.
 
-use super::restore_authority_sqlite::{DEAD_LETTER_TABLE, ENVELOPE_COLUMN, plain_content_facts};
+use super::restore_authority_sqlite::{
+    DEAD_LETTER_TABLE, ENVELOPE_COLUMN, JOURNAL_TABLE, OWNER_COLUMN, plain_content_facts,
+};
 use super::{
     ClassifyRefusal, ITEMS_TABLE, SUBJECT_ID_COLUMN, SUBJECT_KEYS_TABLE, TOMBSTONE_HASH_COLUMN,
     TOMBSTONE_TABLE, facts_from_hashes, read_member,
@@ -57,9 +59,10 @@ pub(super) fn table_named<'a>(
 /// the archive names the subject. A table with neither proves no subject. The
 /// subject-key or item table whose subject column is absent cannot be
 /// classified, so the archive is refused rather than passing one whose
-/// membership is unknown. The dead-letter table has no subject column, so the
-/// owners of its plaintext envelopes are read from the envelopes; a dead-letter
-/// table without its envelope column is refused the same way.
+/// membership is unknown. The two sync tables have no subject column, so the
+/// owners of their content are read from the owner column, which a dump of an
+/// earlier release does not have, and from the plaintext dead-letter envelopes;
+/// a dead-letter table without its envelope column is refused the same way.
 pub(super) fn classify_dump_table(
     salt: &[u8],
     table: &clio_backup::dump_meta::DumpTable,
@@ -67,9 +70,18 @@ pub(super) fn classify_dump_table(
     live: &BTreeSet<String>,
     keys_present: bool,
 ) -> Result<Vec<MemberFacts>, ClassifyRefusal> {
-    if table.table == DEAD_LETTER_TABLE {
-        let envelopes = copy_values(table, extracted, ENVELOPE_COLUMN)?;
-        let facts = plain_content_facts(salt, envelopes);
+    if [DEAD_LETTER_TABLE, JOURNAL_TABLE].contains(&table.table.as_str()) {
+        let envelopes = if table.table == DEAD_LETTER_TABLE {
+            copy_values(table, extracted, ENVELOPE_COLUMN)?
+        } else {
+            Vec::new()
+        };
+        let owners = if declares(table, OWNER_COLUMN) {
+            copy_values(table, extracted, OWNER_COLUMN)?
+        } else {
+            Vec::new()
+        };
+        let facts = plain_content_facts(salt, envelopes, owners);
         return Ok(if facts.is_empty() {
             vec![MemberFacts::None]
         } else {
@@ -79,13 +91,7 @@ pub(super) fn classify_dump_table(
     let column = match table.table.as_str() {
         TOMBSTONE_TABLE => Some((TOMBSTONE_HASH_COLUMN, false)),
         SUBJECT_KEYS_TABLE | ITEMS_TABLE => Some((SUBJECT_ID_COLUMN, true)),
-        _ if table
-            .columns
-            .iter()
-            .any(|entry| entry.name.eq_ignore_ascii_case(SUBJECT_ID_COLUMN)) =>
-        {
-            Some((SUBJECT_ID_COLUMN, true))
-        }
+        _ if declares(table, SUBJECT_ID_COLUMN) => Some((SUBJECT_ID_COLUMN, true)),
         _ => None,
     };
     let Some((column, hash_the_id)) = column else {
@@ -100,6 +106,14 @@ pub(super) fn classify_dump_table(
         }
     }
     Ok(facts_from_hashes(hashes, live, keys_present))
+}
+
+/// Whether the dump table has a column named `column`.
+fn declares(table: &clio_backup::dump_meta::DumpTable, column: &str) -> bool {
+    table
+        .columns
+        .iter()
+        .any(|entry| entry.name.eq_ignore_ascii_case(column))
 }
 
 /// Every value of `column` in one dump table member's `COPY` text. A table

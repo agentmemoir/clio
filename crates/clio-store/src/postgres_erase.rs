@@ -48,7 +48,7 @@ use crate::postgres_erase::persona_purge::{
     write_persona_erase_tombstone,
 };
 use crate::postgres_erase::tombstone::insert_tombstone;
-use crate::postgres_erase::triple_purge::{dead_letter_holds_subject, purge_sync_copies};
+use crate::postgres_erase::triple_purge::{purge_sync_copies, sync_copy_holds_subject};
 use clio_types::{AmError, ErrorCode};
 
 mod derived_purge;
@@ -134,7 +134,7 @@ impl ComplianceStore for PostgresStore {
                 && belief_banks.is_empty()
                 && !key_exists
                 && !persona_context
-                && !dead_letter_holds_subject(&mut tx, spec.subject_id)?
+                && !sync_copy_holds_subject(&mut tx, spec.subject_id)?
             {
                 return Err(AmError::new(
                     ErrorCode::NotFound,

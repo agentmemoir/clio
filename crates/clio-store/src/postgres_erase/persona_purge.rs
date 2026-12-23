@@ -27,6 +27,7 @@
 //!
 //! Keep this module focused on the Postgres persona-context erasure SQL.
 
+use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, PERSONA_JOURNAL};
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
 
@@ -64,9 +65,10 @@ pub(crate) fn bank_has_persona_context(
         .get(0);
     let journal: i64 = tx
         .query_one(
-            "SELECT COUNT(*)::bigint FROM sync_mutations
-             WHERE bank_id = $1 AND entity_kind = 'persona'
-               AND (content_sealed IS NOT NULL OR encrypted <> 0)",
+            &format!(
+                "SELECT COUNT(*)::bigint FROM sync_mutations
+                 WHERE bank_id = $1 AND {PERSONA_JOURNAL}"
+            ),
             &[&bank_id],
         )
         .am("erase persona journal count")?
@@ -131,11 +133,6 @@ pub(crate) fn write_persona_erase_tombstone(
     Ok(())
 }
 
-/// Content-free replacement written over an erased persona-bearing dead-letter
-/// envelope: the quarantine row and its ack bookkeeping survive, the payload
-/// does not.
-const ERASED_SYNC_ENVELOPE: &str = r#"{"erased":true}"#;
-
 /// The `entity_kind` recorded inside a dead-letter envelope's mutation JSON.
 fn envelope_entity_kind(envelope_json: &str) -> Option<String> {
     serde_json::from_str::<serde_json::Value>(envelope_json)
@@ -168,9 +165,7 @@ pub(crate) fn purge_sync_persona_copies(
 ) -> Result<usize, AmError> {
     let purged = tx
         .execute(
-            "UPDATE sync_mutations SET content_sealed = NULL, encrypted = 0
-             WHERE bank_id = $1 AND entity_kind = 'persona'
-               AND (content_sealed IS NOT NULL OR encrypted <> 0)",
+            &format!("{BLANK_JOURNAL} WHERE bank_id = $1 AND {PERSONA_JOURNAL}"),
             &[&bank_id],
         )
         .am("erase sync journal persona")?;
@@ -191,9 +186,8 @@ pub(crate) fn purge_sync_persona_copies(
     for id in ids {
         purged += tx
             .execute(
-                "UPDATE sync_dead_letter SET envelope_json = $2
-                 WHERE sync_mutation_id = $1",
-                &[&id, &ERASED_SYNC_ENVELOPE],
+                &format!("{BLANK_DEAD_LETTER} WHERE sync_mutation_id = $1"),
+                &[&id],
             )
             .am("erase sync dead letter blank")?
             .try_into()

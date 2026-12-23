@@ -105,6 +105,7 @@ fn journal_row(bank: &str, sealed: &str) -> SyncJournalRow {
         client_encrypted: false,
         admission_receipt: None,
         created_at: "2026-09-10T00:00:00Z".into(),
+        copy_owner: None,
     }
 }
 
@@ -134,6 +135,7 @@ fn dead_letter_row(bank: &str) -> SyncDeadLetterRow {
         first_seen: "2026-09-10T00:00:00Z".into(),
         last_error: None,
         updated_at: None,
+        copy_owner: None,
     }
 }
 
@@ -229,10 +231,13 @@ fn assert_erasure_clean<S: Store + PersonaStore + SyncStore>(
         .journal_get(bank, "mut-persona-journal")
         .unwrap()
         .expect("journal row survives for bookkeeping");
-    assert!(
-        journal.content_sealed.is_none(),
-        "journal copy survived: {:?}",
-        journal.content_sealed
+    assert_eq!(
+        (
+            journal.content_sealed.as_deref(),
+            journal.entity_id.as_str()
+        ),
+        (Some(crate::ERASED_SYNC_PAYLOAD), ""),
+        "the journal copy keeps neither the payload nor the persona key"
     );
     assert_copies_context_free(dlq_envelopes, &["secret dead letter context"]);
 }

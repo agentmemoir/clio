@@ -176,7 +176,10 @@ fn sqlite_erase_journal_copy_only_bank() {
         .journal_get(&bank, "mut-persona-journal")
         .unwrap()
         .expect("journal row survives for bookkeeping");
-    assert!(journal.content_sealed.is_none());
+    assert_eq!(
+        journal.content_sealed.as_deref(),
+        Some(crate::ERASED_SYNC_PAYLOAD)
+    );
     assert_persona_tombstone(
         &sqlite_column(
             &store,
@@ -208,7 +211,10 @@ fn postgres_erase_journal_copy_only_bank() {
         .journal_get(&bank, "mut-persona-journal")
         .unwrap()
         .expect("journal row survives for bookkeeping");
-    assert!(journal.content_sealed.is_none());
+    assert_eq!(
+        journal.content_sealed.as_deref(),
+        Some(crate::ERASED_SYNC_PAYLOAD)
+    );
     assert_persona_tombstone(
         &pg_column(
             &store,

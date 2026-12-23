@@ -44,6 +44,7 @@ fn row(mid: &str) -> SyncJournalRow {
         client_encrypted: false,
         admission_receipt: None,
         created_at: "2026-01-01T00:00:00Z".into(),
+        copy_owner: None,
     }
 }
 
@@ -159,6 +160,7 @@ fn dlq(id: &str, first_seen: &str) -> SyncDeadLetterRow {
         first_seen: first_seen.into(),
         last_error: None,
         updated_at: None,
+        copy_owner: None,
     }
 }
 
@@ -371,6 +373,7 @@ fn dead_letter_open_in_bank_matches_bank_and_open_status() {
         first_seen: "2026-01-01T00:00:00Z".into(),
         last_error: None,
         updated_at: None,
+        copy_owner: None,
     })
     .expect("open");
     assert!(s.dead_letter_open_in_bank("b1", "m1").expect("probe"));

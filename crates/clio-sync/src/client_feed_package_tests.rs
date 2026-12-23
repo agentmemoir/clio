@@ -238,3 +238,84 @@ fn a_belief_row_stamped_with_a_bare_date_carries_a_matching_id() {
         "pinned as a literal, so neither side can drift unnoticed"
     );
 }
+
+/// A packaged close names its carrier's data subject, or null when the carrier
+/// has none, so a receiver can tell a triple of no one from an earlier sender.
+#[test]
+fn a_packaged_close_names_the_subject_of_its_carrier() {
+    use crate::client_feed::package::triple_mutation;
+    let mut config = crate::client_feed_package_fixtures::plain_cfg();
+    let (store, _kms) = crate::apply_fixtures::fixture();
+    config.store = store.clone();
+    config.sync = store.clone();
+    let subject = crate::copy_owner_fixtures::Subject::seed(store.as_ref());
+    let triple = subject.name("triple");
+    let end = "2026-01-02T00:00:00Z";
+    config
+        .store
+        .triple_end(&subject.bank, "svc", "uses", None, end, end)
+        .expect("close");
+    let named = || {
+        let close = triple_mutation(&config, &subject.bank, &triple)
+            .expect("package")
+            .expect("a closed triple is an outbound change");
+        close.content_value().get("subject_id").cloned()
+    };
+    assert_eq!(named(), Some(json!(subject.id)));
+
+    subject.erase(store.as_ref());
+    assert!(
+        triple_mutation(&config, &subject.bank, &triple)
+            .expect("package")
+            .is_none(),
+        "an erased triple is not sent"
+    );
+}
+
+/// A close this node already accepted from a sender that named no subject comes
+/// again after that sender's upgrade, now with the subject in its payload. It is
+/// the same change, so it stays a duplicate.
+#[test]
+fn a_close_sent_again_after_an_upgrade_stays_a_duplicate() {
+    use crate::apply::ApplyOutcome;
+    use crate::client_feed::package::triple_mutation;
+    use clio_store::{DeadLetterStatus, SyncStore as _};
+    let (store, kms) = crate::apply_fixtures::fixture();
+    let subject = crate::copy_owner_fixtures::Subject::seed(store.as_ref());
+    let mut config = crate::client_feed_package_fixtures::plain_cfg();
+    config.store = store.clone();
+    config.sync = store.clone();
+    let end = "2026-01-02T00:00:00Z";
+    config
+        .store
+        .triple_end(&subject.bank, "svc", "uses", None, end, end)
+        .expect("close");
+    let upgraded = triple_mutation(&config, &subject.bank, &subject.name("triple"))
+        .expect("package")
+        .expect("close");
+    let mut content = upgraded.content_value().clone();
+    content.as_object_mut().expect("map").remove("subject_id");
+    let mut earlier = upgraded.clone();
+    earlier.content_hash = crate::apply_fixtures::hash_of(&content);
+    earlier.content = SyncContent::Plain(content);
+    assert_ne!(earlier.content_hash, upgraded.content_hash);
+
+    let apply = |m| crate::apply_fixtures::apply(store.as_ref(), Some(kms.as_ref()), m);
+    assert_eq!(apply(&earlier), ApplyOutcome::Applied);
+    let stored = store
+        .journal_list_since(&subject.bank, 0, 10)
+        .expect("journal");
+    assert_eq!(apply(&upgraded), ApplyOutcome::Duplicate);
+
+    let rows = store
+        .journal_list_since(&subject.bank, 0, 10)
+        .expect("journal");
+    assert_eq!((rows.len(), &rows), (1, &stored));
+    assert_eq!(store.conflict_count(&subject.bank).expect("conflicts"), 0);
+    assert_eq!(
+        store
+            .dead_letter_count(&subject.bank, DeadLetterStatus::Open)
+            .expect("dead letters"),
+        0
+    );
+}

@@ -99,6 +99,7 @@ fn journal_and_cursor_read_back<S: SyncStore>(s: &S, bank: &str, mid: &str) {
         client_encrypted: false,
         admission_receipt: None,
         created_at: "2026-01-01T00:00:00Z".into(),
+        copy_owner: None,
     })
     .expect("append");
     assert!(s.journal_get(bank, mid).expect("get").is_some());
@@ -146,6 +147,7 @@ fn conflict_and_dead_letter_read_back<S: SyncStore>(s: &S, bank: &str, mid: &str
         first_seen: "2026-01-01T00:00:00Z".into(),
         last_error: None,
         updated_at: None,
+        copy_owner: None,
     })
     .expect("dead letter");
     assert_eq!(

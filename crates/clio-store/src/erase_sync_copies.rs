@@ -25,7 +25,9 @@
 //! Changes to which sync copies an erasure reaches should normally require
 //! changes here. Changes to the purge SQL should not.
 
+use crate::copy_owner::CopyOwner;
 use serde_json::Value;
+use std::collections::HashSet;
 
 /// Content-free marker written over a purged sync journal payload or
 /// dead-letter envelope. The row and its bookkeeping stay; the payload does
@@ -77,10 +79,25 @@ impl SyncErasure {
             .any(|(b, k, i)| b == bank_id && *k == kind && i == id)
     }
 
+    /// Tells whether an owner recorded on a copy of some bank is the erased
+    /// subject or an erased item of that bank.
+    pub(crate) fn owner_match(&self) -> impl Fn(&str, &CopyOwner) -> bool + '_ {
+        let items: HashSet<(&str, &str)> = self
+            .entities
+            .iter()
+            .filter(|(_, kind, _)| *kind == KIND_ITEM)
+            .map(|(bank_id, _, id)| (bank_id.as_str(), id.as_str()))
+            .collect();
+        move |bank_id, owner| {
+            owner.subjects.contains(&self.subject_id)
+                || owner.items.iter().any(|id| items.contains(&(bank_id, id)))
+        }
+    }
+
     /// Whether a dead-letter envelope (the whole mutation JSON) in `bank_id`
     /// holds erased content: it names an erased record of that bank, or its
     /// plaintext content is owned by the erased subject. Ownership is read
-    /// only where each kind records it: an item's or belief's own
+    /// only where each kind records it: an item's, belief's, or triple's own
     /// `subject_id`, a task's or failure's carrier `item.subject_id`, and an
     /// edge's endpoints. A nested value elsewhere (an item snapshot, say) is
     /// another record's data and never matches. Client ciphertext content
@@ -111,6 +128,25 @@ impl SyncErasure {
     }
 }
 
+/// Whether a dead letter with no recorded owner may hold content of any
+/// subject: a triple change whose sender did not name one, or an envelope this
+/// server sealed whole. Every erasure blanks it, because it is never served and
+/// nothing can say whose it is.
+pub(crate) fn owner_unknown(envelope_json: &str) -> bool {
+    if [ERASED_SYNC_PAYLOAD, crate::REFUSED_SYNC_PAYLOAD].contains(&envelope_json) {
+        return false;
+    }
+    serde_json::from_str::<Value>(envelope_json)
+        .ok()
+        .and_then(|envelope| Some(envelope.get("entity_kind")?.as_str()? == KIND_TRIPLE))
+        .unwrap_or(true)
+}
+
+/// The rows of one bank a journal purge takes with the subject's own copies:
+/// triple changes whose owner is unknown.
+pub(crate) const UNKNOWN_JOURNAL: &str = r#"entity_kind = 'triple' AND copy_owner IS NULL
+    AND content_sealed <> '{"erased":true}'"#;
+
 /// The data subjects that own a dead-letter envelope's plaintext content, by
 /// the rule [`SyncErasure::names_envelope`] erases with. Empty for client
 /// ciphertext, an erased marker, an envelope that does not parse, and a kind
@@ -139,13 +175,13 @@ fn plain_data(envelope: &Value) -> Option<&Value> {
 }
 
 /// The subjects that own one plaintext payload, read only where each kind
-/// records it: an item's or belief's own `subject_id`, and a task's or
+/// records it: an item's, belief's, or triple's own `subject_id`, and a task's or
 /// failure's carrier `item.subject_id`. A belief under a generated subject is
 /// also owned by its keyed form.
 fn plain_owners(kind: &str, data: &Value) -> Vec<String> {
     let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
     let mut owners: Vec<String> = match kind {
-        KIND_ITEM => text(data, "subject_id").into_iter().collect(),
+        KIND_ITEM | KIND_TRIPLE => text(data, "subject_id").into_iter().collect(),
         KIND_BELIEF => text(data, "subject_id")
             .into_iter()
             .chain(crate::journal_seal::journal_subject(data))
