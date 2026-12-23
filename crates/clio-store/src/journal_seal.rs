@@ -74,8 +74,9 @@ pub fn journal_subject(content: &Value) -> Option<String> {
 }
 
 /// The key slot that seals a plain journal payload of `bank_id`: the slot the
-/// bank uses for its subject ([`journal_subject`]), or, for a payload that names no subject (a persona
-/// record, say), the bank's own slot, which no subject id can name.
+/// bank uses for its subject ([`journal_subject`]), or, for a payload that names
+/// no subject (a persona record, say), the bank's own slot, which no subject id
+/// can name.
 ///
 /// # Errors
 /// An erased subject, storage failures, or a key store that cannot be created,
