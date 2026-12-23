@@ -23,8 +23,8 @@
 
 use super::begin_subject_write;
 use super::subject_slot_fixtures::{
-    LATER, NO_REFS, Outcome, all_writes, envelope_slots, give_own_key, seed, semantic, shared_refs,
-    shred_own_key, shred_shared_key, strings,
+    LATER, NO_REFS, Outcome, all_writes, envelope_slots, envelopes, give_own_key, seed, semantic,
+    shared_refs, shred_own_key, shred_shared_key, strings,
 };
 use crate::batch_test_support_tests::store;
 use crate::belief_store::BeliefStore;
@@ -133,6 +133,34 @@ fn an_erased_own_key_refuses_every_write_of_that_bank_only() {
     shred_shared_key(&store, &subject);
     let refused = store.create_memory_item_impl(&semantic(&other, &subject, "late"), "agent");
     assert_eq!(refused.unwrap_err().code, ErrorCode::ErasedSubject);
+}
+
+#[test]
+fn a_marked_shared_row_stops_every_write_of_a_bank_without_its_own() {
+    // An interrupted erasure: the shared row is marked and its key is live.
+    let store = store();
+    let (bank, subject) = (unique("b-marked"), unique("s-marked"));
+    seed(&store, &bank, &subject);
+    let unit_id = format!("hub-distill:{bank}:revised");
+    let unit = store.get_distilled_unit_impl(&bank, &unit_id).unwrap();
+    let unit = unit.expect("seeded unit");
+    let stored = envelopes(&store, &bank);
+    shred_shared_key(&store, &subject);
+
+    for (name, outcome) in all_writes(&store, &bank, &subject) {
+        let code = outcome.expect_err(name).code;
+        assert_eq!(code, ErrorCode::ErasedSubject, "{name}");
+    }
+    // A new projection is not refused: the unit is dead and stays as it was.
+    let mut stale = unit.clone();
+    stale.stale_reason = Some(crate::distilled_unit::STALE_SOURCE_REMOVED.to_owned());
+    stale.stale_at = Some(LATER.into());
+    store.update_distilled_unit_impl(&stale, "agent").unwrap();
+    let applied = store.update_distilled_unit_if_unchanged_impl(&unit, &stale, "agent");
+    assert!(!applied.unwrap());
+    let kept = store.get_distilled_unit_impl(&bank, &unit_id).unwrap();
+    assert_eq!(kept, Some(unit));
+    assert_eq!(envelopes(&store, &bank), stored);
 }
 
 #[test]

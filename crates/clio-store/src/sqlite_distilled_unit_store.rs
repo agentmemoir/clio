@@ -38,6 +38,7 @@ use crate::item_persist::require_actor;
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
 use crate::sqlite_distilled_unit::reproject_snapshot_tx;
+use crate::subject_slot::begin_subject_write;
 use clio_types::{AmError, ErrorCode, MemoryItem};
 use rusqlite::{Transaction, params};
 
@@ -54,9 +55,7 @@ impl SqliteStore {
         require_same_unit(expected, updated)?;
         require_actor(actor)?;
         self.with_conn(|conn| {
-            let tx = conn
-                .transaction()
-                .am("distilled unit compare-and-set begin")?;
+            let tx = begin_subject_write(conn, "distilled unit compare-and-set begin")?;
             if !reproject_snapshot_tx(&tx, self.kms().as_ref(), updated)? {
                 // A dead unit: nothing is written, exactly as the unconditional
                 // update leaves it, and nothing is reported as a lost race.
@@ -199,3 +198,7 @@ impl crate::distilled_unit_store::DistilledUnitStore for SqliteStore {
         self.get_distill_intent_impl(bank_id, hub_id)
     }
 }
+
+#[cfg(test)]
+#[path = "sqlite_distilled_unit_store_tests.rs"]
+mod sqlite_distilled_unit_store_tests;

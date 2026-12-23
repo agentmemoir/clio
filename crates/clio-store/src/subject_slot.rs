@@ -63,7 +63,8 @@ pub(crate) fn begin_subject_write<'c>(
 /// The key slot `bank_id` uses for `subject_id`.
 ///
 /// Call it inside the write transaction that stores the sealed value, so the
-/// row it reads cannot change before the commit.
+/// row it reads cannot change before the commit. A write that records no key
+/// row also asks [`subject_is_shredded_sqlite`], which reads the shared row.
 ///
 /// # Errors
 /// [`clio_types::ErrorCode::ErasedSubject`] when the row of the pair is marked

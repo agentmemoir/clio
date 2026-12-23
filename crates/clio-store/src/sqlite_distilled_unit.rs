@@ -36,7 +36,7 @@ use crate::item_persist::{open_dual, require_actor, seal_dual, seal_dual_content
 use crate::migrate::{IntoAmError, close_stamp, refuse_close_before_start};
 use crate::sqlite::SqliteStore;
 use crate::sqlite_memory::create_memory_item_tx;
-use crate::subject_slot::{begin_subject_write, subject_slot_sqlite};
+use crate::subject_slot::{begin_subject_write, subject_is_shredded_sqlite, subject_slot_sqlite};
 use clio_types::{AmError, ErrorCode, MemoryItem};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -199,9 +199,9 @@ fn load_current_item_tx(
 /// the content inside the caller's transaction. The gist and context halves
 /// are preserved byte for byte; only the snapshot projection moves.
 ///
-/// Returns `Ok(false)` when the row is unreadable — no ciphertext, no
-/// subject, a closed row, or a body that will not decrypt: the unit is dead
-/// and its record must stay untouched.
+/// Returns `Ok(false)` when the row is unreadable — no ciphertext, no subject,
+/// a closed row, an erased subject, or a body that will not decrypt: the unit
+/// is dead and its record must stay untouched.
 pub(crate) fn reproject_snapshot_tx(
     tx: &Transaction<'_>,
     kms: &dyn crate::dek::DekProvider,
@@ -218,9 +218,9 @@ pub(crate) fn reproject_snapshot_tx(
     let Some(subject) = subject else {
         return Ok(false);
     };
-    if tx_until.is_some() {
-        // The current revision row was closed outside reconciliation (an
-        // operator correction superseded it): historical row, never rewritten.
+    // A row closed outside reconciliation (an operator correction) is history,
+    // and an erased subject seals nothing more: neither is rewritten.
+    if tx_until.is_some() || subject_is_shredded_sqlite(tx, &record.bank_id, &subject)? {
         return Ok(false);
     }
     // An unreadable body is a dead unit, exactly like a purged or shredded
@@ -229,13 +229,12 @@ pub(crate) fn reproject_snapshot_tx(
     // workspace predicate covering a malformed envelope, a shredded subject,
     // and a missing or mismatched key. Any other failure — a backend that is
     // down, say — still propagates and rolls the discard back.
-    let opened = open_dual(kms, &item_id, &cipher)
-        .and_then(|dual| Ok((dual, subject_slot_sqlite(tx, &record.bank_id, &subject)?)));
-    let (dual, slot) = match opened {
-        Ok(opened) => opened,
+    let dual = match open_dual(kms, &item_id, &cipher) {
+        Ok(dual) => dual,
         Err(err) if crate::content_read_errors::is_unreadable_content(&err) => return Ok(false),
         Err(err) => return Err(err),
     };
+    let slot = subject_slot_sqlite(tx, &record.bank_id, &subject)?;
     let sealed = seal_dual_content(
         kms,
         &item_id,
@@ -365,7 +364,7 @@ impl SqliteStore {
         record.validate()?;
         require_actor(actor)?;
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("distilled unit update begin")?;
+            let tx = begin_subject_write(conn, "distilled unit update begin")?;
             let projected = reproject_snapshot_tx(&tx, self.kms().as_ref(), record)?;
             if projected {
                 update_record_tx(&tx, record)?;

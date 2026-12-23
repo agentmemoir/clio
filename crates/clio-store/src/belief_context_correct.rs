@@ -28,10 +28,11 @@ use crate::belief_store::{
     belief_context_correction_detail, open_belief_context, seal_belief_context,
     validate_belief_context_correction,
 };
+use crate::item_persist::shredded_subject_err;
 use crate::migrate::{IntoAmError, now_iso, now_iso8601};
 use crate::postgres::PostgresStore;
 use crate::sqlite::SqliteStore;
-use crate::subject_slot::{begin_subject_write, subject_slot_sqlite};
+use crate::subject_slot::{begin_subject_write, subject_is_shredded_sqlite, subject_slot_sqlite};
 use clio_types::AmError;
 
 impl SqliteStore {
@@ -72,6 +73,10 @@ impl SqliteStore {
             // enters the audit row, so the prior context is unrecoverable.
             let detail =
                 belief_context_correction_detail(prior_plain.as_deref(), new_context, reason);
+            // A correction records no key row, so the marker is read here.
+            if subject_is_shredded_sqlite(&tx, bank_id, &subject_id)? {
+                return Err(shredded_subject_err(&subject_id));
+            }
             let slot = subject_slot_sqlite(&tx, bank_id, &subject_id)?;
             let new_cipher =
                 seal_belief_context(self.kms().as_ref(), belief_id, &slot, Some(new_context))?

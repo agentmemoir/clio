@@ -165,3 +165,7 @@ pub(crate) fn put_opaque_item_postgres_tx(
 #[cfg(test)]
 #[path = "opaque_item_persist_tests.rs"]
 mod opaque_item_persist_tests;
+
+#[cfg(test)]
+#[path = "opaque_item_persist_pg_tests.rs"]
+mod opaque_item_persist_pg_tests;

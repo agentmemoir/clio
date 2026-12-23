@@ -8,7 +8,7 @@
 //!
 //! ## Owns
 //! - The client-encrypted item, edge, belief append, copy owner, and key-row
-//!   write cases
+//!   write cases, and the guard of the key-row update
 //!
 //! ## Does not own
 //! - Writes that seal content (`subject_slot_tests`)
@@ -19,16 +19,17 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::subject_is_shredded_sqlite;
 use super::subject_slot_fixtures::{
     NO_REFS, give_own_key, shared_refs, shred_own_key, shred_shared_key, strings,
 };
+use super::{begin_subject_write, record_subject_key_sqlite, subject_is_shredded_sqlite};
 use crate::batch_model::{BatchStore, BatchWrite};
 use crate::batch_test_support_tests::{item, store};
 use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
 use crate::copy_owner::{CopyOwnerStore, CopyTable, OwnedCopy};
 use crate::copy_owner_fixtures::{journal, owned_by};
+use crate::migrate::IntoAmError;
 use crate::model::{AssocEdgeRecord, AssocKind, OpaqueItemRecord};
 use crate::sqlite::SqliteStore;
 use crate::store::Store;
@@ -170,6 +171,24 @@ fn a_copy_owner_is_judged_in_the_bank_of_the_copy() {
         Some(crate::ERASED_SYNC_PAYLOAD)
     );
     assert_eq!(stored(&other).copy_owner, Some(owned_by(&subject)));
+}
+
+#[test]
+fn the_key_row_write_refuses_a_shredded_row_of_the_pair() {
+    let store = store();
+    let (bank, subject) = (unique("b-late"), unique("s-late"));
+    give_own_key(&store, &bank, &subject);
+    shred_own_key(&store, &bank, &subject);
+    // The resolver refuses first, so the guard of the update is met directly.
+    let refused = store.with_conn(|conn| {
+        let tx = begin_subject_write(conn, "test begin")?;
+        let recorded = record_subject_key_sqlite(&tx, &bank, &subject, "ref-late", "t2");
+        tx.commit().am("test commit")?;
+        recorded
+    });
+    assert_eq!(refused.unwrap_err().code, ErrorCode::ErasedSubject);
+    let own = "SELECT dek_ref FROM subject_bank_keys WHERE bank_id = ?1";
+    assert_eq!(strings(&store, own, &bank), ["unset"]);
 }
 
 #[test]

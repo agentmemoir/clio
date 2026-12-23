@@ -99,9 +99,9 @@ pub(crate) fn shared_refs(store: &SqliteStore, subject: &str) -> Vec<String> {
     )
 }
 
-/// The slot each stored subject envelope of `bank` names.
-pub(crate) fn envelope_slots(store: &SqliteStore, bank: &str) -> Vec<String> {
-    strings(
+/// Each stored subject envelope of `bank`, sorted.
+pub(crate) fn envelopes(store: &SqliteStore, bank: &str) -> Vec<String> {
+    let mut stored = strings(
         store,
         "SELECT content_ciphertext FROM items WHERE bank_id = ?1
          UNION ALL SELECT object_ciphertext FROM triples WHERE bank_id = ?1
@@ -113,14 +113,21 @@ pub(crate) fn envelope_slots(store: &SqliteStore, bank: &str) -> Vec<String> {
          UNION ALL SELECT context_cipher FROM beliefs
            WHERE bank_id = ?1 AND context_cipher IS NOT NULL",
         bank,
-    )
-    .iter()
-    .map(|raw| {
-        CiphertextEnvelope::from_storage_string(raw)
-            .unwrap()
-            .subject_id
-    })
-    .collect()
+    );
+    stored.sort_unstable();
+    stored
+}
+
+/// The slot each stored subject envelope of `bank` names.
+pub(crate) fn envelope_slots(store: &SqliteStore, bank: &str) -> Vec<String> {
+    envelopes(store, bank)
+        .iter()
+        .map(|raw| {
+            CiphertextEnvelope::from_storage_string(raw)
+                .unwrap()
+                .subject_id
+        })
+        .collect()
 }
 
 pub(crate) fn semantic(bank: &str, subject: &str, id: &str) -> MemoryItem {
