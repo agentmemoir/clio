@@ -167,7 +167,7 @@ impl JournalDenialProbe {
 }
 
 impl ErasureDenial for JournalDenialProbe {
-    fn verdict(&self, subject_id: &str) -> DenialVerdict {
+    fn verdict(&self, subject_id: &str, bank: Option<&str>) -> DenialVerdict {
         // No salt resolved, so no identity can be derived: the authority is
         // unavailable and the caller refuses, rather than any subject reading
         // as clear.
@@ -183,13 +183,20 @@ impl ErasureDenial for JournalDenialProbe {
             JournalState::Current(journal) if self.under_another_salt(&journal) => {
                 DenialVerdict::AuthorityUnavailable
             }
-            JournalState::Current(journal) if journal.is_denied(&hash) => DenialVerdict::Denied,
+            JournalState::Current(journal) if journal.denies_slot(&hash, bank) => {
+                DenialVerdict::Denied
+            }
             JournalState::Current(_) | JournalState::Missing => DenialVerdict::Clear,
             JournalState::Damaged => DenialVerdict::AuthorityUnavailable,
         }
     }
 
-    fn record_denial(&self, subject_id: &str, banks: &[String]) -> Result<u64, AmError> {
+    fn record_denial(
+        &self,
+        subject_id: &str,
+        bank: Option<&str>,
+        banks: &[String],
+    ) -> Result<u64, AmError> {
         let hash = self
             .subject_hash(subject_id)
             .ok_or_else(|| self.missing_salt())?;
@@ -203,7 +210,7 @@ impl ErasureDenial for JournalDenialProbe {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _hold = JournalHold::acquire(&self.journal_path)?;
-        record_denial(&self.journal_path, &hash, banks)
+        record_denial(&self.journal_path, &hash, bank, banks)
     }
 
     fn salt_fingerprint(&self) -> String {
@@ -216,3 +223,7 @@ impl ErasureDenial for JournalDenialProbe {
 #[cfg(test)]
 #[path = "journal_denial_tests.rs"]
 mod journal_denial_tests;
+
+#[cfg(test)]
+#[path = "journal_denial_slot_tests.rs"]
+mod journal_denial_slot_tests;

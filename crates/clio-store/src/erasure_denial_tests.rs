@@ -35,11 +35,16 @@ struct FakeDenial {
 }
 
 impl ErasureDenial for FakeDenial {
-    fn verdict(&self, _subject_id: &str) -> DenialVerdict {
+    fn verdict(&self, _subject_id: &str, _bank: Option<&str>) -> DenialVerdict {
         self.verdict
     }
 
-    fn record_denial(&self, _subject_id: &str, _banks: &[String]) -> Result<u64, AmError> {
+    fn record_denial(
+        &self,
+        _subject_id: &str,
+        _bank: Option<&str>,
+        _banks: &[String],
+    ) -> Result<u64, AmError> {
         Ok(self.generation)
     }
 
@@ -75,10 +80,10 @@ fn the_seam_serves_every_verdict_through_a_trait_object() {
             generation: 7,
         };
         let seam: &dyn ErasureDenial = &probe;
-        assert_eq!(seam.verdict("subject-a"), verdict);
+        assert_eq!(seam.verdict("subject-a", None), verdict);
         assert_eq!(seam.salt_fingerprint(), test_salt_fingerprint());
         assert_eq!(
-            seam.record_denial("subject-a", &["bank-a".to_owned()])
+            seam.record_denial("subject-a", None, &["bank-a".to_owned()])
                 .expect("the double records"),
             7,
             "the durable proof value crosses the seam"

@@ -36,6 +36,7 @@ fn current_of(deployment: &str, generation: u64, denied: &[&str]) -> JournalStat
             .iter()
             .map(|subject| DenialRecord {
                 subject_hash: (*subject).to_owned(),
+                bank: None,
                 banks: Vec::new(),
             })
             .collect(),
@@ -207,6 +208,25 @@ fn check_passes_an_unproven_reference_to_an_un_denied_subject() {
     let members = [unproven_key("subject-b")];
     let outcome = check_members(&current, &members);
     assert_eq!(outcome, Ok(()));
+}
+
+/// A member names no key slot, so a denial of the slot of one bank refuses the
+/// archive like a denial of the shared slot.
+#[test]
+fn check_refuses_a_member_of_a_subject_denied_in_one_bank() {
+    let mut current = current_of("deployment-a", 1, &["denied"]);
+    let JournalState::Current(journal) = &mut current else {
+        panic!("expected a current journal");
+    };
+    journal.denials[0].bank = Some("bank-a".to_owned());
+    assert_eq!(
+        check_members(&current, &[live_key("denied")]),
+        Err(AuthorityRefusal::DeniedSubject)
+    );
+    assert_eq!(
+        check_members(&current, &[unproven_key("denied")]),
+        Err(AuthorityRefusal::UnprovenReference)
+    );
 }
 
 #[test]

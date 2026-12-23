@@ -32,7 +32,8 @@
 //! The caller chooses the journal path; it must sit outside every path a
 //! supported restore replaces and outside the managed export staging and
 //! cleanup locations. A denial binds the subject key's deployment-wide
-//! identity and the confirmed bank scope; it creates no bank-specific key.
+//! identity, the key slot it denies, and the confirmed bank scope; it creates
+//! no bank-specific key.
 //! The generation guard is a guard, not tamper-proofing: an owner-only file
 //! cannot detect a same-owner rollback, so an older copy is refused by
 //! generation comparison, and the owner-only mode check is a no-op on
@@ -52,16 +53,24 @@ use serde::{Deserialize, Serialize};
 use crate::erasure_journal_file::{ExpectedBody, ReadBody, read_body, write_body};
 use crate::export_custody::export_custody_files::io_error;
 
-/// The journal schema version this build writes and accepts.
-pub const SCHEMA_VERSION: u32 = 1;
+/// The journal schema version this build writes.
+pub const SCHEMA_VERSION: u32 = 2;
 
-/// One denied subject: the deployment-wide subject key hash and the confirmed
-/// bank scope the denial was recorded for.
+/// The earlier schema version, whose denials name no bank. It loads as
+/// [`SCHEMA_VERSION`], so the next write stores the new version.
+const BANKLESS_SCHEMA_VERSION: u32 = 1;
+
+/// One denied key slot: the deployment-wide subject key hash, the bank of the
+/// slot, and the confirmed bank scope the denial was recorded for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DenialRecord {
     /// The denied subject key's deployment-wide identity.
     pub subject_hash: String,
+    /// The bank whose own slot of the subject is denied. `None` denies the
+    /// shared slot of the subject, in every bank that uses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bank: Option<String>,
     /// The confirmed bank scope, sorted and deduplicated; it never creates a bank key.
     pub banks: Vec<String>,
 }
@@ -70,7 +79,7 @@ pub struct DenialRecord {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ErasureJournal {
-    /// Journal schema version; this build accepts [`SCHEMA_VERSION`] only.
+    /// Journal schema version; a loaded journal always carries [`SCHEMA_VERSION`].
     pub schema_version: u32,
     /// The deployment-wide identity this journal belongs to.
     pub deployment_id: String,
@@ -87,7 +96,7 @@ pub struct ErasureJournal {
 }
 
 impl ErasureJournal {
-    /// The denial recorded for `subject_hash`, if any.
+    /// The first denial recorded for any key slot of `subject_hash`, if any.
     #[must_use]
     pub fn denied(&self, subject_hash: &str) -> Option<&DenialRecord> {
         self.denials
@@ -95,10 +104,22 @@ impl ErasureJournal {
             .find(|record| record.subject_hash == subject_hash)
     }
 
-    /// Whether `subject_hash` is currently denied by this journal.
+    /// Whether this journal denies any key slot of `subject_hash`.
+    ///
+    /// A caller that cannot tell which slot it holds asks this, so a denial of
+    /// one slot refuses the whole subject there.
     #[must_use]
     pub fn is_denied(&self, subject_hash: &str) -> bool {
         self.denied(subject_hash).is_some()
+    }
+
+    /// Whether this journal denies one key slot of `subject_hash`: the slot of
+    /// `bank`, or the shared slot when `bank` is `None`.
+    #[must_use]
+    pub fn denies_slot(&self, subject_hash: &str, bank: Option<&str>) -> bool {
+        self.denials
+            .iter()
+            .any(|record| record.subject_hash == subject_hash && record.bank.as_deref() == bank)
     }
 }
 
@@ -133,11 +154,21 @@ pub fn load_journal(path: &Path) -> JournalState {
 
 /// Parse a journal body with an explicit schema-version check and no trailing
 /// bytes allowed.
+///
+/// A body of the earlier version loads as the current one. That version has no
+/// bank in a denial, so a body of it that names one is refused.
 fn parse(bytes: &[u8]) -> Option<ErasureJournal> {
     let mut deserializer = serde_json::Deserializer::from_slice(bytes);
-    let journal = ErasureJournal::deserialize(&mut deserializer).ok()?;
+    let mut journal = ErasureJournal::deserialize(&mut deserializer).ok()?;
     deserializer.end().ok()?;
-    (journal.schema_version == SCHEMA_VERSION).then_some(journal)
+    match journal.schema_version {
+        SCHEMA_VERSION => {}
+        BANKLESS_SCHEMA_VERSION if journal.denials.iter().all(|record| record.bank.is_none()) => {
+            journal.schema_version = SCHEMA_VERSION;
+        }
+        _ => return None,
+    }
+    Some(journal)
 }
 
 /// Encode and durably write `journal` to `path`, refusing when `path` no
@@ -220,13 +251,14 @@ pub fn check_recorded_salt(
     Err(divergent_salt(path, journal.salt_fingerprint.is_some()))
 }
 
-/// Record a durable denial of `subject_hash` before any key loss, returning
-/// the generation the journal carries after the call.
+/// Record a durable denial of one key slot of `subject_hash` before any key
+/// loss, returning the generation the journal carries after the call. The slot
+/// is the one of `bank`, or the shared slot when `bank` is `None`.
 ///
 /// A missing journal starts a new deployment: a fresh deployment id,
 /// generation 0, then this denial, which makes generation 1. A damaged
 /// journal refuses; it is never overwritten, because that would drop recorded
-/// denials. A current journal that already denies the subject makes no change
+/// denials. A current journal that already denies the slot makes no change
 /// and returns the current generation, so a recorded scope is never widened. A
 /// current journal recorded under a different deployment salt than the one this
 /// process resolves refuses and writes nothing: a denial hashed under this salt
@@ -240,7 +272,12 @@ pub fn check_recorded_salt(
 /// [`ErrorCode::Internal`] when the write fails or when the journal changed
 /// under the write, which is refused rather than clobbered. The write is
 /// durable before this returns.
-pub fn record_denial(path: &Path, subject_hash: &str, banks: &[String]) -> Result<u64, AmError> {
+pub fn record_denial(
+    path: &Path,
+    subject_hash: &str,
+    bank: Option<&str>,
+    banks: &[String],
+) -> Result<u64, AmError> {
     let loaded = read_body(path);
     let (expected, parsed) = match &loaded {
         ReadBody::Bytes(bytes) => (ExpectedBody::Bytes(bytes), parse(bytes)),
@@ -255,11 +292,12 @@ pub fn record_denial(path: &Path, subject_hash: &str, banks: &[String]) -> Resul
         None if matches!(loaded, ReadBody::Absent) => empty_journal(path)?,
         None => return Err(damaged_journal(path, "refusing")),
     };
-    if journal.is_denied(subject_hash) {
+    if journal.denies_slot(subject_hash, bank) {
         return Ok(journal.generation);
     }
     let mut record = DenialRecord {
         subject_hash: subject_hash.to_owned(),
+        bank: bank.map(str::to_owned),
         banks: banks.to_vec(),
     };
     // The recorded bank scope is sorted and deduplicated.
@@ -371,3 +409,7 @@ pub use archive_authority::{ArchiveClaim, AuthorityRefusal, MemberFacts, check_a
 #[cfg(test)]
 #[path = "erasure_journal_tests.rs"]
 mod erasure_journal_tests;
+
+#[cfg(test)]
+#[path = "erasure_journal_slot_tests.rs"]
+mod erasure_journal_slot_tests;

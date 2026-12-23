@@ -65,7 +65,7 @@ fn sqlite_pre_denial_archive_is_refused_on_every_restore_route() {
     );
     // The synthetic denial: the journal denies the subject while its key and
     // content remain intact, so only the guard can stop the restore.
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record the denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record the denial");
 
     // The target holds only the unrelated control subject and must stay put.
     let target_db = scratch.join("target/clio.db");

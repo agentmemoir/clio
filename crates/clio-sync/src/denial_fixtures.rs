@@ -45,6 +45,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 
+/// The doubles hold shared-slot denials only, so a caller that names a bank
+/// fails its test instead of getting the answer of another slot.
+fn assert_shared_slot(bank: Option<&str>) {
+    assert_eq!(bank, None, "the denial doubles answer for the shared slot");
+}
+
 /// The in-memory authority's recorded state.
 #[derive(Default)]
 struct State {
@@ -146,7 +152,8 @@ impl FakeDenial {
 }
 
 impl ErasureDenial for FakeDenial {
-    fn verdict(&self, subject_id: &str) -> DenialVerdict {
+    fn verdict(&self, subject_id: &str, bank: Option<&str>) -> DenialVerdict {
+        assert_shared_slot(bank);
         if self.unavailable.load(Ordering::SeqCst) {
             return DenialVerdict::AuthorityUnavailable;
         }
@@ -158,7 +165,13 @@ impl ErasureDenial for FakeDenial {
         }
     }
 
-    fn record_denial(&self, subject_id: &str, banks: &[String]) -> Result<u64, AmError> {
+    fn record_denial(
+        &self,
+        subject_id: &str,
+        bank: Option<&str>,
+        banks: &[String],
+    ) -> Result<u64, AmError> {
+        assert_shared_slot(bank);
         self.record(subject_id, banks)
     }
 
@@ -214,7 +227,8 @@ impl FileDenial {
 }
 
 impl ErasureDenial for FileDenial {
-    fn verdict(&self, subject_id: &str) -> DenialVerdict {
+    fn verdict(&self, subject_id: &str, bank: Option<&str>) -> DenialVerdict {
+        assert_shared_slot(bank);
         match self.load() {
             Ok(state) if state.denials.contains_key(subject_id) => DenialVerdict::Denied,
             Ok(_) => DenialVerdict::Clear,
@@ -222,7 +236,13 @@ impl ErasureDenial for FileDenial {
         }
     }
 
-    fn record_denial(&self, subject_id: &str, banks: &[String]) -> Result<u64, AmError> {
+    fn record_denial(
+        &self,
+        subject_id: &str,
+        bank: Option<&str>,
+        banks: &[String],
+    ) -> Result<u64, AmError> {
+        assert_shared_slot(bank);
         let mut state = self.load()?;
         if !state.denials.contains_key(subject_id) {
             state.denials.insert(subject_id.to_owned(), banks.to_vec());
@@ -286,14 +306,19 @@ impl PausingDenial {
 }
 
 impl ErasureDenial for PausingDenial {
-    fn verdict(&self, subject_id: &str) -> DenialVerdict {
+    fn verdict(&self, subject_id: &str, bank: Option<&str>) -> DenialVerdict {
         if subject_id == self.marker {
             let _ = self.guard.send(());
         }
-        self.inner.verdict(subject_id)
+        self.inner.verdict(subject_id, bank)
     }
 
-    fn record_denial(&self, subject_id: &str, banks: &[String]) -> Result<u64, AmError> {
+    fn record_denial(
+        &self,
+        subject_id: &str,
+        bank: Option<&str>,
+        banks: &[String],
+    ) -> Result<u64, AmError> {
         if subject_id == self.marker && !self.paused.swap(true, Ordering::SeqCst) {
             let _ = self.entered.send(());
             let mut released = self.released.lock().expect("release gate");
@@ -301,7 +326,7 @@ impl ErasureDenial for PausingDenial {
                 released = self.release.wait(released).expect("release gate");
             }
         }
-        self.inner.record_denial(subject_id, banks)
+        self.inner.record_denial(subject_id, bank, banks)
     }
 
     fn salt_fingerprint(&self) -> String {

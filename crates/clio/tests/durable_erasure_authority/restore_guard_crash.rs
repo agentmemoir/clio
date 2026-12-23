@@ -111,7 +111,7 @@ fn wait_for_file(path: &Path, limit: Duration) {
 fn a_killed_child_that_placed_leaves_one_pending_action_a_restart_reconciles_once() {
     let scratch = Scratch::new("guard-api-child-crash");
     let journal = journal_path(&scratch, "journal.json");
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record a denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record a denial");
     let (db, kms) = events_paths(&scratch, "events");
     let (target_db, _kms) = target(&scratch, "target");
     let marker = scratch.join("child-placed");

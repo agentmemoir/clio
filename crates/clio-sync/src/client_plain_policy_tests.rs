@@ -256,7 +256,7 @@ fn sealed_node_refuses_a_plaintext_denial_carrier() {
         "no bank scope was recorded for the forged subject"
     );
     assert_eq!(
-        denial.verdict(subject),
+        denial.verdict(subject, None),
         DenialVerdict::Clear,
         "the authority still answers clear"
     );

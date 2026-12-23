@@ -279,6 +279,7 @@ pub(super) fn journal_denying(salt: &[u8], subject_hash: &str) -> clio_complianc
         salt_fingerprint: Some(clio_compliance::tombstone_salt_fingerprint_of(salt)),
         denials: vec![clio_compliance::DenialRecord {
             subject_hash: subject_hash.to_owned(),
+            bank: None,
             banks: Vec::new(),
         }],
     })

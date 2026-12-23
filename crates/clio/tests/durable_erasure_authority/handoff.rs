@@ -47,8 +47,8 @@ fn denial_recorded_before_key_loss_survives_restart_and_handoff() {
     // The exact production step erase_request runs strictly before key loss:
     // the durable denial is recorded, then the stop happens here — the erase
     // is never invoked, so the subject's key and item stay intact.
-    let generation =
-        record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record the denial");
+    let generation = record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()])
+        .expect("record the denial");
     assert_eq!(generation, 1, "the first denial lands at generation 1");
     assert_eq!(
         read_error(&store, DENIED_ITEM),
@@ -112,7 +112,7 @@ fn denial_recorded_before_key_loss_survives_restart_and_handoff() {
 fn new_empty_initialization_refuses_an_existing_deployment_and_a_known_old_copy_refuses() {
     let scratch = Scratch::new("handoff-initialize");
     let journal = journal_path(&scratch, "journal.json");
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("seed the deployment");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("seed the deployment");
     let seeded = observe_journal("handoff-initialize-seeded", &journal);
     let seeded_bytes = file_sha256(&journal);
     // The known-old copy: one generation behind the authority handed off
@@ -135,8 +135,13 @@ fn new_empty_initialization_refuses_an_existing_deployment_and_a_known_old_copy_
     );
 
     // Advance the current authority one generation, then hand it off.
-    let generation = record_denial(&journal, &subject_hash("subject-later"), &[BANK.to_owned()])
-        .expect("record the second denial");
+    let generation = record_denial(
+        &journal,
+        &subject_hash("subject-later"),
+        None,
+        &[BANK.to_owned()],
+    )
+    .expect("record the second denial");
     assert_eq!(generation, 2, "the second denial advances the generation");
     let current = observe_journal("handoff-initialize-current", &journal);
     assert_eq!(current.generation, seeded.generation + 1);

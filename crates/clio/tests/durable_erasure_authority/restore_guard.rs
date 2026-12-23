@@ -51,6 +51,7 @@ fn a_denial_between_plan_and_placement_is_caught_by_the_locked_check() {
     record_denial(
         &journal,
         &subject_hash("subject-unrelated"),
+        None,
         &[BANK.to_owned()],
     )
     .expect("record the unrelated denial");
@@ -61,7 +62,7 @@ fn a_denial_between_plan_and_placement_is_caught_by_the_locked_check() {
     require_authority_at_plan(&journal, &claim, std::slice::from_ref(&member));
 
     // The denial lands after the plan-time check and before placement.
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("inject the denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("inject the denial");
     let journal_after = file_sha256(&journal);
 
     let (target_db, _kms) = target(&scratch, "target");
@@ -108,7 +109,7 @@ fn the_locked_check_refuses_missing_damaged_and_other_deployment_authority() {
     let scratch = Scratch::new("guard-api-matrix");
     let store = events_store(&scratch, "events");
     let journal = journal_path(&scratch, "journal.json");
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record a denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record a denial");
     let claim = claim_of(&journal);
     let none = [MemberFacts::None];
 
@@ -194,15 +195,20 @@ fn a_known_old_presented_authority_and_a_newer_claim_both_refuse_at_the_lock() {
     let scratch = Scratch::new("guard-api-older");
     let store = events_store(&scratch, "events");
     let journal = journal_path(&scratch, "journal.json");
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record a denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record a denial");
     let older = save_copy(
         &journal,
         &crate::support::prepare(&scratch, "older/journal.json"),
     );
     // Advance the live authority so the saved copy is exactly one generation
     // known-old.
-    record_denial(&journal, &subject_hash("subject-later"), &[BANK.to_owned()])
-        .expect("advance the generation");
+    record_denial(
+        &journal,
+        &subject_hash("subject-later"),
+        None,
+        &[BANK.to_owned()],
+    )
+    .expect("advance the generation");
     let current = load_current(&journal);
     let claim = ArchiveClaim {
         deployment_id: current.deployment_id.clone(),
@@ -271,7 +277,7 @@ fn an_unknown_member_refuses_and_a_new_empty_journal_cannot_certify_an_old_archi
     let scratch = Scratch::new("guard-api-unknown");
     let store = events_store(&scratch, "events");
     let journal = journal_path(&scratch, "journal.json");
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record a denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record a denial");
     let claim = claim_of(&journal);
 
     let Err(refusal) = begin_restore(

@@ -223,7 +223,7 @@ fn sqlite_each_content_free_artifact_kind_alone_restores() {
     let backups = backup_dir(&scratch);
     let journal = journal_file(&scratch, "journal/erasure-journal.json");
     initialize_new_empty(&journal).expect("initialize the deployment");
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record the denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record the denial");
 
     let target_db = scratch.join("target/clio.db");
     let target_kms = scratch.join("target/clio.kms.json");
@@ -300,7 +300,7 @@ fn postgres_each_content_free_artifact_kind_alone_restores() {
     let backups = backup_dir(&scratch);
     let journal = journal_file(&scratch, "journal/erasure-journal.json");
     initialize_new_empty(&journal).expect("initialize the deployment");
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record the denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record the denial");
 
     let target = ScopedSchema::new(&base);
     let target_kms = scratch.join("target/clio.kms.json");

@@ -324,7 +324,7 @@ pub struct DenialAck {
 /// it, `AuthorityUnavailable` when the authority cannot be read, else `Clear`.
 #[must_use]
 pub fn bank_verdict(denial: &dyn ErasureDenial, bank: &str) -> DenialVerdict {
-    denial.verdict(&denied_bank_marker(bank))
+    denial.verdict(&denied_bank_marker(bank), None)
 }
 
 /// The refusal for an acknowledgement that does not bind.
