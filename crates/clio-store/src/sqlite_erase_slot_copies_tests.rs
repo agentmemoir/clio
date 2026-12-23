@@ -164,8 +164,10 @@ pub(crate) fn push_after_an_erasure<S: EraseStore>(open: Open<'_, S>) {
         let store = open(local_kms());
         give_own_key(&store, "own", &subject);
         for bank in ["own", "shared"] {
+            // The watermark names `{bank}-item` at the stamp of the items below,
+            // so the feed holds only ids that sort after it.
             fill_copies(&store, bank, &subject);
-            for (owner, id) in [(subject.as_str(), "a"), ("someone-else", "z")] {
+            for (owner, id) in [(subject.as_str(), "mine"), ("someone-else", "other")] {
                 let mut item = semantic(bank, owner, id);
                 item.gist = Some(format!("gist {id}"));
                 item.updated_at = LATER.into();
@@ -179,13 +181,11 @@ pub(crate) fn push_after_an_erasure<S: EraseStore>(open: Open<'_, S>) {
             .unwrap();
 
         for (bank, before) in ["own", "shared"].into_iter().zip(before) {
-            let [mine, other] = ["a", "z"].map(|id| format!("{bank}-{id}"));
+            let [mine, other] = ["mine", "other"].map(|id| format!("{bank}-{id}"));
+            assert!(before.contains(&mine), "{bank}: {before:?}");
             assert!(before.contains(&other), "{bank}: {before:?}");
             let after = pushed(&store, bank);
-            assert_eq!(
-                after.contains(&mine),
-                bank != from && before.contains(&mine)
-            );
+            assert_eq!(after.contains(&mine), bank != from, "{from} {bank}");
             assert!(after.contains(&other), "{from} {bank}: {after:?}");
         }
     }
