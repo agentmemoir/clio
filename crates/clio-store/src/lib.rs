@@ -88,6 +88,7 @@ mod durable_requests;
 mod durable_requests_converge;
 mod embedding_space;
 mod erase_hash;
+mod erase_notes;
 mod erase_sync_copies;
 pub use erase_sync_copies::{ERASED_SYNC_PAYLOAD, dead_letter_subjects};
 mod erasure_denial;
@@ -189,6 +190,7 @@ mod sqlite_distilled_unit_store;
 mod sqlite_envelope;
 mod sqlite_erase;
 mod sqlite_erase_fan_out;
+mod sqlite_erase_notes;
 mod sqlite_erase_purge;
 mod sqlite_erase_records;
 mod sqlite_erase_triples;
@@ -342,6 +344,8 @@ pub use zeroize::Zeroizing;
 
 #[cfg(test)]
 mod copy_owner_fixtures;
+#[cfg(test)]
+mod erase_notes_fixtures;
 #[cfg(test)]
 mod erase_test_support;
 #[cfg(test)]
