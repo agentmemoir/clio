@@ -151,6 +151,12 @@ impl SyncStore for SqliteStore {
         state::subject_is_shredded_sqlite(self, subject_id)
     }
 
+    fn subject_key_slot(&self, bank_id: &str, subject_id: &str) -> Result<String, AmError> {
+        self.with_conn(|conn| {
+            crate::subject_slot::live_subject_slot_sqlite(conn, bank_id, subject_id)
+        })
+    }
+
     fn persona_context_erased(&self, bank_id: &str) -> Result<bool, AmError> {
         state::persona_context_erased_sqlite(self, bank_id)
     }

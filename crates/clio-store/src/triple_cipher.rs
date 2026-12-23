@@ -135,6 +135,17 @@ mod tests {
     }
 
     #[test]
+    fn a_value_under_the_slot_of_a_bank_and_subject_opens_and_compares() {
+        let kms = LocalDevKms::new();
+        let slot = crate::bank_slot::subject_bank_slot(&kms, "bank-a", "alice").unwrap();
+        let cipher = seal_object(&kms, "edge-1", &slot, "hunter2").unwrap();
+        kms.destroy_dek("alice").unwrap();
+        assert_eq!(open_object(&kms, "edge-1", &cipher).unwrap(), "hunter2");
+        assert!(object_matches(&kms, "edge-1", Some(&cipher), Some("hunter2")).unwrap());
+        assert!(!object_matches(&kms, "edge-1", Some(&cipher), Some("other")).unwrap());
+    }
+
+    #[test]
     fn a_tampered_value_body_does_not_authenticate() {
         let kms = LocalDevKms::new();
         let cipher = seal_object(&kms, "edge-1", "alice", "hunter2").unwrap();

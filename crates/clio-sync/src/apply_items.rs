@@ -124,6 +124,32 @@ pub(crate) fn apply_item_upsert(
     Ok(ApplyOutcome::Applied)
 }
 
+/// Refuse an `item` invalidate or discard of an erased subject as every other
+/// write of one is refused, when this node would seal the payload into its
+/// journal: no key seals it, so a retry could not succeed either.
+///
+/// # Errors
+/// Storage failures (retryable).
+pub(crate) fn refuse_erased_close(
+    engine: &ApplyEngine<'_>,
+    m: &SyncMutation,
+    envelope_json: &str,
+    journal_as: &SyncMutation,
+) -> Result<Option<ApplyOutcome>, AmError> {
+    let SyncContent::Plain(content) = &journal_as.content else {
+        return Ok(None);
+    };
+    let Some(subject) = clio_store::journal_subject(content).filter(|_| engine.kms.is_some())
+    else {
+        return Ok(None);
+    };
+    if !engine.sync.subject_is_shredded(&subject)? {
+        return Ok(None);
+    }
+    let err = AmError::new(ErrorCode::ErasedSubject, "the item's subject is erased");
+    dead_letter(engine, m, envelope_json, &err).map(Some)
+}
+
 /// Apply one `item` invalidate: close both time axes of the stored row.
 ///
 /// # Errors

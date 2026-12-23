@@ -215,3 +215,22 @@ fn a_gist_an_earlier_build_sealed_under_the_bank_id_still_opens() {
     );
     assert_eq!(open_gist(&kms, "bank-other", NODE, Some(&legacy)), None);
 }
+/// A gist is bank content: the slot the bank has for a subject, even one named
+/// like the bank, neither seals nor opens it, and erasing that slot leaves it.
+#[test]
+fn the_slot_of_a_bank_and_subject_is_not_a_gist_slot() {
+    let kms = LocalDevKms::new();
+    let pair = crate::bank_slot::subject_bank_slot(&kms, BANK, BANK).unwrap();
+    let stored = sealed(&kms, BANK, NODE, GIST);
+    let foreign = kms
+        .encrypt(super::GIST_FIELD, NODE, &pair, GIST.as_bytes())
+        .expect("seal under the slot of the pair")
+        .to_storage_string();
+    assert_eq!(open_gist(&kms, BANK, NODE, Some(&foreign)), None);
+
+    kms.destroy_dek(&pair).expect("erase the subject");
+    assert_eq!(
+        open_gist(&kms, BANK, NODE, Some(&stored)).as_deref(),
+        Some(GIST)
+    );
+}

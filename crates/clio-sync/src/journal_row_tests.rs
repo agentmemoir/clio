@@ -9,7 +9,7 @@
 use crate::apply_fixtures::{fixture, upsert};
 use crate::journal_row::{journal_row, open_journal_bytes};
 use crate::protocol::SyncContent;
-use clio_store::journal_seal_slot;
+use clio_store::{Store, journal_seal_slot};
 use clio_types::ErrorCode;
 
 /// Open one sealed row and parse its content, as the pull route does.
@@ -70,15 +70,12 @@ fn journal_content_is_bound_to_its_bank() {
 
 #[test]
 fn a_nested_carrier_subject_names_the_sealing_dek() {
-    let kms = clio_store::LocalDevKms::new();
+    let (store, kms) = fixture();
+    let slot = |content| journal_seal_slot(&*kms, &*store, "bank-1", content).unwrap();
     let task = serde_json::json!({"item": {"subject_id": "subj-t"}, "task": {"task_id": "t"}});
-    assert_eq!(journal_seal_slot(&kms, "bank-1", &task).unwrap(), "subj-t");
+    assert_eq!(slot(&task), "subj-t");
     let top = serde_json::json!({"subject_id": "subj-b", "item": {"subject_id": "other"}});
-    assert_eq!(
-        journal_seal_slot(&kms, "bank-1", &top).unwrap(),
-        "subj-b",
-        "the payload's own subject wins"
-    );
+    assert_eq!(slot(&top), "subj-b", "the payload's own subject wins");
 }
 
 /// A payload that names no subject is sealed under the bank's own slot, which
@@ -145,4 +142,21 @@ fn a_sealed_row_records_the_owner_of_the_opened_change() {
     };
     assert_eq!(owner(&opened, &sealed), Some(expected));
     assert_eq!(owner(&sealed, &sealed), None, "this node could not open it");
+}
+
+/// The store resolves the slot, so its erased marker refuses the seal while the
+/// key is still live.
+#[test]
+fn a_subject_the_store_marks_erased_is_not_sealed() {
+    let (store, kms) = fixture();
+    let engine =
+        crate::apply::apply_freshness::test_engine(&*store, &*store, "node-1", Some(&*kms), STAMP);
+    let mut m = upsert("mutation-e", "bank-1", STAMP, "dev-a", "gist-e");
+    m.content = SyncContent::Plain(serde_json::json!({"subject_id": "subj-marked"}));
+    let dek_ref = kms.ensure_dek("subj-marked").expect("key");
+    store
+        .upsert_subject_key_ref("bank-1", "subj-marked", &dek_ref, "shredded")
+        .expect("mark erased");
+    let refused = journal_row(&engine, &m, &m).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::ErasedSubject);
 }

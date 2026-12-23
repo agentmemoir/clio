@@ -204,6 +204,13 @@ pub trait SyncStore: crate::CopyOwnerStore + Send + Sync {
     /// Storage failures.
     fn subject_is_shredded(&self, subject_id: &str) -> Result<bool, AmError>;
 
+    /// The key slot the bank seals this subject's content under.
+    ///
+    /// # Errors
+    /// [`clio_types::ErrorCode::ErasedSubject`] for an erased subject, or
+    /// storage failures.
+    fn subject_key_slot(&self, bank_id: &str, subject_id: &str) -> Result<String, AmError>;
+
     /// Fail-closed probe: `true` when a verified compliance erasure purged
     /// this bank's persona context (`persona_erase_tombstones`). Persona rows
     /// carry no subject attribution, so the bank-level tombstone is

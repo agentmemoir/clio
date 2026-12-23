@@ -10,6 +10,7 @@
 //! ## Owns
 //! - `subject_slot_sqlite`, the resolver, and `SqliteStore::subject_key`, the
 //!   resolved slot with its live key
+//! - `live_subject_slot_sqlite`, the slot of a subject no erasure reached
 //! - `begin_subject_write`, the transaction both run in
 //! - `record_subject_key_sqlite`, the key-row write with its erased guard
 //! - `subject_is_shredded_sqlite`, the erased marker of a bank and subject
@@ -88,6 +89,24 @@ pub(crate) fn subject_slot_sqlite(
         Some((slot, false)) => Ok(slot),
         None => Ok(subject_id.to_owned()),
     }
+}
+
+/// The key slot `bank_id` uses for `subject_id`, for a write that records no key
+/// row. The marker that decides for the pair is read first, so an erased
+/// subject never gets a key.
+///
+/// # Errors
+/// [`clio_types::ErrorCode::ErasedSubject`] for an erased subject, or storage
+/// failures.
+pub(crate) fn live_subject_slot_sqlite(
+    conn: &Connection,
+    bank_id: &str,
+    subject_id: &str,
+) -> Result<String, AmError> {
+    if subject_is_shredded_sqlite(conn, bank_id, subject_id)? {
+        return Err(shredded_subject_err(subject_id));
+    }
+    subject_slot_sqlite(conn, bank_id, subject_id)
 }
 
 impl SqliteStore {

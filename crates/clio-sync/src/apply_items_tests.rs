@@ -170,6 +170,54 @@ fn t24_09_erased_subject_resurrection_dead_letters() {
     assert!(store.get_memory_item("b-erase", "i-res").unwrap().is_none());
 }
 
+/// A serving node seals the payload into its journal, which it cannot do for an
+/// erased subject. The refusal is final, so the sender does not send it again.
+/// A pulling client journals no content and takes the change.
+#[test]
+fn a_pushed_close_of_an_erased_subjects_item_dead_letters() {
+    for op in [OP_INVALIDATE, OP_DISCARD] {
+        for destroyed in [false, true] {
+            let (store, kms) = fixture();
+            let dek_ref = kms.ensure_dek("subj-gone").unwrap();
+            store
+                .upsert_subject_key_ref("b-close", "subj-gone", &dek_ref, "shredded")
+                .unwrap();
+            if destroyed {
+                kms.destroy_dek("subj-gone").unwrap();
+            }
+            let stamp = "2026-01-01T00:00:00Z";
+            let content = item_value("b-close", "i-gone", "subj-gone", stamp, "a gist");
+            let close = |id| {
+                let content = content.clone();
+                env(
+                    id,
+                    "b-close",
+                    ENTITY_KIND_ITEM,
+                    "i-gone",
+                    op,
+                    stamp,
+                    "dev-a",
+                    content,
+                )
+            };
+            assert_eq!(
+                apply(&store, Some(&*kms), &close("m-push")),
+                ApplyOutcome::DeadLettered {
+                    reason_code: "erased_subject".into()
+                },
+                "{op}, key destroyed: {destroyed}"
+            );
+            let open = store
+                .dead_letter_list("b-close", DeadLetterStatus::Open, 10)
+                .unwrap();
+            assert_eq!(open.len(), 1);
+            assert_eq!(open[0].envelope_json, clio_store::ERASED_SYNC_PAYLOAD);
+            assert!(store.journal_get("b-close", "m-push").unwrap().is_none());
+            assert_eq!(apply(&store, None, &close("m-pull")), ApplyOutcome::Applied);
+        }
+    }
+}
+
 #[test]
 fn t24_08_item_bank_mismatch_dead_letters_unauthorized_bank() {
     let (store, _kms) = fixture();

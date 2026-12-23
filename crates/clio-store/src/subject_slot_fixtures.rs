@@ -10,6 +10,7 @@
 //! - `SlotStore`, what a scenario needs from a backend, and its SQLite form
 //! - One write per single-operation site and per batch entry
 //! - The own-key and erased-marker row fixtures
+//! - `on_sqlite`, which runs a scenario that opens one database again
 //!
 //! ## Does not own
 //! - What the writes must leave behind (`subject_slot_tests`)
@@ -29,7 +30,7 @@ use crate::batch_model::{BatchStore, BatchWrite};
 use crate::batch_test_support_tests::{item, triple, triple_item};
 use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
-use crate::dek::DekProvider;
+use crate::dek::{DekProvider, LocalDevKms};
 use crate::dek_envelope::CiphertextEnvelope;
 use crate::distilled_unit::distilled_unit_reconcile_tests::record;
 use crate::distilled_unit::distilled_unit_tests::hub_item;
@@ -39,7 +40,9 @@ use crate::sqlite::SqliteStore;
 use crate::sqlite::sqlite_history_tests::{failure_draft, item as episodic, task_draft};
 use crate::store::Store;
 use crate::sync_store::SyncStore;
+use crate::test_unique::scratch_dir;
 use clio_types::{AmError, BeliefObject, EpisodicType, MemoryItem, TripleRecord};
+use std::sync::Arc;
 
 /// One write by name, with what it returned.
 pub(crate) type Outcome = (&'static str, Result<(), AmError>);
@@ -102,6 +105,15 @@ impl SlotStore for SqliteStore {
         self.with_conn(|conn| subject_is_shredded_sqlite(conn, bank, subject))
             .unwrap()
     }
+}
+
+/// Run `scenario` with an opener of one SQLite file and one key store, so it can
+/// open them again and meet the open-time passes.
+pub(crate) fn on_sqlite(scenario: impl FnOnce(&dyn Fn() -> SqliteStore)) {
+    let dir = scratch_dir("slot-reopen");
+    let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
+    scenario(&|| SqliteStore::open(&dir.join("clio.db"), Arc::clone(&kms)).unwrap());
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Give `bank` a live key of its own for `subject` and return its slot.
