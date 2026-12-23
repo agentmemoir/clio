@@ -190,11 +190,12 @@ fn sqlite_erase_keeps_the_other_subject_items_readable() {
 fn sqlite_erase_keeps_the_other_subject_key_row_unchanged() {
     let ErasedBesideSurvivor {
         store,
+        bank,
         subject_b,
         key_rows_b,
         ..
     } = erased_beside_a_survivor();
-    assert!(!store.subject_dek_destroyed(&subject_b).unwrap());
+    assert!(!store.subject_dek_destroyed(&bank, &subject_b).unwrap());
     assert_eq!(subject_key_rows(&store, &subject_b), key_rows_b);
 }
 
@@ -250,9 +251,9 @@ fn sqlite_erase_purges_a_derivative_shared_with_the_other_subject() {
         store.get_gist(&bank, &item_b).unwrap().as_deref(),
         Some("secret gist text")
     );
-    assert!(!store.subject_dek_destroyed(&subject_b).unwrap());
+    assert!(!store.subject_dek_destroyed(&bank, &subject_b).unwrap());
     assert!(
-        !store.subject_dek_destroyed(&hub_subject).unwrap(),
+        !store.subject_dek_destroyed(&bank, &hub_subject).unwrap(),
         "the hub subject's own key is untouched by the purge"
     );
 }
@@ -292,7 +293,7 @@ fn sqlite_erase_refuses_a_later_item_write_without_recreating_the_key() {
         ErrorCode::ErasedSubject,
         "the key is never recreated"
     );
-    assert!(store.subject_dek_destroyed(&subject).unwrap());
+    assert!(store.subject_dek_destroyed(&bank, &subject).unwrap());
 }
 
 /// The store's import-facing batch route refuses an item for the erased subject
@@ -360,7 +361,7 @@ fn erased_after_a_direct_key_loss() -> DirectKeyLoss {
     // The key loss happens outside the store's transaction, so the store's own
     // rows do not move: the two effects are independent.
     kms.destroy_dek(&subject).unwrap();
-    assert!(store.subject_dek_destroyed(&subject).unwrap());
+    assert!(store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(subject_key_rows(&store, &subject), key_rows);
 
     // The erasure still performs its SQL work, and the key stays destroyed.
@@ -387,6 +388,7 @@ fn sqlite_erase_after_a_direct_key_loss_still_completes_the_sql_work() {
     let DirectKeyLoss {
         store,
         kms,
+        bank,
         subject,
         outcome,
         erased_key_rows,
@@ -397,7 +399,7 @@ fn sqlite_erase_after_a_direct_key_loss_still_completes_the_sql_work() {
     assert_eq!(outcome.tombstones_written, 2);
     assert_eq!(erased_key_rows.len(), 1, "{erased_key_rows:?}");
     assert_eq!(erased_key_rows[0].0, "shredded", "{erased_key_rows:?}");
-    assert!(store.subject_dek_destroyed(&subject).unwrap());
+    assert!(store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(
         kms.ensure_dek(&subject).unwrap_err().code,
         ErrorCode::ErasedSubject
@@ -424,7 +426,7 @@ fn sqlite_erase_after_a_direct_key_loss_never_recreates_the_key_on_a_retry() {
         erased_key_rows,
         "the retry adds no key row"
     );
-    assert!(store.subject_dek_destroyed(&subject).unwrap());
+    assert!(store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(
         kms.ensure_dek(&subject).unwrap_err().code,
         ErrorCode::ErasedSubject

@@ -84,7 +84,7 @@ impl ComplianceStore for PgKeyProbeFault {
         })
     }
 
-    fn subject_dek_destroyed(&self, _: &str) -> Result<bool, AmError> {
+    fn subject_dek_destroyed(&self, _: &str, _: &str) -> Result<bool, AmError> {
         Err(AmError::new(
             ErrorCode::Internal,
             "injected key probe failure",

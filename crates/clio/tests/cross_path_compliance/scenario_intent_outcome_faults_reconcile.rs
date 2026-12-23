@@ -169,7 +169,9 @@ fn drive_failed_erasure_outcome(
         .len();
     assert!(tombstones > 0, "the effect committed");
     assert!(
-        store.subject_dek_destroyed(DENIED_SUBJECT).expect("key"),
+        store
+            .subject_dek_destroyed(BANK, DENIED_SUBJECT)
+            .expect("key"),
         "the key was destroyed"
     );
     let ctx = OpContext::new(Bank::new(BANK), Actor::Harness);

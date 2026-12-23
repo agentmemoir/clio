@@ -31,6 +31,7 @@ use crate::index_store::IndexStore;
 use crate::model::{AssocEdgeRecord, AssocKind, EMBEDDING_DIMS, VectorSlot};
 use crate::persona_store::PersonaStore;
 use crate::sqlite::SqliteStore;
+use crate::sqlite_erase_slot::ErasureSlot;
 use crate::store::Store;
 use clio_types::{PersonaPreference, PersonaStableEntry};
 use std::sync::Arc;
@@ -107,7 +108,9 @@ fn selection_orders_items_lists_every_bank_and_overwrites_the_tombstone() {
                 vec![a.as_str(), b.as_str()],
                 "items must be id-ordered"
             );
-            let subject_banks = select_subject_banks(&tx, &subject).expect("select banks");
+            let subject_banks = ErasureSlot::resolve(&tx, &bank1, &subject)
+                .and_then(|key| key.banks(&tx, &["items"], &subject))
+                .expect("select banks");
             assert_eq!(
                 subject_banks,
                 vec![bank1.clone(), bank2.clone()],

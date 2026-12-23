@@ -186,7 +186,7 @@ impl ComplianceStore for RetryStore {
         })
     }
 
-    fn subject_dek_destroyed(&self, _subject: &str) -> Result<bool, AmError> {
+    fn subject_dek_destroyed(&self, _: &str, _subject: &str) -> Result<bool, AmError> {
         Ok(self.dek_destroyed.load(Ordering::SeqCst))
     }
 

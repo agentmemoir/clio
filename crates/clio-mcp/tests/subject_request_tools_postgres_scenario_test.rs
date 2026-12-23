@@ -152,7 +152,10 @@ fn subject_request_bank_scope_arms_on_postgres() {
     assert_eq!(refused["ok"], json!(false), "{refused}");
     assert_eq!(refused["code"], json!("forbidden"), "{refused}");
     assert!(
-        !state.compliance.subject_dek_destroyed(SUBJECT).unwrap(),
+        !state
+            .compliance
+            .subject_dek_destroyed(BANK, SUBJECT)
+            .unwrap(),
         "a refused partial-bank erasure destroys no key"
     );
     assert_eq!(load_record(state, partial).state, RequestState::InProgress);

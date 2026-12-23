@@ -72,7 +72,9 @@ fn assert_unprivileged_refusal(actor: Actor) {
         actor.as_str()
     );
     assert!(
-        !store.subject_dek_destroyed(&attempt.subject).expect("key"),
+        !store
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
+            .expect("key"),
         "{} loses no key",
         actor.as_str()
     );

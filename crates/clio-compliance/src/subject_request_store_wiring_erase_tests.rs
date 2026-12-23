@@ -118,7 +118,9 @@ fn sqlite_a_new_subject_bank_write_after_confirmation_cannot_widen_the_erasure()
     );
     assert!(!attempt.journal.exists(), "the refusal precedes any denial");
     assert!(
-        !store.subject_dek_destroyed(&attempt.subject).expect("key"),
+        !store
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
+            .expect("key"),
         "the refusal loses no key"
     );
     assert_eq!(

@@ -344,7 +344,7 @@ fn subject_request_partial_bank_scope_refuses_before_effects() {
     assert_eq!(refused["ok"], json!(false), "{refused}");
     assert_eq!(refused["code"], json!("forbidden"), "{refused}");
     assert!(
-        !s.compliance.subject_dek_destroyed(SUBJECT).unwrap(),
+        !s.compliance.subject_dek_destroyed(BANK, SUBJECT).unwrap(),
         "a refused partial-bank erasure destroys no key"
     );
     assert!(

@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex};
 use crate::inventory_fixture::FixtureDir;
 use crate::test_unique::unique;
 
-fn item(id: &str, bank: &str, subject: &str) -> MemoryItem {
+pub(crate) fn item(id: &str, bank: &str, subject: &str) -> MemoryItem {
     MemoryItem {
         id: id.into(),
         bank_id: bank.into(),
@@ -141,12 +141,12 @@ fn agent_and_unconfirmed_calls_are_rejected_without_state_change() {
     let agent = ctx(&f, Actor::Agent);
     let err = erase_request(&args(&f, &sink, &agent, true, &request, None)).unwrap_err();
     assert_eq!(err.code, ErrorCode::Forbidden);
-    assert!(!f.store.subject_dek_destroyed(&f.subject).unwrap());
+    assert!(!f.store.subject_dek_destroyed(&f.bank, &f.subject).unwrap());
 
     let harness = ctx(&f, Actor::Harness);
     let err = erase_request(&args(&f, &sink, &harness, false, &request, None)).unwrap_err();
     assert_eq!(err.code, ErrorCode::Forbidden);
-    assert!(!f.store.subject_dek_destroyed(&f.subject).unwrap());
+    assert!(!f.store.subject_dek_destroyed(&f.bank, &f.subject).unwrap());
     let events = sink.events();
     assert!(events.is_empty(), "{events:?}");
     let tombstones = f.store.read_tombstones(&f.bank, &request).unwrap();
@@ -173,7 +173,7 @@ fn harness_confirm_shreds_and_propagates() {
     assert_eq!(outcome.tombstones_written, 1);
     assert_eq!(outcome.request_id, request);
     assert_eq!(outcome.subject_hash.len(), 64);
-    assert!(f.store.subject_dek_destroyed(&f.subject).unwrap());
+    assert!(f.store.subject_dek_destroyed(&f.bank, &f.subject).unwrap());
     assert!(leaves.get(&f.bank, &f.item_id).is_none());
 
     let events = sink.events();
@@ -246,7 +246,7 @@ fn discard_does_not_destroy_dek() {
     })
     .unwrap();
     assert!(matches!(removed, clio_write::DiscardOutcome::Discarded(_)));
-    assert!(!f.store.subject_dek_destroyed(&f.subject).unwrap());
+    assert!(!f.store.subject_dek_destroyed(&f.bank, &f.subject).unwrap());
     assert_eq!(sink.events().len(), 1);
 }
 
@@ -348,7 +348,7 @@ fn a_damaged_journal_refuses_the_erasure_before_key_loss() {
     let err = erase_request(&args(&f, &sink, &harness, true, &request, None)).unwrap_err();
     assert_eq!(err.code, ErrorCode::ConfigCorrupt);
     assert!(sink.events().is_empty(), "{:?}", sink.events());
-    assert!(!f.store.subject_dek_destroyed(&f.subject).unwrap());
+    assert!(!f.store.subject_dek_destroyed(&f.bank, &f.subject).unwrap());
     let item = f.store.get_memory_item(&f.bank, &f.item_id).unwrap();
     assert!(item.is_some(), "the subject's item must stay readable");
 }
@@ -366,7 +366,7 @@ fn a_held_journal_lock_refuses_the_erasure_before_any_effect() {
     assert_eq!(err.code, ErrorCode::Internal, "{}", err.message);
     drop(hold);
     assert!(sink.events().is_empty(), "{:?}", sink.events());
-    assert!(!f.store.subject_dek_destroyed(&f.subject).unwrap());
+    assert!(!f.store.subject_dek_destroyed(&f.bank, &f.subject).unwrap());
     let tombstones = f.store.read_tombstones(&f.bank, &request).unwrap();
     assert!(tombstones.is_empty(), "{tombstones:?}");
     assert!(

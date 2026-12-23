@@ -57,7 +57,7 @@ fn denial_recorded_before_key_loss_survives_restart_and_handoff() {
     );
     assert!(
         !store
-            .subject_dek_destroyed(DENIED_SUBJECT)
+            .subject_dek_destroyed(BANK, DENIED_SUBJECT)
             .expect("probe the subject key"),
         "the interrupted erase never destroyed the subject key"
     );
@@ -78,7 +78,7 @@ fn denial_recorded_before_key_loss_survives_restart_and_handoff() {
     );
     assert!(
         !store
-            .subject_dek_destroyed(DENIED_SUBJECT)
+            .subject_dek_destroyed(BANK, DENIED_SUBJECT)
             .expect("probe the subject key"),
         "no key loss happened before or after the restart"
     );

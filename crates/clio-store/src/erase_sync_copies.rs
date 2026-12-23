@@ -11,6 +11,7 @@
 //! ## Owns
 //! - [`SyncErasure`], the erased records as the sync copies name them
 //!   (`bank_id`, `entity_kind`, `entity_id`), plus the erased subject id
+//! - [`CopyBanks`], the banks whose copies one erasure may blank
 //! - The dead-letter envelope match shared by the SQLite and Postgres purges
 //! - [`dead_letter_subjects`], the owners of a dead-letter envelope's
 //!   plaintext content, shared by the erasure and the restore authority check
@@ -44,12 +45,36 @@ pub(crate) const KIND_TASK: &str = "task";
 pub(crate) const KIND_FAILURE: &str = "failure";
 pub(crate) const KIND_BELIEF: &str = "belief";
 
+/// The banks whose sync copies one erasure may read and blank.
+#[derive(Debug, Default)]
+pub(crate) enum CopyBanks {
+    /// Every bank.
+    #[default]
+    All,
+    /// One bank, erased under a key slot of its own.
+    Only(String),
+    /// Every bank but these, which keep a live key slot of their own.
+    Except(HashSet<String>),
+}
+
+impl CopyBanks {
+    pub(crate) fn covers(&self, bank_id: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(bank) => bank == bank_id,
+            Self::Except(banks) => !banks.contains(bank_id),
+        }
+    }
+}
+
 /// The records one erasure destroyed, named the way the sync journal and
 /// dead-letter rows name them.
 #[derive(Debug, Default)]
 pub(crate) struct SyncErasure {
     /// The erased data subject.
     pub(crate) subject_id: String,
+    /// The banks whose copies the purge may touch.
+    pub(crate) banks: CopyBanks,
     /// `(bank_id, entity_kind, entity_id)` of every erased record.
     pub(crate) entities: Vec<(String, &'static str, String)>,
 }
@@ -58,6 +83,7 @@ impl SyncErasure {
     pub(crate) fn new(subject_id: &str) -> Self {
         Self {
             subject_id: subject_id.to_owned(),
+            banks: CopyBanks::All,
             entities: Vec::new(),
         }
     }
@@ -130,8 +156,8 @@ impl SyncErasure {
 
 /// Whether a dead letter with no recorded owner may hold content of any
 /// subject: a triple change whose sender did not name one, or an envelope this
-/// server sealed whole. Every erasure blanks it, because it is never served and
-/// nothing can say whose it is.
+/// server sealed whole. Every erasure that covers its bank blanks it, because it
+/// is never served and nothing can say whose it is.
 pub(crate) fn owner_unknown(envelope_json: &str) -> bool {
     if [ERASED_SYNC_PAYLOAD, crate::REFUSED_SYNC_PAYLOAD].contains(&envelope_json) {
         return false;

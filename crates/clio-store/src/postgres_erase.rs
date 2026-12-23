@@ -32,7 +32,7 @@
 //! Keep this module focused on the Postgres erasure transaction.
 
 use crate::compliance_store::{
-    BankScopeStore, ComplianceStore, ComplianceTombstoneView, SubjectEraseOutcome,
+    BankScopeStore, ComplianceStore, ComplianceTombstoneView, SubjectBankSlot, SubjectEraseOutcome,
     SubjectEraseSpec, validate_spec,
 };
 use crate::erase_hash::sha256_hex;
@@ -307,7 +307,7 @@ impl ComplianceStore for PostgresStore {
         })
     }
 
-    fn subject_dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError> {
+    fn subject_dek_destroyed(&self, _bank_id: &str, subject_id: &str) -> Result<bool, AmError> {
         self.kms.dek_destroyed(subject_id)
     }
 
@@ -339,25 +339,9 @@ impl PostgresStore {
     /// Storage failures.
     pub fn erase_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError> {
         Ok(crate::compliance_store::with_request_bank(
-            self.subject_bank_set(subject_id)?,
+            BankScopeStore::subject_bank_set(self, bank_id, subject_id)?,
             bank_id,
         ))
-    }
-
-    /// Every bank holding the subject's items or beliefs, sorted; empty when
-    /// no bank holds the subject.
-    fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError> {
-        self.with_client(|client| {
-            let rows = client
-                .query(
-                    "SELECT bank_id FROM items WHERE subject_id = $1
-                     UNION SELECT bank_id FROM beliefs WHERE subject_id = $1
-                     ORDER BY bank_id",
-                    &[&subject_id],
-                )
-                .am("erase bank set")?;
-            Ok(rows.iter().map(|r| r.get(0)).collect())
-        })
     }
 }
 
@@ -366,7 +350,31 @@ impl BankScopeStore for PostgresStore {
         PostgresStore::erase_bank_set(self, bank_id, subject_id)
     }
 
-    fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError> {
-        PostgresStore::subject_bank_set(self, subject_id)
+    fn subject_bank_set(&self, _bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError> {
+        let held = self.subject_bank_slots(subject_id)?;
+        Ok(held.into_iter().map(|held| held.bank_id).collect())
+    }
+
+    fn subject_bank_slots(&self, subject_id: &str) -> Result<Vec<SubjectBankSlot>, AmError> {
+        self.with_client(|client| {
+            let rows = client
+                .query(
+                    "SELECT h.bank_id, COALESCE(k.slot, $1) FROM (
+                        SELECT bank_id FROM items WHERE subject_id = $1
+                        UNION SELECT bank_id FROM beliefs WHERE subject_id = $1) h
+                     LEFT JOIN subject_bank_keys k
+                       ON k.bank_id = h.bank_id AND k.subject_id = $1
+                     ORDER BY h.bank_id",
+                    &[&subject_id],
+                )
+                .am("erase bank set")?;
+            Ok(rows
+                .iter()
+                .map(|r| SubjectBankSlot {
+                    bank_id: r.get(0),
+                    slot: r.get(1),
+                })
+                .collect())
+        })
     }
 }

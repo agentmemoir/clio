@@ -160,7 +160,7 @@ fn subject_request_start_status_copy_retry_events_close_agree_on_one_request() {
         "the first retry commits the effect: {retried}"
     );
     assert!(
-        s.compliance.subject_dek_destroyed(SUBJECT).unwrap(),
+        s.compliance.subject_dek_destroyed(BANK, SUBJECT).unwrap(),
         "the retried erasure destroys the subject key"
     );
 
@@ -346,7 +346,7 @@ fn subject_request_wrong_actor_retry_refuses_before_effects() {
     assert_eq!(out["code"], json!("forbidden"), "{out}");
     assert!(
         !s.compliance
-            .subject_dek_destroyed("subject-wrong-actor")
+            .subject_dek_destroyed(BANK, "subject-wrong-actor")
             .unwrap(),
         "a refused retry destroys no key"
     );
@@ -384,7 +384,7 @@ fn subject_request_erase_request_uses_the_durable_route() {
     assert_eq!(record.kind, RequestKind::Erasure);
     assert!(
         s.compliance
-            .subject_dek_destroyed("subject-durable-route")
+            .subject_dek_destroyed(BANK, "subject-durable-route")
             .unwrap(),
         "the confirmed erasure destroys the subject key"
     );

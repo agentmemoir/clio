@@ -409,7 +409,7 @@ impl ContinuousStore for ViewDouble<dyn ContinuousStore> {
 
 impl ComplianceStore for ViewDouble<dyn ComplianceStore> {
     view_store! {
-        reads { list_subject_items(bank_id: &str, subject_id: &str) -> Result<Vec<ItemIdentity>, AmError>; subject_dek_destroyed(subject_id: &str) -> Result<bool, AmError>; read_tombstones(bank_id: &str, request_id: &str) -> Result<Vec<ComplianceTombstoneView>, AmError>; list_tombstones(bank_id: &str) -> Result<Vec<ComplianceTombstoneView>, AmError>; }
+        reads { list_subject_items(bank_id: &str, subject_id: &str) -> Result<Vec<ItemIdentity>, AmError>; subject_dek_destroyed(bank_id: &str, subject_id: &str) -> Result<bool, AmError>; read_tombstones(bank_id: &str, request_id: &str) -> Result<Vec<ComplianceTombstoneView>, AmError>; list_tombstones(bank_id: &str) -> Result<Vec<ComplianceTombstoneView>, AmError>; }
         writes { erase_subject(spec: &SubjectEraseSpec<'_>) -> Result<SubjectEraseOutcome, AmError>; }
     }
 }

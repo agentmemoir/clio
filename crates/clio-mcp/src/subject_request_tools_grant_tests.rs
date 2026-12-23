@@ -13,6 +13,7 @@
 //! - The one-answer check across absent, outside-grant, and shared subjects
 //! - The local owner's erasure of a subject held in several banks
 //! - The same erasure by a credential whose banks cover every holding bank
+//! - A bank with a key of its own for the subject, which needs no grant
 //!
 //! ## Does not own
 //! - The restart, partial-scope, and offline-peer scenarios
@@ -28,10 +29,14 @@
 
 use super::subject_request_tools_scenario_tests::{add_pending_peer, call, state, store_item};
 use super::subject_request_tools_tests::erase_journal_serial;
+use super::{granted_erase_banks, holding_erasure_banks};
 use crate::principal::Principal;
 use crate::runtime::McpState;
-use clio_types::Actor;
+use clio_store::{BankScopeStore, SubjectBankSlot};
+use clio_types::{Actor, AmError, Bank, OpContext};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 const MINE: &str = "erase-grant-mine";
 const OTHER: &str = "erase-grant-other";
@@ -90,7 +95,7 @@ fn erase_grant_retry_refuses_a_subject_held_outside_the_grant() {
     assert_eq!(refused["code"], json!("forbidden"), "{refused}");
     assert!(
         !s.compliance
-            .subject_dek_destroyed("subject-erase-grant-other")
+            .subject_dek_destroyed(OTHER, "subject-erase-grant-other")
             .unwrap(),
         "a refused erasure keeps the key of the bank outside the grant"
     );
@@ -151,7 +156,7 @@ fn erase_grant_refusal_is_one_answer_with_no_request_row() {
     }
     for subject in ["subject-only-other", "subject-both"] {
         assert!(
-            !s.compliance.subject_dek_destroyed(subject).unwrap(),
+            !s.compliance.subject_dek_destroyed(THIRD, subject).unwrap(),
             "a refused erasure keeps the key of {subject}"
         );
     }
@@ -182,7 +187,7 @@ fn erase_grant_allows_a_subject_held_only_in_the_grant() {
     assert_eq!(erased["ok"], json!(true), "{erased}");
     assert!(
         s.compliance
-            .subject_dek_destroyed("subject-only-mine")
+            .subject_dek_destroyed(MINE, "subject-only-mine")
             .unwrap()
     );
 }
@@ -195,7 +200,7 @@ fn gist_readable(s: &McpState, bank: &str, id: &str) -> bool {
 
 /// Assert the subject's key is gone and no item of it still reads back.
 fn assert_owner_erased(s: &McpState, subject: &str, items: [(&str, &str); 2]) {
-    assert!(s.compliance.subject_dek_destroyed(subject).unwrap());
+    assert!(s.compliance.subject_dek_destroyed(MINE, subject).unwrap());
     for (bank, id) in items {
         assert!(!gist_readable(s, bank, id), "{bank}/{id} still reads back");
     }
@@ -315,4 +320,34 @@ fn covering_credential_retry_covers_every_bank_holding_the_subject() {
             (OTHER, "itm-cover-retry-other"),
         ],
     );
+}
+
+/// A store in which every bank holds the subject under a key of its own.
+struct OwnKeys;
+
+impl BankScopeStore for OwnKeys {
+    fn erase_bank_set(&self, bank_id: &str, _subject_id: &str) -> Result<Vec<String>, AmError> {
+        Ok(vec![bank_id.into()])
+    }
+
+    fn subject_bank_set(&self, bank_id: &str, _subject_id: &str) -> Result<Vec<String>, AmError> {
+        Ok(vec![bank_id.into()])
+    }
+
+    fn subject_bank_slots(&self, _subject_id: &str) -> Result<Vec<SubjectBankSlot>, AmError> {
+        unreachable!("a grant is checked against the banks on one key")
+    }
+}
+
+/// The grant is checked against the banks on the key the request bank uses, so
+/// a bank outside the grant with a key of its own does not refuse the erasure.
+#[test]
+fn erase_grant_needs_only_the_banks_on_the_same_key() {
+    let mut s = bound(&state(), Actor::Harness);
+    s.bank_scope = Arc::new(OwnKeys);
+    let ctx = OpContext::new(Bank::new(MINE), Actor::Harness);
+    assert_eq!(granted_erase_banks(&s, &ctx, "subject").unwrap(), [MINE]);
+    let mut peers = BTreeSet::new();
+    holding_erasure_banks(&s, &ctx, "subject", &mut peers).unwrap();
+    assert_eq!(peers, BTreeSet::new());
 }

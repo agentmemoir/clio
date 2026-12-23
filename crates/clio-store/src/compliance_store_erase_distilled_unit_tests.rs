@@ -107,7 +107,7 @@ fn sqlite_erase_purges_a_distilled_unit_and_retains_its_record() {
     );
     assert_record_retained(&store, &bank, &distilled, &item_a, &record);
     assert!(
-        !store.subject_dek_destroyed(&hub_subject).unwrap(),
+        !store.subject_dek_destroyed(&bank, &hub_subject).unwrap(),
         "the hub's own subject DEK is untouched"
     );
 }
@@ -170,7 +170,7 @@ fn suite_erase_purges_a_revised_unit(store: &dyn EraseBackend) {
     );
     assert_record_retained(store, &bank, &distilled, &item_a, &second_record);
     assert!(
-        !store.subject_dek_destroyed(&hub_subject).unwrap(),
+        !store.subject_dek_destroyed(&bank, &hub_subject).unwrap(),
         "the hub's own subject DEK is untouched"
     );
 }
@@ -279,7 +279,7 @@ fn suite_erase_retains_only_the_ids_of_the_evidence_trail(store: &dyn EraseBacke
         );
     }
     assert!(
-        !store.subject_dek_destroyed(&hub_subject).unwrap(),
+        !store.subject_dek_destroyed(&bank, &hub_subject).unwrap(),
         "the hub's own subject DEK is untouched"
     );
 }
