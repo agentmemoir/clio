@@ -37,15 +37,20 @@ use clio_compliance::{
 fn missing_damaged_other_deployment_and_known_old_authority_all_refuse() {
     let scratch = Scratch::new("membership-matrix");
     let journal = journal_path(&scratch, "journal.json");
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("seed the deployment");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("seed the deployment");
     // A copy of the one-denial authority: one generation behind the current
     // journal, so the check classifies it as known-old.
     let older = save_copy(
         &journal,
         &prepare(&scratch, "known-old/erasure-journal.json"),
     );
-    let generation = record_denial(&journal, &subject_hash("subject-later"), &[BANK.to_owned()])
-        .expect("advance the generation");
+    let generation = record_denial(
+        &journal,
+        &subject_hash("subject-later"),
+        None,
+        &[BANK.to_owned()],
+    )
+    .expect("advance the generation");
     assert_eq!(generation, 2, "the second denial advances the generation");
     let current = observe_journal("membership-matrix-current", &journal);
     let claim = ArchiveClaim {
@@ -76,6 +81,7 @@ fn missing_damaged_other_deployment_and_known_old_authority_all_refuse() {
     record_denial(
         &other_path,
         &subject_hash("subject-other"),
+        None,
         &[BANK.to_owned()],
     )
     .expect("seed another deployment");
@@ -145,9 +151,14 @@ fn missing_damaged_other_deployment_and_known_old_authority_all_refuse() {
 fn a_new_empty_journal_refuses_to_certify_an_old_archive() {
     let scratch = Scratch::new("membership-new-empty");
     let journal = journal_path(&scratch, "journal.json");
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("seed the deployment");
-    let generation = record_denial(&journal, &subject_hash("subject-later"), &[BANK.to_owned()])
-        .expect("advance the generation");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("seed the deployment");
+    let generation = record_denial(
+        &journal,
+        &subject_hash("subject-later"),
+        None,
+        &[BANK.to_owned()],
+    )
+    .expect("advance the generation");
     assert_eq!(generation, 2, "the second denial advances the generation");
     let current = observe_journal("membership-new-empty-current", &journal);
 
@@ -200,7 +211,7 @@ fn a_new_empty_journal_refuses_to_certify_an_old_archive() {
 fn denied_and_unknown_membership_refuse_while_un_denied_membership_passes() {
     let scratch = Scratch::new("membership-facts");
     let journal = journal_path(&scratch, "journal.json");
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("seed the deployment");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("seed the deployment");
     let current = observe_journal("membership-facts-current", &journal);
     let state = JournalState::Current(current.clone());
     let claim = ArchiveClaim {

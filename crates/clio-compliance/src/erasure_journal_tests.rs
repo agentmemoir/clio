@@ -30,18 +30,18 @@ use clio_types::ErrorCode;
 use std::path::{Path, PathBuf};
 
 /// A unique scratch directory removed on drop.
-struct Scratch {
-    root: PathBuf,
+pub(super) struct Scratch {
+    pub(super) root: PathBuf,
 }
 
 impl Scratch {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = std::env::temp_dir().join(unique("clio-compliance-erasure-journal"));
         std::fs::create_dir_all(&root).expect("create the scratch root");
         Self { root }
     }
 
-    fn journal(&self) -> PathBuf {
+    pub(super) fn journal(&self) -> PathBuf {
         self.root.join("erasure-journal.json")
     }
 }
@@ -53,7 +53,7 @@ impl Drop for Scratch {
 }
 
 /// Seed raw bytes and restrict them to the owner where mode bits exist.
-fn write_raw(path: &Path, bytes: &[u8]) {
+pub(super) fn write_raw(path: &Path, bytes: &[u8]) {
     std::fs::write(path, bytes).expect("seed the raw journal");
     #[cfg(unix)]
     {
@@ -64,7 +64,7 @@ fn write_raw(path: &Path, bytes: &[u8]) {
 }
 
 /// Load `path`, requiring a current journal.
-fn load_current(path: &Path) -> ErasureJournal {
+pub(super) fn load_current(path: &Path) -> ErasureJournal {
     match load_journal(path) {
         JournalState::Current(journal) => journal,
         other => panic!("expected current at {}: {other:?}", path.display()),
@@ -74,7 +74,7 @@ fn load_current(path: &Path) -> ErasureJournal {
 /// Record a denial through the slice's public API.
 fn record(path: &Path, subject: &str, banks: &[&str]) -> u64 {
     let banks: Vec<String> = banks.iter().map(|bank| (*bank).to_owned()).collect();
-    record_denial(path, subject, &banks).expect("record the denial")
+    record_denial(path, subject, None, &banks).expect("record the denial")
 }
 
 /// The sidecar path production appends to the journal's own path.
@@ -99,6 +99,7 @@ fn journal_body(fingerprint: Option<&str>, subject_hash: &str) -> Vec<u8> {
         salt_fingerprint: fingerprint.map(str::to_owned),
         denials: vec![DenialRecord {
             subject_hash: subject_hash.to_owned(),
+            bank: None,
             banks: Vec::new(),
         }],
     };
@@ -138,7 +139,7 @@ fn damaged_shapes_classify_as_damaged() {
         ("truncated", br#"{"schema_version":1,"deployment_id":"d""#),
         (
             "unknown schema version",
-            br#"{"schema_version":2,"deployment_id":"d","generation":0,"denials":[]}"#,
+            br#"{"schema_version":3,"deployment_id":"d","generation":0,"denials":[]}"#,
         ),
         (
             "unknown field",
@@ -168,7 +169,8 @@ fn a_group_or_other_readable_journal_classifies_as_damaged() {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
         .expect("widen the mode");
     assert_eq!(load_journal(&path), JournalState::Damaged);
-    let err = record_denial(&path, "subject-b", &[]).expect_err("a widened authority refuses");
+    let err =
+        record_denial(&path, "subject-b", None, &[]).expect_err("a widened authority refuses");
     assert_eq!(err.code, ErrorCode::ConfigCorrupt, "{}", err.message);
 }
 
@@ -178,7 +180,8 @@ fn recording_over_a_damaged_journal_refuses_and_leaves_it_untouched() {
     let path = scratch.journal();
     let damaged = br#"{"schema_version":1,"deployment_id""#;
     write_raw(&path, damaged);
-    let err = record_denial(&path, "subject-a", &[]).expect_err("a damaged authority refuses");
+    let err =
+        record_denial(&path, "subject-a", None, &[]).expect_err("a damaged authority refuses");
     assert_eq!(err.code, ErrorCode::ConfigCorrupt, "{}", err.message);
     let kept = std::fs::read(&path).expect("read back");
     assert_eq!(kept, damaged, "the damaged authority is never overwritten");
@@ -207,7 +210,7 @@ fn recording_a_denial_at_an_exhausted_generation_refuses() {
         u64::MAX
     );
     write_raw(&path, body.as_bytes());
-    let err = record_denial(&path, "subject-a", &[]).expect_err("an exhausted generation");
+    let err = record_denial(&path, "subject-a", None, &[]).expect_err("an exhausted generation");
     assert_eq!(err.code, ErrorCode::OutOfRange, "{}", err.message);
     let kept = std::fs::read(&path).expect("read back");
     assert_eq!(kept, body.as_bytes(), "the saturated journal is untouched");
@@ -253,7 +256,8 @@ fn a_journal_recorded_under_another_salt_refuses_a_denial_and_writes_nothing() {
     write_raw(&path, &body);
     // The deployment now resolves a different salt beside the same journal.
     write_raw(&salt_sidecar(&path), &other);
-    let err = record_denial(&path, "subject-new", &[]).expect_err("another salt refuses the write");
+    let err =
+        record_denial(&path, "subject-new", None, &[]).expect_err("another salt refuses the write");
     assert_eq!(err.code, ErrorCode::ConfigCorrupt, "{}", err.message);
     assert!(
         err.message.contains("different deployment salt"),
@@ -275,8 +279,8 @@ fn a_journal_with_no_recorded_fingerprint_refuses_a_denial() {
     let path = scratch.journal();
     let body = journal_body(None, "subject-recorded");
     write_raw(&path, &body);
-    let err =
-        record_denial(&path, "subject-new", &[]).expect_err("an unverifiable journal refuses");
+    let err = record_denial(&path, "subject-new", None, &[])
+        .expect_err("an unverifiable journal refuses");
     assert_eq!(err.code, ErrorCode::ConfigCorrupt, "{}", err.message);
     assert!(
         err.message.contains("different deployment salt"),

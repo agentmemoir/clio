@@ -56,6 +56,7 @@ fn journal_under(fingerprint: Option<&str>, subject_hash: &str) -> ErasureJourna
         salt_fingerprint: fingerprint.map(str::to_owned),
         denials: vec![DenialRecord {
             subject_hash: subject_hash.to_owned(),
+            bank: None,
             banks: Vec::new(),
         }],
     }

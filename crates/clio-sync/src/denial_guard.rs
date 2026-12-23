@@ -133,7 +133,7 @@ pub fn subject_verdict(
     content: &Value,
 ) -> DenialVerdict {
     match content_subject_id(entity_kind, content) {
-        Some(subject_id) => denial.verdict(subject_id),
+        Some(subject_id) => denial.verdict(subject_id, None),
         None => DenialVerdict::Clear,
     }
 }
@@ -175,7 +175,7 @@ pub fn sealed_verdict(
     m: &SyncMutation,
 ) -> DenialVerdict {
     match sealed_subject_id(key, m) {
-        Some(subject_id) => denial.verdict(&subject_id),
+        Some(subject_id) => denial.verdict(&subject_id, None),
         None => DenialVerdict::Clear,
     }
 }
@@ -241,9 +241,9 @@ pub(crate) fn record_carrier_proof(
         ));
     }
     for bank in carrier.covered_banks() {
-        denial.record_denial(&denied_bank_marker(&bank), &[bank])?;
+        denial.record_denial(&denied_bank_marker(&bank), None, &[bank])?;
     }
-    let generation = denial.record_denial(&m.entity_id, &carrier.banks)?;
+    let generation = denial.record_denial(&m.entity_id, None, &carrier.banks)?;
     let proof = DenialProof {
         request_ref: carrier.request_ref.clone(),
         peer_id: peer_id.to_owned(),

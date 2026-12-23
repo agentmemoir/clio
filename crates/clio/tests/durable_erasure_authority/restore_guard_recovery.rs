@@ -39,7 +39,7 @@ use clio_compliance::{
 fn a_failed_intent_records_nothing_and_places_nothing() {
     let scratch = Scratch::new("guard-api-intent");
     let journal = journal_path(&scratch, "journal.json");
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record a denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record a denial");
     let claim = claim_of(&journal);
     let store = events_store(&scratch, "events");
     let (target_db, _kms) = target(&scratch, "target");
@@ -78,7 +78,7 @@ fn a_failed_intent_records_nothing_and_places_nothing() {
 fn a_failed_outcome_leaves_one_pending_action_that_reconciles_once() {
     let scratch = Scratch::new("guard-api-outcome");
     let journal = journal_path(&scratch, "journal.json");
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record a denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record a denial");
     let claim = claim_of(&journal);
     let store = events_store(&scratch, "events");
     let (target_db, _kms) = target(&scratch, "target");
@@ -140,7 +140,7 @@ fn a_failed_outcome_leaves_one_pending_action_that_reconciles_once() {
 fn a_crash_before_settle_leaves_one_pending_action_that_a_reopened_store_reconciles_once() {
     let scratch = Scratch::new("guard-api-crash");
     let journal = journal_path(&scratch, "journal.json");
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record a denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record a denial");
     let claim = claim_of(&journal);
     let store = events_store(&scratch, "events");
     let (target_db, _kms) = target(&scratch, "target");
@@ -199,7 +199,7 @@ fn a_crash_before_settle_leaves_one_pending_action_that_a_reopened_store_reconci
 fn a_reconciled_action_id_cannot_place_a_second_time() {
     let scratch = Scratch::new("guard-api-rerun");
     let journal = journal_path(&scratch, "journal.json");
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record a denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record a denial");
     let claim = claim_of(&journal);
     let store = events_store(&scratch, "events");
     let (target_db, _kms) = target(&scratch, "target");

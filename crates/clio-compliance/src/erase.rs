@@ -224,6 +224,7 @@ pub fn erase_request(args: &EraseArgs<'_>) -> Result<EraseOutcome, AmError> {
     crate::erasure_journal::record_denial(
         args.journal_path,
         &subject_hash,
+        None,
         &[args.ctx.bank.as_str().to_owned()],
     )?;
     match args.store.erase_subject(&spec) {

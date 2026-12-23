@@ -263,7 +263,7 @@ fn a_restore_outcome_failure_reconciles_without_repeating_placement() {
     );
     let archive = archive_sqlite(&backup_dir(&dir), &src_db, &src_kms, "restore-outcome");
     let journal = dir.join("journal.json");
-    record_denial(&journal, "denied-elsewhere", &[]).expect("seed the journal");
+    record_denial(&journal, "denied-elsewhere", None, &[]).expect("seed the journal");
     let claim = restore_claim(&journal);
     let (db, target_db, target_kms) = (
         dir.join("events.db"),

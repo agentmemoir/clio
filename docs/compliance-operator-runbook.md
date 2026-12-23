@@ -232,7 +232,7 @@ Then create it for real:
 clio backup create
 ```
 
-The create prints per-table counts. On a deployment with no erasure journal yet, the create starts a new empty journal and records it in the archive, so the archive restores. When the erasure journal is damaged, the create still succeeds but prints this warning: `no erasure authority was recorded: the erasure journal is damaged, and a restore of this archive will refuse until a current journal exists`. Fix the journal and create a fresh archive.
+The create prints per-table counts. On a deployment with no erasure journal yet, the create starts a new empty journal and records it in the archive, so the archive restores. When the erasure journal is damaged, the create still succeeds but prints this warning: `no erasure authority was recorded: the erasure journal is damaged, and a restore of this archive will refuse until a current journal exists`. Fix the journal and create a fresh archive. When the warning comes from Clio 0.2.0 through 0.3.2 after a downgrade, the cause can be a version 2 journal that these releases cannot read: do not edit or delete that journal, upgrade again and create a new backup, because a restore refuses the archive without an authority also after the upgrade.
 
 A create deletes nothing, so `clio backup create --confirm` refuses with `clio backup create --confirm has nothing to confirm: a create deletes nothing`; the tool hints to add `--keep N` when you want old archives pruned.
 
@@ -256,11 +256,13 @@ The verify reports a digest per member and `consistency:"point-in-time"`. Passin
 
 The erasure journal is the deployment's record of erasure authority. Its path is `CLIO_ERASURE_JOURNAL_FILE` when set, else `<data-dir>/erasure-journal.json` in the store's data directory.
 
-The journal holds hashes only, never subject text. Its shape is a schema version, a deployment id, a generation counter, a salt fingerprint, and one denial entry per erased subject with its subject hash and banks:
+The journal holds hashes only, never subject text. Its shape is a schema version, a deployment id, a generation counter, a salt fingerprint, and one denial entry per erased key slot with its subject hash and banks:
 
 ```json
-{"schema_version":1,"deployment_id":"<hex>","generation":1,"salt_fingerprint":"<hex>","denials":[{"subject_hash":"<hex>","banks":["<bank>"]}]}
+{"schema_version":2,"deployment_id":"<hex>","generation":1,"salt_fingerprint":"<hex>","denials":[{"subject_hash":"<hex>","banks":["<bank>"]}]}
 ```
+
+An entry for a bank's own key slot also names that bank in `bank`; an entry without `bank` covers the shared key slot of the subject.
 
 The salt behind a `subject_hash` and behind the journal's `salt_fingerprint` is per deployment. When `CLIO_COMPLIANCE_SALT` is set and holds at least 32 bytes, that value is the salt, and a blank or shorter value is a configuration error rather than an unset one. The override's bytes are used exactly as written, with no whitespace trimming, so supply it with no trailing newline. When it is unset, the deployment salt is 32 random bytes provisioned once on first use into an owner-only (`0600`) sidecar file at the journal path plus `.salt`, so with the default journal path it is `<data-dir>/erasure-journal.json.salt`. The sidecar is created once, atomically, and never regenerated; a read, write, permission, or length error fails the operation closed rather than falling back to any published value. The sidecar is read only as one regular file in owner-only mode: a symbolic link at that path, any other kind of file, or a file that grants any group or other access is refused rather than followed or read, and the file is never repaired or replaced. The same salt feeds every tombstone subject hash, journal denial hash, and archive-member hash the deployment writes from now on, and the journal records the fingerprint of the salt it was written under; the fingerprint is a one-way digest of that salt, so it changes per deployment and reveals nothing about the salt. One thing that record does not do by itself: it does not make a journal written under an older salt current. A journal recorded under a salt this host does not resolve — one written before this release under the old compiled-in default, or one whose `<journal>.salt` was replaced — is refused fail-closed instead of being re-hashed under the new salt, so the erasure authority reads as unavailable rather than an erased subject reading as clear. The salt must never be copied into a backup, archive, export, custody bundle, or support bundle: archives never include the journal or its sidecar, and the manifest carries only the fingerprint.
 

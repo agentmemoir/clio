@@ -88,7 +88,7 @@ fn sqlite_post_erasure_archive_restores_without_resurrecting_the_subject() {
         Some(current_authority(&journal)),
     );
     crate::common::seed_restore_custody(&journal, &post_erasure.id, &post_erasure.path);
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record the denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record the denial");
 
     let target_db = scratch.join("target/clio.db");
     let target_kms = scratch.join("target/clio.kms.json");
@@ -140,7 +140,7 @@ fn sqlite_unclassifiable_member_refuses() {
     let backups = backup_dir(&scratch);
     let journal = journal_file(&scratch, "journal/erasure-journal.json");
     initialize_new_empty(&journal).expect("initialize the deployment");
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record the denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record the denial");
 
     let control_db = scratch.join("control/clio.db");
     let control_kms = scratch.join("control/clio.kms.json");
@@ -292,7 +292,7 @@ fn sqlite_mixed_allowed_and_denied_archive_preserves_live_data() {
         "sqlite-mixed",
         Some(current_authority(&journal)),
     );
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record the denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record the denial");
 
     // The live target holds its own allowed subject under the control item id;
     // the mixed archive must not overwrite it.

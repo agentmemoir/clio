@@ -147,7 +147,7 @@ fn current(path: &Path) -> ErasureJournal {
 /// Write a journal with one denial and read it back, with its path.
 pub(crate) fn denied_journal(scratch: &Scratch) -> (PathBuf, ErasureJournal) {
     let path = scratch.journal();
-    record_denial(&path, DENIED, &[]).expect("record the denial");
+    record_denial(&path, DENIED, None, &[]).expect("record the denial");
     let journal = current(&path);
     (path, journal)
 }

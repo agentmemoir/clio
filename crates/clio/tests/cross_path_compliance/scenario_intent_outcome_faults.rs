@@ -336,7 +336,7 @@ fn an_erasure_intent_failure_refuses_with_no_effect_or_action_row() {
 fn a_restore_intent_failure_refuses_before_placement() {
     let dir = scratch("restore-intent");
     let journal = dir.join("journal.json");
-    record_denial(&journal, "denied-elsewhere", &[]).expect("seed the journal");
+    record_denial(&journal, "denied-elsewhere", None, &[]).expect("seed the journal");
     let claim = restore_claim(&journal);
     let store = open_sqlite(&dir.join("events.db"), &dir.join("kms"));
     let events = FaultStore {

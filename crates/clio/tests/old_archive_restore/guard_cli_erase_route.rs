@@ -254,6 +254,10 @@ fn sqlite_real_erase_refuses_every_pre_erasure_restore_route() {
         subject_hash(&denied),
         "the journal must deny the erased subject"
     );
+    assert_eq!(
+        live.denials[0].bank, None,
+        "the erasure must deny the shared slot"
+    );
 
     // The target keeps its own readable subject, so a placement changes it and
     // the read-back below catches that.

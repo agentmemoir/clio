@@ -45,7 +45,7 @@ use clio_compliance::{
 fn a_pending_restore_reconcile_refuses_before_the_new_intent_is_written() {
     let dir = scratch("restore-pending-reconcile");
     let journal = dir.join("journal.json");
-    record_denial(&journal, "denied-elsewhere", &[]).expect("seed the journal");
+    record_denial(&journal, "denied-elsewhere", None, &[]).expect("seed the journal");
     let claim = restore_claim(&journal);
     let store = open_sqlite(&dir.join("events.db"), &dir.join("kms"));
     store

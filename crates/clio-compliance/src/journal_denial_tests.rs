@@ -32,18 +32,18 @@ use crate::test_unique::unique;
 
 /// A unique scratch directory removed on drop (the `erasure_journal_tests`
 /// fixture shape).
-struct Scratch {
+pub(super) struct Scratch {
     root: PathBuf,
 }
 
 impl Scratch {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = std::env::temp_dir().join(unique("clio-journal-denial"));
         std::fs::create_dir_all(&root).expect("create the scratch root");
         Self { root }
     }
 
-    fn journal(&self) -> PathBuf {
+    pub(super) fn journal(&self) -> PathBuf {
         self.root.join("erasure-journal.json")
     }
 }
@@ -55,7 +55,7 @@ impl Drop for Scratch {
 }
 
 /// Seed raw bytes and restrict them to the owner where mode bits exist.
-fn write_raw(path: &Path, bytes: &[u8]) {
+pub(super) fn write_raw(path: &Path, bytes: &[u8]) {
     std::fs::write(path, bytes).expect("seed the raw journal");
     #[cfg(unix)]
     {
@@ -71,23 +71,27 @@ fn write_raw(path: &Path, bytes: &[u8]) {
 fn a_fresh_deployment_is_clear_and_a_recorded_denial_keeps_its_generation() {
     let scratch = Scratch::new();
     let probe = JournalDenialProbe::new(scratch.journal());
-    assert_eq!(probe.verdict("subject-a"), DenialVerdict::Clear);
+    assert_eq!(probe.verdict("subject-a", None), DenialVerdict::Clear);
     assert_eq!(
         probe
-            .record_denial("subject-a", &["bank-b".to_owned(), "bank-a".to_owned()])
+            .record_denial(
+                "subject-a",
+                None,
+                &["bank-b".to_owned(), "bank-a".to_owned()]
+            )
             .expect("record the denial"),
         1,
         "a first denial starts generation 1"
     );
-    assert_eq!(probe.verdict("subject-a"), DenialVerdict::Denied);
+    assert_eq!(probe.verdict("subject-a", None), DenialVerdict::Denied);
     assert_eq!(
-        probe.verdict("subject-b"),
+        probe.verdict("subject-b", None),
         DenialVerdict::Clear,
         "another subject is untouched"
     );
     assert_eq!(
         probe
-            .record_denial("subject-a", &["bank-a".to_owned()])
+            .record_denial("subject-a", None, &["bank-a".to_owned()])
             .expect("repeat the denial"),
         1,
         "a redelivered denial cannot double-apply"
@@ -115,10 +119,10 @@ fn the_probe_reads_the_identity_the_erasure_path_writes() {
     let path = scratch.journal();
     let salt = tombstone_salt_at(&path).expect("resolve the deployment salt");
     let hash = sha256_hex(&salt, "subject-x");
-    crate::erasure_journal::record_denial(&path, &hash, &["bank-a".to_owned()])
+    crate::erasure_journal::record_denial(&path, &hash, None, &["bank-a".to_owned()])
         .expect("record through the journal operation");
     let probe = JournalDenialProbe::new(path);
-    assert_eq!(probe.verdict("subject-x"), DenialVerdict::Denied);
+    assert_eq!(probe.verdict("subject-x", None), DenialVerdict::Denied);
 }
 
 /// A damaged journal is distinguishable from a clear one and refuses a write
@@ -131,16 +135,16 @@ fn a_damaged_journal_is_unavailable_and_a_write_refuses() {
     write_raw(&path, &bytes);
     let probe = JournalDenialProbe::new(path.clone());
     assert_eq!(
-        probe.verdict("subject-a"),
+        probe.verdict("subject-a", None),
         DenialVerdict::AuthorityUnavailable
     );
     assert_ne!(
-        probe.verdict("subject-a"),
+        probe.verdict("subject-a", None),
         DenialVerdict::Clear,
         "unreadable is never reported as clear"
     );
     let err = probe
-        .record_denial("subject-a", &["bank-a".to_owned()])
+        .record_denial("subject-a", None, &["bank-a".to_owned()])
         .expect_err("a damaged authority must refuse the write");
     assert_eq!(err.code, ErrorCode::ConfigCorrupt);
     assert_eq!(
@@ -181,11 +185,11 @@ fn a_journal_recorded_under_the_resolved_salt_answers_as_before() {
     );
     write_raw(&path, &body);
     let probe = JournalDenialProbe::new(path);
-    assert_eq!(probe.verdict("subject-a"), DenialVerdict::Denied);
-    assert_eq!(probe.verdict("subject-b"), DenialVerdict::Clear);
+    assert_eq!(probe.verdict("subject-a", None), DenialVerdict::Denied);
+    assert_eq!(probe.verdict("subject-b", None), DenialVerdict::Clear);
     assert_eq!(
         probe
-            .record_denial("subject-b", &["bank-a".to_owned()])
+            .record_denial("subject-b", None, &["bank-a".to_owned()])
             .expect("record the denial"),
         2,
         "the denial lands on the journal recorded under this salt"
@@ -214,17 +218,17 @@ fn a_journal_recorded_under_another_salt_is_unavailable() {
     let probe = JournalDenialProbe::new(path.clone());
 
     assert_eq!(
-        probe.verdict("subject-a"),
+        probe.verdict("subject-a", None),
         DenialVerdict::AuthorityUnavailable,
         "a subject the other salt recorded as denied is neither denied nor clear here"
     );
     assert_eq!(
-        probe.verdict("subject-unrecorded"),
+        probe.verdict("subject-unrecorded", None),
         DenialVerdict::AuthorityUnavailable,
         "a subject this salt cannot find in the journal is never reported clear"
     );
     let err = probe
-        .record_denial("subject-unrecorded", &["bank-a".to_owned()])
+        .record_denial("subject-unrecorded", None, &["bank-a".to_owned()])
         .expect_err("a journal under another salt refuses a denial");
     assert_eq!(err.code, ErrorCode::ConfigCorrupt, "{}", err.message);
     assert!(
@@ -254,7 +258,7 @@ fn a_journal_with_no_recorded_fingerprint_is_unavailable() {
     write_raw(&path, body.as_bytes());
     let probe = JournalDenialProbe::new(path);
     assert_eq!(
-        probe.verdict("subject-a"),
+        probe.verdict("subject-a", None),
         DenialVerdict::AuthorityUnavailable,
         "a journal with no recorded fingerprint cannot answer for this salt"
     );
@@ -279,12 +283,12 @@ fn a_probe_with_no_resolved_salt_fails_closed() {
     let probe = JournalDenialProbe::new(path.clone());
 
     assert_eq!(
-        probe.verdict("subject-a"),
+        probe.verdict("subject-a", None),
         DenialVerdict::AuthorityUnavailable,
         "no salt means no identity to answer about, never clear"
     );
     let err = probe
-        .record_denial("subject-a", &["bank-a".to_owned()])
+        .record_denial("subject-a", None, &["bank-a".to_owned()])
         .expect_err("a probe with no salt must refuse the write");
     assert_eq!(err.code, ErrorCode::ConfigCorrupt);
     assert!(
@@ -346,7 +350,7 @@ fn the_seam_answers_through_a_trait_object() {
     let scratch = Scratch::new();
     let probe = JournalDenialProbe::new(scratch.journal());
     let seam: &dyn ErasureDenial = &probe;
-    assert_eq!(seam.verdict("subject-a"), DenialVerdict::Clear);
+    assert_eq!(seam.verdict("subject-a", None), DenialVerdict::Clear);
     assert_eq!(seam.salt_fingerprint(), probe.salt_fingerprint());
     assert_eq!(
         probe.journal_path(),
@@ -362,13 +366,13 @@ fn a_probe_denial_waits_for_the_journal_hold() {
     let scratch = Scratch::new();
     let probe = JournalDenialProbe::new(scratch.journal());
     probe
-        .record_denial("subject-a", &["bank-a".to_owned()])
+        .record_denial("subject-a", None, &["bank-a".to_owned()])
         .expect("seed the journal");
     let before = std::fs::read(scratch.journal()).expect("read the journal");
     let hold = crate::restore_guard::JournalHold::acquire(&scratch.journal()).expect("hold");
     assert!(
         probe
-            .record_denial("subject-b", &["bank-a".to_owned()])
+            .record_denial("subject-b", None, &["bank-a".to_owned()])
             .is_err(),
         "a denial cannot be written while another writer holds the journal"
     );
@@ -380,12 +384,12 @@ fn a_probe_denial_waits_for_the_journal_hold() {
     drop(hold);
     assert_eq!(
         probe
-            .record_denial("subject-b", &["bank-a".to_owned()])
+            .record_denial("subject-b", None, &["bank-a".to_owned()])
             .expect("record once the hold is released"),
         2
     );
-    assert_eq!(probe.verdict("subject-a"), DenialVerdict::Denied);
-    assert_eq!(probe.verdict("subject-b"), DenialVerdict::Denied);
+    assert_eq!(probe.verdict("subject-a", None), DenialVerdict::Denied);
+    assert_eq!(probe.verdict("subject-b", None), DenialVerdict::Denied);
 }
 
 /// Denials recorded from concurrent threads all survive: none is dropped by a
@@ -398,20 +402,24 @@ fn concurrent_probe_denials_are_all_kept() {
     // The deployment and its salt exist before the writers start, so the race
     // under test is the journal write alone.
     JournalDenialProbe::new(journal.clone())
-        .record_denial("subject-seed", &["bank-a".to_owned()])
+        .record_denial("subject-seed", None, &["bank-a".to_owned()])
         .expect("seed the journal");
     std::thread::scope(|scope| {
         for subject in &subjects {
             let journal = journal.clone();
             scope.spawn(move || {
                 JournalDenialProbe::new(journal)
-                    .record_denial(subject, &["bank-a".to_owned()])
+                    .record_denial(subject, None, &["bank-a".to_owned()])
                     .expect("record the denial");
             });
         }
     });
     let probe = JournalDenialProbe::new(journal);
     for subject in &subjects {
-        assert_eq!(probe.verdict(subject), DenialVerdict::Denied, "{subject}");
+        assert_eq!(
+            probe.verdict(subject, None),
+            DenialVerdict::Denied,
+            "{subject}"
+        );
     }
 }

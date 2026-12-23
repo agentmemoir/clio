@@ -47,24 +47,36 @@ pub enum DenialVerdict {
 /// implementation. Implementations MUST report an unreadable authority as
 /// [`DenialVerdict::AuthorityUnavailable`] — never as [`DenialVerdict::Clear`]
 /// — and MUST treat an absent authority as clear, so a fresh deployment stays
-/// usable. A repeated denial of an already-denied subject MUST make no change
+/// usable. A repeated denial of an already-denied key slot MUST make no change
 /// and return the current generation, so a redelivered operation cannot
 /// double-apply.
+///
+/// A denial names one key slot of a subject: the slot of one bank, or, with no
+/// bank, the shared slot in every bank that uses it. A denial of one slot MUST
+/// NOT answer for another.
 pub trait ErasureDenial: Send + Sync {
-    /// The verdict for one subject, named by its subject id.
+    /// The verdict for one key slot of the subject named by its subject id:
+    /// the slot of `bank`, or the shared slot when `bank` is `None`.
     ///
     /// The implementation derives the deployment-wide identity from the id
     /// under the deployment salt [`ErasureDenial::salt_fingerprint`] names.
-    fn verdict(&self, subject_id: &str) -> DenialVerdict;
+    fn verdict(&self, subject_id: &str, bank: Option<&str>) -> DenialVerdict;
 
-    /// Durably record the denial of `subject_id` for `banks`, returning the
-    /// generation the authority carries after the call — the durable proof a
-    /// caller records for the peer that delivered the operation.
+    /// Durably record the denial of one key slot of `subject_id` for the
+    /// confirmed scope `banks`, returning the generation the authority carries
+    /// after the call — the durable proof a caller records for the peer that
+    /// delivered the operation. The slot is the one of `bank`, or the shared
+    /// slot when `bank` is `None`.
     ///
     /// # Errors
     /// A damaged or unreadable authority, an exhausted generation, or a
     /// write failure. The write is durable before this returns.
-    fn record_denial(&self, subject_id: &str, banks: &[String]) -> Result<u64, AmError>;
+    fn record_denial(
+        &self,
+        subject_id: &str,
+        bank: Option<&str>,
+        banks: &[String],
+    ) -> Result<u64, AmError>;
 
     /// The fingerprint of the deployment salt this authority hashes subject
     /// identities under, so a peer can prove which deployment answered.

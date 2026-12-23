@@ -80,6 +80,7 @@ fn postgres_restart_keeps_the_durable_denial_and_the_journal_query_mints_no_key(
         vec![BANK.to_owned()],
         "the denial carries the confirmed bank"
     );
+    assert_eq!(denial.bank, None, "the erasure denies the shared slot");
 
     // No new content key across the restart: reopening the store is the first
     // operation that could mint one, and the inventory is sampled right after

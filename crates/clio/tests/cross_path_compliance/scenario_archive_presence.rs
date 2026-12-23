@@ -53,7 +53,7 @@ fn sqlite_content_free_presence_restores_while_unknown_member_refuses() {
     let backups = backup_dir(&scratch);
     let journal = journal_file(&scratch, "journal/erasure-journal.json");
     let presence = gated_sqlite(&scratch, &backups, &journal);
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record the denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record the denial");
 
     let target_db = scratch.join("target/clio.db");
     let target_kms = scratch.join("target/clio.kms.json");
@@ -197,7 +197,7 @@ fn sqlite_keyless_post_erasure_archive_refuses_as_unproven() {
         "sqlite-keyless",
         Some(current_authority(&journal)),
     );
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record the denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record the denial");
 
     let target_db = scratch.join("target/clio.db");
     let target_kms = scratch.join("target/clio.kms.json");
@@ -242,7 +242,7 @@ fn postgres_content_free_presence_restores_while_unknown_member_refuses() {
     let backups = backup_dir(&scratch);
     let journal = journal_file(&scratch, "journal/erasure-journal.json");
     let presence = gated_pg(&base, &scratch, &backups, &journal);
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record the denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record the denial");
 
     let target = ScopedSchema::new(&base);
     let target_kms = scratch.join("target/clio.kms.json");

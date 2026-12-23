@@ -88,7 +88,7 @@ fn sqlite_restore_holds_the_erase_journal_lock_and_refuses_a_denial_after_plan()
     // place, so the denial below is seen only by the placement-time re-check.
     child.await_line("restore plan:", RESTORE_WAIT);
 
-    record_denial(&journal, &denied_hash(), &[BANK.to_owned()]).expect("record the denial");
+    record_denial(&journal, &denied_hash(), None, &[BANK.to_owned()]).expect("record the denial");
     let journal_after = file_sha256(&journal);
     drop(hold);
 
