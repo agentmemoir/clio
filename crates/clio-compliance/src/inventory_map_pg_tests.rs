@@ -60,6 +60,7 @@ const PINNED: &[(&str, FamilyClass, u64, u64, u64, bool)] = &[
     ("events", FamilyClass::OtherOnly, 0, 0, 16, true),
     ("sync_state", FamilyClass::InseparableShared, 0, 0, 0, true),
     ("subject_keys", FamilyClass::OtherOnly, 0, 0, 4, true),
+    ("subject_bank_keys", FamilyClass::OtherOnly, 0, 0, 0, true),
     ("persona_erase_tombstones", FamilyClass::InseparableShared, 0, 0, 0, true),
     ("legacy_tasks", FamilyClass::InseparableShared, 0, 0, 0, true),
     ("legacy_failures", FamilyClass::InseparableShared, 0, 0, 0, true),

@@ -49,6 +49,7 @@ const CLASS_MAP: &[(&str, FamilyClass)] = &[
     ("events", FamilyClass::OtherOnly),
     ("sync_state", FamilyClass::InseparableShared),
     ("subject_keys", FamilyClass::OtherOnly),
+    ("subject_bank_keys", FamilyClass::OtherOnly),
     ("persona_erase_tombstones", FamilyClass::InseparableShared),
     ("legacy_tasks", FamilyClass::InseparableShared),
     ("legacy_failures", FamilyClass::InseparableShared),

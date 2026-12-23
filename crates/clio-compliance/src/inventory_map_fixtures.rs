@@ -62,6 +62,7 @@ pub(crate) const FIXTURE_COUNTS: &[(&str, u64, u64, bool)] = &[
     ("events", 0, 16, true),
     ("sync_state", 0, 5, true),
     ("subject_keys", 0, 4, true),
+    ("subject_bank_keys", 0, 0, true),
     ("persona_erase_tombstones", 0, 1, true),
     ("legacy_tasks", 0, 0, true),
     ("legacy_failures", 0, 0, true),

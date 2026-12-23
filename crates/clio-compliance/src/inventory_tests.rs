@@ -58,6 +58,7 @@ const EXPECTED_FAMILIES: &[&str] = &[
     "restore_routes",
     "stderr_events",
     "store_file",
+    "subject_bank_keys",
     "subject_family_links",
     "subject_keys",
     "sync_state",
