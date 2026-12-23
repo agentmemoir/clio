@@ -140,7 +140,7 @@ fn an_own_key_keeps_its_beliefs<S: SlotStore>(open: &dyn Fn() -> S) {
     let store = open();
     let read = store.get_belief(&own, &kept.id).unwrap().expect("belief");
     assert_eq!(read.proposition, kept.proposition);
-    assert!(store.list_beliefs(&other).unwrap().is_empty());
+    assert_eq!(store.list_beliefs(&other).unwrap().len(), 0);
     let keyed = |id: &str| store.keys().dek_destroyed(&format!("belief:{id}"));
     assert!(!keyed(&kept.id).unwrap() && keyed(&left.id).unwrap());
 }
