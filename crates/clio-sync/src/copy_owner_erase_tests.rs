@@ -10,6 +10,7 @@
 //! - Every kind of change, in every table that stores copies, sealed and plain,
 //!   on both backends
 //! - A contested link's journal row, conflict row, and dead letter together
+//! - The push watermarks an erasure leaves, and the rows the next push selects
 //! - The copies of other owners an erasure keeps
 //!
 //! ## Does not own
@@ -24,13 +25,16 @@
 use super::{journal_content, opened_content};
 use crate::apply::ApplyOutcome;
 use crate::apply::apply_freshness::test_engine;
-use crate::apply_fixtures::{fixture, run_apply};
+use crate::apply_fixtures::{edge, fixture, item, run_apply};
 use crate::client::client_tests::paired_key;
 use crate::copy_owner_fixtures::{CHANGES, STAMP, Subject, store_copy};
-use crate::protocol::{ENTITY_KIND_ASSOC, ENTITY_KIND_TRIPLE, SyncContent};
+use crate::protocol::{
+    ENTITY_KIND_ASSOC, ENTITY_KIND_TRIPLE, SyncContent, decode_watermark, encode_cursor,
+    encode_watermark, join_watermark_body,
+};
 use clio_store::{
-    ComplianceStore, CopyTable, DeadLetterStatus, DekProvider, LocalDevKms, PostgresStore,
-    ScopedSchema, Store, SyncStore,
+    AssocEdgeRecord, AssocKind, ComplianceStore, CopyTable, DeadLetterStatus, DekProvider,
+    HUB_DISTILL_EDGE_RELATIONSHIP, LocalDevKms, PostgresStore, ScopedSchema, Store, SyncStore,
 };
 use std::sync::Arc;
 
@@ -172,6 +176,134 @@ fn an_erasure_leaves_no_relationship_of_a_contested_link_on_sqlite() {
 #[test]
 fn an_erasure_leaves_no_relationship_of_a_contested_link_on_postgres() {
     on_postgres(|store, kms| an_erasure_leaves_no_relationship_of_a_contested_link(store, kms));
+}
+
+/// An erasure leaves every push watermark its stamp alone, whatever bank it is
+/// in and whatever row it names, and the feed then selects every row of that
+/// stamp that is left.
+fn an_erasure_drops_the_entity_of_every_push_watermark(
+    store: &(impl Store + SyncStore + ComplianceStore),
+) {
+    let subject = Subject::seed(store);
+    let kept = Subject::seed(store);
+    let (source, target) = (subject.name("source"), subject.name("target"));
+    let erased = clio_store::explicit_id(&subject.bank, &source, &target, &subject.marker);
+    store
+        .put_assoc_edge(&edge(&subject.bank, &erased, &source, &target, STAMP))
+        .expect("erased link");
+    // The other subject's links in the same bank sort on both sides of it.
+    for (link, end) in [("a-link", "a-item"), ("z-link", "z-item")] {
+        kept_item(store, &subject, &kept, end);
+        store
+            .put_assoc_edge(&edge(&subject.bank, link, "a-item", end, STAMP))
+            .expect("kept link");
+    }
+    let watermarks = [
+        (&subject.bank, "push_wm:assoc_edge", &erased),
+        (&subject.bank, "push_wm:persona_stable", &subject.marker),
+        (&subject.bank, "push_wm", &erased),
+        (&kept.bank, "push_wm:assoc_edge", &erased),
+    ];
+    for (bank, label, entity) in watermarks {
+        let token = encode_watermark(bank, &join_watermark_body(STAMP, entity));
+        store.cursor_set(bank, label, &token).expect("watermark");
+    }
+    let server_cursor = encode_cursor(&subject.bank, 7);
+    store
+        .cursor_set(&subject.bank, "push", &server_cursor)
+        .expect("server cursor");
+
+    subject.erase(store);
+
+    for (bank, label, _) in watermarks {
+        let token = store.cursor_get(bank, label).expect("read").expect("kept");
+        assert_eq!(
+            decode_watermark(bank, &token).expect("the token still decodes"),
+            join_watermark_body(STAMP, ""),
+            "{label}"
+        );
+    }
+    assert_eq!(
+        store.cursor_get(&subject.bank, "push").expect("read"),
+        Some(server_cursor)
+    );
+    let selected: Vec<String> = store
+        .feed_assoc(&subject.bank, &join_watermark_body(STAMP, ""), 10)
+        .expect("feed")
+        .into_iter()
+        .map(|row| row.entity_id)
+        .collect();
+    assert_eq!(
+        selected,
+        ["a-link", "z-link"],
+        "no remaining row is skipped"
+    );
+}
+
+/// An item of `kept` in the bank `erased` is erased in.
+fn kept_item(store: &impl Store, erased: &Subject, kept: &Subject, id: &str) {
+    let item = item(&erased.bank, id, &kept.id, STAMP, "kept");
+    store.create_memory_item(&item, "seed").expect("kept item");
+}
+
+#[test]
+fn an_erasure_drops_the_entity_of_every_push_watermark_on_sqlite() {
+    let (store, _kms) = fixture();
+    an_erasure_drops_the_entity_of_every_push_watermark(store.as_ref());
+}
+
+#[test]
+fn an_erasure_drops_the_entity_of_every_push_watermark_on_postgres() {
+    on_postgres(|store, _kms| an_erasure_drops_the_entity_of_every_push_watermark(store));
+}
+
+/// An erased item keeps its row, and so does an item distilled from it. Neither
+/// has content left, so a push that selects their stamp again must not get them.
+fn the_item_feed_leaves_out_the_items_an_erasure_emptied(
+    store: &(impl Store + SyncStore + ComplianceStore),
+) {
+    let subject = Subject::seed(store);
+    let kept = Subject::seed(store);
+    for id in ["a-kept", "m-distilled", "z-kept"] {
+        kept_item(store, &subject, &kept, id);
+    }
+    store
+        .put_assoc_edge(&AssocEdgeRecord {
+            assoc_kind: AssocKind::Explicit,
+            relationship: Some(HUB_DISTILL_EDGE_RELATIONSHIP.into()),
+            ..edge(
+                &subject.bank,
+                "distilled",
+                "m-distilled",
+                &subject.name("source"),
+                STAMP,
+            )
+        })
+        .expect("distilled link");
+    let selected = || -> Vec<String> {
+        store
+            .feed_items(&subject.bank, &join_watermark_body(STAMP, ""), 10)
+            .expect("feed")
+            .into_iter()
+            .map(|row| row.entity_id)
+            .collect()
+    };
+    assert_eq!(selected().len(), 6, "three items of each subject");
+
+    subject.erase(store);
+
+    assert_eq!(selected(), ["a-kept", "z-kept"]);
+}
+
+#[test]
+fn the_item_feed_leaves_out_the_items_an_erasure_emptied_on_sqlite() {
+    let (store, _kms) = fixture();
+    the_item_feed_leaves_out_the_items_an_erasure_emptied(store.as_ref());
+}
+
+#[test]
+fn the_item_feed_leaves_out_the_items_an_erasure_emptied_on_postgres() {
+    on_postgres(|store, _kms| the_item_feed_leaves_out_the_items_an_erasure_emptied(store));
 }
 
 /// The copies of another subject stay readable in the same tables, and so does a

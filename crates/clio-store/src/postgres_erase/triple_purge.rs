@@ -11,6 +11,7 @@
 //! - Blanking the sync-journal payloads and dead-letter envelopes that still
 //!   hold an erased record's content (triples, items, edges, tasks, failures,
 //!   beliefs)
+//! - Dropping the entity id from every stored push watermark
 //!
 //! ## Does not own
 //! - The rest of the derived-row purge (`postgres_erase::derived_purge`)
@@ -27,6 +28,7 @@ use crate::compliance_store::PurgedTriples;
 use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, CopyOwner};
 use crate::erase_sync_copies::{SyncErasure, UNKNOWN_JOURNAL, owner_unknown};
 use crate::migrate::IntoAmError;
+use crate::push_watermark::without_entity;
 use clio_types::AmError;
 use std::collections::BTreeSet;
 
@@ -109,8 +111,9 @@ fn dead_letters(tx: &mut postgres::Transaction<'_>) -> Result<Vec<postgres::Row>
 /// See `crate::sqlite_erase_triples::purge_sync_copies` for why each copy
 /// outlives the subject DEK, which copies are the subject's, and what becomes
 /// of a copy whose owner is unknown. Both rows keep their bookkeeping columns
-/// so sync's own replay and ack accounting stay sane. Returns the number of
-/// journal and dead-letter rows blanked.
+/// so sync's own replay and ack accounting stay sane, and the push watermarks
+/// lose the entity id they name. Returns the number of journal and dead-letter
+/// rows blanked.
 pub(crate) fn purge_sync_copies(
     tx: &mut postgres::Transaction<'_>,
     erasure: &SyncErasure,
@@ -169,7 +172,34 @@ pub(crate) fn purge_sync_copies(
             )
             .am("erase unknown sync journal")?;
     }
+    purge_push_watermarks(tx)?;
     Ok(usize::try_from(purged).unwrap_or(usize::MAX))
+}
+
+/// Drop the entity id from every stored push watermark, in every bank. See
+/// `crate::sqlite_erase_triples` for why no id is matched. The rows are locked
+/// in one order, so a push that advances a cursor meanwhile keeps its advance
+/// and two erasures cannot deadlock here.
+fn purge_push_watermarks(tx: &mut postgres::Transaction<'_>) -> Result<(), AmError> {
+    let cursors = tx
+        .query(
+            "SELECT bank_id, peer_id, cursor_token FROM sync_cursors
+             ORDER BY bank_id, peer_id FOR UPDATE",
+            &[],
+        )
+        .am("erase watermarks query")?;
+    for row in cursors {
+        let (bank_id, label, token): (String, String, String) =
+            (row.get(0), row.get(1), row.get(2));
+        if let Some(stripped) = without_entity(&bank_id, &token) {
+            tx.execute(
+                "UPDATE sync_cursors SET cursor_token = $3 WHERE bank_id = $1 AND peer_id = $2",
+                &[&bank_id, &label, &stripped],
+            )
+            .am("erase watermark")?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

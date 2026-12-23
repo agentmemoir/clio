@@ -41,13 +41,17 @@ pub(crate) use persona::{
 /// Change-feed SQL: items moved past a watermark (SQLite `?N` placeholders).
 /// Task/failure carrier items are excluded: their carrier rows travel with the
 /// structured `task`/`failure` mutations (which carry the item AND the record),
-/// so a generic item upsert would collide with the carrier insert. `since`
+/// so a generic item upsert would collide with the carrier insert. An item an
+/// erasure emptied is excluded too: its row stays, with no content to send, and
+/// a read of it fails. `since`
 /// binds as a compound `(stamp, entity)` pair: rows resume strictly after
 /// `(stamp, entity_id)` in the `ORDER BY stamp, id` order, with the
 /// epoch-millis sentinel guard unchanged.
 pub(crate) const FEED_ITEMS_SQL: &str = "SELECT id, tx_from, tx_until, discarded_at, \
   COALESCE(updated_at, created_at) AS stamp FROM items WHERE bank_id = ?1 \
   AND COALESCE(episodic_type, '') NOT IN ('task', 'failure') \
+  AND content_ciphertext IS NOT NULL AND NOT EXISTS (SELECT 1 FROM subject_keys k \
+  WHERE k.subject_id = items.subject_id AND k.shredded_at IS NOT NULL) \
   AND (?2 = '1970-01-01T00:00:00Z' OR tx_from > ?2 OR COALESCE(tx_until, '') > ?2 \
   OR COALESCE(discarded_at, '') > ?2 OR COALESCE(updated_at, created_at) > ?2 \
   OR (COALESCE(updated_at, created_at) = ?2 AND id > ?3)) \

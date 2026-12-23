@@ -222,7 +222,8 @@ pub trait SyncStore: crate::CopyOwnerStore + Send + Sync {
     /// resume strictly after that `(stamp, entity_id)` position (`ORDER BY
     /// stamp, entity_id`); an empty-entity body resumes inclusive of the
     /// stamp tie. The client converts older stored bodies before any feed
-    /// resumes. The epoch-millis sentinel guard is unchanged.
+    /// resumes. The epoch-millis sentinel guard is unchanged. An item whose
+    /// content an erasure destroyed is left out.
     ///
     /// Returns identity + operation class only; no content.
     ///

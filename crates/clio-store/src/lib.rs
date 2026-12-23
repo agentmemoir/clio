@@ -160,6 +160,8 @@ mod postgres_triple;
 mod postgres_triple_asserted;
 mod postgres_triple_read;
 mod postgres_window;
+mod push_watermark;
+pub use push_watermark::{decode_watermark, encode_watermark};
 mod refused_push;
 pub use refused_push::{REFUSED_PUSH_MAX_BYTES, REFUSED_PUSH_MAX_ROWS, REFUSED_SYNC_PAYLOAD};
 mod restore_key_swap;

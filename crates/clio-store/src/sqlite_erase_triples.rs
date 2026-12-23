@@ -11,6 +11,7 @@
 //! - Blanking the sync-journal payloads and dead-letter envelopes that still
 //!   hold an erased record's content (triples, items, edges, tasks, failures,
 //!   beliefs)
+//! - Dropping the entity id from every stored push watermark
 //!
 //! ## Does not own
 //! - The rest of the derived-row purge (`sqlite_erase_purge`)
@@ -27,6 +28,7 @@ use crate::compliance_store::PurgedTriples;
 use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, CopyOwner};
 use crate::erase_sync_copies::{SyncErasure, UNKNOWN_JOURNAL, owner_unknown};
 use crate::migrate::IntoAmError;
+use crate::push_watermark::without_entity;
 use clio_types::AmError;
 use rusqlite::params;
 use std::collections::BTreeSet;
@@ -89,8 +91,9 @@ pub(crate) fn purge_item_triples(
 ///
 /// Both rows keep their bookkeeping columns so sync's own replay and ack
 /// accounting stay sane; only what can hold content is replaced (see
-/// [`BLANK_JOURNAL`] and [`BLANK_DEAD_LETTER`]). Returns the number of journal
-/// and dead-letter rows blanked.
+/// [`BLANK_JOURNAL`] and [`BLANK_DEAD_LETTER`]). The push watermarks lose the
+/// entity id they name. Returns the number of journal and dead-letter rows
+/// blanked.
 pub(crate) fn purge_sync_copies(
     tx: &rusqlite::Transaction<'_>,
     erasure: &SyncErasure,
@@ -145,7 +148,36 @@ pub(crate) fn purge_sync_copies(
             )
             .am("erase unknown sync journal")?;
     }
+    purge_push_watermarks(tx)?;
     Ok(purged)
+}
+
+/// Drop the entity id from every stored push watermark, in every bank.
+///
+/// A watermark names the last row a push sent, and an edge id or a persona key
+/// can hold caller text. The named row can be long gone, so no id is matched:
+/// each watermark keeps its stamp alone, and the next push sends the rows of
+/// that stamp again.
+fn purge_push_watermarks(tx: &rusqlite::Transaction<'_>) -> Result<(), AmError> {
+    let cursors = {
+        let mut stmt = tx
+            .prepare("SELECT bank_id, peer_id, cursor_token FROM sync_cursors")
+            .am("erase watermarks prepare")?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .am("erase watermarks query")?
+            .collect::<Result<Vec<(String, String, String)>, _>>()
+            .am("erase watermarks rows")?
+    };
+    for (bank_id, label, token) in cursors {
+        if let Some(stripped) = without_entity(&bank_id, &token) {
+            tx.execute(
+                "UPDATE sync_cursors SET cursor_token = ?3 WHERE bank_id = ?1 AND peer_id = ?2",
+                params![bank_id, label, stripped],
+            )
+            .am("erase watermark")?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether any sync copy, in any bank, is the subject's: a dead letter whose
