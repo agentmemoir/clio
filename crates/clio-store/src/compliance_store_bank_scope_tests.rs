@@ -163,13 +163,14 @@ fn sqlite_bank_scope_keeps_each_slot_apart() {
     );
 }
 
-/// An erasure covers every holding bank here, whatever slot each one uses.
 #[test]
-fn postgres_bank_scope_covers_every_slot() {
+fn postgres_bank_scope_keeps_each_slot_apart() {
     let _guard = crate::lock_pg_test();
     let url = crate::db_url::postgres_url_from_env();
     let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
     let store = PostgresStore::open(&url, kms).unwrap_or_else(|e| panic!("postgres required: {e}"));
-    let all = vec!["other", "own", "shared"];
-    assert_eq!(run_bank_slots(&store), [all.clone(), all]);
+    assert_eq!(
+        run_bank_slots(&store),
+        [vec!["other", "shared"], vec!["own"]]
+    );
 }

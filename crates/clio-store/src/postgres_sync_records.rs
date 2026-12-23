@@ -116,8 +116,11 @@ pub(crate) fn feed_items_pg(
                 "SELECT id, tx_from, tx_until, discarded_at, \
                  COALESCE(updated_at, created_at) AS stamp FROM items WHERE bank_id = $1 \
                  AND COALESCE(episodic_type, '') NOT IN ('task', 'failure') \
-                 AND content_ciphertext IS NOT NULL AND NOT EXISTS (SELECT 1 FROM subject_keys k \
-                 WHERE k.subject_id = items.subject_id AND k.shredded_at IS NOT NULL) \
+                 AND content_ciphertext IS NOT NULL AND NOT COALESCE(\
+                 (SELECT k.shredded_at IS NOT NULL FROM subject_bank_keys k \
+                 WHERE k.bank_id = items.bank_id AND k.subject_id = items.subject_id), \
+                 (SELECT k.shredded_at IS NOT NULL FROM subject_keys k \
+                 WHERE k.subject_id = items.subject_id), FALSE) \
                  AND ($2 = '1970-01-01T00:00:00Z' OR tx_from > $2 \
                       OR COALESCE(tx_until, '') > $2 \
                       OR COALESCE(discarded_at, '') > $2 \

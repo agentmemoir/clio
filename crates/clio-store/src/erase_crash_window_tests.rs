@@ -83,9 +83,11 @@ fn sqlite_a_refused_destroy_leaves_the_subject_closed_and_the_request_retryable(
     seed(&store, &bank, &subject);
     let request = unique("crash-request");
 
+    let mut key_destroyed = false;
     let err = store
-        .erase_subject(&spec(&bank, &subject, &request))
+        .erase_subject_noting_key(&spec(&bank, &subject, &request), &mut key_destroyed)
         .expect_err("a refused destroy fails the erasure");
+    assert!(!key_destroyed, "the key is still live");
     assert_eq!(err.code, ErrorCode::Internal, "{err:?}");
     assert_eq!(
         window.destroy_calls.load(Ordering::SeqCst),
@@ -142,9 +144,11 @@ fn sqlite_a_first_attempt_does_not_tolerate_a_destroy_error() {
     seed(&store, &bank, &subject);
     let request = unique("crash-request");
 
+    let mut key_destroyed = false;
     let err = store
-        .erase_subject(&spec(&bank, &subject, &request))
+        .erase_subject_noting_key(&spec(&bank, &subject, &request), &mut key_destroyed)
         .expect_err("a first-attempt destroy error fails the erasure");
+    assert!(key_destroyed, "the erasure reports the key loss itself");
     assert_eq!(err.code, ErrorCode::Internal, "{err:?}");
     assert_eq!(
         window.destroy_calls.load(Ordering::SeqCst),

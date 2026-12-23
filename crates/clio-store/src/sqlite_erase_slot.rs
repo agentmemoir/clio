@@ -228,12 +228,12 @@ impl BankScopeStore for SqliteStore {
 
 #[cfg(test)]
 #[path = "sqlite_erase_slot_fixtures.rs"]
-mod sqlite_erase_slot_fixtures;
+pub(crate) mod sqlite_erase_slot_fixtures;
 
 #[cfg(test)]
 #[path = "sqlite_erase_slot_tests.rs"]
-mod sqlite_erase_slot_tests;
+pub(crate) mod sqlite_erase_slot_tests;
 
 #[cfg(test)]
 #[path = "sqlite_erase_slot_copies_tests.rs"]
-mod sqlite_erase_slot_copies_tests;
+pub(crate) mod sqlite_erase_slot_copies_tests;
