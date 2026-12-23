@@ -96,10 +96,18 @@ impl ComplianceStore for PostgresStore {
         })
     }
 
+    fn erase_subject(&self, spec: &SubjectEraseSpec<'_>) -> Result<SubjectEraseOutcome, AmError> {
+        self.erase_subject_noting_key(spec, &mut false)
+    }
+
     // Long transactional orchestration: the SQLite twin carries the same
     // allow (the per-step SQL is sequential and each block is small).
     #[allow(clippy::too_many_lines)]
-    fn erase_subject(&self, spec: &SubjectEraseSpec<'_>) -> Result<SubjectEraseOutcome, AmError> {
+    fn erase_subject_noting_key(
+        &self,
+        spec: &SubjectEraseSpec<'_>,
+        key_destroyed: &mut bool,
+    ) -> Result<SubjectEraseOutcome, AmError> {
         validate_spec(spec, self.kms().as_ref())?;
         self.with_client(|client| {
             let mut tx = client.transaction().am("erase begin")?;
@@ -166,9 +174,10 @@ impl ComplianceStore for PostgresStore {
             // attribution): purge it in the requesting bank plus every bank
             // that holds the subject's items under this slot. A bank that holds
             // only the subject's beliefs is not one: its persona context belongs
-            // to other subjects. Each bank is serialized under its `persona-erase` advisory lock first, so
-            // a concurrent persona write transaction for that bank commits
-            // (or fails closed on the tombstone) before this erase purges it;
+            // to other subjects. Each bank is serialized under its
+            // `persona-erase` advisory lock first, so a concurrent persona
+            // write transaction for that bank commits (or fails closed on the
+            // tombstone) before this erase purges it;
             // each purged bank then gets a bank-level persona erase tombstone
             // so later persona writes into it fail closed instead of
             // resurrecting the purged context (persona rows cannot name the
@@ -210,6 +219,7 @@ impl ComplianceStore for PostgresStore {
             // finds no key.
             let destroyed = self.kms.destroy_dek(&key.slot);
             let key_gone = matches!(self.kms.dek_destroyed(&key.slot), Ok(true));
+            *key_destroyed = key_gone;
             if let Err(err) = destroyed {
                 if !(key.already_shredded && key_gone) {
                     return Err(err);

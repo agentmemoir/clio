@@ -246,6 +246,22 @@ pub trait ComplianceStore: Send + Sync {
     /// Missing subject, validation, crypto, or storage failures.
     fn erase_subject(&self, spec: &SubjectEraseSpec<'_>) -> Result<SubjectEraseOutcome, AmError>;
 
+    /// [`Self::erase_subject`] that also sets `key_destroyed` once this call
+    /// observes the subject's key destroyed. The caller then knows of the key
+    /// loss when a later step fails and the store can no longer be read, where
+    /// [`Self::subject_dek_destroyed`] fails too. A store that leaves it unset
+    /// says nothing about the key.
+    ///
+    /// # Errors
+    /// As [`Self::erase_subject`].
+    fn erase_subject_noting_key(
+        &self,
+        spec: &SubjectEraseSpec<'_>,
+        _key_destroyed: &mut bool,
+    ) -> Result<SubjectEraseOutcome, AmError> {
+        self.erase_subject(spec)
+    }
+
     /// True when the DEK `bank_id` uses for the subject has already been destroyed
     /// (negative probe).
     ///

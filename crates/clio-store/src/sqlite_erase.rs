@@ -109,8 +109,15 @@ impl ComplianceStore for SqliteStore {
         })
     }
 
-    #[allow(clippy::too_many_lines)]
     fn erase_subject(&self, spec: &SubjectEraseSpec<'_>) -> Result<SubjectEraseOutcome, AmError> {
+        self.erase_subject_noting_key(spec, &mut false)
+    }
+
+    fn erase_subject_noting_key(
+        &self,
+        spec: &SubjectEraseSpec<'_>,
+        key_destroyed: &mut bool,
+    ) -> Result<SubjectEraseOutcome, AmError> {
         validate_spec(spec, self.kms().as_ref())?;
         self.with_conn(|conn| {
             // Destroying the DEK makes every sealed body unreadable, but a
@@ -125,7 +132,7 @@ impl ComplianceStore for SqliteStore {
             let prior_secure_delete = read_secure_delete(conn)?;
             conn.execute_batch("PRAGMA secure_delete = ON")
                 .am("erase enable secure_delete")?;
-            let erased = erase_subject_tx(self, conn, spec);
+            let erased = erase_subject_tx(self, conn, spec, key_destroyed);
             let restored = write_secure_delete(conn, prior_secure_delete);
             match (erased, restored) {
                 (Ok(outcome), Ok(())) => Ok(outcome),
@@ -181,6 +188,7 @@ fn erase_subject_tx(
     store: &SqliteStore,
     conn: &mut Connection,
     spec: &SubjectEraseSpec<'_>,
+    key_destroyed: &mut bool,
 ) -> Result<SubjectEraseOutcome, AmError> {
     let tx = begin_subject_write(conn, "erase begin")?;
     let key = ErasureSlot::resolve(&tx, spec.bank_id, spec.subject_id)?;
@@ -269,6 +277,7 @@ fn erase_subject_tx(
     // by the erasure of another bank on it, and the probe finds no key.
     let destroyed = store.kms.destroy_dek(&key.slot);
     let key_gone = matches!(store.kms.dek_destroyed(&key.slot), Ok(true));
+    *key_destroyed = key_gone;
     if let Err(err) = destroyed {
         if !(key.already_shredded && key_gone) {
             return Err(err);

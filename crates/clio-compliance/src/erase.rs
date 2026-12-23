@@ -121,6 +121,10 @@ pub(crate) mod erase_tests;
 #[path = "erase_failure_tests.rs"]
 mod erase_failure_tests;
 
+#[cfg(test)]
+#[path = "erase_lost_session_pg_tests.rs"]
+mod erase_lost_session_pg_tests;
+
 /// In-memory sink for tests.
 #[derive(Debug, Default)]
 pub struct EraseVecSink {
@@ -227,7 +231,11 @@ pub fn erase_request(args: &EraseArgs<'_>) -> Result<EraseOutcome, AmError> {
         None,
         &[args.ctx.bank.as_str().to_owned()],
     )?;
-    match args.store.erase_subject(&spec) {
+    let mut key_destroyed = false;
+    match args
+        .store
+        .erase_subject_noting_key(&spec, &mut key_destroyed)
+    {
         Ok(outcome) => {
             let refreshed = propagate(args.maint, spec.bank_id, &outcome.item_ids);
             args.sink.emit(EraseEvent {
@@ -261,10 +269,13 @@ pub fn erase_request(args: &EraseArgs<'_>) -> Result<EraseOutcome, AmError> {
             // Partial completion: the DEK may already be destroyed (irreversible).
             // Never report a false failure that invites a second subject-wide
             // rewrite; surface PROCESSING so the caller retries propagation.
-            if args
-                .store
-                .subject_dek_destroyed(spec.bank_id, args.subject_id)
-                .unwrap_or(false)
+            // The erasure's own report comes first: the probe reads the store,
+            // which may be the part that failed.
+            if key_destroyed
+                || args
+                    .store
+                    .subject_dek_destroyed(spec.bank_id, args.subject_id)
+                    .unwrap_or(false)
             {
                 let subject_hash = sha256_hex(args.salt, args.subject_id);
                 args.sink.emit(EraseEvent {

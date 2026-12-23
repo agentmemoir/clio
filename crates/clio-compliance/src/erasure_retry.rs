@@ -265,9 +265,9 @@ fn peer_settled(record: &SubjectRequestRecord, peer_id: &str, rows: &[PeerAction
 /// the subject the purge ran for, so neither the refresh nor a destructive
 /// step may run for a subject it does not name. A hard effect error is
 /// returned with no outcome written: the workflow reports `PROCESSING` itself
-/// when a failed effect lost the key, so an error here means no key loss, and
-/// a false denial would misreport an irreversible key loss. Reconciliation
-/// reuses this run for the steps a restart resumed.
+/// when a failed effect lost the key, so an error here means this run observed
+/// no key loss, and a false denial would misreport an irreversible key loss.
+/// Reconciliation reuses this run for the steps a restart resumed.
 pub(crate) fn run_erasure_steps(
     durable: &dyn DurableRequestStore,
     events: &dyn LocalEventStore,
