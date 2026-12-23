@@ -268,6 +268,15 @@ fn serve(
     if tls.is_none() {
         warn_public_bind(local);
     }
+    crate::copy_owner::record_copy_owners(
+        options.sync.as_ref(),
+        &options
+            .sync_key
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<_>>(),
+        Some(options.kms.as_ref()),
+    )?;
     let addr = local.to_string();
     let stop = Arc::new(AtomicBool::new(false));
     let ctx = ServeContext {

@@ -53,6 +53,7 @@ fn journal_row(bank_id: &str, sync_mutation_id: &str) -> SyncJournalRow {
         client_encrypted: false,
         admission_receipt: None,
         created_at: "2026-01-01T00:00:00Z".into(),
+        copy_owner: None,
     }
 }
 

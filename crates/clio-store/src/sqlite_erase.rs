@@ -72,12 +72,13 @@ impl SqliteStore {
 use crate::erase_sync_copies::SyncErasure;
 use crate::model::ItemIdentity;
 use crate::sqlite_erase_fan_out::fan_out_banks;
+use crate::sqlite_erase_notes::purge_notes;
 use crate::sqlite_erase_purge::{
     bank_has_persona_context, purge_bank, purge_persona_context, select_items,
     select_subject_banks, write_persona_erase_tombstone,
 };
 use crate::sqlite_erase_records::select_belief_banks;
-use crate::sqlite_erase_triples::{dead_letter_holds_subject, purge_sync_copies};
+use crate::sqlite_erase_triples::{purge_sync_copies, sync_copy_holds_subject};
 use clio_types::{AmError, ErrorCode};
 use rusqlite::{Connection, OptionalExtension};
 
@@ -260,7 +261,7 @@ fn erase_subject_tx(
         && belief_banks.is_empty()
         && !key_exists
         && !persona_context
-        && !dead_letter_holds_subject(&tx, spec.subject_id)?
+        && !sync_copy_holds_subject(&tx, spec.subject_id)?
     {
         return Err(AmError::new(
             ErrorCode::NotFound,
@@ -283,6 +284,7 @@ fn erase_subject_tx(
     // which no data-subject erasure destroys. Blank them while the erased ids
     // are still in hand.
     purge_sync_copies(&tx, &sync)?;
+    purge_notes(&tx, &sync, spec.bank_id)?;
 
     // Persona context is bank-scoped (persona rows carry no subject
     // attribution): purge it in the requesting bank plus every bank that

@@ -53,6 +53,7 @@ fn journal_row(id: &str, bank: &str) -> SyncJournalRow {
         client_encrypted: false,
         admission_receipt: None,
         created_at: "2026-01-01T00:00:00Z".into(),
+        copy_owner: None,
     }
 }
 
@@ -124,6 +125,7 @@ fn pg_sync_journal_cursors_conflict_dlq_roundtrip() {
         first_seen: "2026-01-01T00:00:00Z".into(),
         last_error: None,
         updated_at: None,
+        copy_owner: None,
     };
     s.dead_letter_open(&dlq).expect("open");
     assert_eq!(
@@ -198,6 +200,7 @@ fn pg_sync_dead_letter_status_and_shredded_probe() {
         first_seen: "2026-01-01T00:00:00Z".into(),
         last_error: None,
         updated_at: None,
+        copy_owner: None,
     };
     s.dead_letter_open(&dlq).expect("open");
     assert_eq!(

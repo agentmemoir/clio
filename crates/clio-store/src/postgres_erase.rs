@@ -43,15 +43,17 @@ use crate::postgres::PostgresStore;
 use crate::postgres_erase::derived_purge::{
     purge_bank, select_belief_banks, select_items, select_subject_banks,
 };
+use crate::postgres_erase::note_purge::purge_notes;
 use crate::postgres_erase::persona_purge::{
     bank_has_persona_context, lock_persona_erase, purge_persona_context,
     write_persona_erase_tombstone,
 };
 use crate::postgres_erase::tombstone::insert_tombstone;
-use crate::postgres_erase::triple_purge::{dead_letter_holds_subject, purge_sync_copies};
+use crate::postgres_erase::triple_purge::{purge_sync_copies, sync_copy_holds_subject};
 use clio_types::{AmError, ErrorCode};
 
 mod derived_purge;
+mod note_purge;
 mod persona_purge;
 mod tombstone;
 mod triple_purge;
@@ -134,7 +136,7 @@ impl ComplianceStore for PostgresStore {
                 && belief_banks.is_empty()
                 && !key_exists
                 && !persona_context
-                && !dead_letter_holds_subject(&mut tx, spec.subject_id)?
+                && !sync_copy_holds_subject(&mut tx, spec.subject_id)?
             {
                 return Err(AmError::new(
                     ErrorCode::NotFound,
@@ -165,6 +167,7 @@ impl ComplianceStore for PostgresStore {
             // node's journal DEK, which no data-subject erasure destroys. Blank
             // them while the erased ids are still in hand.
             purge_sync_copies(&mut tx, &sync)?;
+            purge_notes(&mut tx, &sync, spec.bank_id)?;
 
             // Persona context is bank-scoped (persona rows carry no subject
             // attribution): purge it in the requesting bank plus every bank

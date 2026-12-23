@@ -55,6 +55,7 @@ fn pg_sync_record_feeds_and_journal_cover_every_body() {
         client_encrypted: false,
         admission_receipt: None,
         created_at: "2026-01-01T00:00:00Z".into(),
+        copy_owner: None,
     };
     let first = super::journal_append_pg(&s, &row).expect("append");
     assert!(first.inserted);

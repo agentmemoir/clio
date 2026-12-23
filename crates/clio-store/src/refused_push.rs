@@ -5,12 +5,14 @@
 //!
 //! This module is responsible for the dead letters a sync server keeps for the
 //! mutations its push route refuses: the content-free envelope they carry, the
-//! limit one bank may hold, and the one statement per backend that holds it.
+//! limit one bank may hold, the one statement per backend that holds it, and the
+//! one-time pass over the rows an earlier release stored whole.
 //!
 //! ## Owns
 //! - [`REFUSED_SYNC_PAYLOAD`], the envelope of a refused push
 //! - [`REFUSED_PUSH_MAX_ROWS`] and [`REFUSED_PUSH_MAX_BYTES`]
 //! - The SQLite and Postgres bodies of `SyncStore::dead_letter_open_refused`
+//! - The pass an open runs once over the refusals of earlier releases
 //!
 //! ## Does not own
 //! - The uncapped dead letter a node keeps for a row it pulled
@@ -26,7 +28,7 @@
 //! Keep this module focused on refused-push dead letters.
 
 use crate::ERASED_SYNC_PAYLOAD;
-use crate::migrate::{IntoAmError, now_iso8601};
+use crate::migrate::{IntoAmError, now_iso, now_iso8601};
 use crate::postgres::PostgresStore;
 use crate::sqlite::SqliteStore;
 use crate::sync_store::SyncDeadLetterRow;
@@ -73,6 +75,8 @@ const REFUSE_SQLITE: &str = r#"INSERT INTO sync_dead_letter (sync_mutation_id, b
       reason_code = excluded.reason_code, detail = excluded.detail,
       envelope_json = CASE WHEN excluded.envelope_json = ?10
         THEN excluded.envelope_json ELSE sync_dead_letter.envelope_json END,
+      copy_owner = CASE WHEN excluded.envelope_json = ?10
+        THEN NULL ELSE sync_dead_letter.copy_owner END,
       last_error = NULL, updated_at = excluded.updated_at
     WHERE sync_dead_letter.bank_id = excluded.bank_id"#;
 
@@ -91,6 +95,8 @@ const REFUSE_PG: &str = r#"INSERT INTO sync_dead_letter (sync_mutation_id, bank_
       reason_code = excluded.reason_code, detail = excluded.detail,
       envelope_json = CASE WHEN excluded.envelope_json = $10
         THEN excluded.envelope_json ELSE sync_dead_letter.envelope_json END,
+      copy_owner = CASE WHEN excluded.envelope_json = $10
+        THEN NULL ELSE sync_dead_letter.copy_owner END,
       last_error = NULL, updated_at = excluded.updated_at
     WHERE sync_dead_letter.bank_id = excluded.bank_id"#;
 
@@ -147,6 +153,55 @@ pub(crate) fn dead_letter_open_refused_pg(
             .map(|written| written > 0)
             .am("sync dlq refused push")
     })
+}
+
+/// Blank the dead letters an earlier release's push route stored whole. Only
+/// that route wrote these texts, so they tell its rows from the ones a node
+/// pulled. They are the released texts, and stay when the route's own change.
+const BLANK_RELEASED_REFUSALS: &str = "UPDATE sync_dead_letter
+    SET envelope_json = '{\"refused\":true}'
+    WHERE envelope_json NOT IN ('{\"erased\":true}', '{\"refused\":true}')
+      AND (substr(detail, 1, 35) = 'mutation targets unauthorized bank '
+        OR detail IN ('mutation bank not authorized for this token',
+          'refused plaintext content: this node stores memory only as client-sealed content, \
+           and a plaintext row carries no authenticated envelope, so it cannot be told apart \
+           from one a relay fabricated or downgraded from sealed content. Reseal the row on \
+           the sending node with a sync key and push again',
+          'refused sealed content for a subject a recorded erasure denial covers: the \
+           person''s data was erased, so the row is quarantined instead of applied'))";
+
+/// Run [`BLANK_RELEASED_REFUSALS`] in the caller's transaction, once for each
+/// database: the setting written with it keeps later opens from reading the
+/// table again.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn blank_released_refusals_sqlite(
+    tx: &rusqlite::Transaction<'_>,
+) -> Result<(), AmError> {
+    let first = tx
+        .execute(
+            "INSERT INTO schema_settings (key, value, created_at, updated_at)
+             VALUES ('released_refusals_blanked', '1', ?1, ?1) ON CONFLICT (key) DO NOTHING",
+            params![now_iso()],
+        )
+        .am("released refusals setting")?;
+    if first > 0 {
+        tx.execute(BLANK_RELEASED_REFUSALS, [])
+            .am("released refusals blank")?;
+    }
+    Ok(())
+}
+
+/// The Postgres twin of [`blank_released_refusals_sqlite`]. The bootstrap calls
+/// it, and the bootstrap's own stamp keeps it from running on every open.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn blank_released_refusals_pg(client: &mut postgres::Client) -> Result<(), AmError> {
+    client
+        .batch_execute(BLANK_RELEASED_REFUSALS)
+        .am("released refusals blank")
 }
 
 #[cfg(test)]

@@ -296,6 +296,7 @@ fn an_ack_skipped_row_passes_through_unopened() {
             first_seen: STAMP.into(),
             last_error: None,
             updated_at: None,
+            copy_owner: None,
         })
         .expect("seed the row");
     assert!(

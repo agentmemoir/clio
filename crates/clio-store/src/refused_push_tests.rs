@@ -4,7 +4,8 @@
 //! # Responsibility
 //!
 //! This module tests the dead letters of refused pushes on both backends: the
-//! row and byte limits, what frees room, and what the limit never touches.
+//! row and byte limits, what frees room, what the limit never touches, and what
+//! an open does to the rows an earlier release stored whole.
 //!
 //! ## Owns
 //! - Coverage for the `refused_push` statements
@@ -22,8 +23,10 @@
 use super::{
     REFUSE_PG, REFUSE_SQLITE, REFUSED_PUSH_MAX_BYTES, REFUSED_PUSH_MAX_ROWS, REFUSED_SYNC_PAYLOAD,
 };
+use crate::embedding_space::embedding_space_pg_space_tests::base_url;
 use crate::erase_test_support::{local_kms, unique};
 use crate::migrate::IntoAmError;
+use crate::pg_scoped_schema::ScopedSchema;
 use crate::postgres::PostgresStore;
 use crate::sqlite::SqliteStore;
 use crate::sqlite::sqlite_history_tests::store as sqlite;
@@ -42,6 +45,7 @@ fn row(bank: &str, id: &str, envelope: &str) -> SyncDeadLetterRow {
         first_seen: "2026-01-01T00:00:00Z".into(),
         last_error: None,
         updated_at: None,
+        copy_owner: None,
     }
 }
 
@@ -239,4 +243,153 @@ fn an_existing_database_counts_without_reading_full_envelopes() {
     );
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The refusals the released push routes stored, by the text each one wrote.
+const RELEASED: [(&str, &str); 4] = [
+    ("bank", "mutation targets unauthorized bank other"),
+    ("token", "mutation bank not authorized for this token"),
+    (
+        "plain",
+        "refused plaintext content: this node stores memory only as client-sealed content, \
+         and a plaintext row carries no authenticated envelope, so it cannot be told apart \
+         from one a relay fabricated or downgraded from sealed content. Reseal the row on the \
+         sending node with a sync key and push again",
+    ),
+    (
+        "sealed",
+        "refused sealed content for a subject a recorded erasure denial covers: the person's \
+         data was erased, so the row is quarantined instead of applied",
+    ),
+];
+
+/// Content that fills several pages of a database file and names its row.
+fn whole_envelope(id: &str) -> String {
+    format!(r#"{{"content":"whole {id} {}"}}"#, "x".repeat(10_000))
+}
+
+/// Store the rows an earlier release left: a refusal of each text, one of them
+/// acknowledged, and rows of other writers whose text is close to one.
+fn store_released_rows(store: &dyn SyncStore) {
+    let plain = RELEASED[2].1;
+    let open = |id: &str, detail: &str, envelope: &str| {
+        let mut row = row("b", id, envelope);
+        row.detail = detail.into();
+        store.dead_letter_open(&row).expect("released row");
+    };
+    for (id, detail) in RELEASED {
+        open(id, detail, &whole_envelope(id));
+    }
+    open("acked", plain, &whole_envelope("acked"));
+    store
+        .dead_letter_ack_skip("b-acked", "2026-01-02T00:00:00Z")
+        .expect("ack");
+    open("erased", plain, crate::ERASED_SYNC_PAYLOAD);
+    let keyless = "refused plaintext content: this node holds no sync key, so nothing";
+    let quoted = format!("bad item content: {plain}");
+    let other_case = RELEASED[0].1.to_uppercase();
+    for (id, detail) in [
+        ("pulled", keyless),
+        ("quoted", quoted.as_str()),
+        ("other-case", other_case.as_str()),
+    ] {
+        open(id, detail, &whole_envelope(id));
+    }
+}
+
+fn all_rows(store: &dyn SyncStore) -> Vec<SyncDeadLetterRow> {
+    let acked = store
+        .dead_letter_list("b", DeadLetterStatus::AckedSkip, 50)
+        .expect("acknowledged");
+    let mut rows = [open_rows(store, "b"), acked].concat();
+    // The list does not order rows first seen at the same time.
+    rows.sort_by(|a, b| a.sync_mutation_id.cmp(&b.sync_mutation_id));
+    rows
+}
+
+/// Exactly the refusals lose their content, and nothing else of any row changes.
+fn assert_only_refusals_blanked(before: Vec<SyncDeadLetterRow>, after: &[SyncDeadLetterRow]) {
+    let mut expected = before;
+    let mut blanked = 0;
+    for row in &mut expected {
+        let id = row.sync_mutation_id.trim_start_matches("b-");
+        if id == "acked" || RELEASED.iter().any(|(released, _)| *released == id) {
+            row.envelope_json = REFUSED_SYNC_PAYLOAD.into();
+            blanked += 1;
+        }
+    }
+    assert_eq!(blanked, 5);
+    assert_eq!(after, expected);
+}
+
+/// The pass overwrites the bytes each row held. A copy that a page split left in
+/// free space before it is not part of the row, and stays until a vacuum. The
+/// pass runs once: a later open does not read the table again.
+#[test]
+fn an_open_blanks_the_refusals_an_earlier_release_stored() {
+    let dir = crate::test_unique::scratch_dir("clio-store-released-refusals");
+    let path = dir.join("store.db");
+    let open = || SqliteStore::open(&path, local_kms()).expect("open");
+    let in_file = |id: &str| {
+        let bytes = std::fs::read(&path).expect("database file");
+        let text = format!("whole {id} ");
+        bytes
+            .windows(text.len())
+            .filter(|part| *part == text.as_bytes())
+            .count()
+    };
+    let blanked = ["bank", "token", "plain", "sealed", "acked"];
+    let store = open();
+    store_released_rows(&store);
+    let before = all_rows(&store);
+    store
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "DELETE FROM schema_settings WHERE key = 'released_refusals_blanked'",
+            )
+            .am("the shape an earlier release left")
+        })
+        .expect("earlier shape");
+    drop(store);
+    let held = blanked.map(in_file);
+    assert!(held.iter().all(|copies| *copies > 0), "{held:?}");
+
+    let store = open();
+    let after = all_rows(&store);
+    assert_only_refusals_blanked(before, &after);
+    drop(store);
+    assert_eq!(blanked.map(in_file), held.map(|copies| copies - 1));
+
+    let store = open();
+    assert_eq!(all_rows(&store), after);
+    store
+        .with_conn(|conn| conn.execute_batch("VACUUM").am("vacuum"))
+        .expect("vacuum");
+    let mut late = row("b", "late", CONTENT);
+    late.detail = RELEASED[0].1.into();
+    store.dead_letter_open(&late).expect("late row");
+    let with_late = all_rows(&store);
+    drop(store);
+    assert_eq!(blanked.map(in_file), [0; 5]);
+    assert_eq!(all_rows(&open()), with_late);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn postgres_an_open_blanks_the_refusals_an_earlier_release_stored() {
+    let _guard = crate::pg_lock::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    let store = schema.open();
+    store_released_rows(&store);
+    let before = all_rows(&store);
+    drop(store);
+    schema
+        .execute("UPDATE schema_settings SET value = '1' WHERE key = 'postgres_bootstrap_version'")
+        .expect("the stamp of an earlier release");
+
+    let store = schema.open();
+    let after = all_rows(&store);
+    assert_only_refusals_blanked(before, &after);
+    drop(store);
+    assert_eq!(all_rows(&schema.open()), after);
 }

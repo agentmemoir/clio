@@ -101,6 +101,7 @@ fn pull_clamps_an_excessive_limit_to_one_bounded_page() {
                 client_encrypted: false,
                 admission_receipt: None,
                 created_at: "2026-01-01T00:00:00Z".into(),
+                copy_owner: None,
             })
             .expect("append unsealed");
     }
@@ -158,6 +159,7 @@ fn pull_survives_unsealed_journal_row_without_http_500() {
             client_encrypted: false,
             admission_receipt: None,
             created_at: "2026-01-01T00:00:00Z".into(),
+            copy_owner: None,
         })
         .expect("append unsealed");
     let req = json!({ "bank": "b1", "cursor": "", "limit": 10 });
@@ -197,6 +199,7 @@ fn pull_holds_a_page_within_the_byte_budget_and_resumes_past_it() {
             client_encrypted: true,
             admission_receipt: None,
             created_at: "2026-01-01T00:00:00Z".into(),
+            copy_owner: None,
         })
         .expect("append big row");
     for n in 0..3 {
@@ -215,6 +218,7 @@ fn pull_holds_a_page_within_the_byte_budget_and_resumes_past_it() {
                 client_encrypted: false,
                 admission_receipt: None,
                 created_at: "2026-01-01T00:00:00Z".into(),
+                copy_owner: None,
             })
             .expect("append small row");
     }
@@ -266,6 +270,7 @@ fn pull_holds_a_page_within_the_value_budget() {
                 client_encrypted: true,
                 admission_receipt: None,
                 created_at: "2026-01-01T00:00:00Z".into(),
+                copy_owner: None,
             })
             .expect("append row");
     }
@@ -304,6 +309,7 @@ fn pull_skips_a_row_an_erasure_blanked_and_moves_the_cursor_past_it() {
                 client_encrypted: false,
                 admission_receipt: None,
                 created_at: "2026-01-01T00:00:00Z".into(),
+                copy_owner: None,
             })
             .expect("append");
     }
@@ -347,6 +353,7 @@ fn pull_refuses_an_unauthorized_bank_and_a_cipher_row_without_ciphertext() {
             client_encrypted: true,
             admission_receipt: None,
             created_at: "2026-01-01T00:00:00Z".into(),
+            copy_owner: None,
         })
         .expect("append");
     let req = json!({ "bank": "b1", "cursor": "", "limit": 10 });

@@ -158,6 +158,7 @@ fn journal_row(bank: &str, ids: &Ids) -> SyncJournalRow {
         client_encrypted: false,
         admission_receipt: None,
         created_at: "2024-02-01T00:00:00Z".into(),
+        copy_owner: None,
     }
 }
 
@@ -178,6 +179,7 @@ fn dead_letter_row(bank: &str, ids: &Ids) -> SyncDeadLetterRow {
         first_seen: "2024-02-01T00:00:00Z".into(),
         last_error: Some("boom".into()),
         updated_at: None,
+        copy_owner: None,
     }
 }
 
@@ -346,6 +348,7 @@ fn pg_the_purge_only_touches_the_purged_triples_own_copies() {
     let mut other = journal_row(&bank, &ids);
     other.sync_mutation_id = format!("mut-{other_edge}");
     other.entity_id = other_edge.clone();
+    other.copy_owner = Some(crate::copy_owner_fixtures::owned_by("another-subject"));
     pg.journal_append(&other).expect("journal append");
     let belief_id = format!("mut-belief-{}", ids.edge);
     let mut belief = journal_row(&bank, &ids);
@@ -356,6 +359,7 @@ fn pg_the_purge_only_touches_the_purged_triples_own_copies() {
     let other_dead_id = format!("dlq-{other_edge}");
     let mut other_dead = dead_letter_row(&bank, &ids);
     other_dead.sync_mutation_id = other_dead_id.clone();
+    other_dead.copy_owner = Some(crate::copy_owner_fixtures::owned_by("another-subject"));
     other_dead.envelope_json = serde_json::json!({
         "entity_kind": "triple",
         "entity_id": other_edge,

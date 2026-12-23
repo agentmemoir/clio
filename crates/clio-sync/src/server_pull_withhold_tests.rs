@@ -51,6 +51,7 @@ fn append_plain_row<S: SyncStore>(store: &S, bank: &str, mid: &str, content: ser
             client_encrypted: true,
             admission_receipt: None,
             created_at: "2026-01-01T00:00:00Z".into(),
+            copy_owner: None,
         })
         .expect("append row");
 }
@@ -176,6 +177,7 @@ fn bare_row(bank: &str, mid: &str) -> SyncJournalRow {
         client_encrypted: false,
         admission_receipt: None,
         created_at: "2026-01-01T00:00:00Z".into(),
+        copy_owner: None,
     }
 }
 
@@ -260,4 +262,26 @@ fn a_row_whose_receipt_is_past_the_value_bound_is_withheld_before_its_parse() {
     ));
     row.admission_receipt = Some(unterminated_zeros(MAX_PUSH_VALUES + 1));
     assert_withheld_before_parse(store.as_ref(), kms.as_ref(), &row);
+}
+
+/// The withheld copy holds the row's content, so it takes the row's owner.
+#[test]
+fn a_withheld_row_keeps_its_owner_in_the_dead_letter() {
+    let (store, kms) = sqlite();
+    append_plain_row(
+        store.as_ref(),
+        "b1",
+        "m-big",
+        json!(vec![0; MAX_PUSH_VALUES]),
+    );
+    let mut rows = store.journal_list_since("b1", 0, 10).expect("list");
+    rows[0].copy_owner = Some(clio_store::CopyOwner {
+        subjects: vec!["s1".into()],
+        items: Vec::new(),
+    });
+    assemble_page(store.as_ref(), kms.as_ref(), &rows, 0).expect("assemble");
+    let open = store
+        .dead_letter_list("b1", DeadLetterStatus::Open, 10)
+        .expect("dead letters");
+    assert_eq!(open[0].copy_owner, rows[0].copy_owner);
 }

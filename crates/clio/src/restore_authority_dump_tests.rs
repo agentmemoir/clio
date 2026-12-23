@@ -245,3 +245,46 @@ fn a_postgres_dead_letter_table_without_its_envelope_column_is_refused() {
 
     assert!(classify_archive(&salt, &built.path, &built.manifest).is_err());
 }
+
+/// The owner column names the subject of a sealed sync copy in either table. A
+/// dump of an earlier release has no such column and still classifies.
+#[test]
+fn a_postgres_sync_copy_owned_by_a_denied_subject_refuses_the_archive() {
+    let owner = r#"{"subjects":["subject-owner"],"items":[]}"#;
+    let current = format!("m-1\tsealed\t{owner}\nm-2\tsealed\t\\N\n");
+    let earlier = "m-1\tsealed\n".to_owned();
+    let refused = Err(clio_compliance::AuthorityRefusal::DeniedSubject);
+    for (table, content) in [
+        ("sync_mutations", "content_sealed"),
+        ("sync_dead_letter", "envelope_json"),
+    ] {
+        let with_owner = ["sync_mutation_id", content, "copy_owner"];
+        for (columns, rows, expected) in [
+            (&with_owner[..], &current, refused),
+            (&with_owner[..2], &earlier, Ok(())),
+        ] {
+            let scratch = Scratch::new("postgres-copy-owner");
+            let salt = deployment_salt(&scratch);
+            let key = empty_key_store(&scratch);
+            let built = build_postgres_archive(
+                &scratch,
+                &[(table, columns, rows.as_bytes())],
+                Some(&key),
+                &salt,
+            );
+            let classified =
+                classify_archive(&salt, &built.path, &built.manifest).expect("classify");
+            let journal = journal_denying(&salt, &clio_store::sha256_hex(&salt, "subject-owner"));
+            assert_eq!(
+                clio_compliance::check_archive_authority(
+                    &journal,
+                    Some(&journal),
+                    &classified.claim,
+                    &classified.members,
+                ),
+                expected,
+                "{table} {columns:?}"
+            );
+        }
+    }
+}

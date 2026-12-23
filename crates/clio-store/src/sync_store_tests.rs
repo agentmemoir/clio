@@ -49,6 +49,7 @@ fn journal_row(seq_hint: &str, bank: &str) -> SyncJournalRow {
         client_encrypted: false,
         admission_receipt: Some(r#"{"admitted":true}"#.into()),
         created_at: "2026-01-01T00:00:00Z".into(),
+        copy_owner: None,
     }
 }
 
@@ -206,6 +207,7 @@ fn dlq_row(id: &str) -> SyncDeadLetterRow {
         first_seen: "2026-01-01T00:00:00Z".into(),
         last_error: None,
         updated_at: None,
+        copy_owner: None,
     }
 }
 

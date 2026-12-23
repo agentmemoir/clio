@@ -88,7 +88,7 @@ fn plant_plain(relay: &Arc<SqliteStore>, m: &SyncMutation) {
         None,
         &m.transaction_time,
     );
-    let row = crate::journal_row::journal_row(&engine, m).expect("journal row");
+    let row = crate::journal_row::journal_row(&engine, m, m).expect("journal row");
     assert!(
         relay
             .journal_append(&row)

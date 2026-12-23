@@ -140,6 +140,7 @@ impl MapFixture {
                 client_encrypted: false,
                 admission_receipt: None,
                 created_at: TS.into(),
+                copy_owner: None,
             })
             .expect("write the erased bank's persona sync copy");
         write_hashed_link_class(&store, &erased_bank);
@@ -195,6 +196,7 @@ fn seed_sync_state(store: &SqliteStore, bank: &str, actor: &str) {
             client_encrypted: false,
             admission_receipt: None,
             created_at: TS.into(),
+            copy_owner: None,
         })
         .expect("write the sync journal row");
     store
@@ -225,6 +227,7 @@ fn seed_sync_state(store: &SqliteStore, bank: &str, actor: &str) {
             first_seen: TS.into(),
             last_error: None,
             updated_at: None,
+            copy_owner: None,
         })
         .expect("write the sync dead letter");
     store

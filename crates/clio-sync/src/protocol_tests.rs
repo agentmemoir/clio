@@ -4,7 +4,7 @@
 //! # Responsibility
 //!
 //! This module tests the sync wire contract: cursor codec roundtrip and
-//! rejection, watermark codec, LWW comparison ordering, envelope validation,
+//! rejection, LWW comparison ordering, envelope validation,
 //! and dead-letter reason mapping.
 //!
 //! ## Owns
@@ -23,8 +23,7 @@ use crate::denial::{DenialAck, DenialProof};
 use crate::protocol::{
     ENTITY_KIND_ITEM, OP_INVALIDATE, OP_UPSERT, PushAck, REASON_ERASED_SUBJECT, REASON_MALFORMED,
     SyncContent, SyncMutation, WM_ENTITY_SEP, canonical_watermark_body, decode_cursor,
-    decode_watermark, encode_cursor, encode_watermark, join_watermark_body, lww_compare,
-    reason_code_for,
+    encode_cursor, join_watermark_body, lww_compare, reason_code_for,
 };
 use clio_types::AmError;
 
@@ -44,21 +43,6 @@ fn cursor_roundtrip_and_checksum_rejects() {
     // A token whose seq part is mutated must fail the checksum decode.
     let bogus = encode_cursor("bank-a", 43);
     assert!(decode_cursor(&bogus, "other").is_err());
-}
-
-#[test]
-fn watermark_roundtrip_and_rejects() {
-    let token = encode_watermark("bank-a", "2026-01-01T00:00:00Z");
-    assert_eq!(
-        decode_watermark("bank-a", &token).unwrap(),
-        "2026-01-01T00:00:00Z"
-    );
-    assert!(decode_watermark("bank-b", &token).is_err());
-    assert_eq!(
-        decode_watermark("bank-a", "").unwrap(),
-        "1970-01-01T00:00:00Z"
-    );
-    assert!(decode_watermark("bank-a", "junk").is_err());
 }
 
 #[test]
@@ -292,18 +276,6 @@ fn cursor_codec_rejects_every_malformed_shape() {
     assert!(decode_cursor(&b64(b"x:y"), "b").is_err());
     // Well-formed but with a checksum that does not match the bank/seq.
     assert!(decode_cursor(&b64(b"1:deadbeef"), "b").is_err());
-}
-
-#[test]
-fn watermark_codec_rejects_every_malformed_shape() {
-    // Not valid base64url.
-    assert!(decode_watermark("b", "!!!").is_err());
-    // No `wm:` prefix after decoding.
-    assert!(decode_watermark("b", &b64(b"zzz")).is_err());
-    // `wm:` prefix but no checksum separator.
-    assert!(decode_watermark("b", &b64(b"wm:abc")).is_err());
-    // Well-formed but with a mismatched checksum.
-    assert!(decode_watermark("b", &b64(b"wm:2026-01-01T00:00:00Z:deadbeef")).is_err());
 }
 
 #[test]

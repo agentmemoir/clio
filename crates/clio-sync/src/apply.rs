@@ -334,7 +334,7 @@ fn guarded(
     if outcome == ApplyOutcome::Applied {
         let appended = engine
             .sync
-            .journal_append(&build_journal_row(engine, journal_as)?)?;
+            .journal_append(&build_journal_row(engine, m, journal_as)?)?;
         // The journal append is the only atomic dedupe in the path (a
         // per-bank unique key inside one transaction). A concurrent apply of
         // the same mutation id can pass every check above before either of

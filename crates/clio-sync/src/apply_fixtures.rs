@@ -191,7 +191,7 @@ pub(crate) fn apply_at_epoch(
     run_apply(&engine, m).expect("apply succeeds")
 }
 
-fn run_apply(
+pub(crate) fn run_apply(
     engine: &crate::apply::ApplyEngine<'_>,
     m: &SyncMutation,
 ) -> Result<ApplyOutcome, clio_types::AmError> {

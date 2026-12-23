@@ -27,16 +27,18 @@
 //!
 //! Keep this module focused on the sync persistence row models.
 
+use crate::copy_owner::CopyOwner;
+
 pub(crate) const JOURNAL_COLS: &str = "seq, sync_mutation_id, bank_id, entity_kind, entity_id, op, \
                             transaction_time, device_id, content_hash, content_sealed, \
-                            encrypted, admission_receipt, created_at";
+                            encrypted, admission_receipt, created_at, copy_owner";
 
 pub(crate) const CONFLICT_COLS: &str = "bank_id, entity_kind, entity_id, winner_mutation_id, \
                             loser_mutation_id, winner_transaction_time, loser_transaction_time, \
                             winner_device_id, loser_device_id, created_at";
 
 pub(crate) const DLQ_COLS: &str = "sync_mutation_id, bank_id, reason_code, detail, envelope_json, \
-                            status, first_seen, last_error, updated_at";
+                            status, first_seen, last_error, updated_at, copy_owner";
 
 /// One durable row of the per-bank sync journal.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +70,9 @@ pub struct SyncJournalRow {
     pub admission_receipt: Option<String>,
     /// Journal insert timestamp (ISO-8601 UTC text).
     pub created_at: String,
+    /// Who the content belongs to, recorded by a node that could read it.
+    /// `None` when no node here has, or when it named no owner.
+    pub copy_owner: Option<CopyOwner>,
 }
 
 impl SyncJournalRow {
@@ -159,6 +164,9 @@ pub struct SyncDeadLetterRow {
     pub last_error: Option<String>,
     /// Last status-change timestamp.
     pub updated_at: Option<String>,
+    /// Who the envelope belongs to, recorded by a node that could read it.
+    /// `None` when no node here has, or when it named no owner.
+    pub copy_owner: Option<CopyOwner>,
 }
 
 /// One change-feed entry (client-side outgoing mutation candidates).

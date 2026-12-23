@@ -79,6 +79,14 @@ pub(crate) fn converge_distilled_state_sqlite(conn: &rusqlite::Connection) -> Re
     )
 }
 
+/// Add the owner column of the stored sync copies to a database that predates
+/// it. An existing row reads NULL, an unknown owner, until a node that can open
+/// it records one.
+pub(crate) fn converge_copy_owner_sqlite(conn: &rusqlite::Connection) -> Result<(), AmError> {
+    converge_column_sqlite(conn, "sync_mutations", "copy_owner", "text")?;
+    converge_column_sqlite(conn, "sync_dead_letter", "copy_owner", "text")
+}
+
 /// Guarded single-column convergence: no-op when the table is absent (fresh
 /// database; portable DDL declares the column itself) or the column exists.
 /// `ddl` is the full added-column definition (type, default, constraints).

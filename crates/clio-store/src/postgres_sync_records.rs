@@ -45,6 +45,7 @@ pub(crate) fn journal_append_pg(
     store: &PostgresStore,
     row: &crate::sync_store::SyncJournalRow,
 ) -> Result<crate::sync_store::JournalAppendOutcome, AmError> {
+    use crate::copy_owner::CopyOwner;
     use crate::sync_store::JournalAppendOutcome;
     store.with_client(|client| {
         let mut tx = client.transaction().am("sync journal begin")?;
@@ -73,8 +74,8 @@ pub(crate) fn journal_append_pg(
         tx.execute(
             "INSERT INTO sync_mutations (bank_id, seq, sync_mutation_id, entity_kind, \
              entity_id, op, transaction_time, device_id, content_hash, content_sealed, \
-             encrypted, admission_receipt, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+             encrypted, admission_receipt, created_at, copy_owner) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
             &[
                 &row.bank_id,
                 &seq,
@@ -89,6 +90,7 @@ pub(crate) fn journal_append_pg(
                 &encrypted,
                 &row.admission_receipt,
                 &row.created_at,
+                &row.copy_owner.as_ref().map(CopyOwner::encode),
             ],
         )
         .am("sync journal insert")?;
@@ -114,6 +116,8 @@ pub(crate) fn feed_items_pg(
                 "SELECT id, tx_from, tx_until, discarded_at, \
                  COALESCE(updated_at, created_at) AS stamp FROM items WHERE bank_id = $1 \
                  AND COALESCE(episodic_type, '') NOT IN ('task', 'failure') \
+                 AND content_ciphertext IS NOT NULL AND NOT EXISTS (SELECT 1 FROM subject_keys k \
+                 WHERE k.subject_id = items.subject_id AND k.shredded_at IS NOT NULL) \
                  AND ($2 = '1970-01-01T00:00:00Z' OR tx_from > $2 \
                       OR COALESCE(tx_until, '') > $2 \
                       OR COALESCE(discarded_at, '') > $2 \

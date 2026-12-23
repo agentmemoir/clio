@@ -56,6 +56,12 @@ ALTER TABLE distilled_units ADD COLUMN IF NOT EXISTS stale_at text;
 -- trail and the next revision a wave writes starts one.
 ALTER TABLE distilled_units ADD COLUMN IF NOT EXISTS evidence_json text NOT NULL DEFAULT '[]';
 
+-- Owner of a stored sync copy. 001_core.sql declares both columns for fresh
+-- databases; pre-existing Postgres databases converge here. An existing row
+-- reads NULL, an unknown owner, until a node that can open it records one.
+ALTER TABLE sync_mutations ADD COLUMN IF NOT EXISTS copy_owner text;
+ALTER TABLE sync_dead_letter ADD COLUMN IF NOT EXISTS copy_owner text;
+
 -- Persona-context erasure tombstone. 001_core.sql declares it
 -- for fresh databases; the IF NOT EXISTS form converges pre-existing ones.
 CREATE TABLE IF NOT EXISTS persona_erase_tombstones
@@ -72,14 +78,61 @@ ON items (corrects_item_id);
 
 -- ---------------------------------------------------------------------------
 -- audit_events immutability: append-only telemetry.
--- UPDATE and DELETE must fail at the database level; history is never altered
--- outside verified compliance erasure (a later phase).
+-- UPDATE and DELETE must fail at the database level. The one accepted UPDATE is
+-- the rewrite a verified compliance erasure makes: the free-text detail keys
+-- become a fixed marker, and an explicit edge id is cut before a separator.
+-- Nothing else in the row may change, so no history can be rewritten.
 -- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION audit_detail_without_notes(detail text)
+RETURNS text
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+DECLARE
+  document jsonb;
+  note_key text;
+BEGIN
+  document := detail::jsonb;
+  IF jsonb_typeof(document) <> 'object' THEN
+    RETURN '{"erased": true}';
+  END IF;
+  FOREACH note_key IN ARRAY ARRAY['reason', 'note', 'relationship', 'edge_id']
+  LOOP
+    document := jsonb_set(document, ARRAY[note_key], '"[erased]"', false);
+  END LOOP;
+  RETURN document::text;
+EXCEPTION WHEN data_exception THEN
+  -- jsonb refuses text that is not JSON and an escaped NUL. Neither can keep
+  -- its other keys.
+  RETURN '{"erased": true}';
+END;
+$$;
+
+-- The search_path is fixed and the helper is named through the table's own
+-- schema, so the caller's search_path cannot change what this function runs.
 CREATE OR REPLACE FUNCTION audit_events_immutable()
 RETURNS trigger
 LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
 AS $$
+DECLARE
+  erased record;
 BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    erased := OLD;
+    EXECUTE format('SELECT %I.audit_detail_without_notes($1)', TG_TABLE_SCHEMA)
+      INTO erased.detail_json USING OLD.detail_json;
+    -- An explicit edge id may be cut before any of its separators. The erasure
+    -- decides where to cut.
+    IF left(NEW.item_id, 5) = 'expl' || chr(31)
+      AND left(OLD.item_id, length(NEW.item_id) + 1) = NEW.item_id || chr(31)
+    THEN
+      erased.item_id := NEW.item_id;
+    END IF;
+    IF NEW IS NOT DISTINCT FROM erased THEN
+      RETURN NEW;
+    END IF;
+  END IF;
   RAISE EXCEPTION 'audit_events is append-only: % rejected', TG_OP;
 END;
 $$;

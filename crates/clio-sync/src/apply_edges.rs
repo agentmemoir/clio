@@ -125,6 +125,16 @@ pub(super) fn apply_triple_invalidate(
             ),
         );
     }
+    if let Some(subject_id) = v.get("subject_id").and_then(serde_json::Value::as_str)
+        && engine.sync.subject_is_shredded(subject_id)?
+    {
+        return dead_letter(
+            engine,
+            m,
+            envelope_json,
+            &AmError::new(ErrorCode::ErasedSubject, "the triple's subject is erased"),
+        );
+    }
     let ended = engine.store.triple_end(
         &m.bank,
         subject,

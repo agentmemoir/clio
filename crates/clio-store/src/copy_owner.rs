@@ -1,0 +1,191 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for who owns a stored sync copy: the owner a
+//! sync journal row or a dead letter records beside a payload the erasure may
+//! not be able to read, and the store operations that resolve and record it.
+//!
+//! ## Owns
+//! - [`CopyOwner`] and its column encoding (`copy_owner` on `sync_mutations`
+//!   and `sync_dead_letter`)
+//! - [`CopyOwnerStore`], the lookups and the recording of an owner
+//! - The statements that blank one stored copy, shared by every purge
+//!
+//! ## Does not own
+//! - Which copies an erasure blanks (`erase_sync_copies`)
+//! - Reading an owner out of a payload (`clio-sync`)
+//!
+//! ## Boundary
+//!
+//! Changes to what a stored copy records about its owner, or to what a blanked
+//! copy keeps, should normally require changes here. Changes to the erasure's
+//! matching rules should not.
+//!
+//! Keep this module focused on the owner of a stored sync copy.
+
+use crate::sync_store::{SyncDeadLetterRow, SyncJournalRow};
+use clio_types::AmError;
+use serde::{Deserialize, Serialize};
+
+/// The data subjects and the local items one stored sync copy belongs to. Both
+/// lists empty means the copy is known to belong to no one. A row with no
+/// recorded owner is a different case: its owner is unknown.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopyOwner {
+    /// The data subjects whose erasure blanks the copy, in any bank.
+    pub subjects: Vec<String>,
+    /// The items of the copy's own bank whose erasure blanks the copy.
+    pub items: Vec<String>,
+}
+
+impl CopyOwner {
+    /// The column encoding.
+    pub(crate) fn encode(&self) -> String {
+        serde_json::to_string(self).expect("two string lists always serialize")
+    }
+
+    /// Parse the column encoding. A value that does not parse is an unknown
+    /// owner, the case the erasure treats most strictly.
+    #[must_use]
+    pub fn decode(column: Option<&str>) -> Option<Self> {
+        column.and_then(|raw| serde_json::from_str(raw).ok())
+    }
+}
+
+/// Which table a stored copy sits in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyTable {
+    /// `sync_mutations`.
+    Journal,
+    /// `sync_dead_letter`.
+    DeadLetter,
+}
+
+impl CopyTable {
+    /// The statement head that blanks one copy of this table.
+    pub(crate) const fn blank(self) -> &'static str {
+        match self {
+            Self::Journal => BLANK_JOURNAL,
+            Self::DeadLetter => BLANK_DEAD_LETTER,
+        }
+    }
+
+    /// The statement head that records an owner, and the condition under which
+    /// a copy still needs one: it holds content and names no owner.
+    pub(crate) const fn unowned(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Journal => (
+                "UPDATE sync_mutations SET copy_owner = ",
+                r#"copy_owner IS NULL AND content_sealed <> '{"erased":true}'
+                   AND entity_kind NOT IN ('persona', 'tombstone_meta')"#,
+            ),
+            Self::DeadLetter => (
+                "UPDATE sync_dead_letter SET copy_owner = ",
+                r#"copy_owner IS NULL
+                   AND envelope_json NOT IN ('{"erased":true}', '{"refused":true}')"#,
+            ),
+        }
+    }
+}
+
+/// Blank one journal row; the caller appends the `WHERE`. The payload becomes
+/// [`crate::ERASED_SYNC_PAYLOAD`], which a pull skips, and the owner goes with
+/// it. The id of an edge, persona, task, or failure can hold text the caller
+/// chose, so it goes too. A redelivery is matched by the mutation id, which
+/// stays. The content-hash guard no longer finds the row, so the same content
+/// under a new mutation id reaches the apply path, which refuses it.
+pub(crate) const BLANK_JOURNAL: &str = r#"UPDATE sync_mutations
+    SET content_sealed = '{"erased":true}', encrypted = 0, copy_owner = NULL,
+      entity_id = CASE WHEN entity_kind IN ('assoc_edge', 'persona', 'task', 'failure')
+        THEN '' ELSE entity_id END "#;
+
+/// The persona journal rows of a bank that still hold a payload. A row a client
+/// recorded without content is not one.
+pub(crate) const PERSONA_JOURNAL: &str = r#"entity_kind = 'persona'
+    AND (content_sealed <> '{"erased":true}' OR encrypted <> 0)"#;
+
+/// Blank one dead letter; the caller appends the `WHERE`. A refusal's detail
+/// can quote the payload, so it is replaced with the payload.
+pub(crate) const BLANK_DEAD_LETTER: &str = r#"UPDATE sync_dead_letter
+    SET envelope_json = '{"erased":true}', copy_owner = NULL,
+      detail = 'content erased', last_error = NULL "#;
+
+/// What a reopened dead letter records as its owner. It follows the envelope: a
+/// content-free row has none, and a row that keeps its first envelope keeps the
+/// first owner recorded for it.
+pub(crate) const REOPENED_OWNER: &str = r#"CASE
+    WHEN excluded.envelope_json = '{"erased":true}'
+      OR sync_dead_letter.envelope_json IN ('{"erased":true}', '{"refused":true}') THEN NULL
+    ELSE COALESCE(sync_dead_letter.copy_owner, excluded.copy_owner) END"#;
+
+/// One copy and the owner found for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnedCopy {
+    /// The bank the row sits in.
+    pub bank_id: String,
+    /// The row's mutation id.
+    pub sync_mutation_id: String,
+    /// The owner found.
+    pub owner: CopyOwner,
+}
+
+/// Resolving and recording the owner of a stored sync copy.
+pub trait CopyOwnerStore {
+    /// The carrier items of the bank's triples, open or ended, that match the
+    /// subject, the predicate, and the object when one is given.
+    ///
+    /// # Errors
+    /// Storage failures, or a key store that cannot be read.
+    fn triple_carriers(
+        &self,
+        bank_id: &str,
+        subject: &str,
+        predicate: &str,
+        object: Option<&str>,
+    ) -> Result<Vec<String>, AmError>;
+
+    /// The data subjects of these items of the bank, without duplicates. An
+    /// item that is absent or has no subject adds none.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn item_subjects(&self, bank_id: &str, item_ids: &[String]) -> Result<Vec<String>, AmError>;
+
+    /// Journal rows that hold content and record no owner, after the
+    /// `(bank_id, sync_mutation_id)` position, in that order. Rows sealed under
+    /// a sync key are left out unless `client_sealed` is set, so a node without
+    /// one does not read a whole journal it cannot open.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn unowned_journal_rows(
+        &self,
+        after: (&str, &str),
+        limit: usize,
+        client_sealed: bool,
+    ) -> Result<Vec<SyncJournalRow>, AmError>;
+
+    /// The dead-letter twin of [`Self::unowned_journal_rows`].
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn unowned_dead_letters(
+        &self,
+        after: (&str, &str),
+        limit: usize,
+    ) -> Result<Vec<SyncDeadLetterRow>, AmError>;
+
+    /// Record the owner of each copy that still holds content and names none,
+    /// in one transaction. A copy whose subject is already erased is blanked
+    /// instead: that erasure could not tell whose copy it was.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn record_copy_owners(&self, table: CopyTable, copies: &[OwnedCopy]) -> Result<(), AmError>;
+}
+
+#[cfg(test)]
+#[path = "copy_owner_tests.rs"]
+mod copy_owner_tests;

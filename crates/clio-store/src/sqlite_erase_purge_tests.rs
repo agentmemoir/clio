@@ -247,7 +247,11 @@ fn persona_context_detection_and_purge_cover_every_copy() {
                     |r| r.get(0),
                 )
                 .expect("journal read");
-            assert_eq!(sealed, None, "the sealed journal payload must be blanked");
+            assert_eq!(
+                sealed.as_deref(),
+                Some(crate::ERASED_SYNC_PAYLOAD),
+                "the sealed journal payload must be blanked"
+            );
             let encrypted: i64 = conn
                 .query_row(
                     "SELECT encrypted FROM sync_mutations WHERE bank_id = ?1",
@@ -264,7 +268,7 @@ fn persona_context_detection_and_purge_cover_every_copy() {
                     "SELECT MAX(CASE WHEN envelope_json = ?2 THEN sync_mutation_id END),
                             MAX(CASE WHEN envelope_json <> ?2 THEN envelope_json END)
                      FROM sync_dead_letter WHERE bank_id = ?1",
-                    params![live, ERASED_SYNC_ENVELOPE],
+                    params![live, crate::ERASED_SYNC_PAYLOAD],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .expect("dead letter read");

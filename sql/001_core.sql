@@ -698,6 +698,9 @@ CREATE TABLE IF NOT EXISTS sync_mutations
   encrypted                                                                                    integer NOT NULL DEFAULT 0 CHECK (encrypted IN (0, 1)),
   admission_receipt                                                                            text,
   created_at                                                                                   text NOT NULL,
+  -- JSON lists of the data subjects and local items the content belongs to.
+  -- NULL: not known to this node, or nothing left to own.
+  copy_owner                                                                                   text,
   PRIMARY KEY (bank_id, sync_mutation_id)
 );
 
@@ -733,7 +736,9 @@ CREATE TABLE IF NOT EXISTS sync_dead_letter
   status                                                                                       text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'acked_skip')),
   first_seen                                                                                   text NOT NULL,
   last_error                                                                                   text,
-  updated_at                                                                                   text
+  updated_at                                                                                   text,
+  -- The owner of the envelope, as in `sync_mutations`.
+  copy_owner                                                                                   text
 );
 
 -- The rows the per-bank limit on refused pushes counts. The predicate is
