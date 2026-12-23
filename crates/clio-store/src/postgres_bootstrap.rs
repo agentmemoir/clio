@@ -38,7 +38,7 @@ use clio_types::{AmError, ErrorCode};
 use postgres::Client;
 
 // Increment when the complete bootstrap changes independently of schema_version.
-const PG_BOOTSTRAP_VERSION: &str = "3";
+const PG_BOOTSTRAP_VERSION: &str = "4";
 
 /// Run the open-time schema, trigger, and embedding-space work on one connection.
 ///
@@ -82,6 +82,7 @@ pub(crate) fn bootstrap_schema(client: &mut Client) -> Result<(EmbeddingSpace, b
     }
     let migrate = format!("{SQL_CORE}\n{SQL_VECTORS_POSTGRES}\n{SQL_COMPLIANCE_SLOTS}");
     client.batch_execute(&migrate).am("migrate postgres")?;
+    crate::refused_push::blank_released_refusals_pg(client)?;
     crate::bank_registration::install_postgres_triggers(client)?;
     // The vector table is created for the recorded space, so an existing
     // database keeps its width and a fresh one gets the documented default

@@ -216,6 +216,8 @@ impl SqliteStore {
         // Journal rows an earlier build sealed under the fixed `sync-journal`
         // slot or a generated belief subject move to their payload's slot.
         crate::journal_seal::reseal_sqlite(&tx, kms.as_ref())?;
+        // Pushes an earlier release refused and stored whole lose their content.
+        crate::refused_push::blank_released_refusals_sqlite(&tx)?;
         tx.commit().am("timestamp backfill commit")?;
         // Once the move is committed, the old generated subjects' key rows and
         // key-store slots, which name the proposition, are removed.
