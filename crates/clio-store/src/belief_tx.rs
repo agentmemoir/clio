@@ -31,6 +31,7 @@ use crate::belief_store::{
     belief_audit_detail, belief_context_stats, map_belief_insert, require_nonempty, unique_entry_id,
 };
 use crate::migrate::{IntoAmError, now_iso};
+use crate::postgres_subject_slot::{record_subject_key_postgres, subject_is_shredded_postgres_tx};
 use crate::subject_slot::{record_subject_key_sqlite, subject_is_shredded_sqlite};
 use clio_types::{AmError, BeliefObject, ConfidenceEntry, ErrorCode};
 use postgres::Transaction as PgTransaction;
@@ -256,20 +257,7 @@ pub(crate) fn create_belief_postgres_tx(
         belief.confidence_history.len(),
         Some(&context_stats),
     );
-    let sk_rows = tx
-        .execute(
-            "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at)
-         VALUES ($1, $2, 'active', $3, $3)
-         ON CONFLICT (subject_id) DO UPDATE SET
-           dek_ref = EXCLUDED.dek_ref,
-           status = 'active',
-           shredded_at = NULL,
-           updated_at = EXCLUDED.updated_at
-           WHERE subject_keys.shredded_at IS NULL",
-            &[&belief.subject_id, &dek_ref, &ts],
-        )
-        .am("subject_keys upsert")?;
-    crate::item_persist::check_subject_reactivation(sk_rows, &belief.subject_id)?;
+    record_subject_key_postgres(tx, &belief.bank_id, &belief.subject_id, dek_ref, &ts)?;
     map_belief_insert(
         tx.execute(
             "INSERT INTO beliefs (
@@ -338,8 +326,7 @@ pub(crate) fn append_confidence_postgres_tx(
     let Some(subject) = subject else {
         return Err(belief_not_found(belief_id));
     };
-    crate::postgres_memory::lock_subject_write_tx(tx, &subject)?;
-    if crate::postgres_memory::subject_is_shredded_postgres_tx(tx, &subject)? {
+    if subject_is_shredded_postgres_tx(tx, bank_id, &subject)? {
         return Err(crate::item_persist::shredded_subject_err(&subject));
     }
     if let Some(cipher) = context_cipher {

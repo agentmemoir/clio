@@ -25,6 +25,7 @@
 
 use crate::item_persist::source_type_sql;
 use crate::migrate::{IntoAmError, now_iso, refuse_close_before_start};
+use crate::postgres_subject_slot::subject_is_shredded_postgres_tx;
 use clio_types::{AmError, ErrorCode, MemoryItem};
 use rusqlite::OptionalExtension;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -198,8 +199,7 @@ pub(crate) fn update_memory_item_postgres_tx(
     if stored != item.subject_id {
         return Err(crate::item_persist::subject_immutable_err(&item.id));
     }
-    crate::postgres_memory::lock_subject_write_tx(tx, &stored)?;
-    if crate::postgres_memory::subject_is_shredded_postgres_tx(tx, &stored)? {
+    if subject_is_shredded_postgres_tx(tx, &item.bank_id, &stored)? {
         return Err(crate::item_persist::shredded_subject_err(&stored));
     }
     let row = tx

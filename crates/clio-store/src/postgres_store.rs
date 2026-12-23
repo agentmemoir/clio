@@ -217,32 +217,12 @@ impl Store for PostgresStore {
 
     fn upsert_subject_key_ref(
         &self,
-        _bank_id: &str,
+        bank_id: &str,
         subject_id: &str,
         dek_ref: &str,
         status: &str,
     ) -> Result<(), AmError> {
-        let ts = now_iso();
-        let shredded: Option<String> = if status == "shredded" {
-            Some(ts.clone())
-        } else {
-            None
-        };
-        self.with_client(|client| {
-            client
-                .execute(
-                    "INSERT INTO subject_keys (subject_id, dek_ref, status, shredded_at, created_at, updated_at)
-                     VALUES ($1, $2, $3, $4, $5, $5)
-                     ON CONFLICT (subject_id) DO UPDATE SET
-                       dek_ref = EXCLUDED.dek_ref,
-                       status = EXCLUDED.status,
-                       shredded_at = EXCLUDED.shredded_at,
-                       updated_at = EXCLUDED.updated_at",
-                    &[&subject_id, &dek_ref, &status, &shredded, &ts],
-                )
-                .am("subject_keys")?;
-            Ok(())
-        })
+        self.upsert_subject_key_ref_impl(bank_id, subject_id, dek_ref, status)
     }
 
     fn inspect_content_ciphertext(

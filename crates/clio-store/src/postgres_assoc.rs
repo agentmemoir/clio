@@ -238,26 +238,30 @@ impl PostgresStore {
     }
 }
 
-/// The subjects of the items named by `item_ids`, sorted, so every caller takes
-/// their write locks in one order.
+/// The subjects of the items named by `item_ids`, in byte order, the order a
+/// batch and a discard take subject write locks in.
 pub(crate) fn endpoint_subjects(
     tx: &mut postgres::Transaction<'_>,
     item_ids: &[&str],
 ) -> Result<Vec<String>, AmError> {
-    Ok(tx
+    let mut subjects: Vec<String> = tx
         .query(
-            "SELECT DISTINCT subject_id FROM items WHERE id = ANY($1) ORDER BY subject_id",
+            "SELECT DISTINCT subject_id FROM items WHERE id = ANY($1)",
             &[&item_ids],
         )
         .am("assoc edge endpoint subjects")?
         .iter()
         .map(|row| row.get(0))
-        .collect())
+        .collect();
+    // Sorted here: the order of the database collation is not byte order.
+    subjects.sort_unstable();
+    Ok(subjects)
 }
 
 /// Refuse an edge whose `a` or `b` endpoint belongs to an erased subject,
 /// holding each endpoint subject's write lock so no erasure commits between the
-/// probe and the caller's write.
+/// probe and the caller's write. The key row of the bank and subject decides,
+/// and the shared one without it.
 fn refuse_erased_endpoint(
     tx: &mut postgres::Transaction<'_>,
     bank_id: &str,
@@ -270,8 +274,11 @@ fn refuse_erased_endpoint(
     let erased: bool = tx
         .query_one(
             "SELECT EXISTS (SELECT 1 FROM items i \
-             JOIN subject_keys k ON k.subject_id = i.subject_id \
-             WHERE i.bank_id = $1 AND i.id IN ($2, $3) AND k.status = 'shredded')",
+             LEFT JOIN subject_bank_keys b \
+               ON b.bank_id = i.bank_id AND b.subject_id = i.subject_id \
+             LEFT JOIN subject_keys k ON k.subject_id = i.subject_id \
+             WHERE i.bank_id = $1 AND i.id IN ($2, $3) \
+               AND COALESCE(b.status, k.status) = 'shredded')",
             &[&bank_id, &a, &b],
         )
         .am("assoc edge erased-endpoint probe")?

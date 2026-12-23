@@ -101,6 +101,7 @@ impl PostgresStore {
                     format!("item `{item_id}` is already discarded"),
                 ));
             }
+            crate::postgres_distilled_cascade::lock_cascade_subjects_tx(&mut tx, bank_id, item_id)?;
             let n = tx
                 .execute(
                     "UPDATE items SET discarded_at = $1, discard_reason = $2, updated_at = $3

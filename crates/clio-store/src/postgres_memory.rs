@@ -24,6 +24,7 @@ use crate::item_persist::{
 };
 use crate::migrate::{IntoAmError, now_iso};
 use crate::postgres::PostgresStore;
+use crate::postgres_subject_slot::record_subject_key_postgres;
 use clio_types::{
     AmError, EpisodicType, EpistemicKind, ErrorCode, ItemKind, MemoryItem, SemanticCategory,
     SourceType,
@@ -124,26 +125,7 @@ pub(crate) fn lock_subject_write_tx(
     Ok(())
 }
 
-/// Return whether `subject_id` has been crypto-shredded.
-///
-/// A missing `subject_keys` row is not treated as erased, because erasure
-/// retains a shredded row; returning `false` for a missing row is deliberate.
-pub(crate) fn subject_is_shredded_postgres_tx(
-    tx: &mut postgres::Transaction<'_>,
-    subject_id: &str,
-) -> Result<bool, AmError> {
-    Ok(tx
-        .query_opt(
-            "SELECT shredded_at IS NOT NULL FROM subject_keys
-             WHERE subject_id = $1 FOR UPDATE",
-            &[&subject_id],
-        )
-        .am("check subject erasure")?
-        .map(|row| row.get::<_, bool>(0))
-        .unwrap_or(false))
-}
-
-/// Transaction-scoped item create: subject_keys upsert + items insert +
+/// Transaction-scoped item create: key-row write + items insert +
 /// audit row + index-pending enqueue. Shared by the single-op path and the
 /// atomic batch executor (`batch_postgres`).
 pub(crate) fn create_memory_item_tx(
@@ -168,20 +150,7 @@ pub(crate) fn create_memory_item_tx(
         &[&item.bank_id, &item.created_at],
     )
     .am("bank register")?;
-    let sk_rows = tx
-        .execute(
-            "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at)
-         VALUES ($1, $2, 'active', $3, $3)
-         ON CONFLICT (subject_id) DO UPDATE SET
-           dek_ref = EXCLUDED.dek_ref,
-           status = 'active',
-           shredded_at = NULL,
-           updated_at = EXCLUDED.updated_at
-           WHERE subject_keys.shredded_at IS NULL",
-            &[&item.subject_id, &dek_ref, &ts],
-        )
-        .am("subject_keys upsert")?;
-    crate::item_persist::check_subject_reactivation(sk_rows, &item.subject_id)?;
+    record_subject_key_postgres(tx, &item.bank_id, &item.subject_id, dek_ref, &ts)?;
     map_pg_item_insert(tx.execute(
         "INSERT INTO items (
             id, bank_id, kind, category, episodic_type, epistemic_kind, source_type,
@@ -264,11 +233,11 @@ impl PostgresStore {
     ) -> Result<(), AmError> {
         item.validate()?;
         require_actor(actor)?;
-        let dek_ref = self.kms().ensure_dek(&item.subject_id)?;
-        let cipher = seal_dual(self.kms().as_ref(), &item.id, &item.subject_id, item)?;
         self.with_client(|client| {
             let mut tx = client.transaction().am("item create begin")?;
-            create_memory_item_tx(&mut tx, item, &cipher, &dek_ref, actor)?;
+            let key = self.subject_key(&mut tx, &item.bank_id, &item.subject_id)?;
+            let cipher = seal_dual(self.kms().as_ref(), &item.id, &key.slot, item)?;
+            create_memory_item_tx(&mut tx, item, &cipher, &key.dek_ref, actor)?;
             tx.commit().am("item create commit")?;
             Ok(())
         })
@@ -281,10 +250,10 @@ impl PostgresStore {
     ) -> Result<(), AmError> {
         item.validate()?;
         require_actor(actor)?;
-        let _ = self.kms().ensure_dek(&item.subject_id)?;
-        let cipher = seal_dual(self.kms().as_ref(), &item.id, &item.subject_id, item)?;
         self.with_client(|client| {
             let mut tx = client.transaction().am("item update begin")?;
+            let key = self.subject_key(&mut tx, &item.bank_id, &item.subject_id)?;
+            let cipher = seal_dual(self.kms().as_ref(), &item.id, &key.slot, item)?;
             crate::item_update::update_memory_item_postgres_tx(&mut tx, item, &cipher, actor)?;
             tx.commit().am("item update commit")?;
             Ok(())

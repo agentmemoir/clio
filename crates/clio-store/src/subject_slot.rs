@@ -176,12 +176,12 @@ pub(crate) fn subject_is_shredded_sqlite(
 
 #[cfg(test)]
 #[path = "subject_slot_fixtures.rs"]
-mod subject_slot_fixtures;
+pub(crate) mod subject_slot_fixtures;
 
 #[cfg(test)]
 #[path = "subject_slot_tests.rs"]
-mod subject_slot_tests;
+pub(crate) mod subject_slot_tests;
 
 #[cfg(test)]
 #[path = "subject_slot_guard_tests.rs"]
-mod subject_slot_guard_tests;
+pub(crate) mod subject_slot_guard_tests;

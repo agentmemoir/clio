@@ -36,29 +36,21 @@ impl PostgresStore {
         actor: &str,
     ) -> Result<(), AmError> {
         crate::belief_tx::validate_belief_create(belief, actor)?;
-        let dek_ref = self.kms().ensure_dek(&belief.subject_id)?;
-        let cipher = seal_proposition(
-            self.kms().as_ref(),
-            &belief.id,
-            &belief.subject_id,
-            &belief.proposition,
-        )?;
-        let context_cipher = seal_belief_context(
-            self.kms().as_ref(),
-            &belief.id,
-            &belief.subject_id,
-            belief.context.as_deref(),
-        )?;
-        let key = crate::belief_key::stored_key(self.kms().as_ref(), &belief.proposition)?;
         self.with_client(|client| {
             let mut tx = client.transaction().am("belief create begin")?;
+            let key = self.subject_key(&mut tx, &belief.bank_id, &belief.subject_id)?;
+            let kms = self.kms().as_ref();
+            let cipher = seal_proposition(kms, &belief.id, &key.slot, &belief.proposition)?;
+            let context_cipher =
+                seal_belief_context(kms, &belief.id, &key.slot, belief.context.as_deref())?;
+            let blind_key = crate::belief_key::stored_key(kms, &belief.proposition)?;
             crate::belief_tx::create_belief_postgres_tx(
                 &mut tx,
                 belief,
                 &cipher,
                 context_cipher.as_deref(),
-                &dek_ref,
-                &key,
+                &key.dek_ref,
+                &blind_key,
                 actor,
             )?;
             tx.commit().am("belief create commit")?;

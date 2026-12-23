@@ -34,7 +34,8 @@ use crate::distilled_unit::{
 use crate::item_persist::{open_dual, require_actor, seal_dual, seal_dual_content};
 use crate::migrate::{IntoAmError, close_stamp, refuse_close_before_start};
 use crate::postgres::PostgresStore;
-use crate::postgres_memory::lock_subject_write_tx;
+use crate::postgres_memory::{create_memory_item_tx, lock_subject_write_tx};
+use crate::postgres_subject_slot::{subject_is_shredded_postgres_tx, subject_slot_postgres};
 use clio_types::{AmError, ErrorCode, MemoryItem};
 use postgres::Client;
 
@@ -222,17 +223,29 @@ pub(crate) fn list(
     rows.iter().map(map_row).collect()
 }
 
-/// The current revision item's ciphertext and stored subject; `None` when the
-/// row's content is unreadable for erasure reasons (purged or shredded), which
-/// callers must treat as a dead unit and leave untouched.
+/// The current revision item's ciphertext, stored subject and `tx_until`, read
+/// under the subject write lock and a row lock, so they hold until the commit;
+/// `None` when the row is missing.
 fn load_current_item_tx(
     tx: &mut postgres::Transaction<'_>,
     bank_id: &str,
     item_id: &str,
 ) -> Result<Option<(Option<String>, Option<String>, Option<String>)>, AmError> {
+    // The subject is read first only to name its lock.
+    let subject: Option<String> = tx
+        .query_opt(
+            "SELECT subject_id FROM items WHERE id = $1 AND bank_id = $2",
+            &[&item_id, &bank_id],
+        )
+        .am("distilled unit current item subject pg")?
+        .and_then(|r| r.get(0));
+    if let Some(subject) = subject {
+        lock_subject_write_tx(tx, &subject)?;
+    }
     let row = tx
         .query_opt(
-            "SELECT content_ciphertext, subject_id, tx_until FROM items WHERE id = $1 AND bank_id = $2",
+            "SELECT content_ciphertext, subject_id, tx_until FROM items
+             WHERE id = $1 AND bank_id = $2 FOR UPDATE",
             &[&item_id, &bank_id],
         )
         .am("distilled unit current item load pg")?;
@@ -244,8 +257,8 @@ fn load_current_item_tx(
 /// are preserved byte for byte; only the snapshot projection moves.
 ///
 /// Returns `Ok(false)` when the row is unreadable — no ciphertext, no
-/// subject, a closed row, or a body that will not decrypt: the unit is dead
-/// and its record must stay untouched.
+/// subject, a closed row, an erased subject, or a body that will not decrypt:
+/// the unit is dead and its record must stay untouched.
 pub(crate) fn reproject_snapshot_tx(
     tx: &mut postgres::Transaction<'_>,
     kms: &dyn crate::dek::DekProvider,
@@ -262,9 +275,9 @@ pub(crate) fn reproject_snapshot_tx(
     let Some(subject) = subject else {
         return Ok(false);
     };
-    if tx_until.is_some() {
-        // The current revision row was closed outside reconciliation (an
-        // operator correction superseded it): historical row, never rewritten.
+    // A row closed outside reconciliation (an operator correction) is history,
+    // and an erased subject seals nothing more: neither is rewritten.
+    if tx_until.is_some() || subject_is_shredded_postgres_tx(tx, &record.bank_id, &subject)? {
         return Ok(false);
     }
     // An unreadable body is a dead unit, exactly like a purged or shredded
@@ -278,10 +291,11 @@ pub(crate) fn reproject_snapshot_tx(
         Err(err) if crate::content_read_errors::is_unreadable_content(&err) => return Ok(false),
         Err(err) => return Err(err),
     };
+    let slot = subject_slot_postgres(tx, &record.bank_id, &subject)?;
     let sealed = seal_dual_content(
         kms,
         &item_id,
-        &subject,
+        &slot,
         Some(snapshot_projection(record)),
         dual.gist,
         dual.context,
@@ -307,11 +321,11 @@ impl PostgresStore {
         item.validate()?;
         record.validate_for_item(item)?;
         require_actor(actor)?;
-        let dek_ref = self.kms().ensure_dek(&item.subject_id)?;
-        let cipher = seal_dual(self.kms().as_ref(), &item.id, &item.subject_id, item)?;
         self.with_client(|client| {
             let mut tx = client.transaction().am("distilled unit commit begin pg")?;
-            crate::postgres_memory::create_memory_item_tx(&mut tx, item, &cipher, &dek_ref, actor)?;
+            let key = self.subject_key(&mut tx, &item.bank_id, &item.subject_id)?;
+            let cipher = seal_dual(self.kms().as_ref(), &item.id, &key.slot, item)?;
+            create_memory_item_tx(&mut tx, item, &cipher, &key.dek_ref, actor)?;
             insert_tx(&mut tx, record)?;
             tx.commit().am("distilled unit commit pg")?;
             Ok(())
@@ -350,18 +364,12 @@ impl PostgresStore {
     ) -> Result<(), AmError> {
         validate_revision(record, new_item)?;
         require_actor(actor)?;
-        let dek_ref = self.kms().ensure_dek(&new_item.subject_id)?;
-        let cipher = seal_dual(
-            self.kms().as_ref(),
-            &new_item.id,
-            &new_item.subject_id,
-            new_item,
-        )?;
         let ts = record.distilled_at.clone();
-        let prior_id = revision_prior_id(record)?;
         self.with_client(|client| {
             let mut tx = client.transaction().am("distilled revision begin pg")?;
-            lock_subject_write_tx(&mut tx, &new_item.subject_id)?;
+            let key = self.subject_key(&mut tx, &new_item.bank_id, &new_item.subject_id)?;
+            let cipher = seal_dual(self.kms().as_ref(), &new_item.id, &key.slot, new_item)?;
+            let prior_id = revision_prior_id(record)?;
             let (prior_from, prior_valid_from): (String, String) = tx
                 .query_opt(
                     "SELECT tx_from, valid_from FROM items WHERE id = $1 AND bank_id = $2",
@@ -389,9 +397,7 @@ impl PostgresStore {
             // The item-create transaction body handles subject keys, the audit
             // row, and the index enqueue; the lineage column points at the
             // closed prior, mirroring the correction insert.
-            crate::postgres_memory::create_memory_item_tx(
-                &mut tx, new_item, &cipher, &dek_ref, actor,
-            )?;
+            create_memory_item_tx(&mut tx, new_item, &cipher, &key.dek_ref, actor)?;
             tx.execute(
                 "UPDATE items SET corrects_item_id = $1 WHERE id = $2 AND bank_id = $3",
                 &[&prior_id, &new_item.id, &record.bank_id],
@@ -433,6 +439,10 @@ pub(crate) mod postgres_distilled_unit_tests;
 #[cfg(test)]
 #[path = "postgres_distilled_unit_cas_tests.rs"]
 mod postgres_distilled_unit_cas_tests;
+
+#[cfg(test)]
+#[path = "postgres_distilled_unit_lock_tests.rs"]
+mod postgres_distilled_unit_lock_tests;
 
 #[cfg(test)]
 #[path = "postgres_distilled_unit_close_stamp_tests.rs"]

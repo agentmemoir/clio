@@ -10,6 +10,7 @@
 //!
 //! ## Owns
 //! - The cascade loop over one bank's records (`cascade_source_removed_tx`)
+//! - The subject locks the discard takes for it (`lock_cascade_subjects_tx`)
 //! - The audit id disambiguator the cascade needs to stay unique per bank
 //!
 //! ## Does not own
@@ -26,12 +27,47 @@
 
 use crate::migrate::IntoAmError;
 use crate::postgres_distilled_unit::{list_tx, reproject_snapshot_tx, update_record_tx};
+use crate::postgres_memory::lock_subject_write_tx;
 use clio_types::AmError;
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Audit-id disambiguator: two cascade events in one millisecond must not
 /// collide on the `audit_events.id` primary key.
 static CASCADE_AUDIT_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Take the write lock of every subject the discard of `removed_id` reads: its
+/// own and that of each affected unit's current item. The discard calls this
+/// before it locks a row, because an erasure or an item write holds its subject
+/// lock while it waits for rows.
+pub(crate) fn lock_cascade_subjects_tx(
+    tx: &mut postgres::Transaction<'_>,
+    bank_id: &str,
+    removed_id: &str,
+) -> Result<(), AmError> {
+    let mut item_ids = vec![removed_id.to_owned()];
+    item_ids.extend(
+        list_tx(&mut *tx, bank_id)?
+            .iter()
+            .filter(|record| record.claim_ids().contains(removed_id))
+            .map(|record| record.current_revision_item_id()),
+    );
+    // A set, so the locks are taken in the order every other caller uses.
+    let subjects: BTreeSet<String> = tx
+        .query(
+            "SELECT subject_id FROM items
+             WHERE bank_id = $1 AND id = ANY($2) AND subject_id IS NOT NULL",
+            &[&bank_id, &item_ids],
+        )
+        .am("distilled cascade subjects pg")?
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    for subject_id in &subjects {
+        lock_subject_write_tx(tx, subject_id)?;
+    }
+    Ok(())
+}
 
 /// Operations-removal cascade, inside the discard transaction: every unit in
 /// the bank whose claim set contains the removed item drops that id from its
@@ -96,3 +132,7 @@ pub(crate) fn cascade_source_removed_tx(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "postgres_distilled_cascade_tests.rs"]
+mod postgres_distilled_cascade_tests;

@@ -24,7 +24,7 @@
 use crate::copy_owner::{CopyOwnerStore, CopyTable, OwnedCopy};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
-use crate::postgres_memory::{lock_subject_write_tx, subject_is_shredded_postgres_tx};
+use crate::postgres_subject_slot::subject_is_shredded_postgres_tx;
 use crate::postgres_sync_rows::{limit_i64, read_dlq_row, read_journal_row};
 use crate::sync_store::{DLQ_COLS, JOURNAL_COLS, SyncDeadLetterRow, SyncJournalRow};
 use crate::triple_cipher::object_matches;
@@ -109,18 +109,28 @@ impl CopyOwnerStore for PostgresStore {
             let mut tx = client.transaction().am("copy owner begin")?;
             // An erasure holds its subject's lock until its purge commits, so an
             // erasure that did not see an owner written here is seen here. The
-            // sorted order keeps two of these transactions from deadlocking.
-            let mut erased: BTreeMap<&str, bool> = copies
+            // marker check takes that lock; the (subject, bank) order takes the
+            // locks in subject order, which keeps two of these transactions from
+            // deadlocking.
+            let mut erased: BTreeMap<(&str, &str), bool> = copies
                 .iter()
-                .flat_map(|copy| &copy.owner.subjects)
-                .map(|subject| (subject.as_str(), false))
+                .flat_map(|copy| {
+                    let bank = copy.bank_id.as_str();
+                    let subjects = copy.owner.subjects.iter();
+                    subjects.map(move |subject| ((subject.as_str(), bank), false))
+                })
                 .collect();
-            for (subject, shredded) in &mut erased {
-                lock_subject_write_tx(&mut tx, subject)?;
-                *shredded = subject_is_shredded_postgres_tx(&mut tx, subject)?;
+            for (&(subject, bank), shredded) in &mut erased {
+                *shredded = subject_is_shredded_postgres_tx(&mut tx, bank, subject)?;
             }
             for copy in copies {
-                if copy.owner.subjects.iter().any(|s| erased[s.as_str()]) {
+                let bank = copy.bank_id.as_str();
+                if copy
+                    .owner
+                    .subjects
+                    .iter()
+                    .any(|s| erased[&(s.as_str(), bank)])
+                {
                     tx.execute(
                         &format!("{} {row} AND {needs_owner}", table.blank()),
                         &[&copy.bank_id, &copy.sync_mutation_id],
