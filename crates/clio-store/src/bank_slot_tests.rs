@@ -13,9 +13,12 @@
 
 use super::*;
 use crate::compliance_store::ComplianceStore;
+use crate::db_url::postgres_url_from_env;
 use crate::dek::LocalDevKms;
 use crate::embedding_space::embedding_space_pg_space_tests::item;
 use crate::erase_test_support::spec;
+use crate::pg_scoped_schema::ScopedSchema;
+use crate::postgres::PostgresStore;
 use crate::sqlite::SqliteStore;
 use crate::store::Store;
 use clio_types::{BANK_KEY_SLOT_PREFIX, SUBJECT_BANK_KEY_SLOT_PREFIX};
@@ -76,10 +79,27 @@ fn an_erasure_is_refused_for_this_stores_pair_slot_which_the_key_store_takes() {
 }
 
 #[test]
-fn a_write_and_an_erasure_refuse_a_pair_slot_and_take_a_bare_prefix_id() {
+fn sqlite_refuses_a_pair_slot_and_erases_every_id_it_can_write() {
     let kms = Arc::new(LocalDevKms::new());
     let store = SqliteStore::open_in_memory(Arc::clone(&kms) as Arc<dyn DekProvider>).unwrap();
-    let slot = subject_bank_slot(kms.as_ref(), "bank-a", "alice").unwrap();
+    refuses_a_pair_slot_and_erases_every_id_it_can_write(&store, &kms);
+}
+
+#[test]
+fn postgres_refuses_a_pair_slot_and_erases_every_id_it_can_write() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&postgres_url_from_env());
+    let kms = Arc::new(LocalDevKms::new());
+    let store =
+        PostgresStore::open(schema.url(), Arc::clone(&kms) as Arc<dyn DekProvider>).unwrap();
+    refuses_a_pair_slot_and_erases_every_id_it_can_write(&store, &kms);
+}
+
+fn refuses_a_pair_slot_and_erases_every_id_it_can_write(
+    store: &(impl Store + ComplianceStore),
+    kms: &LocalDevKms,
+) {
+    let slot = subject_bank_slot(kms, "bank-a", "alice").unwrap();
     let mut written = item("item-pair", "bank-a");
     written.subject_id.clone_from(&slot);
     let err = store
@@ -91,12 +111,27 @@ fn a_write_and_an_erasure_refuse_a_pair_slot_and_take_a_bare_prefix_id() {
         .expect_err("the erasure is refused");
     assert_eq!(err.code, ErrorCode::InvalidArgument, "{}", err.message);
 
-    // An id that only starts with the prefix is a subject like any other.
-    let bare = format!("{SUBJECT_BANK_KEY_SLOT_PREFIX}bank-a:alice");
-    written.subject_id.clone_from(&bare);
-    store.create_memory_item(&written, "actor").expect("write");
-    store
-        .erase_subject(&spec("bank-a", &bare, "req-bare"))
-        .expect("erasure");
-    assert!(kms.dek_destroyed(&bare).unwrap());
+    // An id that only starts like a slot name is a subject like any other, also
+    // with this store's tag.
+    let tag = kms.bank_slot_tag().unwrap().expect("a tag");
+    for (index, rest) in [
+        "bank-a:alice".to_owned(),
+        format!("{tag}:alice"),
+        format!("{tag}:+6:bank-a:alice"),
+        format!("{tag}:06:bank-a:alice"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("{SUBJECT_BANK_KEY_SLOT_PREFIX}{rest}");
+        written.id = format!("item-{index}");
+        written.subject_id.clone_from(&id);
+        store
+            .create_memory_item(&written, "actor")
+            .unwrap_or_else(|e| panic!("write {id}: {}", e.message));
+        store
+            .erase_subject(&spec("bank-a", &id, &format!("req-{index}")))
+            .unwrap_or_else(|e| panic!("erase {id}: {}", e.message));
+        assert!(kms.dek_destroyed(&id).unwrap(), "{id}");
+    }
 }

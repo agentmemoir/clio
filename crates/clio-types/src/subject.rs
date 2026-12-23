@@ -72,10 +72,12 @@ pub fn subject_bank_key_slot(tag: &str, bank_id: &str, subject_id: &str) -> Stri
 }
 
 /// True when `id` names a slot of a bank and subject in the key store whose tag
-/// is `tag`, in any letter case.
+/// is `tag`, in any letter case. [`validate_subject_id`] refuses every such id,
+/// so an erasure that refuses them leaves no writable id behind.
 #[must_use]
 pub fn names_subject_bank_slot(tag: &str, id: &str) -> bool {
-    starts_with_ignore_case(id, &format!("{SUBJECT_BANK_KEY_SLOT_PREFIX}{tag}:"))
+    let head = format!("{SUBJECT_BANK_KEY_SLOT_PREFIX}{tag}:");
+    starts_with_ignore_case(id, &head) && is_pair(&id[head.len()..])
 }
 
 /// True when `id` starts with `head` in any letter case, so no subject id
@@ -85,16 +87,26 @@ fn starts_with_ignore_case(id: &str, head: &str) -> bool {
         .is_some_and(|start| start.eq_ignore_ascii_case(head))
 }
 
-/// True when `rest`, the part of a name after [`SUBJECT_BANK_KEY_SLOT_PREFIX`],
-/// is a tag, the byte length of the bank id, the bank id and the subject id,
-/// with no part blank.
-fn is_pair_slot_body(rest: &str) -> bool {
-    let parts = rest.split_once(':').and_then(|(tag, rest)| {
-        let (length, rest) = rest.split_once(':')?;
-        let (bank_id, rest) = rest.split_at_checked(length.parse().ok()?)?;
-        Some([tag, bank_id, rest.strip_prefix(':')?])
+/// True when `rest`, the part of a name after the tag, is what
+/// [`subject_bank_key_slot`] writes there: the byte length of the bank id as
+/// that function prints it, the bank id, and the subject id. The bank id may be
+/// blank, because a write takes a bank id of spaces. The subject id may not,
+/// because no write takes one.
+fn is_pair(rest: &str) -> bool {
+    let subject_id = rest.split_once(':').and_then(|(digits, rest)| {
+        let length: usize = digits.parse().ok()?;
+        let (_, rest) = rest.split_at_checked(length)?;
+        rest.strip_prefix(':')
+            .filter(|_| length.to_string() == digits)
     });
-    parts.is_some_and(|parts| parts.iter().all(|part| !part.trim().is_empty()))
+    subject_id.is_some_and(|id| !id.trim().is_empty())
+}
+
+/// True when `rest`, the part of a name after [`SUBJECT_BANK_KEY_SLOT_PREFIX`],
+/// is a tag that is not blank and a pair.
+fn is_pair_slot_body(rest: &str) -> bool {
+    rest.split_once(':')
+        .is_some_and(|(tag, pair)| !tag.trim().is_empty() && is_pair(pair))
 }
 
 /// True when `id` has the shape of a slot name of a bank and subject in any

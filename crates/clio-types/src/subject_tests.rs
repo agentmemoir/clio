@@ -145,6 +145,11 @@ fn only_a_slot_with_the_store_tag_names_its_pair_slot() {
     let own = subject_bank_key_slot("t1", "bank-a", "alice");
     assert!(names_subject_bank_slot("t1", &own));
     assert!(names_subject_bank_slot("t1", &own.to_uppercase()));
+    for bank_id in ["", "  "] {
+        let slot = subject_bank_key_slot("t1", bank_id, "alice");
+        assert!(names_subject_bank_slot("t1", &slot), "{slot:?}");
+        validate_key_slot(&slot).unwrap_or_else(|e| panic!("{slot:?}: {}", e.message));
+    }
     assert!(!names_bank_slot("t1", &own));
     for other in [
         subject_bank_key_slot("t2", "bank-a", "alice"),
@@ -162,6 +167,8 @@ fn a_subject_id_with_the_shape_of_a_pair_slot_is_refused_on_write() {
         subject_bank_key_slot("t1", "bank-a", "alice"),
         subject_bank_key_slot("t1", "é:1", "a:b"),
         subject_bank_key_slot("t1", "bank-a", "alice").to_uppercase(),
+        subject_bank_key_slot("t1", "", "alice"),
+        subject_bank_key_slot("t1", "  ", "alice"),
     ] {
         let err = validate_subject_id(&id).expect_err("refused");
         assert_eq!(err.code, ErrorCode::InvalidArgument, "{id:?}");
@@ -182,10 +189,15 @@ fn an_id_that_only_starts_with_the_pair_prefix_stays_a_subject_id() {
         "t1:1:bank:alice",
         "t1:1:é:alice",
         ":1:b:alice",
-        "t1:1: :alice",
+        "t1:+1:b:alice",
+        "t1:01:b:alice",
+        "t1:00::alice",
         "t1:1:b:",
+        "t1:1:b: ",
     ] {
         let id = SUBJECT_BANK_KEY_SLOT_PREFIX.to_owned() + rest;
+        // Also with this store's own tag: the store erases what it can write.
+        assert!(!names_subject_bank_slot("t1", &id), "{id:?}");
         for rule in [
             validate_subject_id,
             validate_erasure_subject_id,
