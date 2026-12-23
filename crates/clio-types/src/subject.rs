@@ -10,6 +10,7 @@
 //! - `validate_subject_id` and the reserved key-slot ids it refuses
 //! - `validate_erasure_subject_id`, the wider rule an erasure follows
 //! - `bank_key_slot`, the key-slot name of a bank's own key
+//! - `subject_bank_key_slot`, the key-slot name of a bank's key for a subject
 //!
 //! ## Does not own
 //! - Which records carry a subject id (`item`, `history`, `belief`)
@@ -37,6 +38,11 @@ pub const BLIND_INDEX_KEY_SUBJECT: &str = "__clio_lexical_blind_index_v1";
 /// bank's key, and erasing a subject never destroys one.
 pub const BANK_KEY_SLOT_PREFIX: &str = "__clio_bank_key_v1:";
 
+/// Prefix of the key-slot name of one bank's key for one subject. Only the full
+/// shape of such a name is reserved: released stores may hold subjects that
+/// merely start with this prefix, and those stay writable and erasable.
+pub const SUBJECT_BANK_KEY_SLOT_PREFIX: &str = "__clio_subject_bank_key_v1:";
+
 /// The key-slot name of one bank's own key in a key store whose bank-slot tag
 /// is `tag`.
 ///
@@ -51,26 +57,70 @@ pub fn bank_key_slot(tag: &str, bank_id: &str) -> String {
 /// any letter case.
 #[must_use]
 pub fn names_bank_slot(tag: &str, id: &str) -> bool {
-    let head = bank_key_slot(tag, "");
+    starts_with_ignore_case(id, &bank_key_slot(tag, ""))
+}
+
+/// The key-slot name of `bank_id`'s own key for `subject_id` in a key store
+/// whose bank-slot tag is `tag`.
+///
+/// The bank id carries its length in bytes, so two different pairs never give
+/// one name, whatever characters the two ids hold.
+#[must_use]
+pub fn subject_bank_key_slot(tag: &str, bank_id: &str, subject_id: &str) -> String {
+    let length = bank_id.len();
+    format!("{SUBJECT_BANK_KEY_SLOT_PREFIX}{tag}:{length}:{bank_id}:{subject_id}")
+}
+
+/// True when `id` names a slot of a bank and subject in the key store whose tag
+/// is `tag`, in any letter case.
+#[must_use]
+pub fn names_subject_bank_slot(tag: &str, id: &str) -> bool {
+    starts_with_ignore_case(id, &format!("{SUBJECT_BANK_KEY_SLOT_PREFIX}{tag}:"))
+}
+
+/// True when `id` starts with `head` in any letter case, so no subject id
+/// differs from a slot name by letter case alone.
+fn starts_with_ignore_case(id: &str, head: &str) -> bool {
     id.get(..head.len())
-        .is_some_and(|start| start.eq_ignore_ascii_case(&head))
+        .is_some_and(|start| start.eq_ignore_ascii_case(head))
 }
 
-/// True when `id` starts with [`BANK_KEY_SLOT_PREFIX`] in any letter case, so
-/// no subject id differs from a bank slot name by letter case alone.
-fn has_bank_slot_prefix(id: &str) -> bool {
-    id.get(..BANK_KEY_SLOT_PREFIX.len())
-        .is_some_and(|head| head.eq_ignore_ascii_case(BANK_KEY_SLOT_PREFIX))
+/// True when `rest`, the part of a name after [`SUBJECT_BANK_KEY_SLOT_PREFIX`],
+/// is a tag, the byte length of the bank id, the bank id and the subject id,
+/// with no part blank.
+fn is_pair_slot_body(rest: &str) -> bool {
+    let parts = rest.split_once(':').and_then(|(tag, rest)| {
+        let (length, rest) = rest.split_once(':')?;
+        let (bank_id, rest) = rest.split_at_checked(length.parse().ok()?)?;
+        Some([tag, bank_id, rest.strip_prefix(':')?])
+    });
+    parts.is_some_and(|parts| parts.iter().all(|part| !part.trim().is_empty()))
 }
 
-/// Refuse a key-slot name that is neither a valid subject id nor a bank slot.
+/// True when `id` has the shape of a slot name of a bank and subject in any
+/// key store, its prefix in any letter case.
+fn is_pair_slot_name(id: &str) -> bool {
+    starts_with_ignore_case(id, SUBJECT_BANK_KEY_SLOT_PREFIX)
+        && is_pair_slot_body(&id[SUBJECT_BANK_KEY_SLOT_PREFIX.len()..])
+}
+
+/// Refuse a key-slot name that is neither a valid subject id, nor a bank slot,
+/// nor a slot of a bank and subject.
 ///
 /// A bank slot is the prefix, a tag that is not empty, `:`, and a bank id that
-/// is not blank. Every other name must pass [`validate_subject_id`].
+/// is not blank. A slot of a bank and subject is what
+/// [`subject_bank_key_slot`] builds. Every other name must pass
+/// [`validate_subject_id`].
 ///
 /// # Errors
-/// [`ErrorCode::InvalidArgument`] when the name is neither.
+/// [`ErrorCode::InvalidArgument`] when the name is none of them.
 pub fn validate_key_slot(slot: &str) -> Result<(), AmError> {
+    if slot
+        .strip_prefix(SUBJECT_BANK_KEY_SLOT_PREFIX)
+        .is_some_and(is_pair_slot_body)
+    {
+        return Ok(());
+    }
     match slot
         .strip_prefix(BANK_KEY_SLOT_PREFIX)
         .and_then(|rest| rest.split_once(':'))
@@ -89,7 +139,8 @@ pub fn validate_key_slot(slot: &str) -> Result<(), AmError> {
 ///
 /// # Errors
 /// [`ErrorCode::InvalidArgument`] when the id is empty, only whitespace, is
-/// [`BLIND_INDEX_KEY_SUBJECT`], or starts with [`BANK_KEY_SLOT_PREFIX`].
+/// [`BLIND_INDEX_KEY_SUBJECT`], starts with [`BANK_KEY_SLOT_PREFIX`], or has
+/// the shape of a slot name of a bank and subject.
 pub fn validate_subject_id(subject_id: &str) -> Result<(), AmError> {
     if subject_id.trim().is_empty() {
         return Err(AmError::new(
@@ -97,7 +148,10 @@ pub fn validate_subject_id(subject_id: &str) -> Result<(), AmError> {
             "subject_id is required",
         ));
     }
-    if subject_id == BLIND_INDEX_KEY_SUBJECT || has_bank_slot_prefix(subject_id) {
+    if subject_id == BLIND_INDEX_KEY_SUBJECT
+        || starts_with_ignore_case(subject_id, BANK_KEY_SLOT_PREFIX)
+        || is_pair_slot_name(subject_id)
+    {
         return Err(AmError::new(
             ErrorCode::InvalidArgument,
             "subject_id names a reserved key slot",
@@ -109,16 +163,16 @@ pub fn validate_subject_id(subject_id: &str) -> Result<(), AmError> {
 /// Refuse a subject id that no erasure may name.
 ///
 /// An erasure accepts every id [`validate_subject_id`] accepts, and also an id
-/// that starts with [`BANK_KEY_SLOT_PREFIX`]: an earlier build stored such
-/// ids, and they must stay erasable. A bank slot carries its key store's
-/// random tag, so such an id names no bank slot; the store refuses an id that
-/// names one of its own bank slots.
+/// that starts with [`BANK_KEY_SLOT_PREFIX`] or has the shape of a slot name
+/// of a bank and subject: an earlier build could store such ids, and they must
+/// stay erasable. A slot carries its key store's random tag, so such an id
+/// names no slot; the store refuses an id that names one of its own slots.
 ///
 /// # Errors
 /// [`ErrorCode::InvalidArgument`] when the id is empty, only whitespace, or
 /// is [`BLIND_INDEX_KEY_SUBJECT`].
 pub fn validate_erasure_subject_id(subject_id: &str) -> Result<(), AmError> {
-    if has_bank_slot_prefix(subject_id) {
+    if starts_with_ignore_case(subject_id, BANK_KEY_SLOT_PREFIX) || is_pair_slot_name(subject_id) {
         return Ok(());
     }
     validate_subject_id(subject_id)

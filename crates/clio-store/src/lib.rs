@@ -237,7 +237,7 @@ pub use audit_model::{
     AuditTrailEntry, BeliefConfidencePoint, CorrectionOutcome, CorrectionSpec, ItemAuditTrail,
     ItemRevision,
 };
-pub use bank_slot::bank_slot;
+pub use bank_slot::{bank_slot, subject_bank_slot};
 pub use batch_model::{BatchStore, BatchWrite, MAX_BATCH_OPS};
 pub use belief_store::BeliefStore;
 pub use belief_subject::keyed_generated_subject;

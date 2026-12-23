@@ -108,3 +108,51 @@ fn sql_assets_and_error_mappers() {
         crate::db_url::DEFAULT_DATABASE_URL
     );
 }
+
+#[test]
+fn an_open_creates_the_empty_pair_key_table_and_a_second_open_changes_nothing() {
+    let dir = crate::test_unique::scratch_dir("subject-bank-keys");
+    let path = dir.join("clio.db");
+    let open = || {
+        let kms = std::sync::Arc::new(crate::dek::LocalDevKms::new());
+        crate::sqlite::SqliteStore::open(&path, kms).expect("open")
+    };
+    // The row count of the table, and every statement of the schema.
+    let state = |store: &crate::sqlite::SqliteStore| {
+        store.with_conn(|conn| {
+            conn.query_row(
+                "SELECT (SELECT COUNT(*) FROM subject_bank_keys),
+                        group_concat(sql, ';' ORDER BY name)
+                   FROM sqlite_master",
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )
+            .am("read schema")
+        })
+    };
+
+    let new = open();
+    let created = state(&new).expect("a new database has the table");
+    assert_eq!(created.0, 0);
+    // A database from a build without the table.
+    new.test_execute("DROP TABLE subject_bank_keys").unwrap();
+    drop(new);
+    assert_eq!(state(&open()).expect("the open adds it"), created);
+    assert_eq!(state(&open()).expect("a second open"), created);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn the_pair_key_table_holds_one_row_per_pair_with_a_known_status() {
+    let kms = std::sync::Arc::new(crate::dek::LocalDevKms::new());
+    let store = crate::sqlite::SqliteStore::open_in_memory(kms).expect("open");
+    let insert = |status: &str| {
+        store.test_execute(&format!(
+            "INSERT INTO subject_bank_keys (bank_id, subject_id, slot, dek_ref, status, created_at)
+             VALUES ('b', 's', 'slot', 'ref', '{status}', 't')"
+        ))
+    };
+    assert!(insert("gone").is_err(), "only active or shredded");
+    insert("active").expect("first row of the pair");
+    assert!(insert("shredded").is_err(), "one row per bank and subject");
+}
