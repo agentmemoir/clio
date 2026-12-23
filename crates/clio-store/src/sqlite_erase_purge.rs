@@ -7,7 +7,7 @@
 //! selecting erased rows and deleting derived index rows per bank.
 //!
 //! ## Owns
-//! - SQLite item/bank selection for erasure
+//! - SQLite item selection for erasure
 //! - The SQLite derived-row purge orchestration (FTS/outbox, assoc edges,
 //!   MemTree); the vector leg routes through the seam (`vector_backend`)
 //! - The SQLite persona-context purge for the erasure lifecycle
@@ -62,20 +62,6 @@ pub(crate) fn select_items(
         })
         .am("erase items query")?;
     rows.collect::<Result<Vec<_>, _>>().am("erase items rows")
-}
-
-/// Every bank (including the requesting one) holding items for the subject.
-pub(crate) fn select_subject_banks(
-    tx: &rusqlite::Transaction<'_>,
-    subject_id: &str,
-) -> Result<Vec<String>, AmError> {
-    let mut stmt = tx
-        .prepare("SELECT DISTINCT bank_id FROM items WHERE subject_id = ?1 ORDER BY bank_id")
-        .am("erase banks prepare")?;
-    let rows = stmt
-        .query_map(params![subject_id], |r| r.get(0))
-        .am("erase banks query")?;
-    rows.collect::<Result<Vec<_>, _>>().am("erase banks rows")
 }
 
 /// Whether the bank holds erasable persona content. Persona context is

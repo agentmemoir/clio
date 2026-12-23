@@ -117,7 +117,12 @@ impl ComplianceStore for MockEraseStore {
         ))
     }
 
-    fn subject_dek_destroyed(&self, _subject_id: &str) -> Result<bool, clio_types::AmError> {
+    fn subject_dek_destroyed(
+        &self,
+        bank_id: &str,
+        _subject_id: &str,
+    ) -> Result<bool, clio_types::AmError> {
+        assert_eq!(bank_id, "mock-bank", "the key of the erased bank is probed");
         Ok(*self.destroyed.lock().expect("mock"))
     }
 
@@ -275,7 +280,7 @@ fn a_failed_journal_write_refuses_the_erasure_before_any_store_effect() {
     assert!(sink.events().is_empty(), "{:?}", sink.events());
     assert!(
         !store
-            .subject_dek_destroyed(&subject)
+            .subject_dek_destroyed(&bank, &subject)
             .expect("probe the subject's key"),
         "the subject's key must survive a refused erasure"
     );

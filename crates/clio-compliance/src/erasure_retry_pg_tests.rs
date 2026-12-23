@@ -92,7 +92,7 @@ impl ComplianceStore for PgEffectFault {
         })
     }
 
-    fn subject_dek_destroyed(&self, _: &str) -> Result<bool, AmError> {
+    fn subject_dek_destroyed(&self, _: &str, _: &str) -> Result<bool, AmError> {
         Ok(false)
     }
 
@@ -174,7 +174,7 @@ fn postgres_an_intent_write_failure_refuses_before_the_effect() {
     assert!(
         !fixture
             .store
-            .subject_dek_destroyed(&attempt.subject)
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
             .expect("key"),
         "a failed intent loses no key"
     );
@@ -231,7 +231,7 @@ fn postgres_a_same_scope_repeat_is_idempotent() {
     assert!(
         fixture
             .store
-            .subject_dek_destroyed(&attempt.subject)
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
             .expect("key"),
         "the key stays destroyed"
     );

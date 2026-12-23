@@ -115,7 +115,7 @@ fn principal_label(ctx: &OpContext) -> Option<String> {
 
 #[cfg(test)]
 #[path = "erase_tests.rs"]
-mod erase_tests;
+pub(crate) mod erase_tests;
 
 #[cfg(test)]
 #[path = "erase_failure_tests.rs"]
@@ -263,7 +263,7 @@ pub fn erase_request(args: &EraseArgs<'_>) -> Result<EraseOutcome, AmError> {
             // rewrite; surface PROCESSING so the caller retries propagation.
             if args
                 .store
-                .subject_dek_destroyed(args.subject_id)
+                .subject_dek_destroyed(spec.bank_id, args.subject_id)
                 .unwrap_or(false)
             {
                 let subject_hash = sha256_hex(args.salt, args.subject_id);

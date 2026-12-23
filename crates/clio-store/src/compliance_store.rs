@@ -105,13 +105,13 @@ pub(crate) fn validate_spec(
 /// The one refusal of an erasure whose key store never sealed the subject.
 pub(crate) const ERASE_KEY_STORE_REFUSAL: &str = "this key store holds no key for the subject, so the erasure cannot destroy it; erase through the key store that sealed the subject (CLIO_KMS_FILE)";
 
-/// Refuse an erasure when the database keeps a live key row for the subject
-/// but the key store in use holds no slot for it.
+/// Refuse an erasure when the database keeps a live key row for the slot it
+/// destroys but the key store in use holds no key in it.
 ///
 /// Destroying an absent slot records a shred and reports success, while the
 /// key that sealed the subject stays in another key store (one database
 /// reached through two key-store paths) and the content stays readable there.
-/// A subject already marked shredded is not checked, so a retry after a shred
+/// A slot already marked shredded is not checked, so a retry after a shred
 /// stays idempotent.
 ///
 /// # Errors
@@ -119,10 +119,10 @@ pub(crate) const ERASE_KEY_STORE_REFUSAL: &str = "this key store holds no key fo
 /// read failure.
 pub(crate) fn require_sealing_key_store(
     kms: &dyn crate::DekProvider,
-    subject_id: &str,
+    slot: &str,
     live_key_row: bool,
 ) -> Result<(), AmError> {
-    if live_key_row && !kms.dek_held(subject_id)? {
+    if live_key_row && !kms.dek_held(slot)? {
         return Err(AmError::new(ErrorCode::Forbidden, ERASE_KEY_STORE_REFUSAL));
     }
     Ok(())
@@ -202,11 +202,16 @@ pub struct SubjectEraseOutcome {
 
 /// Persistence contract for the compliance erasure path.
 ///
-/// Implementations MUST commit the derived-row purge and the shredded
-/// `subject_keys` marker before they destroy the DEK, so a crash between the
-/// two leaves the subject closed for writes instead of a destroyed key with no
+/// Implementations MUST commit the derived-row purge and the shredded marker of
+/// the key slot before they destroy the DEK in it, so a crash between the two
+/// leaves the subject closed for writes instead of a destroyed key with no
 /// marker. They then insert the tombstone rows with no plaintext kept in the
 /// ledger.
+///
+/// SQLite erases the slot the requesting bank uses for the subject. A slot of
+/// that bank alone is erased with the bank's rows and leaves every other bank
+/// readable; the shared slot is erased with the rows of every bank that uses
+/// it. Postgres always erases the shared slot, with the rows of every bank.
 pub trait ComplianceStore: Send + Sync {
     /// Bank-scoped item identities belonging to a data subject (no content/DEK).
     ///
@@ -218,16 +223,18 @@ pub trait ComplianceStore: Send + Sync {
         subject_id: &str,
     ) -> Result<Vec<ItemIdentity>, AmError>;
 
-    /// Purge derived rows, mark the subject shredded, destroy its DEK, and write
-    /// tombstones.
+    /// Purge derived rows, mark the subject's key slot shredded, destroy its DEK,
+    /// and write tombstones.
     ///
     /// The purge and the marker commit before the DEK destruction, so a failure
     /// after that commit leaves the subject refused for later writes while the
     /// request stays retryable.
     ///
-    /// Returns [`clio_types::ErrorCode::NotFound`] when the subject has
-    /// neither items, nor a key record, nor persona context rows in the bank
-    /// (no invalid tombstone is written). Persona context is bank-scoped, so
+    /// Returns [`clio_types::ErrorCode::NotFound`] when the requesting bank has
+    /// neither items, nor beliefs, nor sync copies of the subject, nor persona
+    /// context rows, and the slot it uses has no key record (no invalid
+    /// tombstone is written). SQLite answers so also when another bank holds
+    /// the subject under a slot of its own. Persona context is bank-scoped, so
     /// a bank holding persona context rows is treated as holding erasable
     /// content and the erase proceeds with a context purge.
     ///
@@ -239,11 +246,12 @@ pub trait ComplianceStore: Send + Sync {
     /// Missing subject, validation, crypto, or storage failures.
     fn erase_subject(&self, spec: &SubjectEraseSpec<'_>) -> Result<SubjectEraseOutcome, AmError>;
 
-    /// True when the subject's DEK has already been destroyed (negative probe).
+    /// True when the DEK `bank_id` uses for the subject has already been destroyed
+    /// (negative probe). Postgres always probes the shared DEK.
     ///
     /// # Errors
     /// KMS provider failures other than a destroyed key.
-    fn subject_dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError>;
+    fn subject_dek_destroyed(&self, bank_id: &str, subject_id: &str) -> Result<bool, AmError>;
 
     /// Content-free tombstone rows written for one request (verification aid).
     ///
@@ -262,25 +270,44 @@ pub trait ComplianceStore: Send + Sync {
     fn list_tombstones(&self, bank_id: &str) -> Result<Vec<ComplianceTombstoneView>, AmError>;
 }
 
+/// One bank that holds a data subject, with the key slot it uses for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubjectBankSlot {
+    /// Bank isolation key.
+    pub bank_id: String,
+    /// Key-store slot name; the subject id when the bank uses the shared slot.
+    pub slot: String,
+}
+
 /// Read the live bank set an erasure fans out to for one data subject.
 ///
 /// Kept apart from [`ComplianceStore`] so the coordination seam can take the
 /// live set through a `dyn` object without forcing every existing
 /// `dyn ComplianceStore` test double to implement this method.
 pub trait BankScopeStore: Send + Sync {
-    /// The requesting bank plus every bank holding the subject's items,
-    /// sorted; read from the live items, never a configured list.
+    /// The banks an erasure from `bank_id` covers, sorted: that bank plus every
+    /// bank [`Self::subject_bank_set`] returns; read from the live rows, never a
+    /// configured list.
     ///
     /// # Errors
     /// Storage failures.
     fn erase_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError>;
 
-    /// Every bank holding the subject's items or beliefs, sorted, without the
-    /// requesting bank; empty when no bank holds the subject.
+    /// Every bank that holds the subject's items or beliefs under the key slot
+    /// `bank_id` uses, sorted. `bank_id` is in it only when it holds the subject;
+    /// the set is empty when no bank on that slot does. Postgres erases every
+    /// bank together, so there the set is every bank that holds the subject.
     ///
     /// # Errors
     /// Storage failures.
-    fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError>;
+    fn subject_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError>;
+
+    /// Every bank that holds the subject's items or beliefs, sorted, with the
+    /// key slot each one uses.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn subject_bank_slots(&self, subject_id: &str) -> Result<Vec<SubjectBankSlot>, AmError>;
 }
 
 /// `banks` (sorted) with `bank_id` added once, still sorted.
@@ -299,6 +326,10 @@ mod compliance_store_bank_scope_tests;
 #[cfg(test)]
 #[path = "compliance_store_context_store_tests.rs"]
 mod compliance_store_context_store_tests;
+
+#[cfg(test)]
+#[path = "erase_crash_window_fixtures.rs"]
+pub(crate) mod erase_crash_window_fixtures;
 
 #[cfg(test)]
 #[path = "erase_crash_window_tests.rs"]

@@ -89,7 +89,7 @@ fn sqlite_restart_keeps_the_durable_denial_and_the_journal_query_mints_no_key() 
     // the journal query too, so a query that minted a key would change it.
     assert!(
         store
-            .subject_dek_destroyed(DENIED_SUBJECT)
+            .subject_dek_destroyed(BANK, DENIED_SUBJECT)
             .expect("probe the denied slot"),
         "the destroyed slot is retained"
     );
@@ -132,7 +132,7 @@ fn sqlite_content_free_membership_passes_while_usable_key_material_refuses() {
     // and the ciphertext-only item row.
     assert!(
         store
-            .subject_dek_destroyed(DENIED_SUBJECT)
+            .subject_dek_destroyed(BANK, DENIED_SUBJECT)
             .expect("probe the denied slot"),
         "the destroyed slot is retained"
     );

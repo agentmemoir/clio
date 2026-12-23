@@ -84,7 +84,10 @@ fn subject_request_tools_agree_on_one_request_on_postgres() {
         "the retry commits the effect: {retried}"
     );
     assert!(
-        state.compliance.subject_dek_destroyed(SUBJECT).unwrap(),
+        state
+            .compliance
+            .subject_dek_destroyed(BANK, SUBJECT)
+            .unwrap(),
         "the retried erasure destroys the subject key on Postgres"
     );
 
@@ -177,7 +180,7 @@ fn subject_request_refusals_leave_the_request_unchanged_on_postgres() {
     assert!(
         !state
             .compliance
-            .subject_dek_destroyed("pg-subject-actor")
+            .subject_dek_destroyed(BANK, "pg-subject-actor")
             .unwrap(),
         "a refused retry destroys no key"
     );

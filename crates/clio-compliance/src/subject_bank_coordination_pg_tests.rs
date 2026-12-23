@@ -229,7 +229,10 @@ fn postgres_a_pending_peer_does_not_block_the_local_erasure_effect() {
     assert_eq!(outcome.status, "COMPLETED");
     assert_eq!(record, before, "the local effect never rewrites the record");
     assert!(
-        fixture.store.subject_dek_destroyed(SUBJECT).expect("key"),
+        fixture
+            .store
+            .subject_dek_destroyed(BANK_A, SUBJECT)
+            .expect("key"),
         "the effect destroys the key"
     );
     assert!(
@@ -294,7 +297,10 @@ fn postgres_a_joined_bank_refuses_before_any_erasure_effect() {
         coordinated_erase_request(&args, &record, &live).expect_err("a joined bank must refuse");
     assert_eq!(err.code, ErrorCode::Forbidden);
     assert!(
-        !fixture.store.subject_dek_destroyed(SUBJECT).expect("key"),
+        !fixture
+            .store
+            .subject_dek_destroyed(BANK_A, SUBJECT)
+            .expect("key"),
         "the refusal loses no key"
     );
     assert!(
@@ -343,7 +349,10 @@ fn postgres_a_departed_bank_refuses_before_any_erasure_effect() {
         coordinated_erase_request(&args, &record, &live).expect_err("a departed bank must refuse");
     assert_eq!(err.code, ErrorCode::Forbidden);
     assert!(
-        !fixture.store.subject_dek_destroyed(SUBJECT).expect("key"),
+        !fixture
+            .store
+            .subject_dek_destroyed(BANK_A, SUBJECT)
+            .expect("key"),
         "the refusal loses no key"
     );
 }
@@ -391,7 +400,10 @@ fn postgres_every_peer_acknowledged_completes_and_keeps_the_control_subject() {
         .expect("every coordinating bank confirmed");
     assert_eq!(outcome.status, "COMPLETED");
     assert!(
-        fixture.store.subject_dek_destroyed(SUBJECT).expect("key"),
+        fixture
+            .store
+            .subject_dek_destroyed(BANK_A, SUBJECT)
+            .expect("key"),
         "the erased subject's key is destroyed"
     );
     assert!(

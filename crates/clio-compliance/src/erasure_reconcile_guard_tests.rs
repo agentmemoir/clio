@@ -58,7 +58,9 @@ fn reconcile_keeps_a_destroyed_key_without_the_purge_pending() {
     assert_eq!(first.pending, vec![action_id(&attempt)]);
     assert!(first.settled.is_empty(), "{first:?}");
     assert!(
-        double.subject_dek_destroyed(&attempt.subject).expect("key"),
+        double
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
+            .expect("key"),
         "the first pass destroyed the key without committing the purge"
     );
     assert_eq!(
@@ -108,7 +110,9 @@ fn reconcile_settles_a_destroyed_key_whose_purge_is_pending_without_recreating_i
     kms.destroy_dek(&attempt.subject)
         .expect("the key destruction");
     assert!(
-        store.subject_dek_destroyed(&attempt.subject).expect("key"),
+        store
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
+            .expect("key"),
         "the key is destroyed and the purge has not run"
     );
     let sink = EraseVecSink::default();
@@ -182,7 +186,9 @@ fn reconcile_denial_refuses_a_later_flow_call() {
         "the denial settled the action"
     );
     assert!(
-        !store.subject_dek_destroyed(&attempt.subject).expect("key"),
+        !store
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
+            .expect("key"),
         "the refusal loses no key"
     );
     assert_eq!(
@@ -250,7 +256,9 @@ fn reconcile_refuses_a_resume_that_names_another_subject() {
         "no effect ran for the record's own subject either"
     );
     assert!(
-        !store.subject_dek_destroyed(&other_subject).expect("key"),
+        !store
+            .subject_dek_destroyed(&attempt.bank, &other_subject)
+            .expect("key"),
         "the refusal loses no key"
     );
     assert_eq!(

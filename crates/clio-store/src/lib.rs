@@ -197,6 +197,7 @@ mod sqlite_erase_fan_out;
 mod sqlite_erase_notes;
 mod sqlite_erase_purge;
 mod sqlite_erase_records;
+mod sqlite_erase_slot;
 mod sqlite_erase_triples;
 mod sqlite_history_read;
 mod sqlite_history_triple;
@@ -254,7 +255,8 @@ pub use belief_store::BeliefStore;
 pub use belief_subject::keyed_generated_subject;
 pub use bootstrap::{StoreBackend, StoreOpenOptions, open_store};
 pub use compliance_store::{
-    BankScopeStore, ComplianceStore, ComplianceTombstoneView, SubjectEraseOutcome, SubjectEraseSpec,
+    BankScopeStore, ComplianceStore, ComplianceTombstoneView, SubjectBankSlot, SubjectEraseOutcome,
+    SubjectEraseSpec,
 };
 pub use content_read_errors::is_unreadable_content;
 pub use continuous::ContinuousStore;

@@ -239,7 +239,7 @@ pub(crate) fn assert_erased(
     parent: &str,
     item_a: &str,
 ) {
-    assert!(cs.subject_dek_destroyed(subject).unwrap());
+    assert!(cs.subject_dek_destroyed(bank, subject).unwrap());
     assert_eq!(
         store.get_memory_item(bank, item_a).unwrap_err().code,
         ErrorCode::ErasedSubject
@@ -294,7 +294,7 @@ pub(crate) fn validation_arms(
         ErrorCode::InvalidArgument
     );
     // An empty subject id also reaches the KMS guard through the probe.
-    assert!(store.subject_dek_destroyed("").is_err());
+    assert!(store.subject_dek_destroyed(bank, "").is_err());
 }
 
 pub(crate) fn seed_hub(store: &dyn Store, bank: &str, subject: &str) -> String {

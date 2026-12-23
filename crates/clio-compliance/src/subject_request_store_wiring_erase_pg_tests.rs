@@ -119,7 +119,7 @@ fn postgres_a_new_subject_bank_write_after_confirmation_cannot_widen_the_erasure
     assert!(
         !fixture
             .store
-            .subject_dek_destroyed(&attempt.subject)
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
             .expect("key"),
         "the refusal loses no key"
     );
@@ -270,8 +270,8 @@ impl ComplianceStore for PgCountingErase<'_> {
         self.inner.erase_subject(spec)
     }
 
-    fn subject_dek_destroyed(&self, subject: &str) -> Result<bool, AmError> {
-        self.inner.subject_dek_destroyed(subject)
+    fn subject_dek_destroyed(&self, bank: &str, subject: &str) -> Result<bool, AmError> {
+        self.inner.subject_dek_destroyed(bank, subject)
     }
 
     fn read_tombstones(
@@ -366,7 +366,7 @@ fn postgres_a_partial_erasure_retry_never_reports_completion_early() {
     assert!(
         fixture
             .store
-            .subject_dek_destroyed(&attempt.subject)
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
             .expect("key"),
         "the fault destroys the key after the purge commits"
     );

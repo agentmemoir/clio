@@ -121,7 +121,9 @@ fn postgres_reconcile_keeps_a_destroyed_key_without_the_purge_pending() {
     assert_eq!(first.pending, vec![action_id.clone()]);
     assert!(first.settled.is_empty(), "{first:?}");
     assert!(
-        double.subject_dek_destroyed(&attempt.subject).expect("key"),
+        double
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
+            .expect("key"),
         "the first pass destroyed the key without committing the purge"
     );
     assert_eq!(
@@ -196,7 +198,7 @@ fn postgres_a_racing_intent_write_resumes_without_a_second_effect() {
     assert!(
         fixture
             .store
-            .subject_dek_destroyed(&attempt.subject)
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
             .expect("key"),
         "the completed race destroys the key, as the SQLite twin pins"
     );
@@ -264,7 +266,7 @@ fn postgres_a_duplicate_call_after_completion_adds_no_second_effect() {
     assert!(
         !fixture
             .store
-            .subject_dek_destroyed(&attempt.subject)
+            .subject_dek_destroyed(&attempt.bank, &attempt.subject)
             .map(|destroyed| !destroyed)
             .expect("key"),
         "the duplicate recreates no key"

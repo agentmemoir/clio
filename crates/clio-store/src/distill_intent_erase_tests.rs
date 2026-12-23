@@ -183,7 +183,7 @@ fn suite_subject_erasure_retains_the_claim<S: Store + ComplianceStore>(store: &S
         .erase_subject(&spec(&bank, &subject, &unique("req")))
         .unwrap();
     assert!(
-        store.subject_dek_destroyed(&subject).unwrap(),
+        store.subject_dek_destroyed(&bank, &subject).unwrap(),
         "the erase itself ran"
     );
     assert_eq!(

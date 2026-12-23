@@ -47,7 +47,7 @@ fn postgres_erase_shreds_and_purges() {
 
     let listed = store.list_subject_items(&bank, &subject).unwrap();
     assert_eq!(listed.len(), 2);
-    assert!(!store.subject_dek_destroyed(&subject).unwrap());
+    assert!(!store.subject_dek_destroyed(&bank, &subject).unwrap());
 
     let outcome = store
         .erase_subject(&spec(&bank, &subject, &request))
@@ -155,7 +155,7 @@ fn postgres_erase_validation_ghost_and_probe_arms() {
     let toms = store.read_tombstones(&bank, &ko_request).unwrap();
     assert_eq!(toms.len(), 1);
     assert!(toms[0].item_id_hash.is_none());
-    assert!(store.subject_dek_destroyed(&key_only).unwrap());
+    assert!(store.subject_dek_destroyed(&bank, &key_only).unwrap());
 }
 
 #[test]
@@ -179,7 +179,7 @@ fn postgres_erase_purges_referencing_derived_hubs() {
         .unwrap();
     assert_eq!(outcome.derived_items_purged, 1);
     assert!(store.get_snapshot(&bank, &hub).is_err());
-    assert!(!store.subject_dek_destroyed(&hub_subject).unwrap());
+    assert!(!store.subject_dek_destroyed(&bank, &hub_subject).unwrap());
 }
 
 #[test]
@@ -198,7 +198,11 @@ fn postgres_erase_fans_out_to_other_banks_before_dek_shred() {
     assert_eq!(outcome.item_ids.len(), 2);
     assert!(outcome.vectors_purged >= 1);
     assert!(outcome.memtree_nodes_purged >= 2);
-    assert!(store.subject_dek_destroyed(&subject).unwrap());
+    assert!(
+        store
+            .subject_dek_destroyed(&request_bank, &subject)
+            .unwrap()
+    );
     assert_eq!(
         store.get_memory_item(&home, &item_a).unwrap_err().code,
         ErrorCode::ErasedSubject

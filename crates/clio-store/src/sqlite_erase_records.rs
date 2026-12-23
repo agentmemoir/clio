@@ -8,7 +8,6 @@
 //! naming those records for the sync-copy purge.
 //!
 //! ## Owns
-//! - The banks that hold the subject's beliefs
 //! - Deleting the subject's beliefs and their confidence history
 //! - Deleting an erased carrier item's task and failure records
 //! - Deleting an erased item's association edges and returning their ids
@@ -27,21 +26,6 @@ use crate::erase_sync_copies::{KIND_FAILURE, KIND_TASK, SyncErasure};
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
 use rusqlite::params;
-
-/// Every bank holding beliefs of the subject.
-pub(crate) fn select_belief_banks(
-    tx: &rusqlite::Transaction<'_>,
-    subject_id: &str,
-) -> Result<Vec<String>, AmError> {
-    let mut stmt = tx
-        .prepare("SELECT DISTINCT bank_id FROM beliefs WHERE subject_id = ?1 ORDER BY bank_id")
-        .am("erase belief banks prepare")?;
-    let rows = stmt
-        .query_map(params![subject_id], |r| r.get(0))
-        .am("erase belief banks query")?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .am("erase belief banks rows")
-}
 
 /// Delete the task and failure records an erased item carries, and name them
 /// with the item for the sync purge.

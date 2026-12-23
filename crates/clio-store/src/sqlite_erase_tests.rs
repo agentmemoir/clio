@@ -195,7 +195,7 @@ fn sqlite_erase_purges_referencing_derived_hubs() {
     assert_eq!(outcome.derived_items_purged, 1);
     assert!(store.get_snapshot(&bank, &hub).is_err());
     // The hub's own subject DEK is untouched.
-    assert!(!store.subject_dek_destroyed(&hub_subject).unwrap());
+    assert!(!store.subject_dek_destroyed(&bank, &hub_subject).unwrap());
 }
 
 #[test]
@@ -214,7 +214,11 @@ fn sqlite_erase_fans_out_to_other_banks_before_dek_shred() {
     assert!(outcome.vectors_purged >= 1);
     assert!(outcome.memtree_nodes_purged >= 2);
     assert!(outcome.assoc_edges_purged >= 1);
-    assert!(store.subject_dek_destroyed(&subject).unwrap());
+    assert!(
+        store
+            .subject_dek_destroyed(&request_bank, &subject)
+            .unwrap()
+    );
     assert_eq!(
         store.get_memory_item(&home, &item_a).unwrap_err().code,
         ErrorCode::ErasedSubject

@@ -17,6 +17,7 @@
 //!   the DEK is destroyed
 //!
 //! ## Does not own
+//! - The key slot of an erasure and the banks it covers (`sqlite_erase_slot`)
 //! - Erasure authorization/confirmation or telemetry (`clio-compliance`)
 //! - Postgres parity (see `postgres_erase`)
 //!
@@ -29,8 +30,7 @@
 //! Keep this module focused on the SQLite erasure transaction.
 
 use crate::compliance_store::{
-    BankScopeStore, ComplianceStore, ComplianceTombstoneView, SubjectEraseOutcome,
-    SubjectEraseSpec, validate_spec,
+    ComplianceStore, ComplianceTombstoneView, SubjectEraseOutcome, SubjectEraseSpec, validate_spec,
 };
 use crate::erase_hash::sha256_hex;
 use crate::migrate::IntoAmError;
@@ -75,12 +75,13 @@ use crate::sqlite_erase_fan_out::fan_out_banks;
 use crate::sqlite_erase_notes::purge_notes;
 use crate::sqlite_erase_purge::{
     bank_has_persona_context, purge_bank, purge_persona_context, select_items,
-    select_subject_banks, write_persona_erase_tombstone,
+    write_persona_erase_tombstone,
 };
-use crate::sqlite_erase_records::select_belief_banks;
+use crate::sqlite_erase_slot::ErasureSlot;
 use crate::sqlite_erase_triples::{purge_sync_copies, sync_copy_holds_subject};
+use crate::subject_slot::begin_subject_write;
 use clio_types::{AmError, ErrorCode};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 
 impl ComplianceStore for SqliteStore {
     fn list_subject_items(
@@ -134,8 +135,9 @@ impl ComplianceStore for SqliteStore {
         })
     }
 
-    fn subject_dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError> {
-        self.kms.dek_destroyed(subject_id)
+    fn subject_dek_destroyed(&self, bank_id: &str, subject_id: &str) -> Result<bool, AmError> {
+        let slot = self.with_conn(|conn| ErasureSlot::resolve(conn, bank_id, subject_id))?;
+        self.kms.dek_destroyed(&slot.slot)
     }
 
     fn read_tombstones(
@@ -151,52 +153,6 @@ impl ComplianceStore for SqliteStore {
 
     fn list_tombstones(&self, bank_id: &str) -> Result<Vec<ComplianceTombstoneView>, AmError> {
         self.tombstones_where("bank_id = ?1", params![bank_id])
-    }
-}
-
-impl SqliteStore {
-    /// The bank set the erasure effect fans out to for one subject: the
-    /// requesting bank plus every bank holding the subject's items or beliefs,
-    /// sorted. This is the same bank query the erasure transaction reads, so
-    /// the coordination seam takes its live set from here and never from a
-    /// separately configured list.
-    ///
-    /// # Errors
-    /// Storage failures.
-    pub fn erase_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError> {
-        Ok(crate::compliance_store::with_request_bank(
-            self.subject_bank_set(subject_id)?,
-            bank_id,
-        ))
-    }
-
-    /// Every bank holding the subject's items or beliefs, sorted; empty when
-    /// no bank holds the subject.
-    fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError> {
-        self.with_conn(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT bank_id FROM items WHERE subject_id = ?1
-                     UNION SELECT bank_id FROM beliefs WHERE subject_id = ?1
-                     ORDER BY bank_id",
-                )
-                .am("erase bank set prepare")?;
-            let rows = stmt
-                .query_map(params![subject_id], |r| r.get(0))
-                .am("erase bank set query")?;
-            rows.collect::<Result<Vec<String>, _>>()
-                .am("erase bank set rows")
-        })
-    }
-}
-
-impl BankScopeStore for SqliteStore {
-    fn erase_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError> {
-        SqliteStore::erase_bank_set(self, bank_id, subject_id)
-    }
-
-    fn subject_bank_set(&self, subject_id: &str) -> Result<Vec<String>, AmError> {
-        SqliteStore::subject_bank_set(self, subject_id)
     }
 }
 
@@ -226,28 +182,17 @@ fn erase_subject_tx(
     conn: &mut Connection,
     spec: &SubjectEraseSpec<'_>,
 ) -> Result<SubjectEraseOutcome, AmError> {
-    let tx = conn.transaction().am("erase begin")?;
-    let items = select_items(&tx, spec.bank_id, spec.subject_id)?;
-    let subject_banks = select_subject_banks(&tx, spec.subject_id)?;
-    let belief_banks = select_belief_banks(&tx, spec.subject_id)?;
-    let key_row = tx
-        .query_row(
-            "SELECT shredded_at IS NOT NULL FROM subject_keys WHERE subject_id = ?1",
-            params![spec.subject_id],
-            |r| r.get::<_, i64>(0),
-        )
-        .optional()
-        .am("erase key check")?;
-    let key_exists = key_row.is_some();
-    // Subject-scoped: true when the subject was already marked shredded
-    // before this attempt, by an earlier attempt or another bank's
-    // erasure, so only that state may tolerate a destroy error.
-    let already_shredded = key_row.is_some_and(|shredded| shredded != 0);
+    let tx = begin_subject_write(conn, "erase begin")?;
+    let key = ErasureSlot::resolve(&tx, spec.bank_id, spec.subject_id)?;
     crate::compliance_store::require_sealing_key_store(
         store.kms.as_ref(),
-        spec.subject_id,
-        key_exists && !already_shredded,
+        &key.slot,
+        key.key_exists && !key.already_shredded,
     )?;
+    let items = select_items(&tx, spec.bank_id, spec.subject_id)?;
+    let subject_banks = key.banks(&tx, &["items"], spec.subject_id)?;
+    let belief_banks = key.banks(&tx, &["beliefs"], spec.subject_id)?;
+    let holds_beliefs = belief_banks.iter().any(|bank| bank == spec.bank_id);
     // Persona context is bank-scoped and carries no subject
     // attribution: when the subject has neither items nor a key, its
     // bank's persona context rows are still erasable content (fail
@@ -255,13 +200,14 @@ fn erase_subject_tx(
     let persona_context = bank_has_persona_context(&tx, spec.bank_id)?;
     // A dead-letter envelope whose plaintext the subject owns is erasable
     // content even with no other row of the subject here: the purge below
-    // blanks it and the shred marker refuses later writes.
+    // blanks it and the shred marker refuses later writes. Only the requesting
+    // bank decides: a subject that another bank holds under a slot of its own is
+    // answered like an unknown one.
     if items.is_empty()
-        && subject_banks.is_empty()
-        && belief_banks.is_empty()
-        && !key_exists
+        && !holds_beliefs
+        && !key.key_exists
         && !persona_context
-        && !sync_copy_holds_subject(&tx, spec.subject_id)?
+        && !sync_copy_holds_subject(&tx, spec.bank_id, spec.subject_id)?
     {
         return Err(AmError::new(
             ErrorCode::NotFound,
@@ -269,9 +215,11 @@ fn erase_subject_tx(
         ));
     }
 
-    // The DEK is global: fan the derived-structure purge out to every
-    // other bank where the subject's items or beliefs actually reside.
+    // The slot covers more than one bank when it is the shared one: fan the
+    // derived-structure purge out to every other bank that holds the subject's
+    // items or beliefs under it.
     let mut sync = SyncErasure::new(spec.subject_id);
+    sync.banks = key.copy_banks(&tx, spec.bank_id, spec.subject_id)?;
     let mut all_rows = items;
     let mut purge = purge_bank(&tx, spec.bank_id, &all_rows, &mut sync)?;
     for bank in fan_out_banks(spec.bank_id, &subject_banks, &belief_banks) {
@@ -288,10 +236,10 @@ fn erase_subject_tx(
 
     // Persona context is bank-scoped (persona rows carry no subject
     // attribution): purge it in the requesting bank plus every bank that
-    // holds the subject's items. A bank that holds only the subject's beliefs
-    // is not one: its persona context belongs to other subjects. A bank
-    // whose purge destroyed persona content gets a bank-level persona
-    // erase tombstone so later persona writes into it fail closed
+    // holds the subject's items under this slot. A bank that holds only the
+    // subject's beliefs is not one: its persona context belongs to other
+    // subjects. A bank whose purge destroyed persona content gets a bank-level
+    // persona erase tombstone so later persona writes into it fail closed
     // instead of resurrecting the purged context (persona rows cannot
     // name the erased subject); a bank with nothing purged has no
     // purged context to resurrect, so it stays writable.
@@ -310,27 +258,19 @@ fn erase_subject_tx(
         persona_rows += bank_rows;
     }
 
-    tx.execute(
-        "INSERT INTO subject_keys (subject_id, dek_ref, status, shredded_at, created_at, updated_at)
-         VALUES (?1, 'shredded', 'shredded', ?2, ?2, ?2)
-         ON CONFLICT(subject_id) DO UPDATE SET
-           dek_ref = 'shredded', status = 'shredded',
-           shredded_at = excluded.shredded_at, updated_at = excluded.updated_at",
-        params![spec.subject_id, spec.deleted_at],
-    )
-    .am("erase subject_keys")?;
+    key.mark_shredded(&tx, spec.subject_id, spec.deleted_at)?;
     // The purge and the shred marker commit before the irreversible step that
     // follows them, so a crash inside the KMS destroy leaves the subject closed
     // for writes instead of leaving a destroyed key and no marker.
     tx.commit().am("erase purge commit")?;
 
     // A KMS may refuse an already destroyed key, so a destroy error is
-    // tolerated only when the subject was marked shredded by an earlier
-    // attempt or by another bank's erasure, and the probe finds no key.
-    let destroyed = store.kms.destroy_dek(spec.subject_id);
-    let key_gone = matches!(store.kms.dek_destroyed(spec.subject_id), Ok(true));
+    // tolerated only when the slot was marked shredded by an earlier attempt or
+    // by the erasure of another bank on it, and the probe finds no key.
+    let destroyed = store.kms.destroy_dek(&key.slot);
+    let key_gone = matches!(store.kms.dek_destroyed(&key.slot), Ok(true));
     if let Err(err) = destroyed {
-        if !(already_shredded && key_gone) {
+        if !(key.already_shredded && key_gone) {
             return Err(err);
         }
     } else if !key_gone {
