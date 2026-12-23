@@ -4,11 +4,13 @@
 
 <p align="center"><a href="https://github.com/agentmemoir/clio/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/agentmemoir/clio/actions/workflows/ci.yml/badge.svg"></a> <a href="https://github.com/agentmemoir/clio/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/agentmemoir/clio?include_prereleases&amp;sort=semver"></a> <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/agentmemoir/clio"></a></p>
 
+Clio is an AI agent memory server written in Rust.
+
 Your agent forgets everything when a session ends. Clio gives it a memory that stays: the agent stores what it learns, such as your conventions, decisions, and preferences, and gets the relevant parts back in later sessions. Clio checks every write before it is stored, keeps observed facts apart from inferred beliefs, and records when each one was true.
 
 Clio speaks MCP (the Model Context Protocol), so it works with Claude Code, Codex, OpenCode, Cursor, GitHub Copilot, Antigravity, Hermes, and any other MCP client.
 
-**Status:** Clio 0.2.0 is pre-1.0. Commands and interfaces may still change between releases.
+**Status:** Clio is pre-1.0. Commands and interfaces may still change between releases.
 
 ## Quick Start
 
