@@ -100,11 +100,11 @@ fn denial_recorded_before_key_loss_survives_restart_and_handoff() {
         file_sha256(&journal),
         "the handed-off authority is byte-identical to the source"
     );
+    let denied = at_new_host.denies_slot(&denied_hash(), None);
+    assert!(denied, "the new host denies the shared slot");
     println!(
         "EVIDENCE handoff-restart deployment={} generation={} denied={} key_intact=true",
-        at_new_host.deployment_id,
-        at_new_host.generation,
-        at_new_host.is_denied(&denied_hash()),
+        at_new_host.deployment_id, at_new_host.generation, denied,
     );
 }
 

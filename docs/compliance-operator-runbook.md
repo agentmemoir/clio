@@ -232,7 +232,7 @@ Then create it for real:
 clio backup create
 ```
 
-The create prints per-table counts. On a deployment with no erasure journal yet, the create starts a new empty journal and records it in the archive, so the archive restores. When the erasure journal is damaged, the create still succeeds but prints this warning: `no erasure authority was recorded: the erasure journal is damaged, and a restore of this archive will refuse until a current journal exists`. Fix the journal and create a fresh archive.
+The create prints per-table counts. On a deployment with no erasure journal yet, the create starts a new empty journal and records it in the archive, so the archive restores. When the erasure journal is damaged, the create still succeeds but prints this warning: `no erasure authority was recorded: the erasure journal is damaged, and a restore of this archive will refuse until a current journal exists`. Fix the journal and create a fresh archive. When the warning comes from Clio 0.2.0 through 0.3.2 after a downgrade, the cause can be a version 2 journal that these releases cannot read: do not edit or delete that journal, upgrade again and create a new backup, because a restore refuses the archive without an authority also after the upgrade.
 
 A create deletes nothing, so `clio backup create --confirm` refuses with `clio backup create --confirm has nothing to confirm: a create deletes nothing`; the tool hints to add `--keep N` when you want old archives pruned.
 

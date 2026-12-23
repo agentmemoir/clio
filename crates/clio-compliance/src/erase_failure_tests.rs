@@ -77,7 +77,7 @@ impl EraseProbe {
     fn observe(&self) {
         let denied = matches!(
             load_journal(&self.journal_path),
-            JournalState::Current(journal) if journal.is_denied(&self.subject_hash)
+            JournalState::Current(journal) if journal.denies_slot(&self.subject_hash, None)
         );
         *self.denied_at_store_call.lock().expect("probe") = Some(denied);
     }
@@ -348,7 +348,7 @@ fn the_denial_is_durable_on_disk_before_the_store_is_asked_to_erase() {
         panic!("a failed store call must leave the recorded denial current");
     };
     assert!(
-        loaded.is_denied(&expected_hash),
+        loaded.denies_slot(&expected_hash, None),
         "the durable denial must survive the failed store call"
     );
 }
