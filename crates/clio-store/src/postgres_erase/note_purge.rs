@@ -4,16 +4,18 @@
 //! # Responsibility
 //!
 //! This module is responsible for blanking, on Postgres, the free text callers
-//! wrote about the records an erasure destroyed.
+//! wrote about records, in each bank an erasure works in.
 //!
 //! ## Owns
 //! - The discard reason and hygiene flag note of erased and derived items
-//! - The free-text detail keys of their audit and hygiene-log rows
-//! - The relationship text inside their explicit edge ids, in audit and sync
-//!   conflict rows
+//! - The read of the records a bank still stores
+//! - The free-text detail keys of the audit and hygiene-log rows that do not
+//!   keep their text
+//! - The relationship text inside the explicit edge ids of those rows and of
+//!   sync conflict rows
 //!
 //! ## Does not own
-//! - Which rows describe an erased record (`erase_notes`)
+//! - Which rows keep their text (`erase_notes`)
 //! - Which detail keys are free text, and the audit trigger that permits only
 //!   this rewrite (`sql/002_vectors_postgres.sql`)
 //! - SQLite parity (see `sqlite_erase_notes`)
@@ -22,16 +24,24 @@
 //!
 //! Changes to the Postgres note rewrite should normally require changes here.
 
-use crate::erase_notes::{BankNotes, ERASED_NOTE, name_trigger_remedy, notes_by_bank};
+use crate::assoc::cut_explicit_id;
+use crate::erase_notes::{
+    BankNotes, ERASED_NOTE, Stored, holds_text, name_trigger_remedy, notes_by_bank,
+};
 use crate::erase_sync_copies::{KIND_ASSOC, SyncErasure};
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
 use postgres::Transaction;
 
-/// Blank every free-text note about the erased records. Rows, operation names,
-/// and times stay.
-pub(crate) fn purge_notes(tx: &mut Transaction<'_>, erasure: &SyncErasure) -> Result<(), AmError> {
-    for (bank, notes) in notes_by_bank(erasure) {
+/// Blank the free-text notes in the bank the erasure was asked in and in every
+/// bank it destroyed a record in, except on rows that keep their text. Rows,
+/// operation names, and times stay.
+pub(crate) fn purge_notes(
+    tx: &mut Transaction<'_>,
+    erasure: &SyncErasure,
+    request_bank: &str,
+) -> Result<(), AmError> {
+    for (bank, notes) in notes_by_bank(erasure, request_bank) {
         // Every erased row is updated, noted or not: a discard or flag still in
         // flight holds its item row and takes no subject lock, so this waits
         // for it and then sees both its column and its audit row.
@@ -45,23 +55,53 @@ pub(crate) fn purge_notes(tx: &mut Transaction<'_>, erasure: &SyncErasure) -> Re
             )
             .am("erase item notes")?;
         }
-        for table in ["audit_events", "hygiene_audit_logs"] {
-            purge_details(tx, table, bank, &notes)?;
+        let stored = stored_records(tx, bank)?;
+        for (table, operation) in [("audit_events", "operation"), ("hygiene_audit_logs", "''")] {
+            purge_details(tx, (table, operation), bank, &notes, &stored)?;
         }
-        purge_conflict_ids(tx, bank, &notes)?;
+        purge_conflict_ids(tx, bank, &notes, &stored)?;
     }
     Ok(())
 }
 
+/// The items, beliefs, and links the bank holds after the purge.
+fn stored_records(tx: &mut Transaction<'_>, bank: &str) -> Result<Stored, AmError> {
+    let mut stored = Stored::default();
+    let records = tx
+        .query(
+            "SELECT id FROM items WHERE bank_id = $1
+             UNION ALL SELECT id FROM beliefs WHERE bank_id = $1",
+            &[&bank],
+        )
+        .am("erase notes records query")?;
+    stored.records.extend(records.iter().map(|row| row.get(0)));
+    let links = tx
+        .query(
+            "SELECT id, source_id, target_id FROM assoc_edges WHERE bank_id = $1",
+            &[&bank],
+        )
+        .am("erase notes links query")?;
+    stored.links.extend(
+        links
+            .iter()
+            .map(|row| (row.get(0), [row.get(1), row.get(2)])),
+    );
+    Ok(stored)
+}
+
 fn purge_details(
     tx: &mut Transaction<'_>,
-    table: &str,
+    (table, operation): (&str, &str),
     bank: &str,
     notes: &BankNotes<'_>,
+    stored: &Stored,
 ) -> Result<(), AmError> {
     let rows = tx
         .query(
-            &format!("SELECT id, item_id, detail_json FROM {table} WHERE bank_id = $1"),
+            &format!(
+                "SELECT id, {operation}::text, item_id, detail_json FROM {table}
+                 WHERE bank_id = $1"
+            ),
             &[&bank],
         )
         .am("erase notes query")?;
@@ -70,10 +110,10 @@ fn purge_details(
          WHERE id = $1"
     );
     for row in &rows {
-        let (id, item_id, detail): (&str, Option<&str>, &str) =
-            (row.get(0), row.get(1), row.get(2));
-        if notes.describes(item_id, detail) {
-            let item_id = item_id.map(|id| notes.bare_edge_id(id).unwrap_or(id));
+        let (id, operation, item_id, detail): (&str, &str, Option<&str>, &str) =
+            (row.get(0), row.get(1), row.get(2), row.get(3));
+        if holds_text(item_id, detail) && !notes.keeps(stored, operation, item_id, detail) {
+            let item_id = item_id.map(|id| cut_explicit_id(id).unwrap_or(id));
             tx.execute(&update, &[&id, &item_id])
                 .am("erase notes update")
                 .map_err(name_trigger_remedy)?;
@@ -88,6 +128,7 @@ fn purge_conflict_ids(
     tx: &mut Transaction<'_>,
     bank: &str,
     notes: &BankNotes<'_>,
+    stored: &Stored,
 ) -> Result<(), AmError> {
     let rows = tx
         .query(
@@ -98,7 +139,7 @@ fn purge_conflict_ids(
         .am("erase conflict query")?;
     for row in &rows {
         let id: &str = row.get(0);
-        if let Some(bare) = notes.bare_edge_id(id) {
+        if let Some(bare) = cut_explicit_id(id).filter(|_| !notes.keeps_link(stored, id)) {
             tx.execute(
                 "UPDATE sync_conflicts SET entity_id = $4, winner_mutation_id = 'local:' || $4
                  WHERE bank_id = $1 AND entity_kind = $2 AND entity_id = $3",

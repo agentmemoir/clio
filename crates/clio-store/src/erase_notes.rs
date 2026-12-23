@@ -3,53 +3,87 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for naming the audit, hygiene-log, and sync
-//! conflict rows whose free text belongs to the records an erasure destroyed.
+//! This module is responsible for deciding which audit, hygiene-log, and sync
+//! conflict rows keep the free text a caller wrote, in a bank an erasure works
+//! in.
 //!
 //! ## Owns
-//! - Matching a row to an erased record by its item id, its explicit edge id,
-//!   or the source item its detail names
-//! - The row's id without relationship text
+//! - The rule: a row keeps its text only when it is about the bank itself, or
+//!   every record it is about is still stored
+//! - The operations that are about a bank and not about a record
+//! - The detail keys that hold free text, as the rewrite SQL also lists them
 //! - The remedy an operator reads when the audit trigger refuses the rewrite
 //!
 //! ## Does not own
-//! - The SQL that rewrites the rows (`sqlite_erase_notes`,
-//!   `postgres_erase::note_purge`)
-//! - Which detail keys are free text (the audit trigger DDL in `sql/`)
+//! - The SQL that reads the stored records and rewrites the rows
+//!   (`sqlite_erase_notes`, `postgres_erase::note_purge`)
+//! - Where an explicit edge id is cut (`assoc`)
 //!
 //! ## Boundary
 //!
-//! Changes to which rows describe an erased record should normally require
-//! changes here. Changes to the rewrite SQL should not.
+//! Changes to which rows keep their text should normally require changes here.
+//! Changes to the rewrite SQL should not.
 
 use crate::assoc::cut_explicit_id;
-use crate::erase_sync_copies::{KIND_ASSOC, KIND_BELIEF, KIND_ITEM, KIND_TRIPLE, SyncErasure};
+use crate::erase_sync_copies::{ERASED_SYNC_PAYLOAD, KIND_ITEM, SyncErasure};
 use clio_types::AmError;
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Replacement for a free-text note about an erased record.
 pub(crate) const ERASED_NOTE: &str = "[erased]";
 
-/// The erased records of one bank that audit rows name.
+/// Detail keys that hold caller free text. The rewrite SQL of each backend and
+/// the audit triggers list the same keys.
+pub(crate) const NOTE_KEYS: [&str; 4] = ["reason", "note", "relationship", "edge_id"];
+
+/// Operations about a bank or its configuration. Their rows name no record, so
+/// they keep their text. Any other operation, also one added later, counts as
+/// an operation about a record.
+const BANK_OPERATIONS: [&str; 5] = [
+    "assoc_reinforce",
+    "compliance_erase",
+    "continuous_observe",
+    "hub_distill_complete",
+    "hub_distill_enqueue",
+];
+
+/// Operations on a subject request all start with this. Their rows name the
+/// request, and their reason is a fixed word.
+const REQUEST_OPERATIONS: &str = "subject_request_";
+
+/// The records an erasure destroyed in one bank.
 #[derive(Debug, Default)]
 pub(crate) struct BankNotes<'a> {
-    /// Erased items and purged derived items.
+    /// Erased items and purged derived items. Their rows stay in `items`.
     pub(crate) items: BTreeSet<&'a str>,
-    /// Every erased id an audit row can carry as its `item_id`.
+    /// Every erased id.
     ids: BTreeSet<&'a str>,
 }
 
-/// Group the erased records by bank.
-pub(crate) fn notes_by_bank(erasure: &SyncErasure) -> BTreeMap<&str, BankNotes<'_>> {
+/// The records a bank still stores once the erasure has purged it.
+#[derive(Debug, Default)]
+pub(crate) struct Stored {
+    /// Ids of items and beliefs.
+    pub(crate) records: BTreeSet<String>,
+    /// Endpoints of each link, by link id.
+    pub(crate) links: BTreeMap<String, [String; 2]>,
+}
+
+/// Group the erased records by bank. The bank the erasure was asked in is
+/// always there: an earlier erasure can have left notes in it.
+pub(crate) fn notes_by_bank<'a>(
+    erasure: &'a SyncErasure,
+    request_bank: &'a str,
+) -> BTreeMap<&'a str, BankNotes<'a>> {
     let mut banks: BTreeMap<&str, BankNotes<'_>> = BTreeMap::new();
+    banks.entry(request_bank).or_default();
     for (bank, kind, id) in &erasure.entities {
         let notes = banks.entry(bank).or_default();
         if *kind == KIND_ITEM {
             notes.items.insert(id);
         }
-        if [KIND_ITEM, KIND_BELIEF, KIND_TRIPLE, KIND_ASSOC].contains(kind) {
-            notes.ids.insert(id);
-        }
+        notes.ids.insert(id);
     }
     banks
 }
@@ -67,36 +101,66 @@ pub(crate) fn name_trigger_remedy(mut err: AmError) -> AmError {
     err
 }
 
+/// Whether the rewrite would change a row: its detail holds a free-text key or
+/// is not a JSON object, or its id holds relationship text. A detail with an
+/// escaped NUL counts, because Postgres does not read it as JSON.
+pub(crate) fn holds_text(item_id: Option<&str>, detail: &str) -> bool {
+    item_id.is_some_and(|id| cut_explicit_id(id).is_some())
+        || detail.contains("\\u0000")
+        || match serde_json::from_str(detail) {
+            Ok(Value::Object(keys)) => NOTE_KEYS
+                .iter()
+                .any(|key| keys.get(*key).is_some_and(|text| text != ERASED_NOTE)),
+            _ => detail.replace(' ', "") != ERASED_SYNC_PAYLOAD,
+        }
+}
+
+fn names_any(value: &Value, ids: &BTreeSet<&str>) -> bool {
+    match value {
+        Value::String(text) => ids.contains(text.as_str()),
+        Value::Array(values) => values.iter().any(|value| names_any(value, ids)),
+        Value::Object(keys) => keys.values().any(|value| names_any(value, ids)),
+        _ => false,
+    }
+}
+
 impl BankNotes<'_> {
-    /// Whether an audit row describes an erased record. An edge row matches
-    /// through either endpoint, so the row of an edge removed before the
-    /// erasure still matches.
-    pub(crate) fn describes(&self, item_id: Option<&str>, detail: &str) -> bool {
-        item_id.is_some_and(|id| self.ids.contains(id) || self.bare_edge_id(id).is_some())
-            || serde_json::from_str::<serde_json::Value>(detail).is_ok_and(|detail| {
-                detail
-                    .get("source_id")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|id| self.items.contains(id))
-            })
+    fn is_stored(&self, stored: &Stored, id: &str) -> bool {
+        stored.records.contains(id) && !self.ids.contains(id)
     }
 
-    /// The id of an explicit edge that was erased or has an erased endpoint,
-    /// without its relationship text. An import into another bank adds the same
-    /// suffix to the edge id and the item id, but not to the endpoints inside the
-    /// edge id, so an endpoint also matches with a suffix the edge id ends in. This is the only judge of that cut: the audit triggers
-    /// accept any cut before a separator.
-    pub(crate) fn bare_edge_id<'i>(&self, id: &'i str) -> Option<&'i str> {
-        cut_explicit_id(id, |end| {
-            let imported = format!("{end}#");
-            self.ids.contains(id)
-                || self.items.contains(end)
-                || self
-                    .items
-                    .range(imported.as_str()..)
-                    .take_while(|item| item.starts_with(&imported))
-                    .any(|item| id.ends_with(&item[end.len()..]))
-        })
+    /// Whether a link is still stored between two records that are still stored.
+    pub(crate) fn keeps_link(&self, stored: &Stored, id: &str) -> bool {
+        stored
+            .links
+            .get(id)
+            .is_some_and(|ends| ends.iter().all(|end| self.is_stored(stored, end)))
+    }
+
+    /// Whether an audit or hygiene-log row keeps its text. A row that names an
+    /// erased record never does. A row about the bank does. Any other row does
+    /// only when the record or link it is about is still stored, and so is the
+    /// source item its detail names. A row whose record cannot be found does
+    /// not keep its text: the record can be one an erasure destroyed.
+    pub(crate) fn keeps(
+        &self,
+        stored: &Stored,
+        operation: &str,
+        item_id: Option<&str>,
+        detail: &str,
+    ) -> bool {
+        let detail: Value = serde_json::from_str(detail).unwrap_or_default();
+        if item_id.is_some_and(|id| self.ids.contains(id)) || names_any(&detail, &self.ids) {
+            return false;
+        }
+        if BANK_OPERATIONS.contains(&operation) || operation.starts_with(REQUEST_OPERATIONS) {
+            return true;
+        }
+        let source_stays = detail
+            .get("source_id")
+            .is_none_or(|id| id.as_str().is_some_and(|id| self.is_stored(stored, id)));
+        source_stays
+            && item_id.is_some_and(|id| self.is_stored(stored, id) || self.keeps_link(stored, id))
     }
 }
 

@@ -8,7 +8,12 @@
 //!
 //! ## Owns
 //! - One marker in every note column and audit detail of the subject's records
-//! - A second marker in the notes of a record that stays
+//! - A second marker in the notes of a record that stays, and in a note about
+//!   the bank
+//! - A third marker in the note about a link that was removed between records
+//!   that stay
+//! - Rows written by SQL about records no table holds, as an earlier erasure or
+//!   an earlier version left them
 //! - Audit rows whose detail is not a JSON object
 //! - The parts of ids and notes that pattern matching or text functions treat
 //!   in a special way
@@ -49,8 +54,11 @@ pub(crate) struct Notes {
     pub(crate) belief: String,
     /// Written about the subject's records, and about nothing else.
     pub(crate) erased: String,
-    /// Written about another subject's records, and about nothing else.
+    /// Written about another subject's records and about the bank, and about
+    /// nothing else.
     pub(crate) kept: String,
+    /// Written about a removed link between another subject's records.
+    pub(crate) removed: String,
 }
 
 fn link(s: &impl Store, bank: &str, source: &str, target: &str, text: &str) -> String {
@@ -84,7 +92,8 @@ fn link_as(s: &impl Store, bank: &str, id: &str, [source, target]: [&str; 2], te
 
 /// Links whose ids were built for another bank: two that are still there, one of
 /// them with endpoints no item has, one that is already gone, and one between
-/// records that stay. The reason of a forced import is on a co-activation link.
+/// records that stay. The reason of a forced import is on a co-activation link:
+/// one that was pruned afterwards, and one between records that stay.
 fn import_links(
     s: &(impl Store + SyncStore),
     bank: &str,
@@ -111,16 +120,20 @@ fn import_links(
     conflict(s, bank, &gone);
     assert!(s.delete_assoc_edge(bank, &gone).expect("delete edge"));
 
-    s.reinforce_assoc_edge(bank, item, kept, 1_000, 0.5)
-        .expect("reinforce");
-    s.record_audit_event(
-        bank,
-        "import_force",
-        Some(&coactivation_id(bank, item, kept)),
-        "agent",
-        &json!({"reason": text, "source": "import"}),
-    )
-    .expect("forced import audit");
+    for (ends, text) in [([item, kept], text), ([kept, peer], kept_text)] {
+        s.reinforce_assoc_edge(bank, ends[0], ends[1], 1_000, 0.5)
+            .expect("reinforce");
+        s.record_audit_event(
+            bank,
+            "import_force",
+            Some(&coactivation_id(bank, ends[0], ends[1])),
+            "agent",
+            &json!({"reason": text, "source": "import"}),
+        )
+        .expect("forced import audit");
+    }
+    let pruned = coactivation_id(bank, item, kept);
+    assert!(s.delete_assoc_edge(bank, &pruned).expect("prune"));
 }
 
 /// Every note one item can carry, ending with its discard.
@@ -191,6 +204,7 @@ where
         belief: unique("belief"),
         erased: unique("erased-note"),
         kept: unique("kept-note"),
+        removed: unique("removed-note"),
     };
     let around = |marker: &str| format!("{marker}{part}{marker}");
     let (bank, text, kept_text) = (
@@ -240,6 +254,18 @@ where
     )
     .expect("batch edge audit");
     conflict(s, bank, &link(s, bank, &kept, &peer, kept_text));
+    let removed = link(s, bank, &kept, &peer, &around(&notes.removed));
+    assert!(s.delete_assoc_edge(bank, &removed).expect("remove edge"));
+    // A link no table holds, as a peer can name it, and a note about the bank.
+    conflict(s, bank, &explicit_id("elsewhere", "x", "y", text));
+    s.record_audit_event(
+        bank,
+        "assoc_reinforce",
+        None,
+        "agent",
+        &json!({"note": kept_text}),
+    )
+    .expect("bank audit");
     import_links(s, bank, &source, [&item, &kept, &peer], [text, kept_text]);
 
     s.create_belief(&mk_belief(&notes.belief, bank, &notes.subject), "agent")
@@ -267,6 +293,34 @@ pub(crate) fn rows_without_an_object(notes: &Notes) -> String {
             "INSERT INTO audit_events
                (id, bank_id, operation, item_id, actor, detail_json, created_at)
              SELECT 'no-object-{n}', bank_id, 'validate_attest', id, 'agent', '{detail}', created_at
+             FROM items WHERE subject_id = '{}' LIMIT 1;",
+            notes.subject
+        )
+    })
+    .collect::<Vec<_>>()
+    .concat()
+}
+
+/// Insert audit rows about records no table holds: the corrected belief of an
+/// earlier erasure, a bank attribute, a link built for another bank, and an
+/// operation this version does not know.
+pub(crate) fn rows_about_no_stored_record(notes: &Notes) -> String {
+    let text = &notes.erased;
+    let link = explicit_id("elsewhere", "x", "y", text);
+    [
+        ("correct", "'a-belief-erased-earlier'", "reason"),
+        ("correct", "NULL", "reason"),
+        ("graph_link", &format!("'{link}'"), "relationship"),
+        ("an_operation_added_later", "'a-record'", "note"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(n, (operation, item_id, key))| {
+        format!(
+            "INSERT INTO audit_events
+               (id, bank_id, operation, item_id, actor, detail_json, created_at)
+             SELECT 'no-record-{n}', bank_id, '{operation}', {item_id}, 'agent',
+                    '{{\"{key}\":\"{text}\"}}', created_at
              FROM items WHERE subject_id = '{}' LIMIT 1;",
             notes.subject
         )

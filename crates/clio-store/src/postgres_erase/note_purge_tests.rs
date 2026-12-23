@@ -23,7 +23,8 @@
 use crate::compliance_store::ComplianceStore;
 use crate::embedding_space::embedding_space_pg_space_tests::base_url;
 use crate::erase_notes_fixtures::{
-    NOTE_TABLES, Notes, rows_without_an_object, seed_notes, special_parts,
+    NOTE_TABLES, Notes, rows_about_no_stored_record, rows_without_an_object, seed_notes,
+    special_parts,
 };
 use crate::erase_test_support::{local_kms, spec, unique};
 use crate::migrate::IntoAmError;
@@ -97,15 +98,36 @@ fn postgres_erasure_leaves_no_note_about_the_subjects_records_in_any_table() {
     let schema = ScopedSchema::new(&base_url());
     let s = schema.open();
     let notes = seeded(&s);
+    schema
+        .execute(&rows_about_no_stored_record(&notes))
+        .expect("rows about no stored record");
     assert_eq!(tables_holding(&s, &notes.erased), NOTE_TABLES);
     assert_eq!(tables_holding(&s, &notes.kept), NOTE_TABLES);
+    assert_eq!(tables_holding(&s, &notes.removed), ["audit_events"]);
     let before = events(&s, &notes.bank);
 
     erase(&s, &notes);
 
     assert_eq!(tables_holding(&s, &notes.erased), [""; 0]);
+    assert_eq!(tables_holding(&s, &notes.removed), [""; 0]);
     assert_eq!(tables_holding(&s, &notes.kept), NOTE_TABLES);
     assert_eq!(events(&s, &notes.bank), before);
+}
+
+#[test]
+fn postgres_repeated_erasure_clears_the_notes_an_earlier_one_left() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    let s = schema.open();
+    let notes = seeded(&s);
+    erase(&s, &notes);
+    schema
+        .execute(&rows_about_no_stored_record(&notes))
+        .expect("rows about no stored record");
+    assert_eq!(tables_holding(&s, &notes.erased), ["audit_events"]);
+    erase(&s, &notes);
+    assert_eq!(tables_holding(&s, &notes.erased), [""; 0]);
+    assert_eq!(tables_holding(&s, &notes.kept), NOTE_TABLES);
 }
 
 #[test]

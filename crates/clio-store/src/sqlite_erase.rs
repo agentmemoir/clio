@@ -284,7 +284,7 @@ fn erase_subject_tx(
     // which no data-subject erasure destroys. Blank them while the erased ids
     // are still in hand.
     purge_sync_copies(&tx, &sync)?;
-    purge_notes(&tx, &sync)?;
+    purge_notes(&tx, &sync, spec.bank_id)?;
 
     // Persona context is bank-scoped (persona rows carry no subject
     // attribution): purge it in the requesting bank plus every bank that
