@@ -239,3 +239,8 @@ fn the_plaintext_reader_still_answers_for_a_sealed_payload() {
         "the plaintext reader sees no subject on a sealed row, which is why the sealed guard runs"
     );
 }
+
+// The carrier cases, beside the sealed cases of the same guard.
+#[cfg(test)]
+#[path = "denial_guard_carrier_tests.rs"]
+mod denial_guard_carrier_tests;
