@@ -47,6 +47,27 @@ pub(crate) const NOTE_TABLES: [&str; 5] = [
     "sync_conflicts",
 ];
 
+/// Detail keys of the seeded audit and hygiene-log rows that hold no free text.
+pub(crate) const PLAIN_DETAIL_KEYS: [&str; 17] = [
+    "action",
+    "confidence",
+    "context_hash",
+    "context_len",
+    "context_present",
+    "corrected",
+    "corrected_by",
+    "corrects_item_id",
+    "created",
+    "entry_count",
+    "prior_context_len",
+    "prior_context_present",
+    "result",
+    "source",
+    "source_id",
+    "source_type",
+    "weight",
+];
+
 /// The names one seeded bank uses.
 pub(crate) struct Notes {
     pub(crate) bank: String,
