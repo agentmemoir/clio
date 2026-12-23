@@ -3,16 +3,17 @@
 //
 //! Test-only units owned by `import_rows.rs`: the derived id a cross-bank
 //! restore writes into a carrier and its row, plus the existence caches
-//! `preplan` keys on it. Fixtures: `import_fixture.rs`; repro:
+//! `preplan` keys on it, and the bank whose erasure a restored belief meets.
+//! Fixtures: `import_fixture.rs`; repro:
 //! `import_rekey_tests.rs`. Never compiled into production builds.
 
-use clio_store::BatchWrite;
-use clio_types::{Actor, Bank, OpContext};
+use clio_store::{BatchWrite, LocalDevKms, subject_bank_slot};
+use clio_types::{Actor, Bank, ErrorCode, OpContext};
 
 use super::Planner;
 use crate::bundle::ExportContentMode;
 use crate::import::import;
-use crate::import_fixture::{Harness, write_bundle};
+use crate::import_fixture::{Harness, entry, write_bundle};
 
 const SOURCE_BANK: &str = "exported-bank";
 
@@ -74,4 +75,36 @@ fn cross_bank_carriers_and_rows_stage_under_derived_ids() {
             row("failure", &failure.item_id),
         ]
     );
+}
+
+/// A belief stored without a subject has one made from its text. A restore
+/// moves it to the keyed form, except in the bank that erased the text form.
+#[test]
+fn a_belief_without_a_subject_restores_unless_its_own_bank_erased_it() {
+    let h = Harness::new();
+    let mut entities = h.belief_entities(vec![entry("2026-01-01", 0.7, "turn_1")]);
+    let text = format!("belief:{}", entities.beliefs[0].proposition);
+    entities.beliefs[0].subject_id.clone_from(&text);
+    let bundle = write_bundle(&entities, ExportContentMode::DsarPlaintext);
+    let kms = LocalDevKms::new();
+    for (bank, marker) in [
+        ("bank-erased", "'shredded', 't1'"),
+        ("bank-live", "'active', NULL"),
+    ] {
+        let slot = subject_bank_slot(&kms, bank, &text).expect("slot");
+        h.store
+            .test_execute(&format!(
+                "INSERT INTO subject_bank_keys
+                   (bank_id, subject_id, slot, dek_ref, status, shredded_at, created_at)
+                 VALUES ('{bank}', '{text}', '{slot}', 'unset', {marker}, 't0')"
+            ))
+            .expect("key row");
+    }
+    let restore = |bank: &str| {
+        let ctx = OpContext::new(Bank::new(bank), Actor::Agent);
+        import(&h.args(&ctx, h.policy(), bundle.path(), false, false, None))
+    };
+    let refused = restore("bank-erased").expect_err("the bank erased the subject");
+    assert_eq!(refused.code, ErrorCode::ErasedSubject);
+    restore("bank-live").expect("the other bank restores it");
 }

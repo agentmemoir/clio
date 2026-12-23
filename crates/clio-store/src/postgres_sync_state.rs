@@ -26,6 +26,7 @@
 //!
 //! Keep this module focused on Postgres sync state persistence.
 
+use crate::bank_slot::subject_key_destroyed;
 use crate::copy_owner::{CopyOwner, REOPENED_OWNER};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
@@ -387,20 +388,24 @@ pub(crate) fn dead_letter_count_pg(
 /// Postgres body of `SyncStore::subject_is_shredded`: the erasure probe.
 pub(crate) fn subject_is_shredded_pg(
     store: &PostgresStore,
+    bank_id: &str,
     subject_id: &str,
 ) -> Result<bool, AmError> {
-    let row = store.with_client(|client| {
-        client
-            .query_opt(
-                "SELECT status FROM subject_keys WHERE subject_id = $1",
-                &[&subject_id],
+    let status: Option<String> = store.with_client(|client| {
+        let row = client
+            .query_one(
+                "SELECT COALESCE(
+                    (SELECT status FROM subject_bank_keys WHERE bank_id = $1 AND subject_id = $2),
+                    (SELECT status FROM subject_keys WHERE subject_id = $2))",
+                &[&bank_id, &subject_id],
             )
-            .am("sync shredded probe")
+            .am("sync shredded probe")?;
+        Ok(row.get(0))
     })?;
     // With no key row, a destroyed key slot still refuses its subject.
-    match row {
-        Some(row) => Ok(row.get::<_, String>(0) == "shredded"),
-        None => Ok(!subject_id.is_empty() && store.kms().dek_destroyed(subject_id)?),
+    match status {
+        Some(status) => Ok(status == "shredded"),
+        None => subject_key_destroyed(store.kms().as_ref(), bank_id, subject_id),
     }
 }
 

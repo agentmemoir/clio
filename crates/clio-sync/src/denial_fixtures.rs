@@ -45,16 +45,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 
-/// The doubles hold shared-slot denials only, so a caller that names a bank
-/// fails its test instead of getting the answer of another slot.
-fn assert_shared_slot(bank: Option<&str>) {
-    assert_eq!(bank, None, "the denial doubles answer for the shared slot");
+/// What a double records one denied key slot under: the subject id for the
+/// shared slot, or the bank and the subject id for the slot of one bank.
+fn slot_key(subject_id: &str, bank: Option<&str>) -> String {
+    bank.map_or_else(
+        || subject_id.to_owned(),
+        |bank| format!("{bank}\u{1f}{subject_id}"),
+    )
 }
 
 /// The in-memory authority's recorded state.
 #[derive(Default)]
 struct State {
-    /// One recorded denial per subject id, in the order its banks were given.
+    /// One recorded denial per [`slot_key`], in the order its banks were given.
     denials: BTreeMap<String, Vec<String>>,
     /// How many *new* records each subject id cost (a redelivery costs none).
     writes: BTreeMap<String, usize>,
@@ -153,12 +156,11 @@ impl FakeDenial {
 
 impl ErasureDenial for FakeDenial {
     fn verdict(&self, subject_id: &str, bank: Option<&str>) -> DenialVerdict {
-        assert_shared_slot(bank);
         if self.unavailable.load(Ordering::SeqCst) {
             return DenialVerdict::AuthorityUnavailable;
         }
         let state = self.state.lock().expect("fake denial state");
-        if state.denials.contains_key(subject_id) {
+        if state.denials.contains_key(&slot_key(subject_id, bank)) {
             DenialVerdict::Denied
         } else {
             DenialVerdict::Clear
@@ -171,8 +173,7 @@ impl ErasureDenial for FakeDenial {
         bank: Option<&str>,
         banks: &[String],
     ) -> Result<u64, AmError> {
-        assert_shared_slot(bank);
-        self.record(subject_id, banks)
+        self.record(&slot_key(subject_id, bank), banks)
     }
 
     fn salt_fingerprint(&self) -> String {
@@ -183,7 +184,7 @@ impl ErasureDenial for FakeDenial {
 /// The journal file's recorded state.
 #[derive(Default, Deserialize, Serialize)]
 struct JournalFile {
-    /// One recorded denial per subject id, in the order its banks were given.
+    /// One recorded denial per [`slot_key`], in the order its banks were given.
     denials: BTreeMap<String, Vec<String>>,
     /// The authority generation, one per distinct recorded denial.
     generation: u64,
@@ -228,9 +229,10 @@ impl FileDenial {
 
 impl ErasureDenial for FileDenial {
     fn verdict(&self, subject_id: &str, bank: Option<&str>) -> DenialVerdict {
-        assert_shared_slot(bank);
         match self.load() {
-            Ok(state) if state.denials.contains_key(subject_id) => DenialVerdict::Denied,
+            Ok(state) if state.denials.contains_key(&slot_key(subject_id, bank)) => {
+                DenialVerdict::Denied
+            }
             Ok(_) => DenialVerdict::Clear,
             Err(_) => DenialVerdict::AuthorityUnavailable,
         }
@@ -242,10 +244,11 @@ impl ErasureDenial for FileDenial {
         bank: Option<&str>,
         banks: &[String],
     ) -> Result<u64, AmError> {
-        assert_shared_slot(bank);
+        let slot = slot_key(subject_id, bank);
         let mut state = self.load()?;
-        if !state.denials.contains_key(subject_id) {
-            state.denials.insert(subject_id.to_owned(), banks.to_vec());
+        let known = state.denials.contains_key(&slot);
+        if !known {
+            state.denials.insert(slot, banks.to_vec());
             state.generation = state.generation.checked_add(1).expect("generation");
             let bytes = serde_json::to_vec(&state).expect("serialize the file denial journal");
             fs::write(&self.journal, bytes).map_err(|e| {

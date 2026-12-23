@@ -143,8 +143,8 @@ impl SyncStore for PostgresStore {
         state::dead_letter_count_pg(self, bank_id, status)
     }
 
-    fn subject_is_shredded(&self, subject_id: &str) -> Result<bool, AmError> {
-        state::subject_is_shredded_pg(self, subject_id)
+    fn subject_is_shredded(&self, bank_id: &str, subject_id: &str) -> Result<bool, AmError> {
+        state::subject_is_shredded_pg(self, bank_id, subject_id)
     }
 
     fn subject_key_slot(&self, bank_id: &str, subject_id: &str) -> Result<String, AmError> {

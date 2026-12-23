@@ -9,6 +9,8 @@
 //! ## Owns
 //! - `bank_slot` and `existing_bank_slot`, the slot name with the store's tag
 //! - `subject_bank_slot`, the name of a bank's slot for one subject
+//! - `subject_key_destroyed`, whether the store marks a key a bank could seal a
+//!   subject under as destroyed
 //! - `refuse_bank_slot`, the erasure check against this store's bank slots
 //!
 //! ## Does not own
@@ -66,6 +68,29 @@ pub fn subject_bank_slot(
 ) -> Result<String, AmError> {
     let tag = kms.ensure_bank_slot_tag()?;
     Ok(subject_bank_key_slot(&tag, bank_id, subject_id))
+}
+
+/// Whether the key store marks a key destroyed that `bank_id` could seal
+/// `subject_id` under: the shared slot, or the slot of the pair. It answers for
+/// a subject no key row names. Creates nothing.
+///
+/// # Errors
+/// The key store cannot be read.
+pub(crate) fn subject_key_destroyed(
+    kms: &dyn DekProvider,
+    bank_id: &str,
+    subject_id: &str,
+) -> Result<bool, AmError> {
+    if subject_id.is_empty() {
+        return Ok(false);
+    }
+    if kms.dek_destroyed(subject_id)? {
+        return Ok(true);
+    }
+    match kms.bank_slot_tag()? {
+        Some(tag) => kms.dek_destroyed(&subject_bank_key_slot(&tag, bank_id, subject_id)),
+        None => Ok(false),
+    }
 }
 
 /// Refuse an erasure of `subject_id` when it names one of this key store's

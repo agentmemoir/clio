@@ -94,6 +94,8 @@ pub use crate::keyed_roles::{published_digest_salt, published_mutation_id_salt};
 #[cfg(test)]
 mod apply_fixtures;
 #[cfg(test)]
+mod bank_marker_fixtures;
+#[cfg(test)]
 mod client_feed_package_fixtures;
 #[cfg(test)]
 mod client_wire_fixtures;

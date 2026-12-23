@@ -49,6 +49,7 @@ use crate::postgres_subject_slot::{
     live_subject_slot_postgres, lock_subject_writes_tx, record_subject_key_postgres,
 };
 use crate::subject_slot::{live_subject_slot_sqlite, record_subject_key_sqlite};
+use crate::sync_store::SyncStore;
 use clio_types::{AmError, BeliefObject, ErrorCode};
 use std::fmt::Write as _;
 use zeroize::Zeroizing;
@@ -69,16 +70,24 @@ pub fn keyed_generated_subject(
 }
 
 /// The subject a belief from an older copy restores under: the keyed form of a
-/// generated subject, unless the key of the text form was destroyed. That form
-/// is then kept, so the erasure refuses the write.
+/// generated subject, unless the text form was erased in `bank_id` or the key
+/// the bank uses for it was destroyed. That form is then kept, so the erasure
+/// refuses the write.
 pub(crate) fn restored_subject(
     kms: &dyn DekProvider,
+    sync: &dyn SyncStore,
+    bank_id: &str,
     belief: &BeliefObject,
 ) -> Result<String, AmError> {
-    match keyed_generated_subject(&belief.subject_id, &belief.proposition, &belief.id) {
-        Some(keyed) if !kms.dek_destroyed(&belief.subject_id)? => Ok(keyed),
-        _ => Ok(belief.subject_id.clone()),
-    }
+    let text = &belief.subject_id;
+    let Some(keyed) = keyed_generated_subject(text, &belief.proposition, &belief.id) else {
+        return Ok(text.clone());
+    };
+    let erased = match sync.subject_key_slot(bank_id, text) {
+        Err(e) if e.code == ErrorCode::ErasedSubject => true,
+        slot => kms.dek_destroyed(&slot?)?,
+    };
+    Ok(if erased { text.clone() } else { keyed })
 }
 
 /// `dek_ref` of a key row whose subject moved. The row and its key-store slot

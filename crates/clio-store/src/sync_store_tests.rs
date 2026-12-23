@@ -230,10 +230,10 @@ fn dead_letter_status_and_shredded_probe_read_back() {
         Some(DeadLetterStatus::AckedSkip)
     );
     // Shredded-subject fail-closed probe.
-    assert!(!s.subject_is_shredded("subj-live").expect("probe"));
+    assert!(!s.subject_is_shredded("b", "subj-live").expect("probe"));
     s.upsert_subject_key_ref("b", "subj-gone", "shredded", "shredded")
         .expect("shred marker");
-    assert!(s.subject_is_shredded("subj-gone").expect("probe"));
+    assert!(s.subject_is_shredded("b", "subj-gone").expect("probe"));
 }
 
 #[path = "sync_store_tests_feed_tests.rs"]

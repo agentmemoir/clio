@@ -377,5 +377,5 @@ fn postgres_erasure_blanks_a_dead_letter_that_is_the_subjects_only_copy() {
     assert_eq!(envelope(&rows[0]), crate::ERASED_SYNC_PAYLOAD);
     assert_eq!(envelope(&rows[1]), crate::ERASED_SYNC_PAYLOAD);
     assert!(envelope(&rows[2]).contains(NEEDLE));
-    assert!(store.subject_is_shredded(&subject).expect("probe"));
+    assert!(store.subject_is_shredded(&bank, &subject).expect("probe"));
 }

@@ -21,5 +21,10 @@ rand = { workspace = true }
 rustls = { workspace = true }
 webpki-roots = { workspace = true }
 
+[dev-dependencies]
+# Tests write the key rows no store call writes yet through the store's
+# test-support seam, which only a dev-dependency turns on.
+clio-store = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true

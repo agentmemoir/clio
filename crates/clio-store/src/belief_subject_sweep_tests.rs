@@ -194,10 +194,10 @@ fn a_belief_erased_before_the_move_stays_refused_under_its_keyed_subject() {
     assert_eq!(key_rows(&store, &belief.subject_id), 0);
     assert!(kms.dek_destroyed(&keyed).unwrap());
     assert!(
-        store.subject_is_shredded(&keyed).unwrap(),
+        store.subject_is_shredded(&bank, &keyed).unwrap(),
         "a replayed copy is refused"
     );
-    assert_eq!(store.restored_subject(&belief).unwrap(), keyed);
+    assert_eq!(store.restored_subject(&bank, &belief).unwrap(), keyed);
     let mut copy = belief.clone();
     copy.subject_id = keyed;
     assert!(
@@ -290,7 +290,7 @@ fn postgres_a_belief_erased_before_the_move_stays_refused_under_its_keyed_subjec
     let store = PostgresStore::open(url.as_str(), dyn_kms).unwrap();
     let keyed = format!("belief:{}", belief.id);
     assert!(!has_slot(&kms, &belief.subject_id));
-    assert!(store.subject_is_shredded(&keyed).unwrap());
+    assert!(store.subject_is_shredded(&bank, &keyed).unwrap());
     let journal: String = store
         .with_client(|c| {
             c.query_one(

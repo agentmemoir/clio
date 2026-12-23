@@ -39,14 +39,14 @@ use crate::apply::{ApplyEngine, ApplyOutcome, ApplyResult, dead_letter, quaranti
 use crate::crypto::SyncCipherKey;
 use crate::denial::{
     DenialCarrier, DenialProof, DenialProofBinding, bank_verdict, denial_carrier,
-    denial_subject_hash, denied_bank_marker,
+    denial_subject_hash, denied_bank_marker, subject_slot_verdict,
 };
 use crate::protocol::{
     ENTITY_KIND_BELIEF, ENTITY_KIND_FAILURE, ENTITY_KIND_ITEM, ENTITY_KIND_TASK,
     ENTITY_KIND_TRIPLE, REASON_UNAUTHORIZED_ACTOR, REASON_UNAUTHORIZED_BANK, SyncContent,
     SyncMutation,
 };
-use clio_store::{DenialVerdict, ErasureDenial};
+use clio_store::{DenialVerdict, ErasureDenial, SyncStore};
 use clio_types::{AmError, ErrorCode};
 use serde_json::Value;
 
@@ -126,16 +126,16 @@ pub fn content_subject_id<'a>(entity_kind: &str, content: &'a Value) -> Option<&
 }
 
 /// The verdict for the subject a mutation carries, `Clear` when it has none.
-#[must_use]
+///
+/// # Errors
+/// Storage failures.
 pub fn subject_verdict(
     denial: &dyn ErasureDenial,
-    entity_kind: &str,
-    content: &Value,
-) -> DenialVerdict {
-    match content_subject_id(entity_kind, content) {
-        Some(subject_id) => denial.verdict(subject_id, None),
-        None => DenialVerdict::Clear,
-    }
+    sync: &dyn SyncStore,
+    m: &SyncMutation,
+) -> Result<DenialVerdict, AmError> {
+    let subject_id = content_subject_id(&m.entity_kind, m.content_value());
+    subject_slot_verdict(denial, sync, &m.bank, subject_id)
 }
 
 /// The content one sealed payload carries, opened under the serving peer's sync
@@ -158,9 +158,8 @@ pub fn sealed_content(key: &SyncCipherKey, m: &SyncMutation) -> Option<Value> {
 /// The subject id one sealed payload carries, once the serving peer's sync key
 /// opens it, or `None` when there is nothing to resolve here.
 ///
-/// The companion case is the same as [`sealed_content`]'s: an unsealed row, one
-/// this key does not open, and a payload or kind that carries no subject id all
-/// answer `None`, so a row this peer cannot read is never quarantined on a guess.
+/// As for [`sealed_content`], a row this peer cannot read answers `None`, so it
+/// is never quarantined on a guess.
 #[must_use]
 pub fn sealed_subject_id(key: &SyncCipherKey, m: &SyncMutation) -> Option<String> {
     content_subject_id(&m.entity_kind, &sealed_content(key, m)?).map(str::to_owned)
@@ -168,16 +167,16 @@ pub fn sealed_subject_id(key: &SyncCipherKey, m: &SyncMutation) -> Option<String
 
 /// The verdict for the subject a sealed mutation carries: `Clear` when the row
 /// is unsealed, cannot be opened, or carries no readable subject id.
-#[must_use]
+///
+/// # Errors
+/// Storage failures.
 pub fn sealed_verdict(
     denial: &dyn ErasureDenial,
+    sync: &dyn SyncStore,
     key: &SyncCipherKey,
     m: &SyncMutation,
-) -> DenialVerdict {
-    match sealed_subject_id(key, m) {
-        Some(subject_id) => denial.verdict(&subject_id, None),
-        None => DenialVerdict::Clear,
-    }
+) -> Result<DenialVerdict, AmError> {
+    subject_slot_verdict(denial, sync, &m.bank, sealed_subject_id(key, m).as_deref())
 }
 
 /// Guard the subject data one mutation carries against the current denial.
@@ -196,7 +195,7 @@ pub(crate) fn guard_subject(
     m: &SyncMutation,
     envelope_json: &str,
 ) -> Result<Option<ApplyOutcome>, AmError> {
-    match subject_verdict(denial, &m.entity_kind, m.content_value()) {
+    match subject_verdict(denial, engine.sync, m)? {
         DenialVerdict::Clear => Ok(None),
         DenialVerdict::Denied => dead_letter(
             engine,
@@ -218,11 +217,10 @@ pub(crate) fn guard_subject(
 /// Durably record the denial one carrier names and return the proof that
 /// acknowledges it.
 ///
-/// Every covered bank is recorded first, under its own reserved marker, so the
-/// serve-side answer for each bank is durable before any proof exists; the
-/// subject denial follows and its generation is the one the proof carries. A
-/// redelivery repeats no effect: an already-recorded identity makes no change
-/// and returns the generation the authority carries.
+/// Every covered bank is recorded first, under its reserved marker and for its
+/// own key slot; the denial of the shared slot follows, and the proof carries its
+/// generation. A redelivery repeats no effect: an already-recorded identity
+/// makes no change and returns the generation the authority carries.
 ///
 /// # Errors
 /// The authority's own error when it refuses or cannot be read, and a refusal
@@ -241,7 +239,9 @@ pub(crate) fn record_carrier_proof(
         ));
     }
     for bank in carrier.covered_banks() {
-        denial.record_denial(&denied_bank_marker(&bank), None, &[bank])?;
+        let banks = [bank];
+        denial.record_denial(&denied_bank_marker(&banks[0]), None, &banks)?;
+        denial.record_denial(&m.entity_id, Some(&banks[0]), &banks)?;
     }
     let generation = denial.record_denial(&m.entity_id, None, &carrier.banks)?;
     let proof = DenialProof {
