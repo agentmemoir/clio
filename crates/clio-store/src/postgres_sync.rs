@@ -27,7 +27,9 @@
 //!
 //! Keep this module focused on the Postgres `SyncStore` impl surface.
 
+use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
+use crate::postgres_subject_slot::live_subject_slot_postgres;
 use crate::sync_store::{
     DeadLetterStatus, JournalAppendOutcome, SyncConflictRow, SyncDeadLetterRow, SyncFeedRow,
     SyncJournalRow, SyncStore,
@@ -143,6 +145,15 @@ impl SyncStore for PostgresStore {
 
     fn subject_is_shredded(&self, subject_id: &str) -> Result<bool, AmError> {
         state::subject_is_shredded_pg(self, subject_id)
+    }
+
+    fn subject_key_slot(&self, bank_id: &str, subject_id: &str) -> Result<String, AmError> {
+        self.with_client(|client| {
+            let mut tx = client.transaction().am("subject slot begin")?;
+            let slot = live_subject_slot_postgres(&mut tx, bank_id, subject_id)?;
+            tx.commit().am("subject slot commit")?;
+            Ok(slot)
+        })
     }
 
     fn persona_context_erased(&self, bank_id: &str) -> Result<bool, AmError> {

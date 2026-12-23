@@ -240,5 +240,9 @@ pub(crate) fn rekey_postgres(
 mod bank_key_rekey_tests;
 
 #[cfg(test)]
+#[path = "bank_key_rekey_slot_tests.rs"]
+mod bank_key_rekey_slot_tests;
+
+#[cfg(test)]
 #[path = "bank_key_rekey_pg_tests.rs"]
 mod bank_key_rekey_pg_tests;

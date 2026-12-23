@@ -19,7 +19,6 @@ use crate::dek::{CiphertextEnvelope, DekProvider, LocalDevKms};
 use crate::erase_test_support::spec;
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
-use crate::sync_store::SyncStore;
 use crate::test_unique::unique;
 use clio_types::proposition_key;
 use std::sync::Arc;
@@ -111,27 +110,4 @@ fn postgres_a_belief_stored_without_a_subject_moves_to_a_keyed_subject_at_open()
         .unwrap();
     assert!(kms.dek_destroyed(&subject).unwrap());
     assert!(!matches!(store.get_belief(&bank, &belief.id), Ok(Some(_))));
-}
-
-#[test]
-fn postgres_a_belief_erased_before_the_move_leaves_no_text_key_row() {
-    let _guard = crate::lock_pg_test();
-    let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
-    let bank = unique("pg-bank-erased");
-    let mut belief = mk_belief(&unique("pg-bel-erased"), &bank, "");
-    belief.proposition = format!("{} {}", belief.proposition, unique("n"));
-    belief.subject_id = format!("belief:{}", belief.proposition);
-    {
-        let store = open(&kms);
-        store.create_belief(&belief, "agent").unwrap();
-        store
-            .erase_subject(&spec(&bank, &belief.subject_id, &unique("pg-req")))
-            .unwrap();
-        assert!(has_key_row(&store, &belief.subject_id));
-    }
-
-    let store = open(&kms);
-    assert!(!has_key_row(&store, &belief.subject_id));
-    assert!(store.subject_is_shredded(&belief.subject_id).unwrap());
-    assert!(store.create_belief(&belief, "agent").is_err());
 }

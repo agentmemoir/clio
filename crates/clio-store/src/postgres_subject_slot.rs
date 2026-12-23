@@ -9,6 +9,8 @@
 //! ## Owns
 //! - `subject_slot_postgres`, the resolver, and `PostgresStore::subject_key`,
 //!   the resolved slot with its live key
+//! - `live_subject_slot_postgres`, the slot of a subject no erasure reached
+//! - `lock_subject_writes_tx`, the locks of a write that reaches several subjects
 //! - `record_subject_key_postgres`, the key-row write with its erased guard
 //! - `subject_is_shredded_postgres_tx`, the erased marker of a bank and subject
 //! - The body of `PostgresStore::upsert_subject_key_ref`
@@ -68,6 +70,40 @@ pub(crate) fn subject_slot_postgres(
         Some((slot, false)) => Ok(slot),
         None => Ok(subject_id.to_owned()),
     }
+}
+
+/// The key slot `bank_id` uses for `subject_id`, after the marker that decides
+/// for the pair, so an erased subject never gets a key.
+///
+/// # Errors
+/// [`clio_types::ErrorCode::ErasedSubject`] for an erased subject, or storage
+/// failures.
+pub(crate) fn live_subject_slot_postgres(
+    tx: &mut Transaction<'_>,
+    bank_id: &str,
+    subject_id: &str,
+) -> Result<String, AmError> {
+    if subject_is_shredded_postgres_tx(tx, bank_id, subject_id)? {
+        return Err(shredded_subject_err(subject_id));
+    }
+    subject_slot_postgres(tx, bank_id, subject_id)
+}
+
+/// Take the write lock of each subject once, in byte order, so two writes that
+/// reach the same subjects never wait for each other in a circle.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn lock_subject_writes_tx(
+    tx: &mut Transaction<'_>,
+    mut subjects: Vec<&str>,
+) -> Result<(), AmError> {
+    subjects.sort_unstable();
+    subjects.dedup();
+    for subject in subjects {
+        lock_subject_write_tx(tx, subject)?;
+    }
+    Ok(())
 }
 
 /// Record `dek_ref` in the key row `bank_id` uses for `subject_id`, and refuse
@@ -141,12 +177,7 @@ impl PostgresStore {
         bank_id: &str,
         subject_id: &str,
     ) -> Result<SubjectKey, AmError> {
-        // An erased subject gets no key. The resolver reads the row of the pair
-        // only; without one the shared row decides, so it is read here too.
-        if subject_is_shredded_postgres_tx(tx, bank_id, subject_id)? {
-            return Err(shredded_subject_err(subject_id));
-        }
-        let slot = subject_slot_postgres(tx, bank_id, subject_id)?;
+        let slot = live_subject_slot_postgres(tx, bank_id, subject_id)?;
         let dek_ref = self.kms().ensure_dek(&slot)?;
         Ok(SubjectKey { slot, dek_ref })
     }
@@ -193,7 +224,7 @@ impl PostgresStore {
 
 #[cfg(test)]
 #[path = "postgres_subject_slot_tests.rs"]
-mod postgres_subject_slot_tests;
+pub(crate) mod postgres_subject_slot_tests;
 
 #[cfg(test)]
 #[path = "postgres_subject_slot_lock_tests.rs"]

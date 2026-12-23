@@ -58,6 +58,7 @@ mod batch_tests_persona;
 mod belief_key;
 mod belief_store;
 mod belief_subject;
+mod belief_subject_erased;
 mod belief_subject_sweep;
 mod belief_tx;
 mod bootstrap;

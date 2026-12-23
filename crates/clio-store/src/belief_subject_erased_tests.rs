@@ -1,0 +1,156 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for the tests of beliefs whose generated subject
+//! was erased before the move: their rows and the key row that name the
+//! proposition go, the subject stays erased, and a bank with a key of its own
+//! for the subject keeps its beliefs. SQLite and Postgres.
+//!
+//! ## Boundary
+//!
+//! A change to what is dropped for such a subject should normally update tests
+//! here.
+//!
+//! Test-only. Never compiled into production builds.
+
+use crate::belief_store::BeliefStore;
+use crate::belief_store::belief_store_belief_tests::mk_belief;
+use crate::belief_subject::belief_subject_slot_tests::generated;
+use crate::compliance_store::ComplianceStore;
+use crate::dek::{DekProvider, LocalDevKms};
+use crate::erase_test_support::spec;
+use crate::postgres::PostgresStore;
+use crate::postgres_subject_slot::postgres_subject_slot_tests::on_postgres;
+use crate::sqlite::SqliteStore;
+use crate::subject_slot::subject_slot_fixtures::{
+    NO_REFS, SlotStore, give_own_key, on_sqlite, shared_refs, shred_shared_key,
+};
+use crate::sync_store::SyncStore;
+use crate::test_unique::{scratch_dir, unique};
+use clio_types::BeliefObject;
+use std::sync::Arc;
+
+fn stored(store: &SqliteStore, bank: &str) -> BeliefObject {
+    let belief = generated(bank);
+    store.create_belief(&belief, "agent").unwrap();
+    belief
+}
+
+#[test]
+fn a_belief_erased_before_the_move_leaves_no_text_key_row_and_stays_erased() {
+    let dir = scratch_dir("bel-erased");
+    let path = dir.join("clio.db");
+    let kms = Arc::new(LocalDevKms::new());
+    let dyn_kms = Arc::clone(&kms) as Arc<dyn DekProvider>;
+    let bank = unique("bank-erased");
+    let belief = {
+        let store = SqliteStore::open(&path, Arc::clone(&dyn_kms)).unwrap();
+        let belief = stored(&store, &bank);
+        assert_eq!(
+            store.restored_subject(&belief).unwrap(),
+            format!("belief:{}", belief.id)
+        );
+        store
+            .erase_subject(&spec(&bank, &belief.subject_id, &unique("req")))
+            .unwrap();
+        assert_ne!(shared_refs(&store, &belief.subject_id), NO_REFS);
+        belief
+    };
+
+    let store = SqliteStore::open(&path, dyn_kms).unwrap();
+    assert_eq!(shared_refs(&store, &belief.subject_id), NO_REFS);
+    assert!(store.subject_is_shredded(&belief.subject_id).unwrap());
+    // A replayed copy keeps the erased name, so the write is refused.
+    assert_eq!(store.restored_subject(&belief).unwrap(), belief.subject_id);
+    assert!(store.create_belief(&belief, "agent").is_err());
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_belief_an_earlier_erasure_left_behind_is_purged_at_open() {
+    let dir = scratch_dir("bel-left");
+    let path = dir.join("clio.db");
+    let kms = Arc::new(LocalDevKms::new());
+    let dyn_kms = Arc::clone(&kms) as Arc<dyn DekProvider>;
+    let bank = unique("bank-left");
+    let belief = {
+        let store = SqliteStore::open(&path, Arc::clone(&dyn_kms)).unwrap();
+        let belief = stored(&store, &bank);
+        // v0.2.3 destroyed the key, marked the key row and kept the belief.
+        kms.destroy_dek(&belief.subject_id).unwrap();
+        store
+            .test_execute(&format!(
+                "UPDATE subject_keys SET shredded_at = '2026-01-01T00:00:00Z' \
+                 WHERE subject_id = '{}'",
+                belief.subject_id
+            ))
+            .unwrap();
+        belief
+    };
+
+    let store = SqliteStore::open(&path, dyn_kms).unwrap();
+    assert_eq!(store.list_beliefs(&bank).unwrap().len(), 0);
+    assert_eq!(shared_refs(&store, &belief.subject_id), NO_REFS);
+    drop(store);
+    let file = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+    assert!(
+        !file.contains(&belief.proposition),
+        "no byte of the file holds the text"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+#[test]
+fn postgres_a_belief_erased_before_the_move_leaves_no_text_key_row() {
+    let _guard = crate::lock_pg_test();
+    let url = crate::db_url::postgres_url_from_env();
+    let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
+    let bank = unique("pg-bank-erased");
+    let belief = generated(&bank);
+    {
+        let store = PostgresStore::open(url.as_str(), Arc::clone(&kms)).unwrap();
+        store.create_belief(&belief, "agent").unwrap();
+        store
+            .erase_subject(&spec(&bank, &belief.subject_id, &unique("pg-req")))
+            .unwrap();
+        assert_ne!(shared_refs(&store, &belief.subject_id), NO_REFS);
+    }
+
+    let store = PostgresStore::open(url.as_str(), Arc::clone(&kms)).unwrap();
+    assert_eq!(shared_refs(&store, &belief.subject_id), NO_REFS);
+    assert!(store.subject_is_shredded(&belief.subject_id).unwrap());
+    assert!(store.create_belief(&belief, "agent").is_err());
+}
+/// The shared row decides only for a bank without a row of its own.
+fn an_own_key_keeps_its_beliefs<S: SlotStore>(open: &dyn Fn() -> S) {
+    let (own, other) = (unique("b-keeps"), unique("b-loses"));
+    let subject = unique("belief:someone");
+    let kept = mk_belief(&unique("bel-kept"), &own, &subject);
+    let store = open();
+    give_own_key(&store, &own, &subject);
+    store.create_belief(&kept, "agent").unwrap();
+    let left = mk_belief(&unique("bel-left"), &other, &subject);
+    store.create_belief(&left, "agent").unwrap();
+    store.keys().destroy_dek(&subject).unwrap();
+    shred_shared_key(&store, &subject);
+    drop(store);
+
+    let store = open();
+    let read = store.get_belief(&own, &kept.id).unwrap().expect("belief");
+    assert_eq!(read.proposition, kept.proposition);
+    assert!(store.list_beliefs(&other).unwrap().is_empty());
+    let keyed = |id: &str| store.keys().dek_destroyed(&format!("belief:{id}"));
+    assert!(!keyed(&kept.id).unwrap() && keyed(&left.id).unwrap());
+}
+
+#[test]
+fn an_erased_shared_key_leaves_the_beliefs_of_a_bank_with_its_own() {
+    on_sqlite(|open| an_own_key_keeps_its_beliefs(open));
+}
+
+#[test]
+fn postgres_an_erased_shared_key_leaves_the_beliefs_of_a_bank_with_its_own() {
+    on_postgres(|open| an_own_key_keeps_its_beliefs(open));
+}

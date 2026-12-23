@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - The PostgreSQL form of `SlotStore`
+//! - `on_postgres`, which runs a scenario that opens the database again
 //! - One run of each scenario of `subject_slot_tests` and
 //!   `subject_slot_guard_tests`
 //! - The checks of an erased subject that only PostgreSQL has: the resolver
@@ -24,7 +25,7 @@
 //! Test-only. Never compiled into production builds.
 
 use super::{record_subject_key_postgres, subject_is_shredded_postgres_tx, subject_slot_postgres};
-use crate::dek::DekProvider;
+use crate::dek::{DekProvider, LocalDevKms};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::postgres_distilled_unit::postgres_distilled_unit_tests::pg_store;
@@ -35,6 +36,7 @@ use crate::subject_slot::subject_slot_guard_tests as guards;
 use crate::subject_slot::subject_slot_tests as slots;
 use crate::test_unique::unique;
 use clio_types::{AmError, ErrorCode};
+use std::sync::Arc;
 
 impl SlotStore for PostgresStore {
     fn keys(&self) -> &dyn DekProvider {
@@ -73,6 +75,15 @@ impl SlotStore for PostgresStore {
         })
         .unwrap()
     }
+}
+
+/// The PostgreSQL form of `on_sqlite`. The run holds the shared-database test
+/// lock.
+pub(crate) fn on_postgres(scenario: impl FnOnce(&dyn Fn() -> PostgresStore)) {
+    let _guard = crate::lock_pg_test();
+    let url = crate::db_url::postgres_url_from_env();
+    let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
+    scenario(&|| PostgresStore::open(url.as_str(), Arc::clone(&kms)).unwrap());
 }
 
 /// Each run holds the shared-database test lock while its scenario runs.

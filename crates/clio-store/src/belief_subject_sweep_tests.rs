@@ -16,10 +16,14 @@
 use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
 use crate::dek::{DekProvider, LocalDevKms};
-use crate::journal_seal::journal_seal_tests::{sealed_row, slot_of};
+use crate::journal_seal::journal_seal_tests::{open_row, sealed_row, slot_of};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
+use crate::postgres_subject_slot::postgres_subject_slot_tests::on_postgres;
 use crate::sqlite::SqliteStore;
+use crate::subject_slot::subject_slot_fixtures::{
+    NO_REFS, SlotStore, give_own_key, on_sqlite, shared_refs,
+};
 use crate::sync_store::SyncStore;
 use crate::test_unique::{scratch_dir, unique};
 use clio_types::{BeliefObject, proposition_key};
@@ -301,4 +305,36 @@ fn postgres_a_belief_erased_before_the_move_stays_refused_under_its_keyed_subjec
     let mut copy = belief.clone();
     copy.subject_id = keyed;
     assert!(store.create_belief(&copy, "agent").is_err());
+}
+
+/// The sweep removes the shared slot of the old name. A journal row that a bank
+/// sealed under its own slot for that subject keeps its key and its envelope.
+fn a_row_under_the_slot_of_a_pair_outlives_the_sweep<S: SlotStore>(open: &dyn Fn() -> S) {
+    let (bank, own) = (unique("b-swept"), unique("b-own"));
+    let store = open();
+    let belief = write_v0_2_3(&store, store.keys(), &bank);
+    let slot = give_own_key(&store, &own, &belief.subject_id);
+    let id = unique("m-own");
+    let payload = json!({"id": "bel-other", "subject_id": belief.subject_id});
+    let row = sealed_row(store.keys(), &own, &id, &slot, &payload);
+    store.journal_append(&row).unwrap();
+    drop(store);
+
+    let store = open();
+    assert_eq!(shared_refs(&store, &belief.subject_id), NO_REFS);
+    assert!(!store.keys().dek_held(&belief.subject_id).unwrap());
+    let kept = store.journal_get(&own, &id).unwrap().unwrap();
+    assert_eq!(kept.content_sealed, row.content_sealed);
+    let sealed = kept.content_sealed.unwrap();
+    assert_eq!(open_row(store.keys(), &own, &id, &sealed), payload);
+}
+
+#[test]
+fn the_sweep_leaves_a_journal_row_under_the_slot_of_a_pair_readable() {
+    on_sqlite(|open| a_row_under_the_slot_of_a_pair_outlives_the_sweep(open));
+}
+
+#[test]
+fn postgres_the_sweep_leaves_a_journal_row_under_the_slot_of_a_pair_readable() {
+    on_postgres(|open| a_row_under_the_slot_of_a_pair_outlives_the_sweep(open));
 }

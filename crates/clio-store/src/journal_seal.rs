@@ -29,13 +29,17 @@
 //! the proposition in the plain envelope. The pass opens each such row and
 //! seals it again under the slot `journal_seal_slot` names. A row is updated
 //! only while it still holds the value the pass read. A row that cannot be
-//! opened, or whose new slot refuses a seal, is left as it is. No key is
+//! opened, whose subject was erased, or whose new slot refuses a seal, is left
+//! as it is. No key is
 //! destroyed: `sync-journal` can be a real subject's key.
 
 use crate::belief_subject::keyed_generated_subject;
 use crate::copy_owner::BLANK_JOURNAL;
 use crate::dek::{CiphertextEnvelope, DekProvider, composite_row_id};
 use crate::migrate::IntoAmError;
+use crate::postgres_subject_slot::{live_subject_slot_postgres, lock_subject_writes_tx};
+use crate::subject_slot::live_subject_slot_sqlite;
+use crate::sync_store::SyncStore;
 use clio_types::AmError;
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -69,18 +73,23 @@ pub fn journal_subject(content: &Value) -> Option<String> {
     }
 }
 
-/// The key slot that seals a plain journal payload of `bank_id`: its subject
-/// ([`journal_subject`]), or, for a payload that names no subject (a persona
+/// The key slot that seals a plain journal payload of `bank_id`: the slot the
+/// bank uses for its subject ([`journal_subject`]), or, for a payload that names no subject (a persona
 /// record, say), the bank's own slot, which no subject id can name.
 ///
 /// # Errors
-/// The key store cannot be created, written, or read.
+/// An erased subject, storage failures, or a key store that cannot be created,
+/// written, or read.
 pub fn journal_seal_slot(
     kms: &dyn DekProvider,
+    sync: &dyn SyncStore,
     bank_id: &str,
     content: &Value,
 ) -> Result<String, AmError> {
-    journal_subject(content).map_or_else(|| crate::bank_slot::bank_slot(kms, bank_id), Ok)
+    match journal_subject(content) {
+        Some(subject) => sync.subject_key_slot(bank_id, &subject),
+        None => crate::bank_slot::bank_slot(kms, bank_id),
+    }
 }
 
 /// Server-sealed rows an earlier build may have sealed under another slot.
@@ -98,21 +107,32 @@ fn scan() -> String {
     )
 }
 
-/// The row sealed again under its payload's slot, or `None` when it already
-/// is, or cannot be opened or sealed.
+/// One scanned journal row.
+struct Row {
+    bank_id: String,
+    mutation_id: String,
+    sealed: String,
+}
+
+/// A journal row that opened.
+struct Opened {
+    row: Row,
+    row_id: String,
+    /// The slot it is sealed under.
+    slot: String,
+    plain: Zeroizing<Vec<u8>>,
+    subject: Option<String>,
+}
+
+/// Open a scanned row, or `None` when it cannot be opened.
 ///
 /// # Errors
-/// A key store that cannot be read or written.
-fn reseal(
-    kms: &dyn DekProvider,
-    bank_id: &str,
-    mutation_id: &str,
-    sealed: &str,
-) -> Result<Option<String>, AmError> {
-    let Ok(envelope) = CiphertextEnvelope::from_storage_string(sealed) else {
+/// A key store that cannot be read.
+fn open(kms: &dyn DekProvider, row: Row) -> Result<Option<Opened>, AmError> {
+    let Ok(envelope) = CiphertextEnvelope::from_storage_string(&row.sealed) else {
         return Ok(None);
     };
-    let row_id = composite_row_id(&[bank_id, mutation_id]);
+    let row_id = composite_row_id(&[&row.bank_id, &row.mutation_id]);
     let plain = match kms.decrypt(JOURNAL_FIELD, &row_id, &envelope) {
         Ok(bytes) => Zeroizing::new(bytes),
         Err(e) if crate::is_unreadable_content(&e) => return Ok(None),
@@ -121,14 +141,43 @@ fn reseal(
     let Ok(content) = serde_json::from_slice::<Value>(&plain) else {
         return Ok(None);
     };
-    let slot = journal_seal_slot(kms, bank_id, &content)?;
-    if slot == envelope.subject_id {
-        return Ok(None);
-    }
-    match kms.encrypt(JOURNAL_FIELD, &row_id, &slot, &plain) {
-        Ok(envelope) => Ok(Some(envelope.to_storage_string())),
-        Err(e) if crate::is_unreadable_content(&e) => Ok(None),
-        Err(e) => Err(e),
+    Ok(Some(Opened {
+        subject: journal_subject(&content),
+        slot: envelope.subject_id,
+        row_id,
+        plain,
+        row,
+    }))
+}
+
+impl Opened {
+    /// The row sealed again under its payload's slot, or `None` when it already
+    /// is, or cannot be sealed. `subject_slot` resolves the slot of a bank and
+    /// subject.
+    ///
+    /// # Errors
+    /// Storage failures, or a key store that cannot be read or written.
+    fn reseal(
+        &self,
+        kms: &dyn DekProvider,
+        subject_slot: impl FnOnce(&str, &str) -> Result<String, AmError>,
+    ) -> Result<Option<String>, AmError> {
+        let bank_id = &self.row.bank_id;
+        let sealed = match &self.subject {
+            Some(subject) => subject_slot(bank_id, subject),
+            None => crate::bank_slot::bank_slot(kms, bank_id),
+        }
+        .and_then(|slot| {
+            if slot == self.slot {
+                return Ok(None);
+            }
+            kms.encrypt(JOURNAL_FIELD, &self.row_id, &slot, &self.plain)
+                .map(|envelope| Some(envelope.to_storage_string()))
+        });
+        match sealed {
+            Err(e) if crate::is_unreadable_content(&e) => Ok(None),
+            sealed => sealed,
+        }
     }
 }
 
@@ -149,27 +198,42 @@ pub(crate) fn reseal_sqlite(
     tx: &rusqlite::Transaction<'_>,
     kms: &dyn DekProvider,
 ) -> Result<usize, AmError> {
-    let rows: Vec<(String, String, String)> = {
+    let rows: Vec<Row> = {
         let mut stmt = tx.prepare(&scan()).am("journal reseal scan")?;
         let mapped = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .query_map([], |r| {
+                Ok(Row {
+                    bank_id: r.get(0)?,
+                    mutation_id: r.get(1)?,
+                    sealed: r.get(2)?,
+                })
+            })
             .am("journal reseal scan")?;
         mapped
             .collect::<Result<_, _>>()
             .am("journal reseal scan row")?
     };
     let mut moved = 0;
-    for (bank, id, sealed) in &rows {
-        if let Some(new) = reseal(kms, bank, id, sealed)? {
+    for row in rows {
+        let Some(opened) = open(kms, row)? else {
+            continue;
+        };
+        let resolve = |bank: &str, subject: &str| live_subject_slot_sqlite(tx, bank, subject);
+        if let Some(new) = opened.reseal(kms, resolve)? {
+            let row = &opened.row;
             moved += tx
-                .execute(UPDATE_SQLITE, rusqlite::params![new, bank, id, sealed])
+                .execute(
+                    UPDATE_SQLITE,
+                    rusqlite::params![new, row.bank_id, row.mutation_id, row.sealed],
+                )
                 .am("journal reseal update")?;
         }
     }
     Ok(moved)
 }
 
-/// The Postgres twin of [`reseal_sqlite`], in one transaction.
+/// The Postgres twin of [`reseal_sqlite`], in one transaction. The subjects are
+/// locked before the first journal row is.
 ///
 /// # Errors
 /// Storage failures, or a key store that cannot be read or written.
@@ -178,12 +242,28 @@ pub(crate) fn reseal_postgres(
     kms: &dyn DekProvider,
 ) -> Result<usize, AmError> {
     let mut tx = client.transaction().am("journal reseal begin")?;
-    let mut moved = 0;
+    let mut rows = Vec::new();
     for row in tx.query(&scan(), &[]).am("journal reseal scan")? {
-        let (bank, id, sealed): (String, String, String) = (row.get(0), row.get(1), row.get(2));
-        if let Some(new) = reseal(kms, &bank, &id, &sealed)? {
+        let row = Row {
+            bank_id: row.get(0),
+            mutation_id: row.get(1),
+            sealed: row.get(2),
+        };
+        rows.extend(open(kms, row)?);
+    }
+    let subjects = rows.iter().filter_map(|row| row.subject.as_deref());
+    lock_subject_writes_tx(&mut tx, subjects.collect())?;
+    let mut moved = 0;
+    for opened in &rows {
+        let resolve =
+            |bank: &str, subject: &str| live_subject_slot_postgres(&mut tx, bank, subject);
+        if let Some(new) = opened.reseal(kms, resolve)? {
+            let row = &opened.row;
             moved += tx
-                .execute(UPDATE_POSTGRES, &[&new, &bank, &id, &sealed])
+                .execute(
+                    UPDATE_POSTGRES,
+                    &[&new, &row.bank_id, &row.mutation_id, &row.sealed],
+                )
                 .am("journal reseal update")?;
         }
     }
@@ -233,6 +313,10 @@ pub(crate) fn blank_postgres(
 #[cfg(test)]
 #[path = "journal_seal_tests.rs"]
 pub(crate) mod journal_seal_tests;
+
+#[cfg(test)]
+#[path = "journal_seal_slot_tests.rs"]
+mod journal_seal_slot_tests;
 
 #[cfg(test)]
 #[path = "journal_seal_pg_tests.rs"]

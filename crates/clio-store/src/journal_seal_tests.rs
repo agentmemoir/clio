@@ -99,8 +99,11 @@ fn sealed_of(store: &SqliteStore, bank: &str, mutation_id: &str) -> String {
 
 #[test]
 fn the_slot_is_the_payload_subject_its_keyed_form_or_the_bank_slot() {
-    let kms = LocalDevKms::new();
-    let slot = |content: &serde_json::Value| journal_seal_slot(&kms, "bank-a", content).unwrap();
+    let kms = Arc::new(LocalDevKms::new());
+    let store = SqliteStore::open_in_memory(Arc::clone(&kms) as Arc<dyn DekProvider>).unwrap();
+    let kms = kms.as_ref();
+    let slot =
+        |content: &serde_json::Value| journal_seal_slot(kms, &store, "bank-a", content).unwrap();
     let generated =
         json!({"id": "bel-1", "subject_id": "belief:likes tea", "proposition": "likes tea"});
     assert_eq!(slot(&generated), "belief:bel-1");
@@ -109,7 +112,7 @@ fn the_slot_is_the_payload_subject_its_keyed_form_or_the_bank_slot() {
     let nested = json!({"item": {"subject_id": "alice"}});
     assert_eq!(slot(&nested), "alice");
     let persona = json!({"attr_key": "tone"});
-    assert_eq!(slot(&persona), crate::bank_slot(&kms, "bank-a").unwrap());
+    assert_eq!(slot(&persona), crate::bank_slot(kms, "bank-a").unwrap());
 }
 
 #[test]

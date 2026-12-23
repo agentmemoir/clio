@@ -39,7 +39,7 @@ pub fn journal_row(
 ) -> Result<SyncJournalRow, AmError> {
     let content_sealed = match (&m.content, engine.kms) {
         (SyncContent::Plain(v), Some(kms)) => {
-            let slot = clio_store::journal_seal_slot(kms, &m.bank, v)?;
+            let slot = clio_store::journal_seal_slot(kms, engine.sync, &m.bank, v)?;
             let bytes = serde_json::to_vec(v).expect("serialize journal content");
             let row_id = clio_store::composite_row_id(&[&m.bank, &m.sync_mutation_id]);
             Some(

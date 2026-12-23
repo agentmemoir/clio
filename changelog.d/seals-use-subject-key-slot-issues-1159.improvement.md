@@ -1,0 +1,1 @@
+A belief that an earlier version stored under its own text is no longer moved at open when the old or the new subject is marked erased, and no key is created for that subject. A sync journal entry of a subject marked erased is no longer sealed again at open.
