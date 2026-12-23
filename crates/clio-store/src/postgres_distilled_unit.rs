@@ -34,7 +34,7 @@ use crate::distilled_unit::{
 use crate::item_persist::{open_dual, require_actor, seal_dual, seal_dual_content};
 use crate::migrate::{IntoAmError, close_stamp, refuse_close_before_start};
 use crate::postgres::PostgresStore;
-use crate::postgres_memory::create_memory_item_tx;
+use crate::postgres_memory::{create_memory_item_tx, lock_subject_write_tx};
 use crate::postgres_subject_slot::{subject_is_shredded_postgres_tx, subject_slot_postgres};
 use clio_types::{AmError, ErrorCode, MemoryItem};
 use postgres::Client;
@@ -223,17 +223,29 @@ pub(crate) fn list(
     rows.iter().map(map_row).collect()
 }
 
-/// The current revision item's ciphertext and stored subject; `None` when the
-/// row's content is unreadable for erasure reasons (purged or shredded), which
-/// callers must treat as a dead unit and leave untouched.
+/// The current revision item's ciphertext, stored subject and `tx_until`, read
+/// under the subject write lock and a row lock, so they hold until the commit;
+/// `None` when the row is missing.
 fn load_current_item_tx(
     tx: &mut postgres::Transaction<'_>,
     bank_id: &str,
     item_id: &str,
 ) -> Result<Option<(Option<String>, Option<String>, Option<String>)>, AmError> {
+    // The subject is read first only to name its lock.
+    let subject: Option<String> = tx
+        .query_opt(
+            "SELECT subject_id FROM items WHERE id = $1 AND bank_id = $2",
+            &[&item_id, &bank_id],
+        )
+        .am("distilled unit current item subject pg")?
+        .and_then(|r| r.get(0));
+    if let Some(subject) = subject {
+        lock_subject_write_tx(tx, &subject)?;
+    }
     let row = tx
         .query_opt(
-            "SELECT content_ciphertext, subject_id, tx_until FROM items WHERE id = $1 AND bank_id = $2",
+            "SELECT content_ciphertext, subject_id, tx_until FROM items
+             WHERE id = $1 AND bank_id = $2 FOR UPDATE",
             &[&item_id, &bank_id],
         )
         .am("distilled unit current item load pg")?;
@@ -427,6 +439,10 @@ pub(crate) mod postgres_distilled_unit_tests;
 #[cfg(test)]
 #[path = "postgres_distilled_unit_cas_tests.rs"]
 mod postgres_distilled_unit_cas_tests;
+
+#[cfg(test)]
+#[path = "postgres_distilled_unit_lock_tests.rs"]
+mod postgres_distilled_unit_lock_tests;
 
 #[cfg(test)]
 #[path = "postgres_distilled_unit_close_stamp_tests.rs"]

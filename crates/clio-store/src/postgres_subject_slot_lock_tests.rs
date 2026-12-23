@@ -3,12 +3,12 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for proving that a PostgreSQL write waits for an
-//! uncommitted change of the row of the pair.
+//! This module is responsible for proving which lock a PostgreSQL write waits
+//! for before it uses a subject's key.
 //!
 //! ## Owns
-//! - That two-session case, and the second connection and wait probe other lock
-//!   cases share
+//! - The two-session cases of the resolver and of the belief context correction
+//! - The second connection and wait probes other lock cases share
 //!
 //! ## Does not own
 //! - The slot and marker scenarios (`postgres_subject_slot_tests`)
@@ -20,12 +20,16 @@
 //!
 //! Test-only. Never compiled into production builds.
 
+use super::{subject_is_shredded_postgres_tx, subject_slot_postgres};
+use crate::belief_store::BeliefStore;
+use crate::belief_store::belief_store_belief_tests::mk_belief;
 use crate::postgres_distilled_unit::postgres_distilled_unit_tests::pg_store;
+use crate::postgres_memory::lock_subject_write_tx;
 use crate::store::Store;
 use crate::subject_slot::subject_slot_fixtures::{give_own_key, semantic};
 use crate::test_unique::unique;
 use clio_types::ErrorCode;
-use postgres::Client;
+use postgres::{Client, Transaction};
 use std::time::{Duration, Instant};
 
 pub(crate) fn connect() -> Client {
@@ -33,26 +37,119 @@ pub(crate) fn connect() -> Client {
     crate::pg_tls::connect(url.as_str()).unwrap()
 }
 
-/// Whether some session comes to wait for the session `holder` before the
-/// writer under test ends.
-pub(crate) fn is_waited_for(holder: i32, writer_ended: impl Fn() -> bool) -> bool {
+/// The server process of the session `tx` runs in.
+pub(crate) fn session_of(tx: &mut Transaction<'_>) -> i32 {
+    tx.query_one("SELECT pg_backend_pid()", &[]).unwrap().get(0)
+}
+
+/// The session that comes to wait for the session `holder` before the writer
+/// under test ends, when one does.
+pub(crate) fn waiter_for(holder: i32, writer_ended: impl Fn() -> bool) -> Option<i32> {
     let mut observer = connect();
     let deadline = Instant::now() + Duration::from_secs(30);
     while !writer_ended() && Instant::now() < deadline {
-        let waiting: bool = observer
-            .query_one(
-                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-                 WHERE $1 = ANY(pg_blocking_pids(pid)))",
+        let waiter = observer
+            .query_opt(
+                "SELECT pid FROM pg_stat_activity
+                 WHERE $1 = ANY(pg_blocking_pids(pid)) LIMIT 1",
                 &[&holder],
             )
-            .unwrap()
-            .get(0);
-        if waiting {
-            return true;
+            .unwrap();
+        if let Some(row) = waiter {
+            return Some(row.get(0));
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    false
+    None
+}
+
+/// Whether some session comes to wait for the session `holder` before the
+/// writer under test ends.
+pub(crate) fn is_waited_for(holder: i32, writer_ended: impl Fn() -> bool) -> bool {
+    waiter_for(holder, writer_ended).is_some()
+}
+
+/// Run `read` while `holding` is open, require that it waits for that session,
+/// commit, and return what it read.
+fn after_waiting<T: Send>(mut holding: Transaction<'_>, read: impl FnOnce() -> T + Send) -> T {
+    let holder = session_of(&mut holding);
+    std::thread::scope(|scope| {
+        let reader = scope.spawn(read);
+        let waited = is_waited_for(holder, || reader.is_finished());
+        holding.commit().unwrap();
+        let seen = reader.join().unwrap();
+        assert!(waited, "nothing waited for the holder");
+        seen
+    })
+}
+
+/// A pair without a row has nothing to lock but its subject.
+#[test]
+fn the_resolver_waits_for_the_subject_lock() {
+    let (_guard, _store) = pg_store();
+    let (bank, subject) = (unique("b-held"), unique("s-held"));
+    let mut other = connect();
+    let mut tx = other.transaction().unwrap();
+    lock_subject_write_tx(&mut tx, &subject).unwrap();
+    let slot = after_waiting(tx, || {
+        let mut client = connect();
+        let mut reader = client.transaction().unwrap();
+        subject_slot_postgres(&mut reader, &bank, &subject)
+    });
+    assert_eq!(slot.unwrap(), subject);
+}
+
+/// The row of the pair is read under a row lock: a guard that seals nothing
+/// waits for an uncommitted change of it and answers from the committed row.
+#[test]
+fn a_guard_waits_for_an_in_flight_change_of_the_pair_row() {
+    let (_guard, store) = pg_store();
+    let (bank, subject) = (unique("b-row"), unique("s-row"));
+    give_own_key(&store, &bank, &subject);
+    let mut other = connect();
+    let mut tx = other.transaction().unwrap();
+    tx.execute(
+        "UPDATE subject_bank_keys SET status = 'shredded', shredded_at = 't1'
+         WHERE bank_id = $1 AND subject_id = $2",
+        &[&bank, &subject],
+    )
+    .unwrap();
+    let erased = after_waiting(tx, || {
+        let mut client = connect();
+        let mut reader = client.transaction().unwrap();
+        subject_is_shredded_postgres_tx(&mut reader, &bank, &subject)
+    });
+    assert!(erased.unwrap());
+}
+
+/// An erasure holds the subject lock while it rewrites belief rows, so a
+/// context correction takes that lock before it locks the row.
+#[test]
+fn a_context_correction_takes_the_subject_lock_before_it_locks_the_belief() {
+    let (_guard, store) = pg_store();
+    let (bank, subject, id) = (unique("b-ctx"), unique("s-ctx"), unique("bel-ctx"));
+    store
+        .create_belief(&mk_belief(&id, &bank, &subject), "agent")
+        .unwrap();
+    let mut other = connect();
+    let mut tx = other.transaction().unwrap();
+    let holder = session_of(&mut tx);
+    lock_subject_write_tx(&mut tx, &subject).unwrap();
+    std::thread::scope(|scope| {
+        let correction = scope.spawn(|| {
+            store.correct_belief_context(&bank, &id, "at home", "a better value", "agent")
+        });
+        let waited = is_waited_for(holder, || correction.is_finished());
+        // The holder of the lock goes on to the row, as an erasure does.
+        let row = tx.query_one(
+            "SELECT 1 FROM beliefs WHERE id = $1 AND bank_id = $2 FOR UPDATE NOWAIT",
+            &[&id, &bank],
+        );
+        let committed = row.and_then(|_| tx.commit());
+        correction.join().unwrap().unwrap();
+        committed.expect("the correction held the row while it waited");
+        assert!(waited, "the correction did not wait for the subject lock");
+    });
 }
 
 /// The row of the pair is read under a row lock, so an uncommitted change of it
@@ -66,19 +163,12 @@ fn a_write_waits_for_an_in_flight_change_of_the_pair_row() {
 
     let mut other = connect();
     let mut tx = other.transaction().unwrap();
-    let holder: i32 = tx.query_one("SELECT pg_backend_pid()", &[]).unwrap().get(0);
     tx.execute(
         "UPDATE subject_bank_keys SET status = 'shredded', shredded_at = 't1'
          WHERE bank_id = $1 AND subject_id = $2",
         &[&bank, &subject],
     )
     .unwrap();
-    std::thread::scope(|scope| {
-        let writer = scope.spawn(|| store.create_memory_item(&item, "agent"));
-        let waited = is_waited_for(holder, || writer.is_finished());
-        tx.commit().unwrap();
-        let refused = writer.join().unwrap();
-        assert!(waited, "the write did not wait for the change");
-        assert_eq!(refused.unwrap_err().code, ErrorCode::ErasedSubject);
-    });
+    let refused = after_waiting(tx, || store.create_memory_item(&item, "agent"));
+    assert_eq!(refused.unwrap_err().code, ErrorCode::ErasedSubject);
 }

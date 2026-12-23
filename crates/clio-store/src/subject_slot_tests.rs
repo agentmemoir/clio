@@ -123,6 +123,15 @@ pub(crate) fn an_erased_own_key_refuses_its_bank(store: &impl SlotStore) {
     assert_eq!(refused.unwrap_err().code, ErrorCode::ErasedSubject);
 }
 
+pub(crate) fn a_write_refused_for_an_erased_pair_makes_no_key(store: &impl SlotStore) {
+    let (bank, subject) = (unique("b-keyless"), unique("s-keyless"));
+    let slot = give_own_key(store, &bank, &subject);
+    shred_own_key(store, &bank, &subject);
+    let refused = store.create_memory_item(&semantic(&bank, &subject, "late"), "agent");
+    assert_eq!(refused.unwrap_err().code, ErrorCode::ErasedSubject);
+    assert!(!store.keys().dek_held(&slot).unwrap(), "a key was made");
+}
+
 /// An interrupted erasure: the shared row is marked and its key is live.
 pub(crate) fn a_marked_shared_row_stops_every_write(store: &impl SlotStore) {
     let (bank, subject) = (unique("b-marked"), unique("s-marked"));
@@ -226,6 +235,11 @@ fn a_bank_with_its_own_key_seals_every_write_under_it() {
 #[test]
 fn an_erased_own_key_refuses_every_write_of_that_bank_only() {
     an_erased_own_key_refuses_its_bank(&store());
+}
+
+#[test]
+fn a_write_refused_for_an_erased_pair_leaves_no_key() {
+    a_write_refused_for_an_erased_pair_makes_no_key(&store());
 }
 
 #[test]

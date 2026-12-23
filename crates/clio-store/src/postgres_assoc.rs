@@ -238,21 +238,24 @@ impl PostgresStore {
     }
 }
 
-/// The subjects of the items named by `item_ids`, sorted, so every caller takes
-/// their write locks in one order.
+/// The subjects of the items named by `item_ids`, in byte order, the order a
+/// batch and a discard take subject write locks in.
 pub(crate) fn endpoint_subjects(
     tx: &mut postgres::Transaction<'_>,
     item_ids: &[&str],
 ) -> Result<Vec<String>, AmError> {
-    Ok(tx
+    let mut subjects: Vec<String> = tx
         .query(
-            "SELECT DISTINCT subject_id FROM items WHERE id = ANY($1) ORDER BY subject_id",
+            "SELECT DISTINCT subject_id FROM items WHERE id = ANY($1)",
             &[&item_ids],
         )
         .am("assoc edge endpoint subjects")?
         .iter()
         .map(|row| row.get(0))
-        .collect())
+        .collect();
+    // Sorted here: the order of the database collation is not byte order.
+    subjects.sort_unstable();
+    Ok(subjects)
 }
 
 /// Refuse an edge whose `a` or `b` endpoint belongs to an erased subject,

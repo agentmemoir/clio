@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - Coverage for the erased-endpoint refusal in `put_assoc_edge_tx`
+//! - The order of the endpoint subjects it locks
 //!
 //! ## Does not own
 //! - The other edge behaviors (`postgres_assoc_edge_tests`)
@@ -122,6 +123,29 @@ fn postgres_refuses_an_edge_to_an_erased_subject() {
         }
     };
     an_edge_to_an_erased_subject_is_refused(&store, &unique("b-erased-edge"), &unique("s-erased"));
+}
+
+/// A batch and a discard take subject locks in byte order, so the edge write
+/// reads its endpoint subjects in that order whatever the database collation is.
+#[test]
+fn postgres_edge_endpoint_subjects_come_in_byte_order() {
+    let _guard = crate::lock_pg_test();
+    let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
+    let url = crate::db_url::postgres_url_from_env();
+    let store = PostgresStore::open(url.as_str(), kms).expect("open");
+    let bank = unique("b-byte-order");
+    // A capital letter comes first by byte, not in a language collation.
+    let (first, second) = (format!("B-{bank}"), format!("a-{bank}"));
+    let ids = [format!("{bank}-x"), format!("{bank}-y")];
+    for (id, subject) in ids.iter().zip([&second, &first]) {
+        store
+            .create_memory_item(&item(id, &bank, subject), "actor")
+            .expect("seed an endpoint");
+    }
+    let mut client = crate::pg_tls::connect(&url).expect("connect");
+    let mut tx = client.transaction().expect("begin");
+    let subjects = super::endpoint_subjects(&mut tx, &[&ids[0], &ids[1]]).expect("subjects");
+    assert_eq!(subjects, [first, second]);
 }
 
 /// An edge write that meets an erasure still in flight waits for it on the

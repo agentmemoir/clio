@@ -92,6 +92,11 @@ fn an_erased_own_key_refuses_every_write_of_that_bank_only() {
 }
 
 #[test]
+fn a_write_refused_for_an_erased_pair_leaves_no_key() {
+    run(slots::a_write_refused_for_an_erased_pair_makes_no_key);
+}
+
+#[test]
 fn a_marked_shared_row_stops_every_write_of_a_bank_without_its_own() {
     run(slots::a_marked_shared_row_stops_every_write);
 }
