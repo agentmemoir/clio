@@ -140,6 +140,11 @@ pub fn pull_with_denial(
     denial: Option<&dyn ErasureDenial>,
 ) -> Result<Vec<BankSyncStatus>, AmError> {
     let remote = required_remote(cfg)?;
+    crate::copy_owner::record_copy_owners(
+        cfg.sync.as_ref(),
+        &cfg.cipher.iter().collect::<Vec<_>>(),
+        None,
+    )?;
     let mut out = Vec::new();
     for bank in banks {
         out.push(pull_bank(cfg, &remote, bank, denial)?);

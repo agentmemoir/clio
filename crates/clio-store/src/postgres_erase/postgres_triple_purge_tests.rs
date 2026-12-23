@@ -54,6 +54,7 @@ fn dead_letter(bank: &str, mutation: &str, subject: &str) -> SyncDeadLetterRow {
         first_seen: "2026-06-02T00:00:00Z".into(),
         last_error: None,
         updated_at: None,
+        copy_owner: None,
     }
 }
 
@@ -81,6 +82,7 @@ fn postgres_sync_copy_purge_blanks_named_and_owned_copies_only() {
             client_encrypted: true,
             admission_receipt: None,
             created_at: "2026-06-02T00:00:00Z".into(),
+            copy_owner: None,
         })
         .expect("journal");
     let owned = unique("pg-copy-owned");

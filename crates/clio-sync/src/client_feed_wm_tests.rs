@@ -26,8 +26,9 @@
 
 use crate::client::client_tests::{TOKEN, cfg, edge, item, paired_cfg, paired_key, serve, sqlite};
 use crate::client::{SyncClientConfig, push, sync_status};
+use crate::copy_owner_fixtures::{CHANGES, STAMP, Subject, store_copy};
 use crate::protocol::encode_watermark;
-use clio_store::{HistoryStore, SqliteStore, Store, SyncStore};
+use clio_store::{CopyTable, HistoryStore, SqliteStore, Store, SyncStore};
 use clio_types::{EpisodicType, ItemKind, MemoryItem, TaskRecord};
 use std::sync::Arc;
 
@@ -246,6 +247,36 @@ fn compound_cursor_resumes_strictly_after_the_tiebreak_entity() {
         vec!["i-b"],
         "the compound cursor resumes strictly after (stamp, i-a)"
     );
+}
+
+/// An erasure drops the entity from every push watermark, so the next push
+/// selects the rows of each stamp again. That push fails for no kind, repeats
+/// no row on the peer, and sends the rows that are left.
+#[test]
+fn a_push_after_an_erasure_sends_only_what_is_left() {
+    let (a, kms) = crate::apply_fixtures::fixture();
+    let subject = Subject::seed(a.as_ref());
+    for change in CHANGES {
+        let change = subject.change(change);
+        store_copy(a.as_ref(), kms.as_ref(), CopyTable::Journal, change, false);
+    }
+    let bank = subject.bank.as_str();
+    let (server, srv, _kms) = serve(&[bank]);
+    let cfg_a = paired_cfg("dev-a", &a, server.addr());
+    let banks = [bank.to_owned()];
+    let sent = || srv.journal_list_since(bank, 0, 50).expect("journal").len();
+    push(&cfg_a, &banks).expect("push");
+    let before = sent();
+
+    subject.erase(a.as_ref());
+    a.create_memory_item(&item(bank, "a-kept", "s-kept", STAMP, "g"), "actor")
+        .expect("create");
+    let report = push(&cfg_a, &banks).expect("push after the erasure");
+
+    assert_eq!(sent(), before + 1, "the kept item alone is new to the peer");
+    assert_eq!(report[0].pending_push, 0, "the backlog drained");
+    assert_eq!(srv.conflict_count(bank).expect("conflicts"), 0);
+    server.stop();
 }
 
 /// A kind whose store column carries epoch millis keeps its cursor in that

@@ -128,6 +128,7 @@ fn row(id: &str, sealed: Option<String>, encrypted: bool) -> SyncJournalRow {
         client_encrypted: encrypted,
         admission_receipt: None,
         created_at: "2026-01-01T00:00:00Z".into(),
+        copy_owner: None,
     }
 }
 

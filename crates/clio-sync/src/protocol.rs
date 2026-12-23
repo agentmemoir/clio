@@ -13,12 +13,13 @@
 //! ## Owns
 //! - `SyncMutation` / `SyncPayload` envelope and request/response types
 //! - Opaque `sync_cursor` encode/decode (seq + checksum)
-//! - Push-watermark token codec and compound body form
+//! - The compound body form of a push watermark
 //! - `sync_lww_rule` comparison (`transaction_time` → admission score → device)
 //! - Stable dead-letter reason codes and the masked `SyncStatusReport`
 //!
 //! ## Does not own
 //! - Transport (HTTP server/client — `server` / `client` modules)
+//! - The push-watermark token codec (`clio-store`, re-exported here)
 //! - Apply matrix, idempotent apply, DLQ policy (see `apply`)
 //! - Client-side encryption primitives (see `crypto`)
 //! - Admission scoring or gating (see `clio-admission`)
@@ -32,6 +33,7 @@
 //! Keep this module focused on the sync wire contract.
 
 use base64::Engine;
+pub use clio_store::{decode_watermark, encode_watermark};
 use clio_types::{AmError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
@@ -297,50 +299,6 @@ pub fn lww_compare(
         other => return other,
     }
     a_device.cmp(b_device)
-}
-
-/// Opaque watermark token codec for the client-side push change feed.
-/// The watermark is a local timestamp, not a peer-issued cursor; clients own it.
-pub fn encode_watermark(bank: &str, stamp: &str) -> String {
-    let text = format!("wm:{stamp}:{}", checksum_str(bank, stamp));
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(text.as_bytes())
-}
-
-/// Decode an opaque watermark token into its timestamp.
-///
-/// # Errors
-/// Malformed token or checksum mismatch.
-pub fn decode_watermark(bank: &str, token: &str) -> Result<String, AmError> {
-    if token.is_empty() {
-        return Ok("1970-01-01T00:00:00Z".to_owned());
-    }
-    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(token)
-        .map_err(|_| AmError::new(ErrorCode::InvalidArgument, "malformed watermark"))?;
-    let text = String::from_utf8(raw)
-        .map_err(|_| AmError::new(ErrorCode::InvalidArgument, "malformed watermark"))?;
-    let body = text
-        .strip_prefix("wm:")
-        .ok_or_else(|| AmError::new(ErrorCode::InvalidArgument, "malformed watermark"))?;
-    let (stamp, sum) = body
-        .rsplit_once(':')
-        .ok_or_else(|| AmError::new(ErrorCode::InvalidArgument, "malformed watermark"))?;
-    if !checksum_str_check(bank, stamp, sum) {
-        return Err(AmError::new(
-            ErrorCode::InvalidArgument,
-            "watermark checksum mismatch",
-        ));
-    }
-    Ok(stamp.to_owned())
-}
-
-fn checksum_str(bank: &str, stamp: &str) -> String {
-    let digest = clio_store::sha256_hex("am-sync-wm".as_bytes(), &format!("{bank}|{stamp}"));
-    digest[..12].to_owned()
-}
-
-fn checksum_str_check(bank: &str, stamp: &str, sum: &str) -> bool {
-    !stamp.is_empty() && checksum_str(bank, stamp) == sum
 }
 
 /// Separator between the stamp and entity-id parts of a compound push

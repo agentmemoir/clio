@@ -338,6 +338,7 @@ fn postgres_erasure_blanks_a_dead_letter_that_is_the_subjects_only_copy() {
         first_seen: "2026-06-02T00:00:00Z".into(),
         last_error: None,
         updated_at: None,
+        copy_owner: None,
     };
     let rows = [
         row(

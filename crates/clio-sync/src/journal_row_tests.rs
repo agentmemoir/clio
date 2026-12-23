@@ -32,8 +32,8 @@ fn journal_content_is_bound_to_one_mutation() {
     // Two mutations of one entity: only the mutation id tells them apart.
     let first = upsert("mutation-a", "bank-1", STAMP, "dev-a", "gist-a");
     let second = upsert("mutation-b", "bank-1", STAMP, "dev-a", "gist-b");
-    let row_a = journal_row(&engine, &first).expect("row a");
-    let row_b = journal_row(&engine, &second).expect("row b");
+    let row_a = journal_row(&engine, &first, &first).expect("row a");
+    let row_b = journal_row(&engine, &second, &second).expect("row b");
     let sealed_a = row_a.content_sealed.as_deref().expect("sealed a");
     let sealed_b = row_b.content_sealed.as_deref().expect("sealed b");
 
@@ -56,8 +56,8 @@ fn journal_content_is_bound_to_its_bank() {
     let first = upsert("mutation-a", "bank-1", STAMP, "dev-a", "gist-a");
     let mut second = first.clone();
     second.bank = "bank-2".into();
-    let row_a = journal_row(&engine, &first).expect("row a");
-    let row_b = journal_row(&engine, &second).expect("row b");
+    let row_a = journal_row(&engine, &first, &first).expect("row a");
+    let row_b = journal_row(&engine, &second, &second).expect("row b");
     let sealed_b = row_b.content_sealed.as_deref().expect("sealed b");
 
     assert_eq!(
@@ -91,7 +91,7 @@ fn a_payload_without_a_subject_is_sealed_under_the_bank_slot() {
         crate::apply::apply_freshness::test_engine(&*store, &*store, "node-1", Some(&*kms), STAMP);
     let mut persona = upsert("mutation-p", "bank-1", STAMP, "dev-a", "gist-p");
     persona.content = SyncContent::Plain(serde_json::json!({"attr_key": "tone", "value": "dry"}));
-    let row = journal_row(&engine, &persona).expect("row");
+    let row = journal_row(&engine, &persona, &persona).expect("row");
     let sealed = row.content_sealed.as_deref().expect("sealed");
     let envelope = clio_store::CiphertextEnvelope::from_storage_string(sealed).expect("envelope");
     assert_eq!(
@@ -117,7 +117,7 @@ fn a_task_journal_copy_is_shredded_with_its_subject() {
         "item": {"subject_id": "subj-task", "gist": "task secret"},
         "task": {"task_id": "t"},
     }));
-    let row = journal_row(&engine, &m).expect("row");
+    let row = journal_row(&engine, &m, &m).expect("row");
     let sealed = row.content_sealed.as_deref().expect("sealed");
     assert!(open_journal_content(&row, sealed, &*kms).is_ok());
 
@@ -127,4 +127,22 @@ fn a_task_journal_copy_is_shredded_with_its_subject() {
         ErrorCode::ErasedSubject,
         "the copy must not outlive the subject's DEK"
     );
+}
+
+/// A sealed row says nothing about its owner, so the row takes the owner of the
+/// change this node opened.
+#[test]
+fn a_sealed_row_records_the_owner_of_the_opened_change() {
+    let (store, kms) = fixture();
+    let engine =
+        crate::apply::apply_freshness::test_engine(&*store, &*store, "node-1", Some(&*kms), STAMP);
+    let opened = upsert("mutation-s", "bank-1", STAMP, "dev-a", "gist-s");
+    let sealed = crate::copy_owner_fixtures::wire(&opened, true);
+    let owner = |opened, row| journal_row(&engine, opened, row).expect("row").copy_owner;
+    let expected = clio_store::CopyOwner {
+        subjects: vec!["s1".into()],
+        items: vec!["i-1".into()],
+    };
+    assert_eq!(owner(&opened, &sealed), Some(expected));
+    assert_eq!(owner(&sealed, &sealed), None, "this node could not open it");
 }

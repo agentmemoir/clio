@@ -52,6 +52,7 @@ fn postgres_dead_letter_reopen_keeps_content_out_once_erased() {
         first_seen: "2026-06-02T00:00:00Z".into(),
         last_error: None,
         updated_at: None,
+        copy_owner: None,
     };
     let envelope = |s: &PostgresStore| {
         s.dead_letter_list(&bank, DeadLetterStatus::Open, 10)
@@ -93,6 +94,7 @@ fn postgres_sync_state_reads_back_what_was_written() {
             client_encrypted: false,
             admission_receipt: None,
             created_at: "2026-01-01T00:00:00Z".into(),
+            copy_owner: None,
         })
         .expect("append");
     assert!(store.journal_get(&bank, &mutation).expect("get").is_some());
@@ -144,6 +146,7 @@ fn postgres_sync_state_reads_back_what_was_written() {
             first_seen: "2026-01-01T00:00:00Z".into(),
             last_error: None,
             updated_at: None,
+            copy_owner: None,
         })
         .expect("open");
     assert_eq!(
@@ -185,6 +188,7 @@ fn postgres_dead_letter_reopen_keeps_an_acked_row_acked() {
         first_seen: "2026-06-02T00:00:00Z".into(),
         last_error: None,
         updated_at: None,
+        copy_owner: None,
     };
     store.dead_letter_open(&row).expect("open");
     store
@@ -224,6 +228,7 @@ fn postgres_page_read_and_ack_probe_are_bounded() {
                 client_encrypted: true,
                 admission_receipt: None,
                 created_at: "2026-01-01T00:00:00Z".into(),
+                copy_owner: None,
             })
             .expect("append");
     }
@@ -243,6 +248,7 @@ fn postgres_page_read_and_ack_probe_are_bounded() {
             first_seen: "2026-01-01T00:00:00Z".into(),
             last_error: None,
             updated_at: None,
+            copy_owner: None,
         })
         .expect("open");
     assert!(store.dead_letter_open_in_bank(&bank, &id).expect("probe"));

@@ -100,7 +100,10 @@ fn dead_letter_subjects_reads_the_owner_where_each_kind_records_it() {
     // An edge names items, not subjects; a kind with no owner field owns nothing.
     let edge = json!({"source_id": "i-1", "target_id": "i-2"});
     assert_eq!(owners("assoc_edge", edge), none);
-    assert_eq!(owners("triple", json!({"subject_id": "s1"})), none);
+    // A triple names its carrier's subject, or null when it has none.
+    assert_eq!(owners("triple", json!({"subject_id": "s1"})), s1);
+    assert_eq!(owners("triple", json!({"subject_id": null})), none);
+    assert_eq!(owners("persona", json!({"subject_id": "s1"})), none);
     // Client ciphertext, the erased marker, and an unparsable envelope own nothing.
     let cipher =
         json!({"entity_kind": "item", "content": {"mode": "cipher", "data": {"subject_id": "s1"}}});

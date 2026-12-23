@@ -378,3 +378,45 @@ fn assoc_to_an_erased_subject_dead_letters_as_erased_subject() {
     );
     assert!(store.get_assoc_edge(bank, "edge-erased").unwrap().is_none());
 }
+
+/// A close that arrives after its subject was erased keeps nothing of the
+/// triple, sealed or plain, though this node has no record that names it.
+#[test]
+fn a_late_close_of_an_erased_subjects_triple_is_quarantined_without_content() {
+    use crate::copy_owner_fixtures::{Subject, wire};
+    let (store, kms) = fixture();
+    let subject = Subject::seed(store.as_ref());
+    subject.erase(store.as_ref());
+    let engine = crate::apply::apply_freshness::test_engine(
+        &*store,
+        &*store,
+        "node-1",
+        Some(kms.as_ref()),
+        crate::copy_owner_fixtures::STAMP,
+    );
+    for sealed in [true, false] {
+        let mut close = subject.change(ENTITY_KIND_TRIPLE);
+        close.sync_mutation_id = format!("m-late-{sealed}");
+        let wire = wire(&close, sealed);
+        let envelope = serde_json::to_string(&wire).expect("envelope");
+        let result = crate::apply::apply_mutation_guarded_relaying(
+            &engine, None, None, &close, &envelope, &wire,
+        )
+        .expect("apply");
+        assert_eq!(
+            result.outcome,
+            ApplyOutcome::DeadLettered {
+                reason_code: "erased_subject".into()
+            }
+        );
+    }
+    let rows = store
+        .dead_letter_list(&subject.bank, clio_store::DeadLetterStatus::Open, 10)
+        .expect("dead letters");
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(row.envelope_json, clio_store::ERASED_SYNC_PAYLOAD);
+        assert_eq!(row.copy_owner, None);
+    }
+    assert_eq!(store.journal_max_seq(&subject.bank).expect("journal"), 0);
+}

@@ -31,7 +31,8 @@ use crate::client_feed_package_fixtures::{
 };
 use crate::denial_fixtures::FakeDenial;
 use crate::protocol::{
-    ENTITY_KIND_BELIEF, ENTITY_KIND_FAILURE, ENTITY_KIND_TASK, OP_UPSERT, SyncMutation,
+    ENTITY_KIND_BELIEF, ENTITY_KIND_FAILURE, ENTITY_KIND_TASK, ENTITY_KIND_TRIPLE, OP_UPSERT,
+    SyncMutation,
 };
 use clio_store::{HistoryStore, SqliteStore, Store, SyncStore};
 use clio_types::{EpisodicType, EpistemicKind, ItemKind, MemoryItem, SourceType};
@@ -241,4 +242,31 @@ fn a_clear_subject_passes_the_guard_for_every_subject_keyed_shape() {
     assert!(store.belief_get("b-shape", "belief-1").unwrap().is_some());
     assert!(store.get_task("b-shape", "task-1").unwrap().is_some());
     assert_eq!(store.list_failures("b-shape", 10).unwrap().len(), 1);
+}
+
+#[test]
+fn a_denied_subject_triple_close_is_dead_lettered_before_any_write() {
+    let (store, _kms) = fixture();
+    let denial = FakeDenial::new("fp-1");
+    denial.deny("s-held", &["b-triple"]);
+    let close = |subject_id: Value| {
+        let content = json!({
+            "subject": "svc", "predicate": "uses", "object": "db", "subject_id": subject_id,
+        });
+        SyncMutation {
+            op: crate::protocol::OP_INVALIDATE.into(),
+            ..shape_op("m-triple", "b-triple", ENTITY_KIND_TRIPLE, "t-1", content)
+        }
+    };
+    assert_refused(store.as_ref(), denial.as_ref(), &close(json!("s-held")));
+    for clear in [json!("s-clear"), Value::Null] {
+        assert_eq!(
+            crate::denial_guard::subject_verdict(
+                denial.as_ref(),
+                ENTITY_KIND_TRIPLE,
+                close(clear).content_value(),
+            ),
+            clio_store::DenialVerdict::Clear
+        );
+    }
 }

@@ -240,3 +240,37 @@ fn a_clean_archive_has_no_reference() {
         classified.members
     );
 }
+
+/// A stored sync copy names its subject in the owner column alone when its
+/// content is sealed under the sync key, which no key slot of the archive shows.
+#[test]
+fn the_owner_of_a_stored_sync_copy_is_plain_content() {
+    let scratch = Scratch::new("copy-owner");
+    let salt = deployment_salt(&scratch);
+    let payload = scratch.join("store.db");
+    sqlite_file(
+        &payload,
+        &[
+            "CREATE TABLE sync_mutations (sync_mutation_id TEXT, copy_owner TEXT)",
+            "CREATE TABLE sync_dead_letter (envelope_json TEXT, copy_owner TEXT)",
+            r#"INSERT INTO sync_mutations VALUES
+               ('m-1', '{"subjects":["journal-subject"],"items":["i-1"]}'), ('m-2', NULL)"#,
+            r#"INSERT INTO sync_dead_letter VALUES
+               ('sealed', '{"subjects":["letter-subject"],"items":[]}')"#,
+        ],
+    );
+    let key = empty_key_store(&scratch);
+    let built = build_sqlite_archive(&scratch, &payload, Some(&key), Some(authority(&salt)), None);
+
+    let classified = classify_archive(&salt, &built.path, &built.manifest).expect("classify");
+
+    for subject in ["journal-subject", "letter-subject"] {
+        assert!(
+            classified.members.contains(&MemberFacts::PlainContent {
+                subject_hash: clio_store::sha256_hex(&salt, subject),
+            }),
+            "{subject}: {:?}",
+            classified.members
+        );
+    }
+}

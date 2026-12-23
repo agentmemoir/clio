@@ -58,7 +58,7 @@ const STORE_ROWS: &str = include_str!("../../clio-store/src/sync_store_rows.rs")
 /// This is what makes the drift check total. A later phase that adds a column
 /// has to classify it here or in the table, so the omission is a decision with a
 /// reason rather than a silence.
-const UNDOCUMENTED_COLUMNS: [(&str, &str); 4] = [
+const UNDOCUMENTED_COLUMNS: [(&str, &str); 5] = [
     (
         "seq",
         "the relay's own commit-ordered position within the bank. It is assigned \
@@ -80,6 +80,11 @@ const UNDOCUMENTED_COLUMNS: [(&str, &str); 4] = [
         "created_at",
         "the relay's own insert timestamp, assigned when the row is appended rather \
          than sent by the pushing node.",
+    ),
+    (
+        "copy_owner",
+        "whose content the row holds, recorded by the storing node for its own \
+         erasure and only when it can open the row. It is never served.",
     ),
 ];
 

@@ -78,7 +78,7 @@ use crate::sqlite_erase_purge::{
     select_subject_banks, write_persona_erase_tombstone,
 };
 use crate::sqlite_erase_records::select_belief_banks;
-use crate::sqlite_erase_triples::{dead_letter_holds_subject, purge_sync_copies};
+use crate::sqlite_erase_triples::{purge_sync_copies, sync_copy_holds_subject};
 use clio_types::{AmError, ErrorCode};
 use rusqlite::{Connection, OptionalExtension};
 
@@ -261,7 +261,7 @@ fn erase_subject_tx(
         && belief_banks.is_empty()
         && !key_exists
         && !persona_context
-        && !dead_letter_holds_subject(&tx, spec.subject_id)?
+        && !sync_copy_holds_subject(&tx, spec.subject_id)?
     {
         return Err(AmError::new(
             ErrorCode::NotFound,

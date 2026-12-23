@@ -11,6 +11,7 @@
 //! - Blanking the sync-journal payloads and dead-letter envelopes that still
 //!   hold an erased record's content (triples, items, edges, tasks, failures,
 //!   beliefs)
+//! - Dropping the entity id from every stored push watermark
 //!
 //! ## Does not own
 //! - The rest of the derived-row purge (`sqlite_erase_purge`)
@@ -24,10 +25,13 @@
 //! ordering should require `sqlite_erase`.
 
 use crate::compliance_store::PurgedTriples;
-use crate::erase_sync_copies::{ERASED_SYNC_PAYLOAD, SyncErasure};
+use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, CopyOwner};
+use crate::erase_sync_copies::{SyncErasure, UNKNOWN_JOURNAL, owner_unknown};
 use crate::migrate::IntoAmError;
+use crate::push_watermark::without_entity;
 use clio_types::AmError;
 use rusqlite::params;
+use std::collections::BTreeSet;
 
 /// Delete the SPO triple rows carried by one item (issue 20).
 ///
@@ -76,92 +80,178 @@ pub(crate) fn purge_item_triples(
 /// journal DEK, which no data-subject erasure destroys, and a client-encrypted
 /// row carries client ciphertext that the sync key still opens. The
 /// dead-letter quarantine stores the whole mutation envelope verbatim on top of
-/// that. So every journal row that names an erased record, and every
-/// dead-letter envelope in any bank that names one or whose content the erased
-/// subject owns, is blanked here (see [`SyncErasure`]).
+/// that. So a copy is blanked here when it names an erased record, when its
+/// recorded owner is the erased subject or one of the erased items, and, for a
+/// dead letter in any bank, when its plaintext content is the subject's (see
+/// [`SyncErasure`]).
+///
+/// A copy whose owner is unknown is blanked too: a dead letter by every
+/// erasure, a journal row by one that destroyed a record or blanked a copy in
+/// the same bank.
 ///
 /// Both rows keep their bookkeeping columns so sync's own replay and ack
-/// accounting stay sane; only the payload is replaced with
-/// [`ERASED_SYNC_PAYLOAD`], which a pull skips. Returns the number of journal
-/// and dead-letter rows blanked.
+/// accounting stay sane; only what can hold content is replaced (see
+/// [`BLANK_JOURNAL`] and [`BLANK_DEAD_LETTER`]). The push watermarks lose the
+/// entity id they name. Returns the number of journal and dead-letter rows
+/// blanked.
 pub(crate) fn purge_sync_copies(
     tx: &rusqlite::Transaction<'_>,
     erasure: &SyncErasure,
 ) -> Result<usize, AmError> {
     let mut purged = 0usize;
+    let mut banks: BTreeSet<String> = BTreeSet::new();
     for (bank_id, kind, id) in &erasure.entities {
+        banks.insert(bank_id.clone());
         purged += tx
             .execute(
-                "UPDATE sync_mutations SET content_sealed = ?4, encrypted = 0
-                 WHERE bank_id = ?1 AND entity_kind = ?2 AND entity_id = ?3",
-                params![bank_id, kind, id, ERASED_SYNC_PAYLOAD],
+                &format!(
+                    "{BLANK_JOURNAL} WHERE bank_id = ?1 AND entity_kind = ?2 AND entity_id = ?3"
+                ),
+                params![bank_id, kind, id],
             )
             .am("erase sync journal")?;
     }
-    purged += purge_dead_letter_copies(tx, erasure)?;
+    let owned_by = erasure.owner_match();
+    for (mutation_id, bank_id, owner) in owned_journal_rows(tx)? {
+        if owned_by(&bank_id, &owner) {
+            purged += tx
+                .execute(
+                    &format!("{BLANK_JOURNAL} WHERE bank_id = ?1 AND sync_mutation_id = ?2"),
+                    params![bank_id, mutation_id],
+                )
+                .am("erase owned sync journal")?;
+            banks.insert(bank_id);
+        }
+    }
+    for (mutation_id, bank_id, envelope, owner) in dead_letters(tx)? {
+        let named = erasure.names_envelope(&bank_id, &envelope)
+            || owner
+                .as_ref()
+                .is_some_and(|owner| owned_by(&bank_id, owner));
+        if named || (owner.is_none() && owner_unknown(&envelope)) {
+            purged += tx
+                .execute(
+                    &format!("{BLANK_DEAD_LETTER} WHERE sync_mutation_id = ?1"),
+                    params![mutation_id],
+                )
+                .am("erase dead letter blank")?;
+        }
+        if named {
+            banks.insert(bank_id);
+        }
+    }
+    for bank_id in &banks {
+        purged += tx
+            .execute(
+                &format!("{BLANK_JOURNAL} WHERE bank_id = ?1 AND {UNKNOWN_JOURNAL}"),
+                params![bank_id],
+            )
+            .am("erase unknown sync journal")?;
+    }
+    purge_push_watermarks(tx)?;
     Ok(purged)
 }
 
-/// Whether any dead-letter envelope, in any bank, holds plaintext content the
-/// subject owns. Such a copy is erasable content even when the subject has no
-/// other row here: a refused peer write leaves only the quarantined envelope.
-pub(crate) fn dead_letter_holds_subject(
+/// Drop the entity id from every stored push watermark, in every bank.
+///
+/// A watermark names the last row a push sent, and an edge id or a persona key
+/// can hold caller text. The named row can be long gone, so no id is matched:
+/// each watermark keeps its stamp alone, and the next push sends the rows of
+/// that stamp again.
+fn purge_push_watermarks(tx: &rusqlite::Transaction<'_>) -> Result<(), AmError> {
+    let cursors = {
+        let mut stmt = tx
+            .prepare("SELECT bank_id, peer_id, cursor_token FROM sync_cursors")
+            .am("erase watermarks prepare")?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .am("erase watermarks query")?
+            .collect::<Result<Vec<(String, String, String)>, _>>()
+            .am("erase watermarks rows")?
+    };
+    for (bank_id, label, token) in cursors {
+        if let Some(stripped) = without_entity(&bank_id, &token) {
+            tx.execute(
+                "UPDATE sync_cursors SET cursor_token = ?3 WHERE bank_id = ?1 AND peer_id = ?2",
+                params![bank_id, label, stripped],
+            )
+            .am("erase watermark")?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether any sync copy, in any bank, is the subject's: a dead letter whose
+/// plaintext content the subject owns, or a copy whose recorded owner is the
+/// subject. Such a copy is erasable content even when the subject has no other
+/// row here: a refused peer write leaves only the quarantined envelope, and a
+/// server that relays a change it could not apply leaves only the journal row.
+pub(crate) fn sync_copy_holds_subject(
     tx: &rusqlite::Transaction<'_>,
     subject_id: &str,
 ) -> Result<bool, AmError> {
     let erasure = SyncErasure::new(subject_id);
-    let mut stmt = tx
-        .prepare("SELECT bank_id, envelope_json FROM sync_dead_letter")
-        .am("erase dead letter probe prepare")?;
-    let mut rows = stmt.query([]).am("erase dead letter probe query")?;
-    while let Some(row) = rows.next().am("erase dead letter probe row")? {
-        let bank_id: String = row.get(0).am("erase dead letter probe bank")?;
-        let envelope: String = row.get(1).am("erase dead letter probe envelope")?;
-        if erasure.names_envelope(&bank_id, &envelope) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    let owned_by = erasure.owner_match();
+    Ok(owned_journal_rows(tx)?
+        .iter()
+        .any(|(_, bank_id, owner)| owned_by(bank_id, owner))
+        || dead_letters(tx)?
+            .iter()
+            .any(|(_, bank_id, envelope, owner)| {
+                erasure.names_envelope(bank_id, envelope)
+                    || owner.as_ref().is_some_and(|owner| owned_by(bank_id, owner))
+            }))
 }
 
-/// Blank the dead-letter envelopes, in every bank, that hold erased content.
-///
-/// A quarantined copy can sit in a bank that holds no live row of the subject
-/// (a refused mutation never wrote one), so every bank is read.
-/// `sync_dead_letter` has no `entity_kind` or `entity_id` column, so the match
-/// is a Rust-side envelope parse. Returns the number of envelopes blanked.
-fn purge_dead_letter_copies(
+/// Mutation id, bank, and owner of every journal row that records an owner.
+fn owned_journal_rows(
     tx: &rusqlite::Transaction<'_>,
-    erasure: &SyncErasure,
-) -> Result<usize, AmError> {
-    let rows = {
-        let mut stmt = tx
-            .prepare("SELECT sync_mutation_id, bank_id, envelope_json FROM sync_dead_letter")
-            .am("erase dead letter prepare")?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            })
-            .am("erase dead letter query")?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .am("erase dead letter rows")?
-    };
-    let mut purged = 0usize;
-    for (mutation_id, bank_id, envelope) in rows {
-        if erasure.names_envelope(&bank_id, &envelope) {
-            purged += tx
-                .execute(
-                    "UPDATE sync_dead_letter SET envelope_json = ?2 WHERE sync_mutation_id = ?1",
-                    params![mutation_id, ERASED_SYNC_PAYLOAD],
-                )
-                .am("erase dead letter blank")?;
+) -> Result<Vec<(String, String, CopyOwner)>, AmError> {
+    let mut stmt = tx
+        .prepare(
+            "SELECT sync_mutation_id, bank_id, copy_owner FROM sync_mutations
+             WHERE copy_owner IS NOT NULL",
+        )
+        .am("erase owned journal prepare")?;
+    let mut rows = stmt.query([]).am("erase owned journal query")?;
+    let mut found = Vec::new();
+    while let Some(row) = rows.next().am("erase owned journal row")? {
+        let owner: String = row.get(2).am("erase owned journal owner")?;
+        if let Some(owner) = CopyOwner::decode(Some(&owner)) {
+            found.push((
+                row.get(0).am("erase owned journal id")?,
+                row.get(1).am("erase owned journal bank")?,
+                owner,
+            ));
         }
     }
-    Ok(purged)
+    Ok(found)
+}
+
+/// Mutation id, bank, envelope, and recorded owner of every dead letter. A
+/// quarantined copy can sit in a bank that holds no live row of the subject (a
+/// refused mutation never wrote one), so every bank is read.
+/// `sync_dead_letter` has no `entity_kind` or `entity_id` column, so the match
+/// is a Rust-side envelope parse.
+#[expect(clippy::type_complexity, reason = "one private row shape, two readers")]
+fn dead_letters(
+    tx: &rusqlite::Transaction<'_>,
+) -> Result<Vec<(String, String, String, Option<CopyOwner>)>, AmError> {
+    let mut stmt = tx
+        .prepare(
+            "SELECT sync_mutation_id, bank_id, envelope_json, copy_owner FROM sync_dead_letter",
+        )
+        .am("erase dead letter prepare")?;
+    stmt.query_map([], |r| {
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            r.get(2)?,
+            CopyOwner::decode(r.get::<_, Option<String>>(3)?.as_deref()),
+        ))
+    })
+    .am("erase dead letter query")?
+    .collect::<Result<_, _>>()
+    .am("erase dead letter rows")
 }
 
 #[cfg(test)]

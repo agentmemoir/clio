@@ -31,6 +31,7 @@
 //! Keep this module focused on the SQLite erasure purge SQL.
 
 use crate::compliance_store::{BankPurge, EraseRow, PurgedTriples};
+use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, PERSONA_JOURNAL};
 use crate::distilled_unit::HUB_DISTILL_EDGE_RELATIONSHIP;
 use crate::erase_sync_copies::{KIND_ASSOC, KIND_BELIEF, KIND_ITEM, KIND_TRIPLE, SyncErasure};
 use crate::migrate::IntoAmError;
@@ -111,9 +112,10 @@ pub(crate) fn bank_has_persona_context(
         .am("erase persona preference count")?;
     let journal: i64 = tx
         .query_row(
-            "SELECT COUNT(*) FROM sync_mutations
-             WHERE bank_id = ?1 AND entity_kind = 'persona'
-               AND (content_sealed IS NOT NULL OR encrypted <> 0)",
+            &format!(
+                "SELECT COUNT(*) FROM sync_mutations
+                 WHERE bank_id = ?1 AND {PERSONA_JOURNAL}"
+            ),
             params![bank_id],
             |r| r.get(0),
         )
@@ -162,11 +164,6 @@ pub(crate) fn write_persona_erase_tombstone(
     Ok(())
 }
 
-/// Content-free replacement written over an erased persona-bearing dead-letter
-/// envelope: the quarantine row and its ack bookkeeping survive, the payload
-/// does not. Every sync-copy purge writes the same marker.
-pub(crate) use crate::erase_sync_copies::ERASED_SYNC_PAYLOAD as ERASED_SYNC_ENVELOPE;
-
 /// The `entity_kind` recorded inside a dead-letter envelope's mutation JSON.
 pub(crate) fn envelope_entity_kind(envelope_json: &str) -> Option<String> {
     serde_json::from_str::<serde_json::Value>(envelope_json)
@@ -199,9 +196,7 @@ pub(crate) fn purge_sync_persona_copies(
 ) -> Result<usize, AmError> {
     let mut purged = tx
         .execute(
-            "UPDATE sync_mutations SET content_sealed = NULL, encrypted = 0
-             WHERE bank_id = ?1 AND entity_kind = 'persona'
-               AND (content_sealed IS NOT NULL OR encrypted <> 0)",
+            &format!("{BLANK_JOURNAL} WHERE bank_id = ?1 AND {PERSONA_JOURNAL}"),
             params![bank_id],
         )
         .am("erase sync journal persona")?;
@@ -225,9 +220,8 @@ pub(crate) fn purge_sync_persona_copies(
         if envelope_entity_kind(&envelope).as_deref() == Some("persona") {
             purged += tx
                 .execute(
-                    "UPDATE sync_dead_letter SET envelope_json = ?2
-                     WHERE sync_mutation_id = ?1",
-                    params![id, ERASED_SYNC_ENVELOPE],
+                    &format!("{BLANK_DEAD_LETTER} WHERE sync_mutation_id = ?1"),
+                    params![id],
                 )
                 .am("erase sync dead letter blank")?;
         }

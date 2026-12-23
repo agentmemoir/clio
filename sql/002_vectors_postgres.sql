@@ -56,6 +56,12 @@ ALTER TABLE distilled_units ADD COLUMN IF NOT EXISTS stale_at text;
 -- trail and the next revision a wave writes starts one.
 ALTER TABLE distilled_units ADD COLUMN IF NOT EXISTS evidence_json text NOT NULL DEFAULT '[]';
 
+-- Owner of a stored sync copy. 001_core.sql declares both columns for fresh
+-- databases; pre-existing Postgres databases converge here. An existing row
+-- reads NULL, an unknown owner, until a node that can open it records one.
+ALTER TABLE sync_mutations ADD COLUMN IF NOT EXISTS copy_owner text;
+ALTER TABLE sync_dead_letter ADD COLUMN IF NOT EXISTS copy_owner text;
+
 -- Persona-context erasure tombstone. 001_core.sql declares it
 -- for fresh databases; the IF NOT EXISTS form converges pre-existing ones.
 CREATE TABLE IF NOT EXISTS persona_erase_tombstones

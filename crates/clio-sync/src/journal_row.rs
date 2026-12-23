@@ -27,7 +27,16 @@ use crate::protocol::{SyncContent, SyncMutation};
 use clio_store::{CiphertextEnvelope, DekProvider, SyncJournalRow};
 use clio_types::{AmError, ErrorCode};
 
-pub fn journal_row(engine: &ApplyEngine<'_>, m: &SyncMutation) -> Result<SyncJournalRow, AmError> {
+/// The journal row that relays `m`. `opened` is the same change as this node
+/// read it, which is what names the row's owner when `m` is sealed.
+///
+/// # Errors
+/// Storage failures, or a key store that cannot seal the content.
+pub fn journal_row(
+    engine: &ApplyEngine<'_>,
+    opened: &SyncMutation,
+    m: &SyncMutation,
+) -> Result<SyncJournalRow, AmError> {
     let content_sealed = match (&m.content, engine.kms) {
         (SyncContent::Plain(v), Some(kms)) => {
             let slot = clio_store::journal_seal_slot(kms, &m.bank, v)?;
@@ -60,6 +69,7 @@ pub fn journal_row(engine: &ApplyEngine<'_>, m: &SyncMutation) -> Result<SyncJou
             .as_ref()
             .map(serde_json::Value::to_string),
         created_at: now_utc(),
+        copy_owner: crate::copy_owner::copy_owner(engine.sync, opened)?,
     })
 }
 

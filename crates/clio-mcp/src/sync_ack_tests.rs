@@ -50,6 +50,7 @@ fn open_dead_letter(st: &McpState, id: &str, bank: &str) {
             first_seen: "2026-01-01T00:00:00Z".into(),
             last_error: None,
             updated_at: None,
+            copy_owner: None,
         })
         .expect("the dead letter opens");
 }

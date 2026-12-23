@@ -1,0 +1,168 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for the Postgres side of the stored sync copies'
+//! owner: finding the local records an owner is resolved from, listing the
+//! copies that name none, and recording what was found.
+//!
+//! ## Owns
+//! - The Postgres statements behind [`CopyOwnerStore`]
+//!
+//! ## Does not own
+//! - The owner's shape and the blanking statements (`copy_owner`)
+//! - Which copies an erasure blanks (`postgres_erase::triple_purge`)
+//!
+//! ## Boundary
+//!
+//! Changes to how an owner is looked up or written on Postgres should normally
+//! require changes here. Changes to what an owner is should not.
+//!
+//! Keep this module focused on the Postgres copy-owner statements.
+
+use crate::copy_owner::{CopyOwnerStore, CopyTable, OwnedCopy};
+use crate::migrate::IntoAmError;
+use crate::postgres::PostgresStore;
+use crate::postgres_memory::{lock_subject_write_tx, subject_is_shredded_postgres_tx};
+use crate::postgres_sync_rows::{limit_i64, read_dlq_row, read_journal_row};
+use crate::sync_store::{DLQ_COLS, JOURNAL_COLS, SyncDeadLetterRow, SyncJournalRow};
+use crate::triple_cipher::object_matches;
+use clio_types::AmError;
+use std::collections::BTreeMap;
+
+impl CopyOwnerStore for PostgresStore {
+    fn triple_carriers(
+        &self,
+        bank_id: &str,
+        subject: &str,
+        predicate: &str,
+        object: Option<&str>,
+    ) -> Result<Vec<String>, AmError> {
+        self.with_client(|client| {
+            let rows = client
+                .query(
+                    "SELECT id, item_id, object_ciphertext FROM triples
+                     WHERE bank_id = $1 AND subject = $2 AND predicate = $3 ORDER BY id",
+                    &[&bank_id, &subject, &predicate],
+                )
+                .am("triple carriers query")?;
+            let mut carriers = Vec::new();
+            for row in rows {
+                let (id, item): (String, String) = (row.get(0), row.get(1));
+                let cipher: Option<String> = row.get(2);
+                match object_matches(self.kms().as_ref(), &id, cipher.as_deref(), object) {
+                    Ok(true) if !carriers.contains(&item) => carriers.push(item),
+                    Err(err) if !crate::is_unreadable_content(&err) => return Err(err),
+                    _ => {}
+                }
+            }
+            Ok(carriers)
+        })
+    }
+
+    fn item_subjects(&self, bank_id: &str, item_ids: &[String]) -> Result<Vec<String>, AmError> {
+        self.with_client(|client| {
+            Ok(client
+                .query(
+                    "SELECT DISTINCT subject_id FROM items
+                     WHERE bank_id = $1 AND id = ANY($2) AND subject_id <> '' ORDER BY 1",
+                    &[&bank_id, &item_ids],
+                )
+                .am("item subject read")?
+                .iter()
+                .map(|row| row.get(0))
+                .collect())
+        })
+    }
+
+    fn unowned_journal_rows(
+        &self,
+        after: (&str, &str),
+        limit: usize,
+        client_sealed: bool,
+    ) -> Result<Vec<SyncJournalRow>, AmError> {
+        let sql = format!(
+            "SELECT {JOURNAL_COLS} FROM sync_mutations WHERE encrypted <= {} AND {}",
+            i32::from(client_sealed),
+            CopyTable::Journal.unowned().1
+        );
+        unowned(self, &sql, after, limit, read_journal_row)
+    }
+
+    fn unowned_dead_letters(
+        &self,
+        after: (&str, &str),
+        limit: usize,
+    ) -> Result<Vec<SyncDeadLetterRow>, AmError> {
+        let sql = format!(
+            "SELECT {DLQ_COLS} FROM sync_dead_letter WHERE {}",
+            CopyTable::DeadLetter.unowned().1
+        );
+        unowned(self, &sql, after, limit, read_dlq_row)
+    }
+
+    fn record_copy_owners(&self, table: CopyTable, copies: &[OwnedCopy]) -> Result<(), AmError> {
+        let (set_owner, needs_owner) = table.unowned();
+        let row = "WHERE bank_id = $1 AND sync_mutation_id = $2";
+        self.with_client(|client| {
+            let mut tx = client.transaction().am("copy owner begin")?;
+            // An erasure holds its subject's lock until its purge commits, so an
+            // erasure that did not see an owner written here is seen here. The
+            // sorted order keeps two of these transactions from deadlocking.
+            let mut erased: BTreeMap<&str, bool> = copies
+                .iter()
+                .flat_map(|copy| &copy.owner.subjects)
+                .map(|subject| (subject.as_str(), false))
+                .collect();
+            for (subject, shredded) in &mut erased {
+                lock_subject_write_tx(&mut tx, subject)?;
+                *shredded = subject_is_shredded_postgres_tx(&mut tx, subject)?;
+            }
+            for copy in copies {
+                if copy.owner.subjects.iter().any(|s| erased[s.as_str()]) {
+                    tx.execute(
+                        &format!("{} {row} AND {needs_owner}", table.blank()),
+                        &[&copy.bank_id, &copy.sync_mutation_id],
+                    )
+                } else {
+                    tx.execute(
+                        &format!("{set_owner} $3 {row} AND {needs_owner}"),
+                        &[&copy.bank_id, &copy.sync_mutation_id, &copy.owner.encode()],
+                    )
+                }
+                .am("copy owner write")?;
+            }
+            tx.commit().am("copy owner commit")
+        })
+    }
+}
+
+/// One page of the rows `sql` selects, after the `(bank_id, sync_mutation_id)`
+/// position.
+fn unowned<T>(
+    store: &PostgresStore,
+    sql: &str,
+    (bank_id, mutation_id): (&str, &str),
+    limit: usize,
+    read: fn(&postgres::Row) -> T,
+) -> Result<Vec<T>, AmError> {
+    store.with_client(|client| {
+        Ok(client
+            .query(
+                &format!(
+                    "{sql} AND (bank_id, sync_mutation_id) > ($1, $2)
+                     ORDER BY bank_id, sync_mutation_id LIMIT $3"
+                ),
+                &[&bank_id, &mutation_id, &limit_i64(limit)],
+            )
+            .am("unowned copies query")?
+            .iter()
+            .map(read)
+            .collect())
+    })
+}
+
+#[cfg(test)]
+#[path = "postgres_copy_owner_tests.rs"]
+mod postgres_copy_owner_tests;

@@ -257,6 +257,7 @@ fn a_pull_quarantines_an_unplaceable_stamp_as_malformed() {
             client_encrypted: true,
             admission_receipt: None,
             created_at: PINNED_CLOCK.into(),
+            copy_owner: None,
         })
         .expect("append the sealed row to the relay journal");
     pull(&r.cfg, &[BANK.to_owned()]).expect("pull");
