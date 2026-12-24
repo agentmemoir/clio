@@ -1,0 +1,1 @@
+The output schema of the `erase_request` and `subject_request_retry` tools lists `erased_banks`. The compliance operator runbook now says which key seals the content of a subject in a bank, what an erasure covers, and which dead letters an erasure of a shared key blanks.

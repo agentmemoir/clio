@@ -130,6 +130,28 @@ Deliver the bundle through the custody route you recorded in Before you start, t
 clio compliance inventory --copy "$CLIO_EXPORT_ROOT/s1-bundle.json"
 ```
 
+## The key and the erased marker of a bank and subject
+
+A bank seals the content of a subject with one key slot: a slot of that bank and subject alone, or the shared slot of the subject id, which several banks can use. The evidence for this section is the code and the shipped tests, not a local run.
+
+- The first write of a subject in a bank chooses the key slot of that bank. A bank keeps the shared key when it has no key row of its own for the subject and already holds an item or a belief of the subject, or a sync copy (the stored copy of a sync change) that the server sealed under the shared key, and that key is live. Any other bank gets a slot of that bank and subject.
+- Clio makes no key and refuses the write when the shared key or the key of the bank and subject is destroyed, or closed by an erasure. Before it makes a key for a bank and subject, it also refuses when the erasure journal denies the subject, for the shared key or for this bank, or cannot be read.
+- Data stored before this release keeps the shared key of the subject until it is erased or one of these two cases moves it. In each case Clio seals the data that the bank holds under the shared key again, with the key of that bank and subject:
+  - A denial from a sync peer that keeps the shared key live covers a bank that uses that key. The bank moves to a key of its own.
+  - A sync copy that the server sealed under the shared key is stored after the bank got a key of its own.
+- The erased marker is kept for each bank and subject. A write or a sync change checks the marker of the bank that it writes to. A bank with no key row of its own for the subject is closed when the shared key is erased: its write is refused as `erased_subject`.
+
+What an erasure in one bank covers depends on the slot that the bank uses:
+
+- A slot of the bank and subject: the erasure destroys that key and purges that bank. Other banks keep their data and can still write the subject.
+- The shared slot: the erasure destroys the shared key and covers every bank that uses it. Banks with a slot of their own keep their data.
+
+These two rules apply to a credential whose banks do not cover every bank that holds the subject. When a bank outside the credential uses a key that the erasure must destroy, the credential gets one fixed refusal.
+
+To erase a subject in every bank, run the erasure from the local CLI, or with a credential whose banks cover every bank that holds the subject. Use [Step 6](#step-6-run-a-confirmed-erasure-retry) or a direct `clio erase`. Such an erasure destroys every key of the subject, also when it names one bank.
+
+A dead letter is a sync change that the store could not apply. Some have no known owner: a triple change whose sender named no subject, or a change that the server sealed as a whole. An erasure of the shared slot blanks all of them in every bank that has no slot of its own for the subject, also in a bank that never held the subject. An erasure of a slot of one bank blanks them in that bank only.
+
 ## Step 6: Run a confirmed erasure retry
 
 Retry a confirmed erasure through its durable request id:
@@ -140,7 +162,7 @@ clio compliance request-retry --request-id r1 --subject-id s1 --legal-basis gdpr
 
 Without `--confirm` the tool refuses with `subject_request_retry requires confirm=true; unconfirmed calls never mutate` and never mutates. The legal basis is recorded as given; you supply it.
 
-A subject has one shared encryption key, and a bank can also have its own key for the subject. A request opened by the local CLI, or by a credential whose banks cover every bank that holds the subject, covers all of those banks, and the retry destroys every key of the subject, one after the other. When one key fails, the request stays in processing; run the same retry again, and it continues with the keys that are left. The answer of the MCP tools lists the banks as `erased_banks`. The retry refuses with `the banks sharing the subject key changed after confirmation` only when a bank starts or stops holding the subject after the request opened; start a new request id to cover the new bank set. As the shipped tests show, a bank that starts to hold the subject while the retry runs also stops it: the refusal is `another bank started to hold the subject, so the erasure does not cover every bank`, and a new request id is needed there too. A request id opened before this release keeps the bank set it recorded then, so it still refuses for a multi-bank subject; start a new request id. Any other credential erases only under the key its own bank uses: when that key belongs to the bank alone, the other banks keep their data, and when a bank outside the credential also uses that key, the credential gets one fixed refusal.
+[The key and the erased marker of a bank and subject](#the-key-and-the-erased-marker-of-a-bank-and-subject) says which keys an erasure destroys. A request opened by the local CLI, or by a credential whose banks cover every bank that holds the subject, covers all of those banks, and the retry destroys every key of the subject, one after the other. When one key fails, the request stays in processing; run the same retry again, and it continues with the keys that are left. The answer of the MCP tools lists the banks as `erased_banks`. The retry refuses with `the banks sharing the subject key changed after confirmation` only when a bank starts or stops holding the subject after the request opened; start a new request id to cover the new bank set. As the shipped tests show, a bank that starts to hold the subject while the retry runs also stops it: the refusal is `another bank started to hold the subject, so the erasure does not cover every bank`, and a new request id is needed there too. A request id opened before this release keeps the bank set it recorded then, so it still refuses for a multi-bank subject; start a new request id.
 
 When a retry stops after it destroyed a key, the answer keeps the request in processing and gives the error as `unfinished_reason`. Remove that cause, then run the same retry again.
 

@@ -353,3 +353,15 @@ fn to_tool_omits_output_schema_without_a_registry_entry() {
     };
     assert!(def.to_tool().get("outputSchema").is_none());
 }
+
+#[test]
+fn erase_tools_publish_the_banks_they_erased() {
+    for tool in ["erase_request", "subject_request_retry"] {
+        let schema = output_schema(tool).expect("declared schema");
+        assert_eq!(
+            schema["properties"]["erased_banks"],
+            serde_json::json!({"type": "array", "items": {"type": "string"}}),
+            "{tool}"
+        );
+    }
+}
