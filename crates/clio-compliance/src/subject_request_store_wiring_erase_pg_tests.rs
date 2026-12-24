@@ -337,11 +337,11 @@ fn postgres_a_partial_erasure_retry_never_reports_completion_early() {
         .store
         .create_memory_item(&wiring_item(&attempt.bank, &attempt.subject), "tester")
         .expect("seed the subject item the real erase destroys");
-    let before = fixture
-        .store
-        .load(&attempt.request_id)
-        .expect("load")
-        .expect("row exists");
+    let row = || {
+        let row = fixture.store.load(&attempt.request_id);
+        row.expect("load").expect("row exists")
+    };
+    let before = row();
     // The fault aborts every tombstone insert in the erasure's second
     // transaction, so the purge and the shred marker commit while the tombstone
     // ledger rolls back.
@@ -399,15 +399,7 @@ fn postgres_a_partial_erasure_retry_never_reports_completion_early() {
         2,
         "each attempt runs the effect once"
     );
-    assert_eq!(
-        fixture
-            .store
-            .load(&attempt.request_id)
-            .expect("load")
-            .expect("row exists"),
-        before,
-        "an attempt must not rewrite the durable row"
-    );
+    assert_eq!(row(), before, "an attempt must not rewrite the durable row");
     // Remove the fault: the retry commits the purge and completes.
     drop_tombstone_trigger(&fixture);
     let recovered = erase_from_durable_store(

@@ -10,12 +10,13 @@
 //!
 //! ## Owns
 //! - The flow assertions and the shared file-backed scenario fixture
-//! - The racing telemetry sink and the shared live-bank-set read
-//! - The declaration of the peer-evidence coverage it hosts
+//! - The shared live-bank-set read
+//! - The declaration of the peer-evidence and race coverage it hosts
 //!
 //! ## Does not own
 //! - The retry contract itself (`erasure_retry.rs`)
 //! - The peer-evidence settle rules (`erasure_retry_peer_evidence_tests.rs`)
+//! - The writes that race one attempt (`erasure_retry_race_tests.rs`)
 //! - The reconcile and guard suites (`erasure_retry_reconcile_tests.rs`)
 //! - The shared fixtures and erase double (`subject_request_store_wiring_tests.rs`)
 //!
@@ -28,14 +29,12 @@
 use super::subject_request_store_wiring_tests::{
     Scratch, open_sqlite, persist, scope_parts, started_record, subject_scope, wiring_item,
 };
-use crate::erase::{EraseArgs, EraseEvent, EraseSink, EraseVecSink};
-use crate::erasure_retry::{OUTCOME_COMPLETED, erase_confirmed_request, erasure_action_id};
+use crate::erase::{EraseArgs, EraseSink, EraseVecSink};
+use crate::erasure_retry::{erase_confirmed_request, erasure_action_id};
 use crate::export_subject_scenarios_tests::FaultEvents;
 use crate::inventory_fixture::FixtureDir;
 use crate::restore_guard::RESTORE_EVENT_KIND;
-use crate::subject_peer::{begin_denial, mark_acknowledged};
-use crate::subject_request::{PeerState, RequestScope};
-use crate::subject_request_store_wiring::record_to_row;
+use crate::subject_request::RequestScope;
 use crate::test_unique::unique;
 use clio_store::shared_slot_test_support::on_shared_slot;
 use clio_store::{
@@ -182,55 +181,6 @@ pub(crate) fn tombstone_count(attempt: &Attempt, store: &SqliteStore) -> usize {
         .len()
 }
 
-/// A telemetry sink that lands a concurrent bank write before the settle.
-struct RacingSink<'a> {
-    durable: &'a dyn DurableRequestStore,
-    row: DurableRequestRow,
-}
-
-impl std::fmt::Debug for RacingSink<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("RacingSink")
-    }
-}
-
-impl EraseSink for RacingSink<'_> {
-    fn emit(&self, _event: EraseEvent) {
-        self.durable.save(&self.row).expect("the peer write lands");
-    }
-}
-
-/// A writer that loses the intent race: the row lands, then the write fails as a duplicate.
-struct RacingIntent<'a> {
-    inner: &'a dyn LocalEventStore,
-}
-
-impl LocalEventStore for RacingIntent<'_> {
-    fn record_intent(&self, intent: &LocalEventIntent<'_>) -> Result<(), AmError> {
-        self.inner.record_intent(intent)?;
-        Err(AmError::new(
-            ErrorCode::InvalidArgument,
-            "injected duplicate intent",
-        ))
-    }
-
-    fn record_outcome(&self, action_id: &str, denied: bool, result: &str) -> Result<(), AmError> {
-        self.inner.record_outcome(action_id, denied, result)
-    }
-
-    fn pending_actions(&self) -> Result<Vec<String>, AmError> {
-        self.inner.pending_actions()
-    }
-
-    fn list_events(&self) -> Result<Vec<LocalEventView>, AmError> {
-        self.inner.list_events()
-    }
-
-    fn prune_completed_before(&self, cutoff: &str) -> Result<usize, AmError> {
-        self.inner.prune_completed_before(cutoff)
-    }
-}
-
 /// The refusal one `attempt` sees when its durable intent write fails.
 fn intent_write_failure(attempt: &Attempt, store: &SqliteStore) -> AmError {
     let ctx = attempt.ctx();
@@ -308,33 +258,6 @@ fn an_intent_id_held_by_another_event_kind_refuses() {
     );
 }
 
-/// A concurrent caller that wins the intent write is resumed, not refused.
-#[test]
-fn a_racing_intent_write_resumes_instead_of_refusing() {
-    let (attempt, store) = persisted();
-    store
-        .create_memory_item(&wiring_item(&attempt.bank, &attempt.subject), "tester")
-        .expect("seed the subject item");
-    let ctx = attempt.ctx();
-    let sink = EraseVecSink::default();
-    let args = attempt.args(&store, &ctx, &sink);
-    let live = live_set(&attempt, &store);
-    let outcome = erase_confirmed_request(
-        &store,
-        &RacingIntent { inner: &store },
-        &store,
-        &attempt.request_id,
-        &args,
-        &live,
-    )
-    .expect("the raced intent resumes the flow");
-    assert_eq!(outcome.status, "COMPLETED");
-    let rows = action_rows(&store, &action_id(&attempt));
-    assert_eq!(rows.len(), 1, "one event row for the action");
-    assert_eq!(rows[0].state, LocalEventState::Allowed);
-    assert_eq!(rows[0].result.as_deref(), Some(OUTCOME_COMPLETED));
-}
-
 /// A same-scope repeat is idempotent: no second outcome and no store work.
 #[test]
 fn a_same_scope_repeat_is_idempotent() {
@@ -400,63 +323,11 @@ fn a_changed_scope_repeat_refuses_before_the_effect() {
     );
 }
 
-/// A peer slot recorded mid-effect keeps the event pending as PROCESSING, even
-/// though the peers confirmed before it already carry durable evidence: the
-/// gate re-reads the record's slots, so the new slot alone keeps completion
-/// open.
-#[test]
-fn a_peer_recorded_before_the_settle_keeps_completion_pending() {
-    let attempt = Attempt::new();
-    let peer_bank = unique("peer-bank");
-    let mut started = started_record(&attempt.request_id, &attempt.scope);
-    started
-        .peers
-        .insert(peer_bank.clone(), PeerState::Acknowledged);
-    started.peer_banks.insert(peer_bank.clone());
-    {
-        let store = open_sqlite(&attempt.store_path());
-        persist(&store, &started);
-        store
-            .create_memory_item(&wiring_item(&attempt.bank, &attempt.subject), "tester")
-            .expect("seed the subject item");
-        // The confirmed peer's own durable acknowledgement, so it settles by
-        // evidence rather than by a missing row; only the mid-effect slot is
-        // left without one.
-        begin_denial(&store, &attempt.request_id, &peer_bank).expect("the peer row begins");
-        mark_acknowledged(&store, &attempt.request_id, &peer_bank, "deletion-9")
-            .expect("the peer acknowledges");
-    }
-    let store = open_sqlite(&attempt.store_path());
-    let mut joined = started.clone();
-    joined
-        .peers
-        .insert(unique("joined-bank"), PeerState::Pending);
-    let sink = RacingSink {
-        durable: &store,
-        row: record_to_row(&joined),
-    };
-    let ctx = attempt.ctx();
-    let args = attempt.args(&store, &ctx, &sink);
-    let live = vec![attempt.bank.clone(), peer_bank];
-    let outcome =
-        erase_confirmed_request(&store, &store, &store, &attempt.request_id, &args, &live)
-            .expect("the effect completes");
-    assert_eq!(
-        outcome.status, "PROCESSING",
-        "a pending peer slot keeps completion pending"
-    );
-    assert_eq!(
-        store.pending_actions().expect("pending"),
-        vec![action_id(&attempt)],
-        "the event stays pending"
-    );
-    let rows = action_rows(&store, &action_id(&attempt));
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].state, LocalEventState::Pending);
-    assert!(rows[0].result.is_none(), "no outcome is written");
-}
-
 // Declared here, beside the fixtures it reuses: the peer-evidence settle,
 // peer-action reconcile, and prune-survival coverage.
 #[path = "erasure_retry_peer_evidence_tests.rs"]
 mod erasure_retry_peer_evidence_tests;
+
+// The callers that race one attempt.
+#[path = "erasure_retry_race_tests.rs"]
+mod erasure_retry_race_tests;
