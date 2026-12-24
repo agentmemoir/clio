@@ -28,6 +28,7 @@
 
 use super::JournalState;
 use clio_types::ErrorCode;
+use std::collections::BTreeSet;
 
 /// What an incoming archive records about the authority it was made under.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +81,18 @@ pub enum MemberFacts {
         subject_hash: String,
         /// The bank of the reference, or `None` for the shared slot.
         bank: Option<String>,
+    },
+    /// The member carries a sync copy that holds content and records no owner,
+    /// so it can be content of any subject of its bank. An erasure blanks such
+    /// copies in the banks it covers, so only a denial recorded after the archive
+    /// was taken refuses one, and only for a subject the archive can make
+    /// readable.
+    UnownedCopy {
+        /// The bank of the copy.
+        bank: String,
+        /// The subjects the archive holds a usable key of, or `None` when it
+        /// carries no key member to tell.
+        subjects: Option<BTreeSet<String>>,
     },
     /// The member cannot be classified.
     Unknown,
@@ -240,6 +253,21 @@ pub fn check_archive_authority(
             MemberFacts::UnprovenKey { subject_hash, bank } => {
                 if current.denies_bank(subject_hash, bank.as_deref()) {
                     return Err(AuthorityRefusal::UnprovenReference);
+                }
+            }
+            MemberFacts::UnownedCopy { bank, subjects } => {
+                let mut newer = current
+                    .denials_after(claim.generation)
+                    .iter()
+                    .filter(|record| record.covers(Some(bank)));
+                match subjects {
+                    Some(usable) if newer.any(|record| usable.contains(&record.subject_hash)) => {
+                        return Err(AuthorityRefusal::DeniedSubject);
+                    }
+                    None if newer.next().is_some() => {
+                        return Err(AuthorityRefusal::UnprovenReference);
+                    }
+                    _ => {}
                 }
             }
         }

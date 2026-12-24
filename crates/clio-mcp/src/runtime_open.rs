@@ -31,6 +31,7 @@ use crate::call_accounting::DirectCallAccounting;
 use crate::index_drain::{INDEX_MAX_BATCH, IndexDrain};
 use crate::ops_embedder::{OpsEmbedConfig, build_ops_embedder_from};
 use crate::runtime::{McpOpenOptions, McpState, PipelineStatus};
+use crate::runtime_keys::open_keys;
 use crate::runtime_repos::Repos;
 use clio_admission::RankingEnv;
 use clio_compliance::{InventoryBackend, InventoryFacts};
@@ -40,8 +41,8 @@ use clio_store::AssocPolicy;
 use clio_store::{
     BankScopeStore, BatchStore, BeliefStore, ComplianceStore, ContinuousStore, CopyInventoryStore,
     DekProvider, DestinationCustodyStore, DurableRequestStore, HistoryStore, HygieneStore,
-    IndexStore, LocalDevKms, LocalEventStore, OpsStore, PeerActionStore, PersonaStore,
-    PostgresStore, SqliteFileState, SqliteStore, Store, SyncStore,
+    IndexStore, LocalEventStore, OpsStore, PeerActionStore, PersonaStore, PostgresStore,
+    SqliteFileState, SqliteStore, Store, SyncStore,
 };
 use clio_types::{AmError, ErrorCode};
 use clio_write::{HubDistillEngine, LeafIndex, MemForest, MemTreeMaint};
@@ -99,10 +100,7 @@ impl McpState {
         join_consolidate_wave: bool,
         journal_path: Option<PathBuf>,
     ) -> Result<Arc<Self>, AmError> {
-        let kms: Arc<dyn DekProvider> = match &options.kms_path {
-            Some(path) => Arc::new(LocalDevKms::open_persistent(path)?),
-            None => Arc::new(LocalDevKms::new()),
-        };
+        let (kms, denial) = open_keys(options, journal_path.clone())?;
         match options.backend.as_str() {
             "sqlite" => {
                 let mut store = if options.database_url == "sqlite::memory:" {
@@ -111,6 +109,7 @@ impl McpState {
                     SqliteStore::open(Path::new(&options.database_url), Arc::clone(&kms))?
                 };
                 reconcile_space(&mut store, effective)?;
+                store.set_denial_check(denial);
                 let store = Arc::new(store);
                 let belief_corrector: Arc<dyn clio_compliance::BeliefContextCorrector> =
                     store.clone();
@@ -129,6 +128,7 @@ impl McpState {
             "postgres" => {
                 let mut store = PostgresStore::open(&options.database_url, kms.clone())?;
                 reconcile_space(&mut store, effective)?;
+                store.set_denial_check(denial);
                 let store = Arc::new(store);
                 let belief_corrector: Arc<dyn clio_compliance::BeliefContextCorrector> =
                     store.clone();

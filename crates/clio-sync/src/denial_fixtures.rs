@@ -358,19 +358,22 @@ impl CountingKms {
 
     /// Whether a DEK was minted for `subject_id`.
     pub(crate) fn minted_for(&self, subject_id: &str) -> bool {
-        self.minted
-            .lock()
-            .expect("counting kms")
-            .contains(subject_id)
+        names(&self.minted.lock().expect("counting kms"), subject_id)
     }
 
     /// Whether content was sealed for `subject_id`.
     pub(crate) fn sealed_for(&self, subject_id: &str) -> bool {
-        self.sealed
-            .lock()
-            .expect("counting kms")
-            .contains(subject_id)
+        names(&self.sealed.lock().expect("counting kms"), subject_id)
     }
+}
+
+/// Whether `slots` holds the shared slot of `subject_id` or one of a bank, whose
+/// name ends with the subject.
+fn names(slots: &BTreeSet<String>, subject_id: &str) -> bool {
+    let of_bank = format!(":{subject_id}");
+    slots
+        .iter()
+        .any(|slot| slot == subject_id || slot.ends_with(&of_bank))
 }
 
 impl DekProvider for CountingKms {

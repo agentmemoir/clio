@@ -29,6 +29,7 @@ use crate::erase::{EraseArgs, EraseOutcome, EraseVecSink, erase_request};
 use crate::inventory_fixture::{FixtureDir, semantic_item};
 use crate::inventory_pg_support_tests::{pg_checked_url, pg_gate_or_panic};
 use crate::test_unique::unique;
+use clio_store::shared_slot_test_support::on_shared_slot;
 use clio_store::{
     CiphertextEnvelope, DekProvider, LocalDevKms, PgTestGuard, PostgresStore, ScopedSchema, Store,
     Zeroizing, lock_pg_test, probe_postgres,
@@ -167,7 +168,15 @@ impl Fixture {
                 ))
                 .expect("give the bank its own slot");
         }
-        for bank in [&fixture.bank, &unique("other-bank")] {
+        let banks = [fixture.bank.clone(), unique("other-bank")];
+        // The other bank keeps the shared slot open in the own-slot case.
+        let on_shared = if own_slot { &banks[1..] } else { &banks[..] };
+        let on_shared: Vec<&str> = on_shared.iter().map(String::as_str).collect();
+        fixture
+            .schema
+            .execute(&on_shared_slot(&on_shared, &fixture.subject))
+            .expect("put the banks on the shared slot");
+        for bank in &banks {
             store
                 .create_memory_item(
                     &semantic_item(&unique("item"), bank, &fixture.subject),

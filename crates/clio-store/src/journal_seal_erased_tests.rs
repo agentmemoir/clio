@@ -16,7 +16,7 @@
 
 use super::journal_seal_slot_tests::{FIXED, append, sealed_of};
 use crate::ERASED_SYNC_PAYLOAD;
-use crate::belief_subject::belief_subject_slot_tests::generated;
+use crate::belief_subject::belief_subject_slot_tests::{generated, released_belief};
 use crate::compliance_store::ComplianceStore;
 use crate::erase_test_support::spec;
 use crate::postgres_subject_slot::postgres_subject_slot_tests::on_postgres;
@@ -84,7 +84,7 @@ where
         // A task of a subject that only looks like a generated one.
         let named = unique("belief:someone");
         let store = open();
-        store.create_belief(&belief, "agent").unwrap();
+        released_belief(&store, &belief);
         // The belief of this row is gone, so an open drops its subject's key
         // row and only the destroyed key tells of the erasure.
         let lone = generated(&bank);

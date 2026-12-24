@@ -35,7 +35,7 @@
 use super::postgres_erase_retry_tests::{open_pg, open_pg_with, second_store};
 use crate::compliance_store::ComplianceStore;
 use crate::dek::{CiphertextEnvelope, DekProvider};
-use crate::erase_test_support::{memory_item, seed, spec, unique};
+use crate::erase_test_support::{memory_item, own_slot, seed, spec, unique};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::store::Store;
@@ -156,30 +156,19 @@ impl DekProvider for DestroyWindow {
         if let Some(witness) = &self.witness {
             // The witness store was opened before the erasure was called, so
             // this read uses an already-open connection and starts no store
-            // bootstrap or migration inside the destroy. No bank has a key row of
-            // its own here, so the shared row answers for every bank.
-            assert!(
-                witness
-                    .subject_is_shredded("", subject_id)
-                    .expect("witness shred marker read"),
-                "the shred marker is committed before the destroy"
-            );
-            // That predicate reads `status`; the write guard reads
-            // `shredded_at`, so assert the guard's own column as well.
-            let guard_marker: bool = witness
+            // bootstrap or migration inside the destroy. The write guard reads
+            // `shredded_at`, and the operator reads `status`.
+            let marked: bool = witness
                 .with_client(|client| {
-                    let sql = "SELECT shredded_at IS NOT NULL FROM subject_keys \
-                               WHERE subject_id = $1";
+                    let sql = "SELECT status = 'shredded' AND shredded_at IS NOT NULL \
+                               FROM subject_bank_keys WHERE slot = $1";
                     let row = client
                         .query_one(sql, &[&subject_id])
                         .am("witness shredded_at read")?;
                     Ok(row.get(0))
                 })
                 .expect("witness shredded_at read");
-            assert!(
-                guard_marker,
-                "the guard's shredded_at column is set before the destroy"
-            );
+            assert!(marked, "the shred marker is committed before the destroy");
         }
         if call <= self.refuse_until.load(Ordering::SeqCst) {
             return Err(AmError::new(
@@ -245,7 +234,10 @@ fn postgres_tombstone_failure_after_the_shred_marker_leaves_the_subject_closed()
     // The key destroyed between the two transactions stays destroyed.
     assert!(env.store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(
-        env.kms.ensure_dek(&subject).unwrap_err().code,
+        env.kms
+            .ensure_dek(&own_slot(&env.kms, &bank, &subject))
+            .unwrap_err()
+            .code,
         ErrorCode::ErasedSubject
     );
     // The purge and the shred marker committed before the destroy, so the
@@ -336,7 +328,10 @@ fn postgres_the_shred_marker_is_committed_before_the_dek_destroy() {
         "the key is destroyed"
     );
     assert_eq!(
-        env.kms.ensure_dek(&subject).unwrap_err().code,
+        env.kms
+            .ensure_dek(&own_slot(&env.kms, &bank, &subject))
+            .unwrap_err()
+            .code,
         ErrorCode::ErasedSubject,
         "the key is never recreated"
     );

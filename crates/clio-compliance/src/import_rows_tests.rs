@@ -3,11 +3,12 @@
 //
 //! Test-only units owned by `import_rows.rs`: the derived id a cross-bank
 //! restore writes into a carrier and its row, plus the existence caches
-//! `preplan` keys on it, and the bank whose erasure a restored belief meets.
+//! `preplan` keys on it, the key of a bank that takes a subject from a bundle,
+//! and the bank whose erasure a restored belief meets.
 //! Fixtures: `import_fixture.rs`; repro:
 //! `import_rekey_tests.rs`. Never compiled into production builds.
 
-use clio_store::{BatchWrite, LocalDevKms, subject_bank_slot};
+use clio_store::{BankScopeStore, BatchWrite, LocalDevKms, subject_bank_slot};
 use clio_types::{Actor, Bank, ErrorCode, OpContext};
 
 use super::{Planner, opaque_record};
@@ -75,6 +76,23 @@ fn cross_bank_carriers_and_rows_stage_under_derived_ids() {
             row("failure", &failure.item_id),
         ]
     );
+}
+
+/// Two banks import the same bundle, and each gets a key slot of its own for the
+/// subject.
+#[test]
+fn each_bank_that_restores_a_subject_gets_a_slot_of_its_own() {
+    let h = Harness::new();
+    let bundle = write_bundle(&h.full_entities(), ExportContentMode::DsarPlaintext);
+    for bank in ["bank-c", "bank-d"] {
+        let ctx = OpContext::new(Bank::new(bank), Actor::Agent);
+        import(&h.args(&ctx, h.policy(), bundle.path(), false, false, None)).expect("import");
+    }
+    let held = h.store.subject_bank_slots(&h.subject).expect("slots");
+    let banks: Vec<&str> = held.iter().map(|held| held.bank_id.as_str()).collect();
+    assert_eq!(banks, ["bank-c", "bank-d"]);
+    assert_ne!(held[0].slot, held[1].slot);
+    assert!(held.iter().all(|held| held.slot != h.subject));
 }
 
 /// A belief stored without a subject has one made from its text. A restore

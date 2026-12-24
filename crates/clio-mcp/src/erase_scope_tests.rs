@@ -27,6 +27,7 @@ use crate::principal::Principal;
 use crate::runtime::{McpOpenOptions, McpState};
 use crate::subject_request_tools::subject_request_tools_scenario_tests::{call, store_item};
 use crate::subject_request_tools::subject_request_tools_tests::erase_journal_serial;
+use clio_store::shared_slot_test_support::on_shared_slot;
 use clio_store::{
     DekProvider, ERASED_SYNC_PAYLOAD, PostgresStore, ScopedSchema, SqliteStore, SyncJournalRow,
     SyncStore, composite_row_id, lock_pg_test, subject_bank_slot,
@@ -135,6 +136,21 @@ fn another_bank_is_not_told(case: &Case) {
     assert!(case.readable(OTHER, &subject));
 }
 
+/// Both banks use the shared slot and the grant covers one: the caller gets the
+/// answer for an unknown subject, and both banks keep the value.
+fn a_shared_slot_outside_the_grant_is_kept(case: &Case) {
+    let subject = case.subject("shared");
+    case.raw.sql(&on_shared_slot(&[MINE, OTHER], &subject));
+    for bank in [MINE, OTHER] {
+        store_item(&case.state, &format!("{bank}-{subject}"), &subject, bank);
+    }
+    let held = Case::erase(&case.bound(), &subject);
+    let unknown = Case::erase(&case.bound(), &case.subject("nobody"));
+    assert_eq!(held["message"], json!(ERASE_SCOPE_REFUSAL), "{held}");
+    assert_eq!(held.to_string(), unknown.to_string());
+    assert!(case.readable(MINE, &subject) && case.readable(OTHER, &subject));
+}
+
 /// An unbound caller erases both slots, and the answer lists both banks.
 fn an_unbound_caller_erases_every_slot(case: &Case) {
     let subject = case.subject("every");
@@ -151,6 +167,7 @@ fn an_unbound_caller_erases_every_slot(case: &Case) {
 /// erases, and the copy goes.
 fn a_copy_outside_the_grant_stays(case: &Case) {
     let subject = case.subject("copy");
+    case.raw.sql(&on_shared_slot(&[MINE], &subject));
     store_item(&case.state, &format!("item-{subject}"), &subject, MINE);
     let id = format!("change-{subject}");
     let row_id = composite_row_id(&[OTHER, &id]);
@@ -282,7 +299,8 @@ fn unique(name: &str) -> String {
     format!("{name}-{}-{nanos}", std::process::id())
 }
 
-const SCENARIOS: [fn(&Case); 6] = [
+const SCENARIOS: [fn(&Case); 7] = [
+    a_shared_slot_outside_the_grant_is_kept,
     a_bound_caller_erases_its_own_slot,
     another_bank_is_not_told,
     an_unbound_caller_erases_every_slot,

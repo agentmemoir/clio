@@ -36,6 +36,7 @@ use crate::erasure_retry::erasure_action_id;
 use crate::subject_request::{PeerState, RequestKind, RequestScope, RequestState};
 use crate::subject_request_store_wiring::{erase_from_durable_store, record_to_row, row_to_record};
 use crate::test_unique::unique;
+use clio_store::shared_slot_test_support::on_shared_slot;
 use clio_store::{ComplianceStore, DurableRequestStore, LocalEventStore, Store};
 use clio_types::{Actor, Bank, ErrorCode, OpContext};
 use std::sync::atomic::Ordering;
@@ -96,6 +97,8 @@ fn sqlite_a_new_subject_bank_write_after_confirmation_cannot_widen_the_erasure()
     let original = wiring_item(&attempt.bank, &attempt.subject);
     let new_item = wiring_item(&new_bank, &attempt.subject);
     let store = open_sqlite(&attempt.store_path());
+    let shared = on_shared_slot(&[&attempt.bank, &new_bank], &attempt.subject);
+    store.test_execute(&shared).expect("one key for both banks");
     store
         .create_memory_item(&original, "tester")
         .expect("seed the confirmed bank");
@@ -310,6 +313,8 @@ fn sqlite_the_store_reports_the_erasure_fan_out_bank_set() {
     let bank = unique("wiring-bank");
     let other_bank = unique("wiring-bank");
     let subject = unique("subject");
+    let shared = on_shared_slot(&[&bank, &other_bank], &subject);
+    store.test_execute(&shared).expect("one key for both banks");
     store
         .create_memory_item(&wiring_item(&bank, &subject), "tester")
         .expect("write the subject item");

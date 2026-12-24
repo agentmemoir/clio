@@ -97,6 +97,7 @@ impl<T: AcceptanceStore + 'static> Run<T> {
                 bank,
                 subject_id: subject,
                 covering,
+                shared_slot_live: false,
                 salt_fingerprint: target_fingerprint,
             },
         )
@@ -183,6 +184,7 @@ pub fn deliver_owned<T: AcceptanceStore + 'static>(
             bank: BANK,
             subject_id: subject,
             covering: &[BANK],
+            shared_slot_live: false,
             salt_fingerprint: target_fingerprint,
         },
     )

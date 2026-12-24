@@ -66,7 +66,11 @@ fn state_with_shredded_candidate() -> Arc<McpState> {
         "alpha shredded",
         "subj-shred",
     );
-    state.kms.destroy_dek("subj-shred").expect("destroy DEK");
+    let slot = clio_store::subject_bank_slot(state.kms.as_ref(), "bank-a", "subj-shred");
+    state
+        .kms
+        .destroy_dek(&slot.expect("slot"))
+        .expect("destroy DEK");
     state
 }
 

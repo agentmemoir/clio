@@ -26,6 +26,11 @@ use crate::local_kms_db::KmsDb;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
+/// The snapshot of a key store whose rows record no slot of a bank.
+fn snapshot(source: &Path, staged: &Path) -> Result<(u64, String, u64), AmError> {
+    snapshot_key_store_into(source, staged, &crate::RecordedSlots::default())
+}
+
 /// A scratch directory removed when the guard drops.
 ///
 /// Installing the shared process key here is what keeps these tests off the
@@ -261,9 +266,8 @@ fn committed_rows(path: &Path) -> Option<i64> {
     if crate::sqlite_integrity::integrity_failure(path).is_some() {
         return None;
     }
-    let conn =
-        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .ok()?;
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+    let conn = rusqlite::Connection::open_with_flags(path, flags).ok()?;
     conn.query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0))
         .ok()
 }
@@ -276,12 +280,11 @@ fn a_key_store_mid_commit_is_copied_as_its_last_committed_state() {
     let scratch = Scratch::new("mid-commit");
     let source = scratch.join("clio.db.kms.json");
     let writer = rusqlite::Connection::open(&source).expect("open the key store");
-    // The key store's own journal mode, and a cache small enough that the open
-    // transaction spills its pages into the database file before it commits.
+    crate::local_kms_schema::init_schema(&writer).expect("the key store's own schema and mode");
+    // With a small cache the open transaction spills pages into the file early.
     writer
         .execute_batch(
-            "PRAGMA journal_mode = DELETE;
-             PRAGMA cache_size = 2;
+            "PRAGMA cache_size = 2;
              CREATE TABLE t (id INTEGER PRIMARY KEY, body BLOB NOT NULL);
              WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50)
              INSERT INTO t (body) SELECT randomblob(200) FROM n;",
@@ -310,8 +313,7 @@ fn a_key_store_mid_commit_is_copied_as_its_last_committed_state() {
         writer.execute_batch("ROLLBACK;").expect("roll back");
     });
     let staged = scratch.join("staged-keys.tmp");
-    let (bytes, sha256) =
-        snapshot_key_store_into(&source, &staged).expect("snapshot the key store");
+    let (bytes, sha256, _) = snapshot(&source, &staged).expect("snapshot the key store");
     rollback.join().expect("the writer thread finished");
 
     assert_eq!(
@@ -319,10 +321,8 @@ fn a_key_store_mid_commit_is_copied_as_its_last_committed_state() {
         Some(50),
         "the copy is the committed state"
     );
-    assert_eq!(
-        bytes,
-        std::fs::metadata(&staged).expect("stat the copy").len()
-    );
+    let copied = std::fs::metadata(&staged).expect("stat the copy").len();
+    assert_eq!(bytes, copied);
     assert_eq!(sha256.len(), 64);
 }
 
@@ -334,7 +334,7 @@ fn a_snapshot_of_a_key_store_reads_back_as_the_same_key_store() {
     key_store_with_subjects(&source, &["subject-a", "subject-b"]);
     let staged = scratch.join("staged-keys.tmp");
 
-    snapshot_key_store_into(&source, &staged).expect("snapshot the key store");
+    snapshot(&source, &staged).expect("snapshot the key store");
 
     let copy = key_member_source(Some(&staged))
         .expect("the copy is a key store")
@@ -360,7 +360,7 @@ fn a_snapshot_refuses_a_staged_path_that_holds_bytes() {
     let staged = scratch.join("staged-keys.tmp");
     std::fs::write(&staged, b"someone else's file").expect("occupy the staged path");
 
-    snapshot_key_store_into(&source, &staged).expect_err("an occupied target is refused");
+    snapshot(&source, &staged).expect_err("an occupied target is refused");
 
     assert_eq!(
         std::fs::read(&staged).expect("the file survived"),
@@ -420,7 +420,7 @@ fn the_staged_key_store_is_owner_only_while_the_copy_runs() {
     let staged = scratch.join("staged-keys.tmp");
 
     let mode = staged_mode_while_waiting_keys(&source, &staged, |source, staged| {
-        snapshot_key_store_into(source, staged).is_ok()
+        snapshot(source, staged).is_ok()
     });
 
     assert_eq!(mode, Some(0o600), "the staged path while the copy waits");
@@ -438,7 +438,7 @@ fn a_symlink_at_the_staged_key_path_is_refused() {
     let staged = scratch.join("staged-keys.tmp");
     std::os::unix::fs::symlink(&elsewhere, &staged).expect("plant a symlink");
 
-    snapshot_key_store_into(&source, &staged).expect_err("a symlink is refused");
+    snapshot(&source, &staged).expect_err("a symlink is refused");
 
     assert!(!elsewhere.exists(), "nothing was written through the link");
     assert!(

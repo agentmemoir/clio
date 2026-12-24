@@ -95,12 +95,12 @@ fn opaque_item_write_for_erased_subject_returns_error_without_creating_row() {
     );
 }
 
-/// Erasure keeps a shredded `subject_keys` row, and the erased probe keys on
+/// Erasure keeps a shredded key row of the pair, and the erased probe keys on
 /// that row. Deleting the row therefore makes the subject look active again by
 /// policy: the probe treats a MISSING row as NOT erased. This pins that
 /// documented outcome, so a future change to the probe has to intend it.
 #[test]
-fn opaque_write_after_erasure_is_accepted_once_the_subject_keys_row_is_deleted() {
+fn opaque_write_after_erasure_is_accepted_once_the_key_row_is_deleted() {
     let kms = local_kms();
     let store = SqliteStore::open_in_memory(Arc::clone(&kms)).unwrap();
     let bank = unique("opaque-missing-sk-bank");
@@ -118,7 +118,7 @@ fn opaque_write_after_erasure_is_accepted_once_the_subject_keys_row_is_deleted()
         .unwrap();
     store
         .test_execute(&format!(
-            "DELETE FROM subject_keys WHERE subject_id = '{subject}'"
+            "DELETE FROM subject_bank_keys WHERE subject_id = '{subject}'"
         ))
         .unwrap();
 
@@ -126,7 +126,7 @@ fn opaque_write_after_erasure_is_accepted_once_the_subject_keys_row_is_deleted()
     let result = store.apply_batch(&[opaque_write(&bank, &late_id, &subject, &cipher)]);
     assert!(
         result.is_ok(),
-        "a missing subject_keys row is not erased: {result:?}"
+        "a missing key row is not erased: {result:?}"
     );
     let rows = store
         .with_conn(|conn| {

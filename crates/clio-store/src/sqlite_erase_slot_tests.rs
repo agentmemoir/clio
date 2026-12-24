@@ -29,7 +29,7 @@ use crate::compliance_store::erase_crash_window_fixtures::{DestroyWindow, Scratc
 use crate::compliance_store::{ComplianceTombstoneView, SubjectEraseOutcome};
 use crate::dek::DekProvider;
 use crate::erase_key::ERASE_KEY_STORE_REFUSAL;
-use crate::erase_test_support::{local_kms, seed, spec, unique};
+use crate::erase_test_support::{as_released, local_kms, on_shared_slot, seed, spec, unique};
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::subject_slot_fixtures::{
     NO_REFS, give_own_key, semantic, shared_refs, shred_shared_key,
@@ -210,11 +210,14 @@ pub(crate) fn every_bank_on_the_shared_slot<S: EraseStore>(open: Open<'_, S>) {
     let store = open(local_kms());
     let subject = unique("subject");
     let [a, b, named] = ["bank-a", "bank-b", "bank-named"];
-    // A key row of the pair can name the shared slot too.
-    name_shared_slot(&store, named, &subject);
+    store.sql(&on_shared_slot(&[a, b, named], &subject));
     for bank in [a, b, named] {
         fill(&store, bank, &subject);
     }
+    // Two banks as a released store has them. A key row of the pair can name
+    // the shared slot too.
+    store.sql(&as_released(&subject));
+    name_shared_slot(&store, named, &subject);
     let items: Vec<String> = [a, b, named]
         .iter()
         .flat_map(|bank| store.strings(ITEMS, bank))
@@ -236,6 +239,7 @@ pub(crate) fn shared_and_own_slot_apart<S: EraseStore>(open: Open<'_, S>) {
         let subject = unique("subject");
         let (shared, own) = ("bank-shared", "bank-own");
         give_own_key(&store, own, &subject);
+        store.sql(&on_shared_slot(&[shared], &subject));
         for bank in [shared, own] {
             fill(&store, bank, &subject);
         }
@@ -307,8 +311,8 @@ pub(crate) fn slot_with_one_live_key_row<S: EraseStore>(open: Open<'_, S>) {
     let store = open(local_kms());
     let subject = unique("subject");
     let bank = "bank-named";
-    name_shared_slot(&store, bank, &subject);
     shred_shared_key(&store, &subject);
+    name_shared_slot(&store, bank, &subject);
     store.keys().ensure_dek("another-subject").unwrap();
 
     let refused = erase(&store, bank, &subject).unwrap_err();

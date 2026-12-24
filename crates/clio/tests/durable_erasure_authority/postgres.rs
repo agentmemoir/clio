@@ -59,7 +59,10 @@ fn postgres_restart_keeps_the_durable_denial_and_the_journal_query_mints_no_key(
         "the erased subject hash matches the journal denial"
     );
     let before = observe_journal("pg-restart-before", &journal);
-    assert_eq!(before.generation, 1, "one denial was recorded");
+    assert_eq!(
+        before.generation, 2,
+        "one denial for the slot of the bank and one for the closed shared slot"
+    );
     drop(store);
     let inventory_before_restart = keys_inventory_digest(&kms);
 

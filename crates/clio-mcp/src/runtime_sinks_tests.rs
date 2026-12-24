@@ -148,7 +148,8 @@ fn unreadable_neighbor_is_skipped_while_readable_neighbor_remains() {
     store
         .create_memory_item(&unreadable, "agent")
         .expect("seed unreadable");
-    kms.destroy_dek("unreadable-subject")
+    let slot = clio_store::subject_bank_slot(kms.as_ref(), "bank-damaged", "unreadable-subject");
+    kms.destroy_dek(&slot.expect("slot"))
         .expect("shred unreadable key");
 
     let signals = StoreSignals::new(store.clone(), store);

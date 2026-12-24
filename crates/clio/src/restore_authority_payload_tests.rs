@@ -254,10 +254,11 @@ fn the_owner_of_a_stored_sync_copy_is_plain_content() {
     sqlite_file(
         &payload,
         &[
-            "CREATE TABLE sync_mutations (sync_mutation_id TEXT, copy_owner TEXT)",
+            "CREATE TABLE sync_mutations (sync_mutation_id TEXT, content_sealed TEXT, copy_owner TEXT)",
             "CREATE TABLE sync_dead_letter (envelope_json TEXT, copy_owner TEXT)",
             r#"INSERT INTO sync_mutations VALUES
-               ('m-1', '{"subjects":["journal-subject"],"items":["i-1"]}'), ('m-2', NULL)"#,
+               ('m-1', 'sealed', '{"subjects":["journal-subject"],"items":["i-1"]}'),
+               ('m-2', NULL, NULL)"#,
             r#"INSERT INTO sync_dead_letter VALUES
                ('sealed', '{"subjects":["letter-subject"],"items":[]}')"#,
         ],

@@ -22,7 +22,9 @@ use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
 use crate::compliance_store::ComplianceStore;
 use crate::db_url::postgres_url_from_env;
-use crate::erase_test_support::{local_kms, persona_with_context, seed, spec, unique};
+use crate::erase_test_support::{
+    local_kms, on_shared_slot, persona_with_context, seed, spec, unique,
+};
 use crate::migrate::IntoAmError;
 use crate::persona_store::PersonaStore;
 use crate::pg_lock::lock_pg_test;
@@ -145,6 +147,9 @@ fn postgres_erasure_purges_beliefs_records_and_sync_copies_but_not_belief_bank_p
     let belief_bank = unique("pg-rec-belief-bank");
     let elsewhere = unique("pg-rec-elsewhere");
     let subject = unique("pg-rec-subj");
+    store
+        .test_execute(&on_shared_slot(&[&bank, &belief_bank], &subject))
+        .expect("shared slot");
     let (item, _) = seed(&store, &bank, &subject);
     let belief = unique("pg-rec-bel");
     store

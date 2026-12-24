@@ -63,7 +63,7 @@ impl DekProvider for FaultyKms {
         plaintext: &[u8],
     ) -> Result<CiphertextEnvelope, AmError> {
         let mut envelope = self.inner.encrypt(field, row_id, subject_id, plaintext)?;
-        if subject_id == CORRUPT_SUBJECT {
+        if subject_id.ends_with(CORRUPT_SUBJECT) {
             // Valid envelope JSON, undecodable ciphertext: the row is stored
             // normally and only fails when a reader tries to open it.
             envelope.ciphertext_b64 = "!!!not-base64!!!".to_owned();
@@ -77,7 +77,7 @@ impl DekProvider for FaultyKms {
         row_id: &str,
         envelope: &CiphertextEnvelope,
     ) -> Result<Vec<u8>, AmError> {
-        if envelope.subject_id == BROKEN_SUBJECT {
+        if envelope.subject_id.ends_with(BROKEN_SUBJECT) {
             // What a real key-store failure looks like: `Internal`, which the
             // skip predicate must not treat as unreadable content.
             return Err(AmError::new(

@@ -104,17 +104,28 @@ pub(crate) fn erase_journal_serial() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// A subject of its own for each call: an erasure records the subject as denied
+/// in the journal of the host, and a denied subject cannot be written again.
+pub(crate) fn unique_subject(label: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    format!("{label}-{}-{nanos}", std::process::id())
+}
+
 #[test]
 fn subject_request_start_status_copy_retry_events_close_agree_on_one_request() {
     let _serial = erase_journal_serial();
     let s = state();
-    store_item(&s, "itm-lifecycle", SUBJECT);
+    let subject = &unique_subject("subject-lifecycle");
+    store_item(&s, "itm-lifecycle", subject);
     let request = "req-lifecycle";
 
     let started = call(
         &s,
         "subject_request_start",
-        json!({"bank": BANK, "kind": "erasure", "subject_id": SUBJECT, "request_id": request}),
+        json!({"bank": BANK, "kind": "erasure", "subject_id": subject, "request_id": request}),
     );
     assert_eq!(started["ok"], json!(true), "{started}");
     assert_eq!(started["request_id"], json!(request));
@@ -141,7 +152,7 @@ fn subject_request_start_status_copy_retry_events_close_agree_on_one_request() {
     let retried = call(
         &s,
         "subject_request_retry",
-        json!({"bank": BANK, "request_id": request, "subject_id": SUBJECT,
+        json!({"bank": BANK, "request_id": request, "subject_id": subject,
                "legal_basis": "GDPR_ART_17", "confirm": true}),
     );
     assert_eq!(retried["ok"], json!(true), "{retried}");
@@ -160,7 +171,7 @@ fn subject_request_start_status_copy_retry_events_close_agree_on_one_request() {
         "the first retry commits the effect: {retried}"
     );
     assert!(
-        s.compliance.subject_dek_destroyed(BANK, SUBJECT).unwrap(),
+        s.compliance.subject_dek_destroyed(BANK, subject).unwrap(),
         "the retried erasure destroys the subject key"
     );
 
@@ -356,13 +367,14 @@ fn subject_request_wrong_actor_retry_refuses_before_effects() {
 fn subject_request_erase_request_uses_the_durable_route() {
     let _serial = erase_journal_serial();
     let s = state();
-    store_item(&s, "itm-durable-route", "subject-durable-route");
+    let subject = &unique_subject("subject-durable-route");
+    store_item(&s, "itm-durable-route", subject);
     let request = "req-durable-route";
 
     let unconfirmed = call(
         &s,
         "erase_request",
-        json!({"bank": BANK, "subject_id": "subject-durable-route", "legal_basis": "GDPR_ART_17",
+        json!({"bank": BANK, "subject_id": subject, "legal_basis": "GDPR_ART_17",
                "request_id": request, "confirm": false}),
     );
     assert_eq!(unconfirmed["ok"], json!(false), "{unconfirmed}");
@@ -374,7 +386,7 @@ fn subject_request_erase_request_uses_the_durable_route() {
     let confirmed = call(
         &s,
         "erase_request",
-        json!({"bank": BANK, "subject_id": "subject-durable-route", "legal_basis": "GDPR_ART_17",
+        json!({"bank": BANK, "subject_id": subject, "legal_basis": "GDPR_ART_17",
                "request_id": request, "confirm": true}),
     );
     assert_eq!(confirmed["ok"], json!(true), "{confirmed}");
@@ -383,9 +395,7 @@ fn subject_request_erase_request_uses_the_durable_route() {
     let record = load_record(&s, request);
     assert_eq!(record.kind, RequestKind::Erasure);
     assert!(
-        s.compliance
-            .subject_dek_destroyed(BANK, "subject-durable-route")
-            .unwrap(),
+        s.compliance.subject_dek_destroyed(BANK, subject).unwrap(),
         "the confirmed erasure destroys the subject key"
     );
 }

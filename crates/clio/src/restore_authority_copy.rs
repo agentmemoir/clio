@@ -39,10 +39,23 @@ use std::io::BufRead;
 /// that ends before it, and the `\.` end marker stops the read. A value that is
 /// not UTF-8 is refused: it cannot be the subject id it would be hashed as.
 pub(super) fn copy_rows<R: BufRead, const N: usize>(
-    mut reader: R,
+    reader: R,
     indexes: [Option<usize>; N],
 ) -> Result<Rows<N>, ClassifyRefusal> {
     let mut rows = Rows::new();
+    each_row(reader, indexes, |row| {
+        rows.insert(row);
+    })?;
+    Ok(rows)
+}
+
+/// Hand each row [`copy_rows`] would return to `each`, one at a time, for a
+/// caller that needs a column too large to keep.
+pub(super) fn each_row<R: BufRead, const N: usize>(
+    mut reader: R,
+    indexes: [Option<usize>; N],
+    mut each: impl FnMut([Option<String>; N]),
+) -> Result<(), ClassifyRefusal> {
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -69,9 +82,9 @@ pub(super) fn copy_rows<R: BufRead, const N: usize>(
                 }
             }
         }
-        rows.insert(row);
+        each(row);
     }
-    Ok(rows)
+    Ok(())
 }
 
 /// Undo the `COPY` text escapes in one value, which is UTF-8 text.

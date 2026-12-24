@@ -91,8 +91,9 @@ fn inspect_survives_a_crypto_shredded_subject() {
     // confirmed erasure performs, so the sealed body stays unreadable without
     // driving the MCP `erase_request` tool, whose document-named journal is now
     // refused unless it matches the deployment resolution.
+    let slot = clio_store::subject_bank_slot(s.kms.as_ref(), "bank-a", "subj-shredded");
     s.kms
-        .destroy_dek("subj-shredded")
+        .destroy_dek(&slot.expect("slot"))
         .expect("destroy the subject DEK");
 
     // The metadata row survives; its content (and context) is unreadable, so

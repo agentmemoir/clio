@@ -234,25 +234,26 @@ fn guarded(
     if let Err(err) = m.validate() {
         return dead_letter(engine, m, envelope_json, &err).map(ApplyResult::plain);
     }
-    if engine
-        .sync
-        .journal_get(&m.bank, &m.sync_mutation_id)?
-        .is_some()
-    {
+    if let Some(journaled) = engine.sync.journal_get(&m.bank, &m.sync_mutation_id)? {
         // A journaled denial operation still owes its proof: the durable
         // record is already in place, so the redelivery re-proves it — which
         // repeats no effect — instead of reporting a bare duplicate. A
         // redelivery the authority cannot bind refuses rather than
         // acknowledges, and a presenting credential that may not record the
-        // carrier is refused before its proof rebuilds any marker.
+        // carrier, or a carrier with other content than the journaled one, is
+        // refused before its proof rebuilds any marker.
         if let Some(denial) = denial {
-            if let Some(refused) =
-                crate::denial_guard::guard_redelivery(engine, authority, m, envelope_json)?
-            {
+            if let Some(refused) = crate::denial_carrier::guard_redelivery(
+                engine,
+                authority,
+                m,
+                envelope_json,
+                &journaled.content_hash,
+            )? {
                 return Ok(ApplyResult::plain(refused));
             }
             if let Some(proof) =
-                crate::denial_guard::redelivery_proof(denial, &engine.device_id, m)?
+                crate::denial_carrier::redelivery_proof(denial, &engine.device_id, m)?
             {
                 return Ok(ApplyResult::proven(ApplyOutcome::Duplicate, proof));
             }
@@ -293,7 +294,7 @@ fn guarded(
     // mutation falls through to the ordinary matrix below, exactly as it did
     // before the guards existed.
     if let Some(denial) = denial
-        && let Some(result) = crate::denial_guard::apply_carrier(
+        && let Some(result) = crate::denial_carrier::apply_carrier(
             engine,
             denial,
             authority,

@@ -33,11 +33,18 @@ use serde_json::Value;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 
 const BANK: &str = "subject-request-pg-bank";
-const SUBJECT: &str = "subject-request-pg-subject";
+/// A subject of its own for each run: the tests share the erasure journal of the
+/// host, and a denied subject cannot be written again.
+static SUBJECT: LazyLock<String> = LazyLock::new(|| {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock");
+    format!("subject-request-pg-{}", now.as_nanos())
+});
 
 /// Scratch directories so far, so no two fixtures share a key-store path.
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -163,7 +170,7 @@ fn retry(state: &Arc<McpState>, request: &str) -> (ExitCode, String, String) {
             "--request-id",
             request,
             "--subject-id",
-            SUBJECT,
+            &SUBJECT,
             "--legal-basis",
             "GDPR_ART_17",
             "--confirm",
@@ -237,9 +244,9 @@ fn compliance_cli_pg_lifecycle_verbs_agree_on_one_request() {
     let fixture = PgFixture::open();
     let s = &fixture.state;
     let request = "req-cli-pg-lifecycle";
-    store_item(s, "itm-cli-pg-lifecycle", SUBJECT, BANK);
+    store_item(s, "itm-cli-pg-lifecycle", &SUBJECT, BANK);
 
-    let (code, out, err) = start(s, request, SUBJECT);
+    let (code, out, err) = start(s, request, &SUBJECT);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     let started = json_of(&out);
     assert_eq!(started["request_id"], json!(request), "{started}");

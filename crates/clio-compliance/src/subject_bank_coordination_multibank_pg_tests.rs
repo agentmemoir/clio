@@ -285,7 +285,7 @@ fn postgres_multi_bank_key_loss_retry_purges_remaining_work_and_holds_the_peer_p
 /// derived summary once the Postgres retry refresh runs.
 #[test]
 fn postgres_shared_derivative_summary_drops_the_erased_gist_after_the_retry() {
-    let Some(fixture) = pg_store_or_skip() else {
+    let Some(fixture) = pg_store_or_skip().map(PgStore::of_one_bank) else {
         return;
     };
     let record = confirmed(

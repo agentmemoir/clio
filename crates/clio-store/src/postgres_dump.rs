@@ -85,6 +85,8 @@ pub struct PostgresDumpFacts {
     pub banks: Vec<String>,
     /// The store's recorded `schema_version`, when it has one.
     pub schema_version: Option<String>,
+    /// The key slot of each bank and subject the dumped rows record.
+    pub key_slots: crate::RecordedSlots,
     /// Every dumped table, in member order (the discovered, name-sorted order).
     pub tables: Vec<TableDump>,
     /// UTC stamp taken immediately before the transaction began.
@@ -284,7 +286,8 @@ fn refuse_no_app_tables(discovered: &DiscoveredSchema) -> Result<(), AmError> {
     Ok(())
 }
 
-/// Read the banks and the schema version, to finish the facts with.
+/// Read the banks, the key slots, and the schema version, to finish the facts
+/// with.
 fn read_banks_and_version(
     tx: &mut Transaction,
     schema: &str,
@@ -292,11 +295,9 @@ fn read_banks_and_version(
     tables: Vec<TableDump>,
     started_at: String,
 ) -> Result<PostgresDumpFacts, AmError> {
-    let banks = if discovered
-        .app_tables
-        .iter()
-        .any(|table| table.name == "items")
-    {
+    let present = |name: &str| discovered.app_tables.iter().any(|table| table.name == name);
+    let key_slots = crate::snapshot_slots::copied_slots_postgres(tx, schema, present)?;
+    let banks = if present("items") {
         let sql = format!(
             "SELECT DISTINCT bank_id FROM {}.items ORDER BY bank_id",
             quote_ident(schema)
@@ -312,6 +313,7 @@ fn read_banks_and_version(
         extensions: discovered.extensions.clone(),
         banks,
         schema_version,
+        key_slots,
         tables,
         started_at,
         duration_ms: 0,

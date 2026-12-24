@@ -1,0 +1,1 @@
+Each bank now gets its own key for a subject at its first write, so an erasure that covers one bank leaves the records of that subject in the other banks readable. A bank that already holds records of the subject under the shared key keeps that key.

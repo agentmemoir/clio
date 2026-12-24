@@ -33,6 +33,7 @@ use crate::embedding_space::{
     EmbeddingSpace, SETTING_EMBEDDING_DIM, SETTING_EMBEDDING_MODEL, SpaceSwitchReport, log_switch,
     refused_switch,
 };
+use crate::erasure_denial::DenialCheck;
 use crate::migrate::{IntoAmError, SQL_COMPLIANCE_SLOTS, SQL_CORE, now_iso};
 use crate::sqlite_path::{ensure_owner_only, ensure_parent};
 use crate::vector_backend::{
@@ -56,6 +57,8 @@ pub const STORE_BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct SqliteStore {
     pub(crate) conn: Mutex<Connection>,
     pub(crate) kms: Arc<dyn DekProvider>,
+    /// Asked before a new subject gets a key in a bank.
+    pub(crate) denial: Option<DenialCheck>,
     space: EmbeddingSpace,
     /// True when this open recorded the default space because none was stored
     /// (a genuinely fresh database).
@@ -226,11 +229,18 @@ impl SqliteStore {
         Ok(Self {
             conn: Mutex::new(conn),
             kms,
+            denial: None,
             space,
             space_was_absent,
             handle: None,
             lock: None,
         })
+    }
+
+    /// Ask `denial` before a new subject gets a key in a bank. A store without
+    /// a check knows no denial.
+    pub fn set_denial_check(&mut self, denial: Option<DenialCheck>) {
+        self.denial = denial;
     }
 
     /// The active embedding space this store serves.

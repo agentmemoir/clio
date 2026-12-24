@@ -12,11 +12,13 @@
 //! - `subject_slot_sqlite`, the resolver, and `SqliteStore::subject_key`, the
 //!   resolved slot with its live key
 //! - `live_subject_slot_sqlite`, the slot of a subject no erasure reached
+//! - The key row a pair gets at its first write
 //! - `begin_subject_write`, the transaction both run in
 //! - `record_subject_key_sqlite`, the key-row write with its erased guard
 //! - `subject_is_shredded_sqlite`, the erased marker of a bank and subject
 //!
 //! ## Does not own
+//! - The choice of the slot a new pair starts with (`first_write`)
 //! - The slot names (`bank_slot`) and the keys behind them (the key store)
 //! - Sealing content (callers seal under the slot they get here)
 //! - The slot of a bank itself, used for persona and `MemTree` content
@@ -30,11 +32,14 @@
 //!
 //! A row in `subject_bank_keys` for the pair decides everything: the slot, the
 //! key reference, and the erased marker. Without one, the pair uses the shared
-//! slot, which is named by the subject id and recorded in `subject_keys`. This
-//! module creates no row for a pair.
+//! slot, which is named by the subject id and recorded in `subject_keys`. Only
+//! `SqliteStore::subject_key`, the write entry, creates the row of a pair; the
+//! other readers create nothing.
 
+use crate::first_write::first_slot;
 use crate::item_persist::{check_subject_reactivation, shredded_subject_err};
-use crate::migrate::IntoAmError;
+use crate::migrate::{IntoAmError, now_iso};
+use crate::sealed_copies::holds_sealed_copy_sqlite;
 use crate::sqlite::SqliteStore;
 use clio_types::AmError;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -76,11 +81,32 @@ pub(crate) fn subject_slot_sqlite(
     bank_id: &str,
     subject_id: &str,
 ) -> Result<String, AmError> {
-    let (slot, shredded) = slot_in_use_sqlite(conn, bank_id, subject_id)?;
-    if shredded {
-        return Err(shredded_subject_err(subject_id));
+    let row = own_row(conn, bank_id, subject_id)?;
+    live_own_slot(row, subject_id).map(|slot| slot.unwrap_or_else(|| subject_id.to_owned()))
+}
+
+/// The slot of the pair's own row, or a refusal when the row is shredded.
+fn live_own_slot(row: Option<(String, bool)>, subject_id: &str) -> Result<Option<String>, AmError> {
+    match row {
+        Some((_, true)) => Err(shredded_subject_err(subject_id)),
+        row => Ok(row.map(|(slot, _)| slot)),
     }
-    Ok(slot)
+}
+
+/// The row of the pair, when it has one: its slot and erased marker.
+pub(crate) fn own_row(
+    conn: &Connection,
+    bank_id: &str,
+    subject_id: &str,
+) -> Result<Option<(String, bool)>, AmError> {
+    conn.query_row(
+        "SELECT slot, shredded_at IS NOT NULL FROM subject_bank_keys
+         WHERE bank_id = ?1 AND subject_id = ?2",
+        params![bank_id, subject_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+    .am("subject slot lookup")
 }
 
 /// The key slot `bank_id` uses for `subject_id`, also after an erasure, and
@@ -94,16 +120,7 @@ pub(crate) fn slot_in_use_sqlite(
     bank_id: &str,
     subject_id: &str,
 ) -> Result<(String, bool), AmError> {
-    let row = conn
-        .query_row(
-            "SELECT slot, shredded_at IS NOT NULL FROM subject_bank_keys
-             WHERE bank_id = ?1 AND subject_id = ?2",
-            params![bank_id, subject_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .am("subject slot lookup")?;
-    Ok(row.unwrap_or_else(|| (subject_id.to_owned(), false)))
+    Ok(own_row(conn, bank_id, subject_id)?.unwrap_or_else(|| (subject_id.to_owned(), false)))
 }
 
 /// The key slot `bank_id` uses for `subject_id`, for a write that records no key
@@ -125,20 +142,74 @@ pub(crate) fn live_subject_slot_sqlite(
 }
 
 impl SqliteStore {
-    /// The slot `bank_id` uses for `subject_id`, with a live key in it.
+    /// The slot `bank_id` uses for `subject_id`, with a live key in it. The first
+    /// write of a pair chooses its slot and records its key row.
+    ///
+    /// Call it inside a [`begin_subject_write`] transaction, so two first writes
+    /// of one pair run one after the other.
     ///
     /// # Errors
-    /// An erased subject, or storage and key-store failures.
+    /// An erased or denied subject, or storage and key-store failures.
     pub(crate) fn subject_key(
         &self,
-        conn: &Connection,
+        tx: &Transaction<'_>,
         bank_id: &str,
         subject_id: &str,
     ) -> Result<SubjectKey, AmError> {
-        let slot = subject_slot_sqlite(conn, bank_id, subject_id)?;
+        if let Some(slot) = live_own_slot(own_row(tx, bank_id, subject_id)?, subject_id)? {
+            let dek_ref = self.kms().ensure_dek(&slot)?;
+            return Ok(SubjectKey { slot, dek_ref });
+        }
+        let shared_row = shared_row(tx, subject_id)?;
+        let slot = first_slot(
+            self.kms().as_ref(),
+            self.denial.as_ref(),
+            bank_id,
+            subject_id,
+            shared_row,
+            || holds_shared_sqlite(tx, bank_id, subject_id),
+        )?;
+        // The key comes first, so a committed row always has one. A key that a
+        // failed write left behind is found again by its name.
         let dek_ref = self.kms().ensure_dek(&slot)?;
+        tx.execute(
+            "INSERT INTO subject_bank_keys (bank_id, subject_id, slot, dek_ref, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![bank_id, subject_id, slot, dek_ref, now_iso()],
+        )
+        .am("subject_bank_keys insert")?;
         Ok(SubjectKey { slot, dek_ref })
     }
+}
+
+/// The erased marker of the `subject_keys` row, when there is one.
+pub(crate) fn shared_row(conn: &Connection, subject_id: &str) -> Result<Option<bool>, AmError> {
+    conn.query_row(
+        "SELECT shredded_at IS NOT NULL FROM subject_keys WHERE subject_id = ?1",
+        params![subject_id],
+        |r| r.get(0),
+    )
+    .optional()
+    .am("shared key row lookup")
+}
+
+/// Whether `bank_id`, which has no key row for `subject_id`, holds content of it
+/// under the shared slot. A triple, a task and a failure each belong to an item
+/// that names the subject.
+pub(crate) fn holds_shared_sqlite(
+    conn: &Connection,
+    bank_id: &str,
+    subject_id: &str,
+) -> Result<bool, AmError> {
+    let holds_rows = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM items WHERE bank_id = ?1 AND subject_id = ?2)
+                 OR EXISTS (SELECT 1 FROM beliefs WHERE bank_id = ?1 AND subject_id = ?2)",
+            params![bank_id, subject_id],
+            |r| r.get(0),
+        )
+        .am("shared slot holdings")?;
+    Ok(holds_rows || holds_sealed_copy_sqlite(conn, bank_id, subject_id)?)
 }
 
 /// Record `dek_ref` in the key row `bank_id` uses for `subject_id`, and refuse

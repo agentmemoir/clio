@@ -22,7 +22,9 @@ use super::fan_out_banks;
 use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
 use crate::compliance_store::ComplianceStore;
-use crate::erase_test_support::{local_kms, persona_with_context, seed, spec, unique};
+use crate::erase_test_support::{
+    local_kms, on_shared_slot, persona_with_context, seed, spec, unique,
+};
 use crate::migrate::IntoAmError;
 use crate::persona_store::PersonaStore;
 use crate::sqlite::SqliteStore;
@@ -41,6 +43,8 @@ fn a_bank_holding_only_the_subjects_belief_keeps_its_persona_context() {
     let bank = unique("bank");
     let belief_bank = unique("bank-belief");
     let subject = unique("subj");
+    s.test_execute(&on_shared_slot(&[&bank, &belief_bank], &subject))
+        .expect("shared slot");
     seed(&s, &bank, &subject);
     let belief = unique("bel");
     s.create_belief(&mk_belief(&belief, &belief_bank, &subject), "agent")

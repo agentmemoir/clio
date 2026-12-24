@@ -23,9 +23,10 @@
 //!
 //! Keep this module focused on the Postgres side of one archive.
 
-use super::restore_authority_slots::{KeySlots, Rows};
+use super::restore_authority_copy::{copy_rows, each_row};
+use super::restore_authority_slots::{KeySlots, Rows, holds_content, unowned_bank};
 use super::restore_authority_sqlite::{
-    DEAD_LETTER_TABLE, ENVELOPE_COLUMN, JOURNAL_TABLE, OWNER_COLUMN,
+    CONTENT_COLUMN, DEAD_LETTER_TABLE, ENVELOPE_COLUMN, JOURNAL_TABLE, KIND_COLUMN, OWNER_COLUMN,
 };
 use super::{
     BANK_COLUMN, ClassifyRefusal, ITEMS_TABLE, SLOT_COLUMN, SUBJECT_BANK_KEYS_TABLE,
@@ -34,6 +35,7 @@ use super::{
 use clio_backup::{ExtractedArchive, StagedFile};
 use clio_compliance::MemberFacts;
 use clio_store::sha256_hex;
+use std::collections::BTreeSet;
 
 /// Parse the staged payload as a Postgres dump meta.
 pub(super) fn read_dump_meta(
@@ -102,7 +104,10 @@ pub(super) fn classify_dump_table(
             extracted,
             [BANK_COLUMN, OWNER_COLUMN, ENVELOPE_COLUMN],
         )?;
-        let facts = slots.plain_content_facts(salt, copies);
+        let mut facts = slots.plain_content_facts(salt, copies);
+        if table.table == JOURNAL_TABLE {
+            facts.extend(slots.unowned_facts(unowned_journal_banks(table, extracted)?));
+        }
         return Ok(if facts.is_empty() {
             vec![MemberFacts::None]
         } else {
@@ -154,18 +159,38 @@ fn dump_rows<const N: usize>(
     extracted: &ExtractedArchive,
     columns: [&str; N],
 ) -> Result<Rows<N>, ClassifyRefusal> {
-    let Some(member) = extracted
+    let indexes = columns.map(|column| position(table, column));
+    copy_rows(open_table(table, extracted)?, indexes)
+}
+
+/// The banks of the journal rows that hold content and record no owner.
+fn unowned_journal_banks(
+    table: &clio_backup::dump_meta::DumpTable,
+    extracted: &ExtractedArchive,
+) -> Result<BTreeSet<String>, ClassifyRefusal> {
+    let columns = [BANK_COLUMN, OWNER_COLUMN, KIND_COLUMN, CONTENT_COLUMN];
+    let indexes = columns.map(|column| position(table, column));
+    let mut banks = BTreeSet::new();
+    let member = open_table(table, extracted)?;
+    each_row(member, indexes, |[bank, owner, kind, content]| {
+        if content.is_some_and(|content| holds_content(&content)) {
+            banks.extend(unowned_bank([bank, owner, kind]));
+        }
+    })?;
+    Ok(banks)
+}
+
+/// The `COPY` text of one dump table. A table whose member is missing is refused.
+fn open_table(
+    table: &clio_backup::dump_meta::DumpTable,
+    extracted: &ExtractedArchive,
+) -> Result<std::io::BufReader<std::fs::File>, ClassifyRefusal> {
+    let member = extracted
         .dump_tables
         .iter()
         .find(|member| member.member == table.member)
-    else {
-        return Err(ClassifyRefusal::UnknownMember(table.member.clone()));
-    };
-    let file = member.file.open()?;
-    super::restore_authority_copy::copy_rows(
-        std::io::BufReader::new(file),
-        columns.map(|column| position(table, column)),
-    )
+        .ok_or_else(|| ClassifyRefusal::UnknownMember(table.member.clone()))?;
+    Ok(std::io::BufReader::new(member.file.open()?))
 }
 
 #[cfg(test)]

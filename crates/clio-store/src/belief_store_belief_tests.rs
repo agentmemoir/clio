@@ -212,7 +212,8 @@ pub fn run_belief_suite(store: &dyn BeliefStore, kms: &dyn DekProvider) {
     let mut b = mk_belief(&sid, &bank, &shredded);
     b.proposition = "secret proposition".into();
     store.create_belief(&b, "agent").unwrap();
-    kms.destroy_dek(&shredded).unwrap();
+    let slot = crate::subject_bank_slot(kms, &bank, &shredded).unwrap();
+    kms.destroy_dek(&slot).unwrap();
     assert_eq!(
         store.get_belief(&bank, &sid).unwrap_err().code,
         ErrorCode::ErasedSubject

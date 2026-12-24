@@ -9,6 +9,7 @@
 //!
 //! ## Owns
 //! - `journal_seal_slot`, the slot a plain journal payload is sealed under
+//! - The check of that slot when the sealed row is stored
 //! - The journal reseal pass for SQLite and Postgres
 //!
 //! ## Does not own
@@ -85,10 +86,11 @@ pub fn journal_subject(content: &Value) -> Option<String> {
 /// The key slot that seals a plain journal payload of `bank_id`: the slot the
 /// bank uses for its subject ([`journal_subject`]), or, for a payload that names
 /// no subject (a persona record, say), the bank's own slot, which no subject id
-/// can name.
+/// can name. The caller seals next, so a bank and subject with no key row get
+/// one here; the reseal passes below only read.
 ///
 /// # Errors
-/// An erased subject, storage failures, or a key store that cannot be created,
+/// An erased or denied subject, storage failures, or a key store that cannot be created,
 /// written, or read.
 pub fn journal_seal_slot(
     kms: &dyn DekProvider,
@@ -97,7 +99,7 @@ pub fn journal_seal_slot(
     content: &Value,
 ) -> Result<String, AmError> {
     match journal_subject(content) {
-        Some(subject) => sync.subject_key_slot(bank_id, &subject),
+        Some(subject) => sync.subject_seal_slot(bank_id, &subject),
         None => crate::bank_slot::bank_slot(kms, bank_id),
     }
 }

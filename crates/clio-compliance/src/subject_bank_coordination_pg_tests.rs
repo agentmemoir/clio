@@ -33,6 +33,7 @@ use crate::subject_request::{
     PeerEnablement, PeerState, RequestKind, RequestScope, RequestState, SubjectRequestRecord,
 };
 use crate::test_unique::unique;
+use clio_store::shared_slot_test_support::on_shared_slot;
 use clio_store::{
     ComplianceStore, DekProvider, LocalDevKms, PgTestGuard, PostgresStore, ScopedSchema, Store,
     lock_pg_test, probe_postgres,
@@ -85,11 +86,26 @@ fn pg_store_or_skip() -> Option<PgStore> {
     let schema = ScopedSchema::new(&base);
     let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
     let store = PostgresStore::open(schema.url(), kms).expect("open the scoped fixture store");
+    schema
+        .execute(&on_shared_slot(&[BANK_A, BANK_B], SUBJECT))
+        .expect("one key for both banks");
     Some(PgStore {
         store,
         schema,
         _guard: guard,
     })
+}
+
+impl PgStore {
+    /// The same store with no key row for the second bank.
+    fn of_one_bank(self) -> Self {
+        self.schema
+            .execute(&format!(
+                "DELETE FROM subject_bank_keys WHERE bank_id = '{BANK_B}'"
+            ))
+            .expect("one bank");
+        self
+    }
 }
 
 /// A confirmed erasure record with the given kind, scope, and peer slots.
@@ -266,6 +282,9 @@ fn postgres_a_joined_bank_refuses_before_any_erasure_effect() {
     let joined_bank = unique("pg-joined-bank");
     let joined_item = subject_item(&joined_bank, SUBJECT);
     fixture
+        .execute(&on_shared_slot(&[&joined_bank], SUBJECT))
+        .expect("the shared key");
+    fixture
         .store
         .create_memory_item(&item, "tester")
         .expect("seed the subject item");
@@ -316,7 +335,7 @@ fn postgres_a_joined_bank_refuses_before_any_erasure_effect() {
 /// A departed bank refuses on Postgres before any erasure effect.
 #[test]
 fn postgres_a_departed_bank_refuses_before_any_erasure_effect() {
-    let Some(fixture) = pg_store_or_skip() else {
+    let Some(fixture) = pg_store_or_skip().map(PgStore::of_one_bank) else {
         return;
     };
     let record = two_bank(PeerState::Acknowledged);

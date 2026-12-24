@@ -29,6 +29,7 @@
 
 use crate::dek::DekProvider;
 use crate::embedding_space::{EmbeddingSpace, SpaceSwitchReport, log_switch, refused_switch};
+use crate::erasure_denial::DenialCheck;
 use crate::migrate::IntoAmError;
 use crate::postgres_bootstrap::{
     apply_vector_ddl, bootstrap_schema, vector_row_count, write_space,
@@ -44,6 +45,8 @@ pub(crate) use crate::postgres_bootstrap::distance_expr;
 pub struct PostgresStore {
     pub(crate) client: Mutex<Client>,
     pub(crate) kms: Arc<dyn DekProvider>,
+    /// Asked before a new subject gets a key in a bank.
+    pub(crate) denial: Option<DenialCheck>,
     space: EmbeddingSpace,
     /// True when this open recorded the default space because none was stored
     /// (a genuinely fresh database).
@@ -98,9 +101,16 @@ impl PostgresStore {
         Ok(Self {
             client: Mutex::new(client),
             kms,
+            denial: None,
             space,
             space_was_absent,
         })
+    }
+
+    /// Ask `denial` before a new subject gets a key in a bank. A store without
+    /// a check knows no denial.
+    pub fn set_denial_check(&mut self, denial: Option<DenialCheck>) {
+        self.denial = denial;
     }
 
     /// The active embedding space this store serves.

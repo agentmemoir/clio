@@ -40,7 +40,7 @@ use rusqlite::params;
 
 impl SqliteStore {
     /// Run one erasure step with the connection's `secure_delete` enabled.
-    fn with_secure_delete<T>(
+    pub(crate) fn with_secure_delete<T>(
         &self,
         body: impl FnOnce(&mut Connection) -> Result<T, AmError>,
     ) -> Result<T, AmError> {

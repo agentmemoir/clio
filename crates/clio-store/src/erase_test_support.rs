@@ -30,6 +30,7 @@ use crate::dek::{DekProvider, LocalDevKms};
 use crate::distilled_unit::HUB_DISTILL_EDGE_RELATIONSHIP;
 use crate::memtree_model::MemTreeNodeRecord;
 use crate::model::{AssocEdgeRecord, AssocKind, OpaqueItemRecord, VectorSlot};
+pub(crate) use crate::shared_slot_test_support::{as_released, on_shared_slot};
 use crate::store::Store;
 use clio_types::{EpistemicKind, ErrorCode, ItemKind, MemoryItem, SemanticCategory};
 
@@ -110,6 +111,11 @@ pub(crate) fn opaque_write(bank: &str, id: &str, subject: &str, cipher: &str) ->
 pub(crate) static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
 
 pub(crate) use crate::test_unique::unique;
+
+/// The key slot `bank` gives `subject` at its first write.
+pub(crate) fn own_slot(kms: &std::sync::Arc<dyn DekProvider>, bank: &str, subject: &str) -> String {
+    crate::subject_bank_slot(kms.as_ref(), bank, subject).unwrap()
+}
 
 pub(crate) fn memory_item(bank: &str, id: &str, subject: &str) -> MemoryItem {
     MemoryItem {

@@ -246,7 +246,7 @@ pub(crate) fn dead_letter_open_sqlite(
 ) -> Result<(), AmError> {
     let now = now_iso8601();
     store.with_conn(|conn| {
-        let tx = conn.transaction().am("sync dlq begin")?;
+        let tx = crate::subject_slot::begin_subject_write(conn, "sync dlq begin")?;
         let first_seen: String = tx
             .query_row(
                 "SELECT first_seen FROM sync_dead_letter WHERE sync_mutation_id = ?1",
@@ -286,6 +286,8 @@ pub(crate) fn dead_letter_open_sqlite(
             ],
         )
         .am("sync dlq upsert")?;
+        let copy = crate::late_copy::LateCopy::letter(row);
+        crate::late_copy::recheck_sqlite(&tx, store.kms().as_ref(), &copy)?;
         tx.commit().am("sync dlq commit")?;
         Ok(())
     })

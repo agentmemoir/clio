@@ -361,6 +361,8 @@ pub(crate) fn current_authority(journal_path: &Path) -> Result<Option<ManifestAu
 /// The store half takes the copy with SQLite in one read transaction, so a
 /// key-store commit that lands during the backup is wholly in the copy or
 /// wholly out of it. The staged copy removes itself when it is dropped.
+/// `recorded` are the key slots the copied rows name: the slot of a write that
+/// failed, or that committed after the rows were copied, stays out.
 ///
 /// # Errors
 /// A key store exists but this build cannot read it. `None` means "there is no
@@ -370,15 +372,17 @@ pub(crate) fn current_authority(journal_path: &Path) -> Result<Option<ManifestAu
 pub(crate) fn key_member(
     target: &ResolvedTarget,
     backup_dir: &Path,
+    recorded: &clio_store::RecordedSlots,
 ) -> Result<Option<KeySource>, AmError> {
     let Some(source) = clio_store::key_member_source(target.kms_path.as_deref())? else {
         return Ok(None);
     };
     let staged = clio_backup::staging::reserve_path(backup_dir, "keys")?;
-    let (bytes, sha256) = clio_store::snapshot_key_store_into(&source.path, &staged)?;
+    let (bytes, sha256, subjects) =
+        clio_store::snapshot_key_store_into(&source.path, &staged, recorded)?;
     Ok(Some(KeySource {
         file: clio_backup::staging::adopt_staged(staged, bytes, sha256),
-        subjects: source.subjects,
+        subjects,
     }))
 }
 
