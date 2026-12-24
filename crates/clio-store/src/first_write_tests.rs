@@ -28,9 +28,11 @@ use crate::erasure_denial::{DenialCheck, DenialVerdict};
 use crate::erasure_plan::DeniedSlot;
 use crate::postgres::PostgresStore;
 use crate::postgres_subject_slot::postgres_subject_slot_tests::on_postgres;
+use crate::sealed_copies::sealed_copies_tests::sealed;
 use crate::sqlite::SqliteStore;
+use crate::sqlite_erase_slot::sqlite_erase_slot_fixtures::EraseStore;
 use crate::subject_slot::subject_slot_fixtures::{
-    NO_REFS, SlotStore, envelope_slots, on_sqlite, semantic, shared_refs, shred_shared_key,
+    NO_REFS, SlotStore, belief, envelope_slots, on_sqlite, semantic, shared_refs, shred_shared_key,
 };
 use crate::test_unique::unique;
 use clio_types::ErrorCode;
@@ -189,6 +191,42 @@ fn a_released_subject_keeps_the_shared_slot<S: FirstWrites>(open: &dyn Fn() -> S
     assert!(write(&store, c, &subject).is_ok());
 }
 
+/// A bank of a released store holds one record of the subject, of any kind that
+/// is sealed under the shared slot. Its next write stays on that slot, so no bank
+/// has values of one subject under two keys.
+fn any_old_record_keeps_the_shared_slot<S: FirstWrites + EraseStore>(open: &dyn Fn() -> S) {
+    let store = open();
+    for kind in ["item", "belief", "journal row", "dead letter"] {
+        let Names { subject, banks } = Names::new();
+        let bank = &banks[0];
+        store.sql(&on_shared_slot(&[bank], &subject));
+        let (row, letter) = sealed(&store, bank, &unique("m"), &subject);
+        match kind {
+            "item" => {
+                write(&store, bank, &subject).unwrap();
+            }
+            "belief" => {
+                let old = belief(bank, &subject, &unique("belief"));
+                store.create_belief(&old, "agent").unwrap();
+            }
+            "journal row" => {
+                store.journal_append(&row).unwrap();
+            }
+            _ => store.dead_letter_open(&letter).unwrap(),
+        }
+        store.sql(&as_released(&subject));
+
+        write(&store, bank, &subject).unwrap();
+
+        assert_eq!(
+            rows(&store, &subject),
+            [format!("{bank}={subject}")],
+            "{kind}"
+        );
+        assert_eq!(sealed_under(&store, bank), [subject.as_str()], "{kind}");
+    }
+}
+
 /// The shared slot was erased, with its row kept or lost: no bank gets a slot.
 fn a_released_erasure_refuses_every_bank<S: FirstWrites>(open: &dyn Fn() -> S) {
     let store = open();
@@ -323,6 +361,9 @@ on_both! {
     a_released_subject_keeps_the_shared_slot =>
         sqlite_a_released_subject_keeps_the_shared_slot,
         postgres_a_released_subject_keeps_the_shared_slot;
+    any_old_record_keeps_the_shared_slot =>
+        sqlite_any_old_record_keeps_the_shared_slot,
+        postgres_any_old_record_keeps_the_shared_slot;
     a_released_erasure_refuses_every_bank =>
         sqlite_a_released_erasure_refuses_every_bank,
         postgres_a_released_erasure_refuses_every_bank;

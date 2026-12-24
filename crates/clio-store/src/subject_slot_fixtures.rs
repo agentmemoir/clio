@@ -203,7 +203,7 @@ fn edge_of(bank: &str, subject: &str, id: &str) -> (MemoryItem, TripleRecord) {
     (carrier, edge)
 }
 
-fn belief(bank: &str, subject: &str, id: &str) -> BeliefObject {
+pub(crate) fn belief(bank: &str, subject: &str, id: &str) -> BeliefObject {
     let mut new = mk_belief(&format!("{bank}-{id}"), bank, subject);
     new.proposition = format!("proposition {id}");
     new.context = Some(format!("context {id}"));

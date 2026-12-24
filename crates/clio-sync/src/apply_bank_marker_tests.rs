@@ -3,11 +3,12 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for the tests that a remote change meets the erased
-//! marker of the bank it is written for, on both backends.
+//! This module is responsible for the tests that a remote change uses the key row
+//! of the bank it is written for, and meets its erased marker, on both backends.
 //!
 //! ## Owns
 //! - Every kind of change that names a subject, and an item close and discard
+//! - The key of a bank whose first record of the subject comes from a peer
 //! - What a dead letter keeps, and a dead letter that is delivered again
 //!
 //! ## Does not own
@@ -73,6 +74,23 @@ fn assert_applied(node: &Node<'_>, live: &Subject) {
     for change in changes(live) {
         let case = format!("{} {}", change.entity_kind, change.op);
         assert_eq!(node.apply(&change), ApplyOutcome::Applied, "{case}");
+    }
+}
+
+/// The first record of a subject in a bank comes from a peer, while another bank
+/// holds the subject under the shared slot. Each bank keeps to its slot.
+fn a_first_change_gets_the_slot_of_its_bank(node: &Node<'_>) {
+    let shared = node.bank(&secret("subject"), OwnRow::None);
+    for kind in [ENTITY_KIND_ITEM, ENTITY_KIND_BELIEF] {
+        let new = Subject {
+            bank: secret("bank"),
+            id: shared.id.clone(),
+            marker: secret("marker"),
+        };
+        assert_eq!(node.apply(&new.change(kind)), ApplyOutcome::Applied);
+        let slot = |bank: &str| node.sync.subject_seal_slot(bank, &shared.id).expect("slot");
+        assert_ne!(slot(&new.bank), shared.id, "{kind}");
+        assert_eq!(slot(&shared.bank), shared.id, "{kind}");
     }
 }
 
@@ -163,6 +181,16 @@ fn a_dead_letter_delivered_again_is_refused_after_the_erasure(node: &Node<'_>) {
             assert_applied(node, &bank);
         }
     }
+}
+
+#[test]
+fn a_first_change_gets_the_slot_of_its_bank_on_sqlite() {
+    on_sqlite(a_first_change_gets_the_slot_of_its_bank);
+}
+
+#[test]
+fn a_first_change_gets_the_slot_of_its_bank_on_postgres() {
+    on_postgres(a_first_change_gets_the_slot_of_its_bank);
 }
 
 #[test]
