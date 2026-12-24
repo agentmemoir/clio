@@ -25,6 +25,9 @@
 use super::RowPlan;
 use crate::inventory::{Custody, Owner, Readability, RetentionAction, RowSource};
 
+/// A subject's key: the shared slot of the subject, or the slot a bank has for it.
+const SUBJECT_DEK: &str = "subject DEK (subject_keys.dek_ref or subject_bank_keys.dek_ref)";
+
 #[path = "inventory_plan_slots.rs"]
 mod inventory_plan_slots;
 
@@ -49,7 +52,7 @@ pub(crate) static ROW_PLAN: &[RowPlan] = &[
         owner: Owner::Clio,
         custody: Custody::Clio,
         readability: Readability::Sealed,
-        key_path: Some("subject DEK (subject_keys.dek_ref)"),
+        key_path: Some(SUBJECT_DEK),
         action: RetentionAction::Erase,
         proof: "sql/001_core.sql",
     },
@@ -62,7 +65,9 @@ pub(crate) static ROW_PLAN: &[RowPlan] = &[
         owner: Owner::Clio,
         custody: Custody::Clio,
         readability: Readability::Sealed,
-        key_path: Some("carrier item's subject DEK"),
+        key_path: Some(
+            "carrier item's subject DEK (subject_keys.dek_ref or subject_bank_keys.dek_ref)",
+        ),
         action: RetentionAction::Erase,
         proof: "crates/clio-types/src/triple.rs",
     },
@@ -114,7 +119,7 @@ pub(crate) static ROW_PLAN: &[RowPlan] = &[
         owner: Owner::Clio,
         custody: Custody::Clio,
         readability: Readability::Sealed,
-        key_path: Some("subject DEK"),
+        key_path: Some(SUBJECT_DEK),
         action: RetentionAction::Erase,
         proof: "sql/001_core.sql",
     },
@@ -127,7 +132,7 @@ pub(crate) static ROW_PLAN: &[RowPlan] = &[
         owner: Owner::Clio,
         custody: Custody::Clio,
         readability: Readability::Sealed,
-        key_path: Some("subject DEK"),
+        key_path: Some(SUBJECT_DEK),
         action: RetentionAction::Erase,
         proof: "sql/001_core.sql",
     },
@@ -140,7 +145,7 @@ pub(crate) static ROW_PLAN: &[RowPlan] = &[
         owner: Owner::Clio,
         custody: Custody::Clio,
         readability: Readability::Sealed,
-        key_path: Some("subject DEK"),
+        key_path: Some(SUBJECT_DEK),
         action: RetentionAction::Erase,
         proof: "sql/001_core.sql",
     },
@@ -227,7 +232,9 @@ pub(crate) static ROW_PLAN: &[RowPlan] = &[
         owner: Owner::Clio,
         custody: Custody::Clio,
         readability: Readability::Sealed,
-        key_path: None,
+        key_path: Some(
+            "server-sealed journal payload: subject DEK (subject_keys.dek_ref or subject_bank_keys.dek_ref), or bank DEK when it names no subject",
+        ),
         action: RetentionAction::Erase,
         proof: "sql/001_core.sql",
     },
@@ -248,7 +255,7 @@ pub(crate) static ROW_PLAN: &[RowPlan] = &[
         family: "subject_bank_keys",
         tables: &["subject_bank_keys"],
         source: RowSource::Tables,
-        link: Some("subject_bank_keys.subject_id"),
+        link: Some("subject_bank_keys.subject_id (bank link: subject_bank_keys.bank_id)"),
         gap: None,
         owner: Owner::Clio,
         custody: Custody::Clio,
@@ -428,3 +435,7 @@ pub(crate) static ROW_PLAN: &[RowPlan] = &[
         proof: "inventory_tests::scope_ledger_names_every_family_with_a_source_and_a_link_or_a_gap",
     },
 ];
+
+#[cfg(test)]
+#[path = "inventory_plan_tests.rs"]
+mod plan_tests;
