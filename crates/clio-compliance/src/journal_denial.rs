@@ -222,7 +222,7 @@ impl ErasureDenial for JournalDenialProbe {
 
 #[cfg(test)]
 #[path = "journal_denial_tests.rs"]
-mod journal_denial_tests;
+pub(crate) mod journal_denial_tests;
 
 #[cfg(test)]
 #[path = "journal_denial_slot_tests.rs"]

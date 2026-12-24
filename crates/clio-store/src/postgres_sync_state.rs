@@ -253,10 +253,10 @@ pub(crate) fn dead_letter_open_pg(
 ) -> Result<(), AmError> {
     let now = crate::migrate::now_iso8601();
     store.with_client(|client| {
-        client
-            .execute(
-                &format!(
-                    "INSERT INTO sync_dead_letter (sync_mutation_id, bank_id, reason_code, \
+        let mut tx = client.transaction().am("sync dlq begin")?;
+        tx.execute(
+            &format!(
+                "INSERT INTO sync_dead_letter (sync_mutation_id, bank_id, reason_code, \
                  detail, envelope_json, status, first_seen, last_error, updated_at, copy_owner) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $11) \
                  ON CONFLICT (sync_mutation_id) DO UPDATE SET \
@@ -268,23 +268,25 @@ pub(crate) fn dead_letter_open_pg(
                    THEN sync_dead_letter.status ELSE excluded.status END, \
                  last_error = excluded.last_error, \
                  updated_at = excluded.updated_at, copy_owner = {REOPENED_OWNER}"
-                ),
-                &[
-                    &row.sync_mutation_id,
-                    &row.bank_id,
-                    &row.reason_code,
-                    &row.detail,
-                    &row.envelope_json,
-                    &row.status.as_str(),
-                    &row.first_seen,
-                    &row.last_error,
-                    &now,
-                    &crate::ERASED_SYNC_PAYLOAD,
-                    &row.copy_owner.as_ref().map(CopyOwner::encode),
-                ],
-            )
-            .am("sync dlq open")?;
-        Ok(())
+            ),
+            &[
+                &row.sync_mutation_id,
+                &row.bank_id,
+                &row.reason_code,
+                &row.detail,
+                &row.envelope_json,
+                &row.status.as_str(),
+                &row.first_seen,
+                &row.last_error,
+                &now,
+                &crate::ERASED_SYNC_PAYLOAD,
+                &row.copy_owner.as_ref().map(CopyOwner::encode),
+            ],
+        )
+        .am("sync dlq open")?;
+        let copy = crate::late_copy::LateCopy::letter(row);
+        crate::late_copy::recheck_postgres(&mut tx, store.kms().as_ref(), &copy)?;
+        tx.commit().am("sync dlq commit")
     })
 }
 

@@ -24,7 +24,7 @@
 use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
 use crate::compliance_store::ComplianceStore;
-use crate::erase_test_support::{local_kms, seed, spec, unique};
+use crate::erase_test_support::{local_kms, on_shared_slot, seed, spec, unique};
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
 use crate::sync_store::{DeadLetterStatus, SyncDeadLetterRow, SyncJournalRow, SyncStore};
@@ -116,6 +116,8 @@ fn erasure_deletes_the_subjects_beliefs_and_history_in_every_bank() {
     let here = unique("bel");
     let there = unique("bel");
     let kept = unique("bel");
+    s.test_execute(&on_shared_slot(&[&bank, &belief_bank], &subject))
+        .expect("shared slot");
     s.create_belief(&mk_belief(&here, &bank, &subject), "agent")
         .expect("belief");
     s.create_belief(&mk_belief(&there, &belief_bank, &subject), "agent")
@@ -365,6 +367,8 @@ fn a_dead_letter_in_a_bank_outside_the_erase_set_is_blanked() {
     let bank = unique("bank");
     let elsewhere = unique("bank-elsewhere");
     let subject = unique("subj");
+    s.test_execute(&on_shared_slot(&[&bank], &subject))
+        .expect("shared slot");
     seed(&s, &bank, &subject);
     let body = serde_json::json!({"id": "refused", "subject_id": subject, "gist": NEEDLE});
     s.dead_letter_open(&dead_letter(

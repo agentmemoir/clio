@@ -24,7 +24,7 @@
 
 use super::{CliIo, run_with_state};
 use crate::cli_error::EXIT_OPERATIONAL;
-use crate::cli_read_test_support::{json_of, tokens};
+use crate::cli_read_test_support::{json_of, tokens, unique_subject};
 use clio_compliance::RequestScope;
 use clio_compliance::subject_request_store_wiring::row_to_record;
 use clio_mcp::runtime::{McpOpenOptions, McpState};
@@ -35,7 +35,6 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 const BANK: &str = "cli-subject-request-bank";
-const SUBJECT: &str = "cli-subject-request-subject";
 
 /// Open in-memory SQLite state with harness authority, as the MCP twin does.
 fn state() -> Arc<McpState> {
@@ -100,14 +99,14 @@ fn start(state: &Arc<McpState>, request: &str, subject: &str) -> (ExitCode, Stri
 }
 
 /// Retry a confirmed erasure through the CLI.
-fn retry(state: &Arc<McpState>, request: &str) -> (ExitCode, String, String) {
+fn retry(state: &Arc<McpState>, request: &str, subject: &str) -> (ExitCode, String, String) {
     run_json(
         "request-retry",
         &[
             "--request-id",
             request,
             "--subject-id",
-            SUBJECT,
+            subject,
             "--legal-basis",
             "GDPR_ART_17",
             "--confirm",
@@ -162,10 +161,11 @@ fn load_record(state: &McpState, request_id: &str) -> clio_compliance::SubjectRe
 #[test]
 fn compliance_cli_lifecycle_verbs_agree_on_one_request() {
     let s = state();
+    let subject = &unique_subject("cli-lifecycle");
     let request = "req-cli-lifecycle";
-    store_item(&s, "itm-cli-lifecycle", SUBJECT, BANK);
+    store_item(&s, "itm-cli-lifecycle", subject, BANK);
 
-    let (code, out, err) = start(&s, request, SUBJECT);
+    let (code, out, err) = start(&s, request, subject);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     let started = json_of(&out);
     assert_eq!(started["request_id"], json!(request), "{started}");
@@ -206,7 +206,7 @@ fn compliance_cli_lifecycle_verbs_agree_on_one_request() {
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     assert_eq!(json_of(&out)["request_id"], json!(request));
 
-    let (code, out, err) = retry(&s, request);
+    let (code, out, err) = retry(&s, request, subject);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     let retried = json_of(&out);
     assert_eq!(retried["request_id"], json!(request), "{retried}");

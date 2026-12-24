@@ -38,7 +38,9 @@ use crate::subject_request_store_wiring::subject_request_store_wiring_tests::{
     RetryStore, kms, persist, started_record, wiring_item,
 };
 use crate::test_unique::unique;
-use clio_store::{ComplianceStore, LocalEventState, LocalEventStore, SqliteStore, Store};
+use clio_store::{
+    ComplianceStore, LocalEventState, LocalEventStore, SqliteStore, Store, subject_bank_slot,
+};
 use clio_types::ErrorCode;
 use std::sync::atomic::Ordering;
 
@@ -107,8 +109,8 @@ fn reconcile_settles_a_destroyed_key_whose_purge_is_pending_without_recreating_i
     record_erasure_intent(&store, &attempt.request_id);
     // The key loss and the purge are independent effects: destroying the key
     // straight through the KMS leaves the purge uncommitted on the real store.
-    kms.destroy_dek(&attempt.subject)
-        .expect("the key destruction");
+    let slot = subject_bank_slot(kms.as_ref(), &attempt.bank, &attempt.subject).expect("slot");
+    kms.destroy_dek(&slot).expect("the key destruction");
     assert!(
         store
             .subject_dek_destroyed(&attempt.bank, &attempt.subject)

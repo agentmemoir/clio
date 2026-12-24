@@ -99,6 +99,7 @@ pub mod retention_tools;
 pub mod runtime;
 mod runtime_context;
 mod runtime_index;
+mod runtime_keys;
 mod runtime_open;
 mod runtime_ranking;
 mod runtime_repos;

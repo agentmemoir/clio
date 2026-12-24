@@ -308,7 +308,8 @@ fn sqlite_cascade_skips_a_shredded_unit_and_the_discard_still_succeeds() {
     let (unit_id, r) = seed_unit_split(&store, &bank, &unit_subject, &source_subject, &hub, &[&a]);
     // Crypto-shred the unit's subject key while its ciphertext stays in place:
     // the row still exists, and opening it now fails closed.
-    kms.destroy_dek(&unit_subject).unwrap();
+    let slot = crate::subject_bank_slot(kms.as_ref(), &bank, &unit_subject).unwrap();
+    kms.destroy_dek(&slot).unwrap();
 
     store
         .discard_item(&bank, &a, "withdrawn", "2026-06-02T00:00:00Z", "tester")
@@ -357,7 +358,7 @@ mod tests {
         fn subject_key(&self, subject_id: &str) -> (Option<String>, Option<String>) {
             self.with_conn(|conn| {
                 conn.query_row(
-                    "SELECT dek_ref, status FROM subject_keys WHERE subject_id = ?1",
+                    "SELECT dek_ref, status FROM subject_bank_keys WHERE subject_id = ?1",
                     [subject_id],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
@@ -389,7 +390,7 @@ mod tests {
             self.with_client(|client| {
                 let row = client
                     .query_opt(
-                        "SELECT dek_ref, status FROM subject_keys WHERE subject_id = $1",
+                        "SELECT dek_ref, status FROM subject_bank_keys WHERE subject_id = $1",
                         &[&subject_id],
                     )
                     .expect("subject key query");
@@ -428,7 +429,8 @@ mod tests {
         let source_subject = unique("source-subject");
         let (unit_id, r) =
             seed_unit_split(&store, &bank, &unit_subject, &source_subject, &hub, &[&a]);
-        kms.destroy_dek(&unit_subject).unwrap();
+        let slot = crate::subject_bank_slot(kms.as_ref(), &bank, &unit_subject).unwrap();
+        kms.destroy_dek(&slot).unwrap();
         store
             .discard_item(&bank, &a, "withdrawn", "2026-06-02T00:00:00Z", "tester")
             .unwrap();

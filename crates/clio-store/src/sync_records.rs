@@ -178,10 +178,11 @@ pub(crate) fn journal_append_sqlite(
     row: &crate::sync_store::SyncJournalRow,
 ) -> Result<crate::sync_store::JournalAppendOutcome, AmError> {
     use crate::copy_owner::CopyOwner;
+    use crate::late_copy::{LateCopy, recheck_sqlite};
     use crate::sync_store::JournalAppendOutcome;
     use rusqlite::OptionalExtension;
     store.with_conn(|conn| {
-        let tx = conn.transaction().am("sync journal begin")?;
+        let tx = crate::subject_slot::begin_subject_write(conn, "sync journal begin")?;
         let existing: Option<i64> = tx
             .query_row(
                 "SELECT seq FROM sync_mutations WHERE bank_id = ?1 AND sync_mutation_id = ?2",
@@ -228,6 +229,7 @@ pub(crate) fn journal_append_sqlite(
             ],
         )
         .am("sync journal insert")?;
+        recheck_sqlite(&tx, store.kms().as_ref(), &LateCopy::journal(row))?;
         tx.commit().am("sync journal commit")?;
         Ok(JournalAppendOutcome {
             seq,

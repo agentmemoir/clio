@@ -48,6 +48,7 @@ mod bundle;
 mod canonical;
 mod copy_disposition;
 mod correct;
+mod denial_check;
 mod erase;
 mod erase_slots;
 mod erasure_journal;
@@ -105,6 +106,7 @@ pub use correct::{
     BeliefContextCorrectArgs, BeliefContextCorrector, CorrectArgs, CorrectOutcome, CorrectResult,
     correct, correct_belief_context,
 };
+pub use denial_check::deployment_denial_check;
 pub use erase::{
     DEFAULT_REASON_CODE, EraseArgs, EraseEvent, EraseOutcome, EraseSink, EraseVecSink,
     erase_request,

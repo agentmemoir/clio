@@ -132,6 +132,7 @@ fn refuses_a_pair_slot_and_erases_every_id_it_can_write(
         store
             .erase_subject(&spec("bank-a", &id, &format!("req-{index}")))
             .unwrap_or_else(|e| panic!("erase {id}: {}", e.message));
-        assert!(kms.dek_destroyed(&id).unwrap(), "{id}");
+        let own = subject_bank_slot(kms, "bank-a", &id).unwrap();
+        assert!(kms.dek_destroyed(&own).unwrap(), "{id}");
     }
 }

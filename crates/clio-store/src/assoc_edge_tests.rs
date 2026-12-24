@@ -224,7 +224,8 @@ fn sqlite_crypto_and_dim_errors() {
     store
         .create_memory_item(&sample_item("c1", "b"), "actor")
         .unwrap();
-    kms.destroy_dek("s").unwrap();
+    let slot = crate::subject_bank_slot(kms.as_ref(), "b", "s").unwrap();
+    kms.destroy_dek(&slot).unwrap();
     assert!(
         store
             .create_memory_item(&sample_item("c2", "b"), "actor")

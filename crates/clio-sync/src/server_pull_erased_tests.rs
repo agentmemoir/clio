@@ -24,6 +24,7 @@ use super::assemble_page;
 use crate::client::client_tests::{item, paired_cfg, serve, sqlite};
 use crate::client::{SyncClientConfig, push};
 use crate::credential_fixtures::secret;
+use clio_store::shared_slot_test_support::on_shared_slot;
 use clio_store::{
     ComplianceStore, DekProvider, ERASED_SYNC_PAYLOAD, LocalDevKms, PostgresStore, SqliteStore,
     Store, SubjectEraseSpec, SyncJournalRow, SyncStore, composite_row_id, subject_bank_slot,
@@ -75,6 +76,7 @@ fn sync_goes_on_after_a_shared_erasure<S: Store + SyncStore + ComplianceStore + 
         store.create_memory_item(&item, "seed").expect("create");
         item.id
     };
+    sql(&on_shared_slot(&[&erased, bank], &subject));
     create(&erased, "a-other");
     let old_item = create(bank, "z-old");
     let old = sealed_row(kms, bank, &secret("m-old"), &subject);
@@ -84,8 +86,8 @@ fn sync_goes_on_after_a_shared_erasure<S: Store + SyncStore + ComplianceStore + 
     let slot = subject_bank_slot(kms, bank, &subject).expect("slot");
     kms.ensure_dek(&slot).expect("key");
     sql(&format!(
-        "INSERT INTO subject_bank_keys (bank_id, subject_id, slot, dek_ref, created_at)
-         VALUES ('{bank}', '{subject}', '{slot}', 'unset', 't0')"
+        "UPDATE subject_bank_keys SET slot = '{slot}'
+         WHERE bank_id = '{bank}' AND subject_id = '{subject}'"
     ));
     let new_item = create(bank, "a-new");
     let kept = sealed_row(kms, bank, &secret("m-kept"), &slot);

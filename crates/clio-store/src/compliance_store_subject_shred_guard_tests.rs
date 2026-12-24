@@ -222,7 +222,7 @@ fn sqlite_fail_open_kms_cannot_reactivate_shredded_subject() {
     let still_shredded: i64 = store
         .with_conn(|conn| {
             conn.query_row(
-                "SELECT COUNT(*) FROM subject_keys WHERE subject_id = ?1 \
+                "SELECT COUNT(*) FROM subject_bank_keys WHERE subject_id = ?1 \
                  AND status = 'shredded' AND shredded_at IS NOT NULL",
                 [&subject],
                 |r| r.get(0),

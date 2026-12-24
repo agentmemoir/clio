@@ -30,6 +30,7 @@ use super::subject_slot_fixtures::{
 use crate::batch_test_support_tests::store;
 use crate::distilled_unit::distilled_unit_reconcile_tests::record;
 use crate::distilled_unit::distilled_unit_tests::hub_item;
+use crate::erase_test_support::on_shared_slot;
 use crate::test_unique::unique;
 use clio_types::ErrorCode;
 
@@ -78,6 +79,7 @@ pub(crate) fn assert_values_read_back(store: &impl SlotStore, bank: &str) {
 
 pub(crate) fn shared_slot_without_an_own_key(store: &impl SlotStore) {
     let (bank, subject) = (unique("b-shared"), unique("s-shared"));
+    store.sql(&on_shared_slot(&[&bank], &subject));
     seed(store, &bank, &subject);
     assert_all_stored(all_writes(store, &bank, &subject));
 
@@ -85,8 +87,8 @@ pub(crate) fn shared_slot_without_an_own_key(store: &impl SlotStore) {
     assert!(slots.iter().all(|slot| *slot == subject), "{slots:?}");
     let live = store.keys().ensure_dek(&subject).unwrap();
     assert_eq!(shared_refs(store, &subject), [live]);
-    let own = "SELECT slot FROM subject_bank_keys WHERE bank_id = $1";
-    assert!(store.strings(own, &bank).is_empty(), "no row is created");
+    let named = "SELECT slot FROM subject_bank_keys WHERE bank_id = $1";
+    assert_eq!(store.strings(named, &bank), [subject]);
     assert_values_read_back(store, &bank);
 }
 
@@ -116,6 +118,7 @@ pub(crate) fn an_erased_own_key_refuses_its_bank(store: &impl SlotStore) {
     assert_eq!(envelope_slots(store, &bank).len(), before);
     assert_eq!(shared_refs(store, &subject), NO_REFS);
 
+    store.sql(&on_shared_slot(&[&other], &subject));
     seed(store, &other, &subject);
     assert_all_stored(all_writes(store, &other, &subject));
     shred_shared_key(store, &subject);
@@ -135,6 +138,7 @@ pub(crate) fn a_write_refused_for_an_erased_pair_makes_no_key(store: &impl SlotS
 /// An interrupted erasure: the shared row is marked and its key is live.
 pub(crate) fn a_marked_shared_row_stops_every_write(store: &impl SlotStore) {
     let (bank, subject) = (unique("b-marked"), unique("s-marked"));
+    store.sql(&on_shared_slot(&[&bank], &subject));
     seed(store, &bank, &subject);
     let unit_id = format!("hub-distill:{bank}:revised");
     let unit = store.get_distilled_unit(&bank, &unit_id).unwrap();
@@ -200,6 +204,8 @@ pub(crate) fn a_discard_leaves_an_erased_unit(store: &impl SlotStore) {
         let (bank, subject) = (unique("b-discard"), unique("s-discard"));
         if own_key {
             give_own_key(store, &bank, &subject);
+        } else {
+            store.sql(&on_shared_slot(&[&bank], &subject));
         }
         let source = semantic(&bank, &subject, "source");
         store.create_memory_item(&source, "agent").unwrap();

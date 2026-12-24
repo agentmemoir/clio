@@ -27,7 +27,9 @@
 use crate::batch_model::{BatchStore, BatchWrite};
 use crate::compliance_store::ComplianceStore;
 use crate::db_url::postgres_url_from_env;
-use crate::erase_test_support::{local_kms, memory_item, opaque_write, seed, spec, unique};
+use crate::erase_test_support::{
+    local_kms, memory_item, on_shared_slot, opaque_write, seed, spec, unique,
+};
 use crate::migrate::IntoAmError;
 use crate::model::OpaqueItemRecord;
 use crate::pg_lock::lock_pg_test;
@@ -290,6 +292,9 @@ fn postgres_erasure_reads_the_subjects_rows_and_refuses_a_subject_with_none() {
     let bank = unique("pg-read-bank");
     let subject = unique("pg-read-subj");
     let request = unique("pg-read-req");
+    store
+        .test_execute(&on_shared_slot(&[&bank], &subject))
+        .unwrap();
     seed(&store, &bank, &subject);
     let listed = store.list_subject_items(&bank, &subject).unwrap();
     let other_bank = unique("pg-read-other-bank");

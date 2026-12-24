@@ -143,7 +143,7 @@ fn missing_content_halves_and_shredded_subject_fail_closed() {
     assert!(!fresh);
     store
         .test_execute(&format!(
-            "UPDATE subject_keys SET shredded_at = '2026-06-02T00:00:00Z' \
+            "UPDATE subject_bank_keys SET shredded_at = '2026-06-02T00:00:00Z' \
              WHERE subject_id = '{subject}'"
         ))
         .unwrap();

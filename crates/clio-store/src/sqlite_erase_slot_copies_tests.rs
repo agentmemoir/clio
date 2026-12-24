@@ -24,12 +24,10 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::sqlite_erase_slot_fixtures::{
-    EraseStore, Open, WATERMARK, fill, fill_copies, name_shared_slot,
-};
+use super::sqlite_erase_slot_fixtures::{EraseStore, Open, WATERMARK, fill, fill_copies};
 use crate::ERASED_SYNC_PAYLOAD;
 use crate::dek::DekProvider;
-use crate::erase_test_support::{local_kms, spec, unique};
+use crate::erase_test_support::{local_kms, on_shared_slot, spec, unique};
 use crate::push_watermark::decode_watermark;
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::subject_slot_fixtures::{LATER, give_own_key, semantic, shred_own_key};
@@ -67,6 +65,7 @@ pub(crate) fn copies_of_covered_banks<S: EraseStore>(open: Open<'_, S>) {
             fill_copies(&store, bank, &subject);
         }
         shred_own_key(&store, "was-own", &subject);
+        store.sql(&on_shared_slot(&["shared"], &subject));
         store
             .create_memory_item(&semantic(from, &subject, "item"), "agent")
             .unwrap();
@@ -102,7 +101,7 @@ pub(crate) fn copies_of_covered_banks<S: EraseStore>(open: Open<'_, S>) {
 pub(crate) fn copies_of_a_bank_named_on_the_shared_slot<S: EraseStore>(open: Open<'_, S>) {
     let store = open(local_kms());
     let subject = unique("subject");
-    name_shared_slot(&store, "named", &subject);
+    store.sql(&on_shared_slot(&["named", "shared"], &subject));
     fill_copies(&store, "named", &subject);
     store
         .create_memory_item(&semantic("shared", &subject, "item"), "agent")

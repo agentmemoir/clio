@@ -95,7 +95,24 @@ pub struct ErasureJournal {
     pub denials: Vec<DenialRecord>,
 }
 
+impl DenialRecord {
+    /// Whether the denial reaches content of `bank`: it denies the slot of the
+    /// bank, or it denies the shared slot and was confirmed for the bank.
+    pub(crate) fn covers(&self, bank: Option<&str>) -> bool {
+        self.bank.as_deref() == bank
+            || (self.bank.is_none() && self.banks.iter().any(|b| Some(b.as_str()) == bank))
+    }
+}
+
 impl ErasureJournal {
+    /// The denials recorded after `generation`. Each one moved the generation
+    /// by one.
+    pub(crate) fn denials_after(&self, generation: u64) -> &[DenialRecord] {
+        let newer = self.generation.saturating_sub(generation);
+        let newer = usize::try_from(newer).unwrap_or(usize::MAX);
+        &self.denials[self.denials.len().saturating_sub(newer)..]
+    }
+
     /// The first denial recorded for any key slot of `subject_hash`, if any.
     #[must_use]
     pub fn denied(&self, subject_hash: &str) -> Option<&DenialRecord> {
@@ -118,15 +135,9 @@ impl ErasureJournal {
     /// a slot the bank got later does not clear it.
     #[must_use]
     pub fn denies_bank(&self, subject_hash: &str, bank: Option<&str>) -> bool {
-        self.denies_slot(subject_hash, bank)
-            || self.denials.iter().any(|record| {
-                record.subject_hash == subject_hash
-                    && record.bank.is_none()
-                    && record
-                        .banks
-                        .iter()
-                        .any(|covered| Some(covered.as_str()) == bank)
-            })
+        self.denials
+            .iter()
+            .any(|record| record.subject_hash == subject_hash && record.covers(bank))
     }
 }
 

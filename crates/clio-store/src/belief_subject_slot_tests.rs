@@ -17,6 +17,7 @@ use super::move_generated_subjects_postgres;
 use crate::bank_slot::subject_bank_slot;
 use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
+use crate::erase_test_support::{as_released, on_shared_slot};
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{
     connect, is_waited_for, session_of,
@@ -38,6 +39,14 @@ pub(crate) fn generated(bank: &str) -> BeliefObject {
     belief
 }
 
+/// Store `belief` the way a released build did: under the shared slot of its
+/// subject, without a key row of the pair.
+pub(crate) fn released_belief(store: &impl SlotStore, belief: &BeliefObject) {
+    store.sql(&on_shared_slot(&[&belief.bank_id], &belief.subject_id));
+    store.create_belief(belief, "agent").unwrap();
+    store.sql(&as_released(&belief.subject_id));
+}
+
 fn subjects(store: &impl SlotStore, bank: &str) -> Vec<String> {
     store.strings("SELECT subject_id FROM beliefs WHERE bank_id = $1", bank)
 }
@@ -52,8 +61,10 @@ fn a_move_seals_under_the_slot_of_the_pair<S: SlotStore>(open: &dyn Fn() -> S) {
         let store = open();
         if own_text_key {
             give_own_key(&store, &bank, &belief.subject_id);
+            store.create_belief(&belief, "agent").unwrap();
+        } else {
+            released_belief(&store, &belief);
         }
-        store.create_belief(&belief, "agent").unwrap();
         let slot = give_own_key(&store, &bank, &keyed);
         drop(store);
 
@@ -105,7 +116,7 @@ fn an_erased_keyed_subject_stops_the_move<S: SlotStore>(open: &dyn Fn() -> S) {
         let belief = generated(&bank);
         let keyed = format!("belief:{}", belief.id);
         let store = open();
-        store.create_belief(&belief, "agent").unwrap();
+        released_belief(&store, &belief);
         let slot = if own_key {
             let slot = give_own_key(&store, &bank, &keyed);
             shred_own_key(&store, &bank, &keyed);
@@ -133,11 +144,10 @@ fn an_erased_text_subject_stops_the_move<S: SlotStore>(open: &dyn Fn() -> S) {
         let store = open();
         if own_key {
             give_own_key(&store, &bank, &belief.subject_id);
-        }
-        store.create_belief(&belief, "agent").unwrap();
-        if own_key {
+            store.create_belief(&belief, "agent").unwrap();
             shred_own_key(&store, &bank, &belief.subject_id);
         } else {
+            released_belief(&store, &belief);
             shred_shared_key(&store, &belief.subject_id);
         }
         let stored = envelopes(&store, &bank);

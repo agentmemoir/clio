@@ -1,0 +1,66 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for passing over change-feed rows whose key is
+//! destroyed, so such a row never stops a push page.
+//!
+//! ## Owns
+//! - `FeedPage`, the rows of one read that opened and where the read ended
+//! - `first_open_page`, the next page that holds a row to send
+//! - `unless_erased`, content or the fact that its key is destroyed
+//!
+//! ## Does not own
+//! - The feed statements and the row models (the sync record modules)
+//! - The watermark of a push (`clio-sync` moves it to the last row it got)
+//!
+//! ## Boundary
+//!
+//! Changes to which feed rows a push passes over should normally require
+//! changes here. Changes to what a feed selects should not.
+//!
+//! Keep this module focused on feed rows that no longer open.
+
+use crate::sync_store_rows::WM_ENTITY_SEP;
+use clio_types::{AmError, ErrorCode};
+
+/// One read of a change feed.
+pub(crate) struct FeedPage<T> {
+    /// The change stamp and the record of each row that opened.
+    pub(crate) rows: Vec<(String, T)>,
+    /// The stamp and id of the last row read, opened or not.
+    pub(crate) end: Option<(String, String)>,
+}
+
+/// Read pages from `since` on until one holds a row that opened, or the feed
+/// ends. A push moves its watermark to a row it got, so an empty answer in the
+/// middle of the feed would hide every later row.
+///
+/// # Errors
+/// What `read` returns.
+pub(crate) fn first_open_page<T>(
+    since: &str,
+    mut read: impl FnMut(&str) -> Result<FeedPage<T>, AmError>,
+) -> Result<Vec<(String, T)>, AmError> {
+    let mut page = read(since)?;
+    while let (true, Some((stamp, id))) = (page.rows.is_empty(), &page.end) {
+        page = read(&format!("{stamp}{WM_ENTITY_SEP}{id}"))?;
+    }
+    Ok(page.rows)
+}
+
+/// The opened content, or `None` when its key is destroyed.
+///
+/// # Errors
+/// Every other failure to open it.
+pub(crate) fn unless_erased<T>(opened: Result<T, AmError>) -> Result<Option<T>, AmError> {
+    match opened {
+        Err(error) if error.code == ErrorCode::ErasedSubject => Ok(None),
+        opened => opened.map(Some),
+    }
+}
+
+#[cfg(test)]
+#[path = "feed_page_tests.rs"]
+mod feed_page_tests;

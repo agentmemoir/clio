@@ -327,10 +327,12 @@ fn a_completed_erasure_denies_the_subject_in_the_durable_journal() {
     let JournalState::Current(journal) = load_journal(&f.journal) else {
         panic!("a completed erasure must leave a current journal");
     };
-    let denial = journal.denied(&expected).expect("the subject is denied");
-    assert_eq!(journal.denials.len(), 1);
-    assert_eq!(denial.banks, vec![f.bank.clone()]);
-    assert_eq!(denial.bank, None, "the erasure denies the shared slot");
+    // No other bank holds the subject, so the erasure closes the shared slot too.
+    assert!(journal.denials.iter().all(|d| d.subject_hash == expected));
+    let mut denied: Vec<_> = journal.denials.iter().map(|d| d.bank.clone()).collect();
+    denied.sort();
+    assert_eq!(denied, [None, Some(f.bank.clone())]);
+    assert!(journal.denials.iter().all(|d| d.banks == [f.bank.clone()]));
     assert!(journal.generation >= 1, "generation {}", journal.generation);
     assert_eq!(journal.deployment_id.len(), 64);
 }

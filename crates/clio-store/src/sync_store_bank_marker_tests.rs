@@ -21,6 +21,7 @@
 //! Test-only. Never compiled into production builds.
 
 use crate::bank_slot::subject_bank_slot;
+use crate::erase_test_support::on_shared_slot;
 use crate::postgres_subject_slot::postgres_subject_slot_tests::on_postgres;
 use crate::subject_slot::subject_slot_fixtures::{
     SlotStore, give_own_key, on_sqlite, semantic, shred_own_key, shred_shared_key,
@@ -82,6 +83,7 @@ fn the_feed_leaves_out_an_erased_subject_of_its_bank(store: &impl SlotStore) {
     ];
     give_own_key(store, &banks[0], &subject);
     give_own_key(store, &banks[1], &subject);
+    store.sql(&on_shared_slot(&[&banks[2]], &subject));
     for bank in &banks {
         for (id, owner) in [("of-subject", subject.as_str()), ("of-other", "someone")] {
             let item = semantic(bank, owner, id);

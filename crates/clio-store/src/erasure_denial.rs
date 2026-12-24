@@ -27,6 +27,7 @@
 //! Keep this module focused on the denial seam.
 
 use clio_types::AmError;
+use std::sync::Arc;
 
 /// The answer to "is this subject denied?" from one deployment's authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +84,10 @@ pub trait ErasureDenial: Send + Sync {
     /// identities under, so a peer can prove which deployment answered.
     fn salt_fingerprint(&self) -> String;
 }
+
+/// The verdict of [`ErasureDenial::verdict`] alone, as a store asks it before a
+/// new subject gets a key in a bank.
+pub type DenialCheck = Arc<dyn Fn(&str, Option<&str>) -> DenialVerdict + Send + Sync>;
 
 /// The deployment fingerprint the seam tests name. Test-only: one fresh
 /// value per process, so no fixed salt bytes appear in the tests.

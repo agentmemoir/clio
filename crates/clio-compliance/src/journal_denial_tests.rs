@@ -55,7 +55,7 @@ impl Drop for Scratch {
 }
 
 /// Seed raw bytes and restrict them to the owner where mode bits exist.
-pub(super) fn write_raw(path: &Path, bytes: &[u8]) {
+pub(crate) fn write_raw(path: &Path, bytes: &[u8]) {
     std::fs::write(path, bytes).expect("seed the raw journal");
     #[cfg(unix)]
     {

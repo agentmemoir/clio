@@ -177,7 +177,8 @@ fn postgres_edge_writes_wait_for_an_erasure_in_flight() {
         crate::postgres_memory::lock_subject_write_tx(&mut erase, &subject).expect("lock");
         erase
             .execute(
-                "UPDATE subject_keys SET status = 'shredded' WHERE subject_id = $1",
+                "UPDATE subject_bank_keys SET status = 'shredded', shredded_at = 't1'
+                 WHERE subject_id = $1",
                 &[&subject],
             )
             .expect("shred, uncommitted");

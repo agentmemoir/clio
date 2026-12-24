@@ -17,7 +17,7 @@
 
 use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
-use crate::belief_subject::belief_subject_slot_tests::generated;
+use crate::belief_subject::belief_subject_slot_tests::{generated, released_belief};
 use crate::compliance_store::ComplianceStore;
 use crate::dek::{DekProvider, LocalDevKms};
 use crate::erase_test_support::spec;
@@ -34,7 +34,7 @@ use std::sync::Arc;
 
 fn stored(store: &SqliteStore, bank: &str) -> BeliefObject {
     let belief = generated(bank);
-    store.create_belief(&belief, "agent").unwrap();
+    released_belief(store, &belief);
     belief
 }
 
@@ -118,7 +118,7 @@ fn postgres_a_belief_erased_before_the_move_leaves_no_text_key_row() {
     let belief = generated(&bank);
     {
         let store = PostgresStore::open(url.as_str(), Arc::clone(&kms)).unwrap();
-        store.create_belief(&belief, "agent").unwrap();
+        released_belief(&store, &belief);
         store
             .erase_subject(&spec(&bank, &belief.subject_id, &unique("pg-req")))
             .unwrap();
@@ -144,7 +144,7 @@ fn an_own_key_keeps_its_beliefs<S: SlotStore>(open: &dyn Fn() -> S) {
     give_own_key(&store, &own, &subject);
     store.create_belief(&kept, "agent").unwrap();
     let left = mk_belief(&unique("bel-left"), &other, &subject);
-    store.create_belief(&left, "agent").unwrap();
+    released_belief(&store, &left);
     give_own_key(&store, &erased, &subject);
     let gone = mk_belief(&unique("bel-gone"), &erased, &subject);
     store.create_belief(&gone, "agent").unwrap();

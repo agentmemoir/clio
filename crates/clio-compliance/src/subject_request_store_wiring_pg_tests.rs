@@ -32,6 +32,7 @@ use crate::subject_request::{
 };
 use crate::subject_request_store_wiring::{record_to_row, reload_ledger};
 use crate::test_unique::unique;
+use clio_store::shared_slot_test_support::on_shared_slot;
 use clio_store::{
     DurableRequestStore, PgTestGuard, PostgresStore, ScopedSchema, Store, lock_pg_test,
     probe_postgres,
@@ -186,6 +187,8 @@ fn postgres_the_store_reports_the_erasure_fan_out_bank_set() {
     let bank = unique("pg-wiring-bank");
     let other_bank = unique("pg-wiring-bank");
     let subject = unique("subject");
+    let shared = on_shared_slot(&[&bank, &other_bank], &subject);
+    fixture.execute(&shared).expect("one key for both banks");
     fixture
         .store
         .create_memory_item(&wiring_item(&bank, &subject), "tester")

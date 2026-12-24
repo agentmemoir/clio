@@ -37,7 +37,7 @@ fn pg_correct_erased_subject_refuses_and_rolls_back_prior() {
     let erased_at = "2026-10-17T00:00:00Z";
     store
         .test_execute(&format!(
-            "UPDATE subject_keys SET dek_ref = 'shredded', status = 'shredded', \
+            "UPDATE subject_bank_keys SET dek_ref = 'shredded', status = 'shredded', \
              shredded_at = '{erased_at}', updated_at = '{erased_at}' \
              WHERE subject_id = '{subject}'"
         ))
@@ -72,7 +72,7 @@ fn pg_correct_erased_subject_refuses_and_rolls_back_prior() {
         .test_execute(&format!(
             "DELETE FROM index_pending WHERE bank_id = '{bank}'; \
              DELETE FROM items WHERE bank_id = '{bank}'; \
-             DELETE FROM subject_keys WHERE subject_id = '{subject}';"
+             DELETE FROM subject_bank_keys WHERE subject_id = '{subject}';"
         ))
         .unwrap();
 }

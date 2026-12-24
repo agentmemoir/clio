@@ -25,6 +25,7 @@
 //!
 //! Keep this module focused on SQLite history sync persistence.
 
+use crate::feed_page::{FeedPage, first_open_page, unless_erased};
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
 use crate::sync_store_rows::split_push_watermark;
@@ -58,14 +59,24 @@ const FAILURE_ATTEMPT_SQL: &str = "SELECT f.id, f.bank_id, f.item_id, f.task_id,
   FROM failure_records f LEFT JOIN items i ON i.id = f.item_id \
   WHERE f.bank_id = ?1 AND f.task_id = ?2 AND f.attempt_n = ?3 LIMIT 1";
 
-/// SQLite body of `SyncStore::feed_tasks`: every task version whose change
-/// stamp moved past the watermark, opened from its DEK-sealed columns.
+/// SQLite body of `SyncStore::feed_tasks`.
 pub(crate) fn feed_tasks_sqlite(
     store: &SqliteStore,
     bank_id: &str,
     since: &str,
     limit: usize,
 ) -> Result<Vec<(String, TaskRecord)>, AmError> {
+    first_open_page(since, |since| tasks_page(store, bank_id, since, limit))
+}
+
+/// One page of every task version whose change stamp moved past the watermark,
+/// opened from its DEK-sealed columns.
+fn tasks_page(
+    store: &SqliteStore,
+    bank_id: &str,
+    since: &str,
+    limit: usize,
+) -> Result<FeedPage<TaskRecord>, AmError> {
     let (since_stamp, since_entity) = split_push_watermark(since);
     store.with_conn(|conn| {
         let mut stmt = conn.prepare(FEED_TASKS_SQL).am("sync feed tasks prepare")?;
@@ -91,6 +102,7 @@ pub(crate) fn feed_tasks_sqlite(
             .am("sync feed tasks query")?
             .collect::<Result<Vec<_>, _>>()
             .am("sync feed tasks map")?;
+        let end = rows.last().map(|row| (row.10.clone(), row.0.clone()));
         let mut out = Vec::new();
         for row in rows {
             let (
@@ -106,6 +118,15 @@ pub(crate) fn feed_tasks_sqlite(
                 admission_score,
                 created_at,
             ) = row;
+            let Some(definition) = unless_erased(crate::history_store::open_history_text(
+                store.kms().as_ref(),
+                "task.definition",
+                &id,
+                &definition_cipher,
+            ))?
+            else {
+                continue;
+            };
             out.push((
                 created_at.clone(),
                 TaskRecord {
@@ -115,12 +136,7 @@ pub(crate) fn feed_tasks_sqlite(
                     task_id,
                     subject_id,
                     version,
-                    definition: crate::history_store::open_history_text(
-                        store.kms().as_ref(),
-                        "task.definition",
-                        &id,
-                        &definition_cipher,
-                    )?,
+                    definition,
                     steps: crate::history_store::open_steps(
                         store.kms().as_ref(),
                         "task.steps",
@@ -135,7 +151,7 @@ pub(crate) fn feed_tasks_sqlite(
                 },
             ));
         }
-        Ok(out)
+        Ok(FeedPage { rows: out, end })
     })
 }
 
@@ -146,6 +162,16 @@ pub(crate) fn feed_failures_sqlite(
     since: &str,
     limit: usize,
 ) -> Result<Vec<(String, FailureRecord)>, AmError> {
+    first_open_page(since, |since| failures_page(store, bank_id, since, limit))
+}
+
+/// One page of the failure feed.
+fn failures_page(
+    store: &SqliteStore,
+    bank_id: &str,
+    since: &str,
+    limit: usize,
+) -> Result<FeedPage<FailureRecord>, AmError> {
     let (since_stamp, since_entity) = split_push_watermark(since);
     store.with_conn(|conn| {
         let mut stmt = conn
@@ -174,6 +200,7 @@ pub(crate) fn feed_failures_sqlite(
             .am("sync feed failures query")?
             .collect::<Result<Vec<_>, _>>()
             .am("sync feed failures map")?;
+        let end = rows.last().map(|row| (row.11.clone(), row.0.clone()));
         let mut out = Vec::new();
         for row in rows {
             let (
@@ -190,6 +217,15 @@ pub(crate) fn feed_failures_sqlite(
                 epistemic_kind,
                 created_at,
             ) = row;
+            let Some(what_failed) = unless_erased(crate::history_store::open_history_text(
+                store.kms().as_ref(),
+                "failure.what_failed",
+                &id,
+                &what_failed_cipher,
+            ))?
+            else {
+                continue;
+            };
             out.push((
                 created_at.clone(),
                 FailureRecord {
@@ -199,12 +235,7 @@ pub(crate) fn feed_failures_sqlite(
                     task_id,
                     subject_id,
                     attempt_n,
-                    what_failed: crate::history_store::open_history_text(
-                        store.kms().as_ref(),
-                        "failure.what_failed",
-                        &id,
-                        &what_failed_cipher,
-                    )?,
+                    what_failed,
                     lesson: crate::history_store::open_history_text(
                         store.kms().as_ref(),
                         "failure.lesson",
@@ -220,7 +251,7 @@ pub(crate) fn feed_failures_sqlite(
                 },
             ));
         }
-        Ok(out)
+        Ok(FeedPage { rows: out, end })
     })
 }
 

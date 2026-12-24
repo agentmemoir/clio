@@ -24,6 +24,7 @@
 //!
 //! Keep this module focused on the persona/belief sync feed SQL.
 
+use crate::feed_page::{FeedPage, first_open_page, unless_erased};
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
 use crate::sync_store_rows::split_push_watermark;
@@ -259,14 +260,24 @@ fn load_belief_trajectories(
     .am("sync feed belief entries map")
 }
 
-/// SQLite body of `SyncStore::feed_beliefs`: opened propositions, contexts,
-/// and full trajectories with each row's change stamp.
+/// SQLite body of `SyncStore::feed_beliefs`.
 pub(crate) fn feed_beliefs_sqlite(
     store: &SqliteStore,
     bank_id: &str,
     since: &str,
     limit: usize,
 ) -> Result<Vec<(String, BeliefObject)>, AmError> {
+    first_open_page(since, |since| beliefs_page(store, bank_id, since, limit))
+}
+
+/// One page of opened propositions, contexts, and full trajectories with each
+/// row's change stamp.
+fn beliefs_page(
+    store: &SqliteStore,
+    bank_id: &str,
+    since: &str,
+    limit: usize,
+) -> Result<FeedPage<BeliefObject>, AmError> {
     let (since_stamp, since_entity) = split_push_watermark(since);
     store.with_conn(|conn| {
         let mut stmt = conn
@@ -291,6 +302,7 @@ pub(crate) fn feed_beliefs_sqlite(
             .am("sync feed beliefs query")?
             .collect::<Result<Vec<_>, _>>()
             .am("sync feed beliefs map")?;
+        let end = rows.last().map(|row| (row.7.clone(), row.0.clone()));
         // Trajectories read on the same connection: `with_conn` is not
         // re-entrant, so nested store calls would deadlock here. The load is
         // bounded to this page's belief ids AND a per-belief cap, so one feed
@@ -322,11 +334,14 @@ pub(crate) fn feed_beliefs_sqlite(
                 })
                 .collect::<Result<Vec<_>, AmError>>()
                 .am("sync feed belief entries parse")?;
-            let proposition = crate::belief_store::open_proposition(
+            let Some(proposition) = unless_erased(crate::belief_store::open_proposition(
                 store.kms().as_ref(),
                 &id,
                 &proposition_cipher,
-            )?;
+            ))?
+            else {
+                continue;
+            };
             let updated_at = history
                 .last()
                 .map(|entry| entry.as_of.clone())
@@ -350,7 +365,7 @@ pub(crate) fn feed_beliefs_sqlite(
                 },
             ));
         }
-        Ok(out)
+        Ok(FeedPage { rows: out, end })
     })
 }
 

@@ -45,6 +45,7 @@ use clio::store::{
     ScopedSchema, Store,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::sync::Arc;
@@ -164,11 +165,9 @@ fn assert_every_bank_erased<S: CrossStore>(store: &S, request_id: &str) {
     // the subject's data, so the fan-out reached the second bank. A shredded key
     // alone writes no tombstone.
     assert_eq!(
-        erased_item_hashes(store, BANK, request_id),
-        [item_hash(DENIED_ITEM), item_hash(PEER_ITEM)]
-            .into_iter()
-            .collect(),
-        "the erasure covers the item in every bank that shares the subject key"
+        [BANK, PEER_BANK].map(|bank| erased_item_hashes(store, bank, request_id)),
+        [DENIED_ITEM, PEER_ITEM].map(|item| BTreeSet::from([item_hash(item)])),
+        "the erasure covers the item in every bank that holds the subject"
     );
     // The shred: the content of both items is unreadable, with the production's
     // exact error code.
@@ -211,17 +210,17 @@ fn all_bank<S: CrossStore>(deployment: &Deployment, open: impl Fn() -> S) {
     let request_id = unique("all-bank");
     let store = open();
     seed(&store);
-    // The production derives the banks that share the subject key from the live
-    // items. The peer serves exactly those banks, so the credential store the
+    // The production derives the banks that hold the subject from its live items,
+    // and each has a key slot of its own. The peer serves exactly those banks, so the credential store the
     // production reads names every bank the erasure has to cover.
     let live = store
-        .erase_bank_set(BANK, DENIED_SUBJECT)
+        .subject_bank_slots(DENIED_SUBJECT)
         .expect("read the live bank set");
     drop(store);
 
     // A real peer process holds the denied banks. It is offline across the
     // erasure and rejoins stale: its journal learns the denial on restart.
-    let bank_refs: Vec<&str> = live.iter().map(String::as_str).collect();
+    let bank_refs: Vec<&str> = live.iter().map(|slot| slot.bank_id.as_str()).collect();
     let mut peer = Peer::start(
         &deployment.peer_dir,
         &deployment.journal,

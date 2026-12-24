@@ -21,6 +21,7 @@
 use super::{ErasureStepStatus, probe_slot};
 use crate::erase::erase_tests::item;
 use crate::erase::{EraseArgs, EraseVecSink};
+use clio_store::shared_slot_test_support::on_shared_slot;
 use clio_store::{ComplianceStore, LocalDevKms, SqliteStore, Store, SubjectEraseSpec};
 use clio_types::{Actor, Bank, OpContext};
 use std::path::Path;
@@ -30,6 +31,8 @@ use std::sync::Arc;
 fn the_probes_follow_the_erasure_of_the_bank() {
     let salt: [u8; 16] = rand::random();
     let store = SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).unwrap();
+    let shared = on_shared_slot(&["bank", "other"], "subject");
+    store.test_execute(&shared).unwrap();
     store
         .create_memory_item(&item("item", "bank", "subject"), "tester")
         .unwrap();

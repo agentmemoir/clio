@@ -36,7 +36,7 @@
 
 use super::super::subject_request_store_wiring_tests::{
     RetryStore, Scratch, erase_args, open_sqlite, persist, scope_parts, started_record,
-    subject_scope, wiring_item,
+    subject_scope,
 };
 use super::{Attempt, NOW, action_rows, live_set};
 use crate::erase::EraseVecSink;
@@ -51,7 +51,7 @@ use crate::subject_request_store_wiring::erase_from_durable_store;
 use crate::test_unique::unique;
 use clio_store::{
     LocalEventIntent, LocalEventState, LocalEventStore, PeerActionDisposition, PeerActionKind,
-    PeerActionRow, PeerActionState, PeerActionStore, SqliteStore, Store,
+    PeerActionRow, PeerActionState, PeerActionStore, SqliteStore,
 };
 use clio_types::{Actor, Bank, OpContext};
 use std::sync::atomic::Ordering;
@@ -118,11 +118,7 @@ fn a_retention_approved_peer_keeps_the_completion_open() {
     record.peers.insert(peer_bank.clone(), PeerState::Disposed);
     record.peer_banks.insert(peer_bank.clone());
     persist(&store, &record);
-    for bank in [&attempt.bank, &peer_bank] {
-        store
-            .create_memory_item(&wiring_item(bank, &attempt.subject), "tester")
-            .expect("seed the subject item");
-    }
+    attempt.seed_shared(&store, &[&attempt.bank, &peer_bank]);
     begin_denial(&store, &attempt.request_id, &peer_bank).expect("the peer row begins");
     record_disposition(
         &store,
@@ -164,11 +160,7 @@ fn a_removal_evidence_disposition_settles_with_the_proof_reference() {
     record.peers.insert(peer_bank.clone(), PeerState::Disposed);
     record.peer_banks.insert(peer_bank.clone());
     persist(&store, &record);
-    for bank in [&attempt.bank, &peer_bank] {
-        store
-            .create_memory_item(&wiring_item(bank, &attempt.subject), "tester")
-            .expect("seed the subject item");
-    }
+    attempt.seed_shared(&store, &[&attempt.bank, &peer_bank]);
     begin_denial(&store, &attempt.request_id, &peer_bank).expect("the peer row begins");
     record_disposition(
         &store,
@@ -202,11 +194,7 @@ fn an_unknown_peer_disposition_keeps_the_completion_open() {
     record.peers.insert(peer_bank.clone(), PeerState::Pending);
     record.peer_banks.insert(peer_bank.clone());
     persist(&store, &record);
-    for bank in [&attempt.bank, &peer_bank] {
-        store
-            .create_memory_item(&wiring_item(bank, &attempt.subject), "tester")
-            .expect("seed the subject item");
-    }
+    attempt.seed_shared(&store, &[&attempt.bank, &peer_bank]);
     begin_denial(&store, &attempt.request_id, &peer_bank).expect("the peer row begins");
     mark_refused(&store, &attempt.request_id, &peer_bank).expect("the refusal records");
     let ctx = attempt.ctx();
@@ -314,11 +302,7 @@ fn a_refused_peer_row_resolved_by_removal_evidence_settles_the_erasure() {
     record.peers.insert(peer_bank.clone(), PeerState::Disposed);
     record.peer_banks.insert(peer_bank.clone());
     persist(&store, &record);
-    for bank in [&attempt.bank, &peer_bank] {
-        store
-            .create_memory_item(&wiring_item(bank, &attempt.subject), "tester")
-            .expect("seed the subject item");
-    }
+    attempt.seed_shared(&store, &[&attempt.bank, &peer_bank]);
     begin_denial(&store, &attempt.request_id, &peer_bank).expect("the peer row begins");
     mark_refused(&store, &attempt.request_id, &peer_bank).expect("the refusal records");
     record_disposition(

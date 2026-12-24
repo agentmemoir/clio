@@ -24,7 +24,7 @@
 
 use super::{DeniedSlot, ErasurePlan, plan};
 use crate::compliance_store::{SubjectBankSlot, SubjectEraseSpec};
-use crate::erase_test_support::{local_kms, spec, unique};
+use crate::erase_test_support::{local_kms, on_shared_slot, spec, unique};
 use crate::sqlite::SqliteStore;
 use crate::sqlite_erase_slot::sqlite_erase_slot_fixtures::{EraseStore, Open};
 use crate::subject_slot::subject_slot_fixtures::{give_own_key, semantic, shared_refs};
@@ -134,6 +134,7 @@ pub(crate) fn a_changed_holder_is_refused<S: EraseStore>(open: Open<'_, S>) {
     let store = open(local_kms());
     let subject = unique("subject");
     let own = give_own_key(&store, "bank-a", &subject);
+    store.sql(&on_shared_slot(&["bank-b", "bank-new"], &subject));
     for bank in ["bank-a", "bank-b", "bank-new"] {
         let item = semantic(bank, &subject, "item");
         store.create_memory_item(&item, "agent").unwrap();

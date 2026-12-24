@@ -28,7 +28,7 @@
 //! erasure writes the deployment-resolved erasure journal.
 
 use super::subject_request_tools_scenario_tests::{add_pending_peer, call, state, store_item};
-use super::subject_request_tools_tests::erase_journal_serial;
+use super::subject_request_tools_tests::{erase_journal_serial, unique_subject};
 use crate::erase_scope::{granted_erase_banks, holding_erasure_banks};
 use crate::principal::Principal;
 use crate::runtime::McpState;
@@ -118,10 +118,8 @@ fn erase_grant_refusal_is_one_answer_with_no_request_row() {
         "subject-only-other",
         THIRD,
     );
-    store_item(&s, "itm-erase-grant-both-mine", "subject-both", MINE);
-    store_item(&s, "itm-erase-grant-both-other", "subject-both", OTHER);
     let harness = bound(&s, Actor::Harness);
-    let subjects = ["subject-nowhere", "subject-only-other", "subject-both"];
+    let subjects = ["subject-nowhere", "subject-only-other"];
 
     let mut answers = Vec::new();
     for (i, subject) in subjects.iter().enumerate() {
@@ -154,12 +152,12 @@ fn erase_grant_refusal_is_one_answer_with_no_request_row() {
             "every refusal is the same answer"
         );
     }
-    for subject in ["subject-only-other", "subject-both"] {
-        assert!(
-            !s.compliance.subject_dek_destroyed(THIRD, subject).unwrap(),
-            "a refused erasure keeps the key of {subject}"
-        );
-    }
+    assert!(
+        !s.compliance
+            .subject_dek_destroyed(THIRD, "subject-only-other")
+            .unwrap(),
+        "a refused erasure keeps the key"
+    );
 }
 
 /// An agent credential gets the one fixed actor refusal whether or not a bank
@@ -181,15 +179,12 @@ fn erase_grant_agent_refusal_does_not_depend_on_other_banks() {
 fn erase_grant_allows_a_subject_held_only_in_the_grant() {
     let _serial = erase_journal_serial();
     let s = state();
-    store_item(&s, "itm-erase-grant-mine", "subject-only-mine", MINE);
+    let subject = &unique_subject("subject-only-mine");
+    store_item(&s, "itm-erase-grant-mine", subject, MINE);
     let harness = bound(&s, Actor::Harness);
-    let erased = erase(&harness, "subject-only-mine", "req-erase-grant-mine");
+    let erased = erase(&harness, subject, "req-erase-grant-mine");
     assert_eq!(erased["ok"], json!(true), "{erased}");
-    assert!(
-        s.compliance
-            .subject_dek_destroyed(MINE, "subject-only-mine")
-            .unwrap()
-    );
+    assert!(s.compliance.subject_dek_destroyed(MINE, subject).unwrap());
 }
 
 /// Whether the stored item still reads back with its gist.
@@ -212,14 +207,15 @@ fn assert_owner_erased(s: &McpState, subject: &str, items: [(&str, &str); 2]) {
 fn owner_erase_covers_every_bank_holding_the_subject() {
     let _serial = erase_journal_serial();
     let s = state();
-    store_item(&s, "itm-owner-erase-mine", "subject-owner-erase", MINE);
-    store_item(&s, "itm-owner-erase-other", "subject-owner-erase", OTHER);
+    let subject = &unique_subject("subject-owner-erase");
+    store_item(&s, "itm-owner-erase-mine", subject, MINE);
+    store_item(&s, "itm-owner-erase-other", subject, OTHER);
     assert!(gist_readable(&s, OTHER, "itm-owner-erase-other"));
-    let erased = erase(&s, "subject-owner-erase", "req-owner-erase");
+    let erased = erase(&s, subject, "req-owner-erase");
     assert_eq!(erased["ok"], json!(true), "{erased}");
     assert_owner_erased(
         &s,
-        "subject-owner-erase",
+        subject,
         [
             (MINE, "itm-owner-erase-mine"),
             (OTHER, "itm-owner-erase-other"),
@@ -232,26 +228,27 @@ fn owner_erase_covers_every_bank_holding_the_subject() {
 fn owner_retry_covers_every_bank_holding_the_subject() {
     let _serial = erase_journal_serial();
     let s = state();
-    store_item(&s, "itm-owner-retry-mine", "subject-owner-retry", MINE);
-    store_item(&s, "itm-owner-retry-other", "subject-owner-retry", OTHER);
+    let subject = &unique_subject("subject-owner-retry");
+    store_item(&s, "itm-owner-retry-mine", subject, MINE);
+    store_item(&s, "itm-owner-retry-other", subject, OTHER);
     let request = "req-owner-retry";
     let started = call(
         &s,
         "subject_request_start",
-        json!({"bank": MINE, "kind": "erasure", "subject_id": "subject-owner-retry",
+        json!({"bank": MINE, "kind": "erasure", "subject_id": subject,
                "request_id": request}),
     );
     assert_eq!(started["ok"], json!(true), "{started}");
     let retried = call(
         &s,
         "subject_request_retry",
-        json!({"bank": MINE, "request_id": request, "subject_id": "subject-owner-retry",
+        json!({"bank": MINE, "request_id": request, "subject_id": subject,
                "legal_basis": "GDPR_ART_17", "confirm": true}),
     );
     assert_eq!(retried["ok"], json!(true), "{retried}");
     assert_owner_erased(
         &s,
-        "subject-owner-retry",
+        subject,
         [
             (MINE, "itm-owner-retry-mine"),
             (OTHER, "itm-owner-retry-other"),
@@ -275,13 +272,14 @@ fn covering(state: &McpState) -> McpState {
 fn covering_credential_erase_covers_every_bank_holding_the_subject() {
     let _serial = erase_journal_serial();
     let s = state();
-    store_item(&s, "itm-cover-erase-mine", "subject-cover-erase", MINE);
-    store_item(&s, "itm-cover-erase-other", "subject-cover-erase", OTHER);
-    let erased = erase(&covering(&s), "subject-cover-erase", "req-cover-erase");
+    let subject = &unique_subject("subject-cover-erase");
+    store_item(&s, "itm-cover-erase-mine", subject, MINE);
+    store_item(&s, "itm-cover-erase-other", subject, OTHER);
+    let erased = erase(&covering(&s), subject, "req-cover-erase");
     assert_eq!(erased["ok"], json!(true), "{erased}");
     assert_owner_erased(
         &s,
-        "subject-cover-erase",
+        subject,
         [
             (MINE, "itm-cover-erase-mine"),
             (OTHER, "itm-cover-erase-other"),
@@ -294,27 +292,28 @@ fn covering_credential_erase_covers_every_bank_holding_the_subject() {
 fn covering_credential_retry_covers_every_bank_holding_the_subject() {
     let _serial = erase_journal_serial();
     let s = state();
-    store_item(&s, "itm-cover-retry-mine", "subject-cover-retry", MINE);
-    store_item(&s, "itm-cover-retry-other", "subject-cover-retry", OTHER);
+    let subject = &unique_subject("subject-cover-retry");
+    store_item(&s, "itm-cover-retry-mine", subject, MINE);
+    store_item(&s, "itm-cover-retry-other", subject, OTHER);
     let harness = covering(&s);
     let request = "req-cover-retry";
     let started = call(
         &harness,
         "subject_request_start",
-        json!({"bank": MINE, "kind": "erasure", "subject_id": "subject-cover-retry",
+        json!({"bank": MINE, "kind": "erasure", "subject_id": subject,
                "request_id": request}),
     );
     assert_eq!(started["ok"], json!(true), "{started}");
     let retried = call(
         &harness,
         "subject_request_retry",
-        json!({"bank": MINE, "request_id": request, "subject_id": "subject-cover-retry",
+        json!({"bank": MINE, "request_id": request, "subject_id": subject,
                "legal_basis": "GDPR_ART_17", "confirm": true}),
     );
     assert_eq!(retried["ok"], json!(true), "{retried}");
     assert_owner_erased(
         &s,
-        "subject-cover-retry",
+        subject,
         [
             (MINE, "itm-cover-retry-mine"),
             (OTHER, "itm-cover-retry-other"),

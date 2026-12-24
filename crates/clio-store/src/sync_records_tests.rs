@@ -92,7 +92,7 @@ fn the_item_feed_leaves_out_what_an_erasure_emptied() {
     store
         .test_execute(&format!(
             "UPDATE items SET content_ciphertext = NULL WHERE id = '{emptied}';
-             UPDATE subject_keys SET status = 'shredded', shredded_at = '2026-06-02T00:00:00Z'
+             UPDATE subject_bank_keys SET status = 'shredded', shredded_at = '2026-06-02T00:00:00Z'
              WHERE subject_id = 'subject-{shredded}'"
         ))
         .expect("erase marks");

@@ -35,8 +35,8 @@ use serde_json::json;
 mod subject_request_pg_support;
 
 use subject_request_pg_support::{
-    BANK, FailingOutcomeEvents, PEER_BANK, PgFixture, SUBJECT, add_pending_peer, begin_peer_row,
-    call, load_record, store_item,
+    BANK, FailingOutcomeEvents, PEER_BANK, PgFixture, add_pending_peer, begin_peer_row, call,
+    load_record, store_item,
 };
 
 /// A failed outcome write leaves one pending action; a retry over a reopened
@@ -46,15 +46,16 @@ fn subject_request_retry_after_a_failed_outcome_reconciles_on_postgres() {
     let Some(fixture) = PgFixture::open() else {
         return;
     };
+    let subject = fixture.subject.as_str();
     let request = "req-pg-restart";
     let pending;
     {
         let base = &fixture.state;
-        store_item(base, "itm-pg-restart", SUBJECT, BANK);
+        store_item(base, "itm-pg-restart", subject, BANK);
         let started = call(
             base,
             "subject_request_start",
-            json!({"bank": BANK, "kind": "erasure", "subject_id": SUBJECT, "request_id": request}),
+            json!({"bank": BANK, "kind": "erasure", "subject_id": subject, "request_id": request}),
         );
         assert_eq!(started["ok"], json!(true), "{started}");
         let failing = FailingOutcomeEvents::over(base);
@@ -64,7 +65,7 @@ fn subject_request_retry_after_a_failed_outcome_reconciles_on_postgres() {
         let failed = call(
             &first,
             "subject_request_retry",
-            json!({"bank": BANK, "request_id": request, "subject_id": SUBJECT,
+            json!({"bank": BANK, "request_id": request, "subject_id": subject,
                    "legal_basis": "GDPR_ART_17", "confirm": true}),
         );
         assert_eq!(failed["ok"], json!(false), "{failed}");
@@ -103,7 +104,7 @@ fn subject_request_retry_after_a_failed_outcome_reconciles_on_postgres() {
     let retried = call(
         &reopened,
         "subject_request_retry",
-        json!({"bank": BANK, "request_id": request, "subject_id": SUBJECT,
+        json!({"bank": BANK, "request_id": request, "subject_id": subject,
                "legal_basis": "GDPR_ART_17", "confirm": true}),
     );
     assert_eq!(retried["ok"], json!(true), "{retried}");
@@ -131,22 +132,23 @@ fn subject_request_bank_scope_arms_on_postgres() {
         return;
     };
     let state = &fixture.state;
+    let subject = fixture.subject.as_str();
 
     let partial = "req-pg-partial";
-    store_item(state, "itm-pg-partial-a", SUBJECT, BANK);
+    store_item(state, "itm-pg-partial-a", subject, BANK);
     let started = call(
         state,
         "subject_request_start",
-        json!({"bank": BANK, "kind": "erasure", "subject_id": SUBJECT, "request_id": partial}),
+        json!({"bank": BANK, "kind": "erasure", "subject_id": subject, "request_id": partial}),
     );
     assert_eq!(started["ok"], json!(true), "{started}");
     // A bank that starts holding the subject after the request opened is
     // outside the confirmed set.
-    store_item(state, "itm-pg-partial-b", SUBJECT, PEER_BANK);
+    store_item(state, "itm-pg-partial-b", subject, PEER_BANK);
     let refused = call(
         state,
         "subject_request_retry",
-        json!({"bank": BANK, "request_id": partial, "subject_id": SUBJECT,
+        json!({"bank": BANK, "request_id": partial, "subject_id": subject,
                "legal_basis": "GDPR_ART_17", "confirm": true}),
     );
     assert_eq!(refused["ok"], json!(false), "{refused}");
@@ -154,7 +156,7 @@ fn subject_request_bank_scope_arms_on_postgres() {
     assert!(
         !state
             .compliance
-            .subject_dek_destroyed(BANK, SUBJECT)
+            .subject_dek_destroyed(BANK, subject)
             .unwrap(),
         "a refused partial-bank erasure destroys no key"
     );
@@ -165,7 +167,7 @@ fn subject_request_bank_scope_arms_on_postgres() {
     let started = call(
         state,
         "subject_request_start",
-        json!({"bank": BANK, "kind": "erasure", "subject_id": SUBJECT, "request_id": request}),
+        json!({"bank": BANK, "kind": "erasure", "subject_id": subject, "request_id": request}),
     );
     assert_eq!(started["ok"], json!(true), "{started}");
     add_pending_peer(state, request, peer);
@@ -173,7 +175,7 @@ fn subject_request_bank_scope_arms_on_postgres() {
     let ran = call(
         state,
         "subject_request_retry",
-        json!({"bank": BANK, "request_id": request, "subject_id": SUBJECT,
+        json!({"bank": BANK, "request_id": request, "subject_id": subject,
                "legal_basis": "GDPR_ART_17", "confirm": true}),
     );
     assert_eq!(ran["ok"], json!(true), "{ran}");
@@ -209,7 +211,7 @@ fn subject_request_bank_scope_arms_on_postgres() {
     let retried = call(
         state,
         "subject_request_retry",
-        json!({"bank": BANK, "request_id": request, "subject_id": SUBJECT,
+        json!({"bank": BANK, "request_id": request, "subject_id": subject,
                "legal_basis": "GDPR_ART_17", "confirm": true}),
     );
     assert_eq!(retried["ok"], json!(true), "{retried}");

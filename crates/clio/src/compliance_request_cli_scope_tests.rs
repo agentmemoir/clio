@@ -28,7 +28,7 @@
 
 use super::{CliIo, run_with_state};
 use crate::cli_error::EXIT_OPERATIONAL;
-use crate::cli_read_test_support::{json_of, tokens};
+use crate::cli_read_test_support::{json_of, tokens, unique_subject};
 use clio_compliance::subject_request_store_wiring::{record_to_row, row_to_record};
 use clio_compliance::{PeerState, ProtectedAction};
 use clio_mcp::runtime::{McpOpenOptions, McpState};
@@ -41,7 +41,6 @@ use std::sync::Arc;
 
 const BANK: &str = "cli-subject-request-bank";
 const PEER_BANK: &str = "cli-subject-request-peer-bank";
-const SUBJECT: &str = "cli-subject-request-subject";
 
 /// Open in-memory SQLite state with harness authority, as the MCP twin does.
 fn state() -> Arc<McpState> {
@@ -89,8 +88,8 @@ fn run_json(sub: &str, args: &[&str], state: &Arc<McpState>) -> (ExitCode, Strin
     run(sub, &all, state)
 }
 
-/// Open an erasure request for the shared subject through the CLI.
-fn start(state: &Arc<McpState>, request: &str) -> (ExitCode, String, String) {
+/// Open an erasure request for `subject` through the CLI.
+fn start(state: &Arc<McpState>, request: &str, subject: &str) -> (ExitCode, String, String) {
     run_json(
         "request-start",
         &[
@@ -99,21 +98,21 @@ fn start(state: &Arc<McpState>, request: &str) -> (ExitCode, String, String) {
             "--kind",
             "erasure",
             "--subject-id",
-            SUBJECT,
+            subject,
         ],
         state,
     )
 }
 
 /// Retry a confirmed erasure through the CLI.
-fn retry(state: &Arc<McpState>, request: &str) -> (ExitCode, String, String) {
+fn retry(state: &Arc<McpState>, request: &str, subject: &str) -> (ExitCode, String, String) {
     run_json(
         "request-retry",
         &[
             "--request-id",
             request,
             "--subject-id",
-            SUBJECT,
+            subject,
             "--legal-basis",
             "GDPR_ART_17",
             "--confirm",
@@ -206,17 +205,18 @@ fn gist_readable(state: &McpState, bank: &str, id: &str) -> bool {
 #[test]
 fn compliance_cli_partial_bank_scope_refuses_before_effects() {
     let s = state();
+    let subject = &unique_subject("cli-scope-partial");
     let request = "req-cli-partial";
-    store_item(&s, "itm-cli-partial-a", SUBJECT, BANK);
-    let (code, out, err) = start(&s, request);
+    store_item(&s, "itm-cli-partial-a", subject, BANK);
+    let (code, out, err) = start(&s, request, subject);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
-    store_item(&s, "itm-cli-partial-b", SUBJECT, PEER_BANK);
+    store_item(&s, "itm-cli-partial-b", subject, PEER_BANK);
     let before = status_of(&s, request);
 
-    let (code, _out, err) = retry(&s, request);
+    let (code, _out, err) = retry(&s, request, subject);
     assert_refusal(code, &err, "forbidden");
     assert!(
-        !s.compliance.subject_dek_destroyed(BANK, SUBJECT).unwrap(),
+        !s.compliance.subject_dek_destroyed(BANK, subject).unwrap(),
         "a refused partial-bank erasure destroys no key"
     );
     assert!(
@@ -235,18 +235,19 @@ fn compliance_cli_partial_bank_scope_refuses_before_effects() {
 #[test]
 fn compliance_cli_owner_erasure_covers_every_holding_bank() {
     let s = state();
+    let subject = &unique_subject("cli-scope-every-bank");
     let request = "req-cli-every-bank";
     let items = [(BANK, "itm-cli-every-a"), (PEER_BANK, "itm-cli-every-b")];
     for (bank, id) in items {
-        store_item(&s, id, SUBJECT, bank);
+        store_item(&s, id, subject, bank);
         assert!(gist_readable(&s, bank, id), "{bank}/{id} reads back first");
     }
-    let (code, out, err) = start(&s, request);
+    let (code, out, err) = start(&s, request, subject);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
 
-    let (code, out, err) = retry(&s, request);
+    let (code, out, err) = retry(&s, request, subject);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
-    assert!(s.compliance.subject_dek_destroyed(BANK, SUBJECT).unwrap());
+    assert!(s.compliance.subject_dek_destroyed(BANK, subject).unwrap());
     for (bank, id) in items {
         assert!(!gist_readable(&s, bank, id), "{bank}/{id} still reads back");
     }
@@ -257,16 +258,17 @@ fn compliance_cli_owner_erasure_covers_every_holding_bank() {
 #[test]
 fn compliance_cli_authorized_scope_with_offline_peer_stays_pending() {
     let s = state();
+    let subject = &unique_subject("cli-scope-offline-peer");
     let request = "req-cli-offline-peer";
     let peer = PEER_BANK;
-    store_item(&s, "itm-cli-offline-a", SUBJECT, BANK);
-    store_item(&s, "itm-cli-offline-b", SUBJECT, PEER_BANK);
-    let (code, out, err) = start(&s, request);
+    store_item(&s, "itm-cli-offline-a", subject, BANK);
+    store_item(&s, "itm-cli-offline-b", subject, PEER_BANK);
+    let (code, out, err) = start(&s, request, subject);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     add_pending_peer(&s, request, peer);
     begin_peer_row(&s, request, peer);
 
-    let (code, out, err) = retry(&s, request);
+    let (code, out, err) = retry(&s, request, subject);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     let ran = json_of(&out);
     assert!(
@@ -312,7 +314,7 @@ fn compliance_cli_authorized_scope_with_offline_peer_stays_pending() {
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     assert_eq!(json_of(&out)["request_id"], json!(request));
 
-    let (code, out, err) = retry(&s, request);
+    let (code, out, err) = retry(&s, request, subject);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     let retried = json_of(&out);
     assert!(

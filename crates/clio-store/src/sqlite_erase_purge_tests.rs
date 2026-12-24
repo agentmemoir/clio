@@ -26,7 +26,9 @@
 //! Keep this module focused on the SQLite erasure purge SQL.
 
 use super::*;
-use crate::erase_test_support::{link_hub, local_kms, memory_item, seed, seed_ghost, unique};
+use crate::erase_test_support::{
+    link_hub, local_kms, memory_item, on_shared_slot, seed, seed_ghost, unique,
+};
 use crate::index_store::IndexStore;
 use crate::model::{AssocEdgeRecord, AssocKind, EMBEDDING_DIMS, VectorSlot};
 use crate::persona_store::PersonaStore;
@@ -82,6 +84,9 @@ fn selection_orders_items_lists_every_bank_and_overwrites_the_tombstone() {
     let a = unique("a");
     let b = unique("b");
     let c = unique("c");
+    store
+        .test_execute(&on_shared_slot(&[&bank1, &bank2], &subject))
+        .expect("shared slot");
     store
         .create_memory_item(&memory_item(&bank1, &a, &subject), "tester")
         .expect("create a");

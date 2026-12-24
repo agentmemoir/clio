@@ -15,6 +15,7 @@
 
 use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
+use crate::belief_subject::belief_subject_slot_tests::released_belief;
 use crate::dek::{DekProvider, LocalDevKms};
 use crate::journal_seal::journal_seal_tests::{open_row, sealed_row, slot_of};
 use crate::migrate::IntoAmError;
@@ -37,15 +38,11 @@ fn has_slot(kms: &LocalDevKms, name: &str) -> bool {
 
 /// A belief the way v0.2.3 stored one written without `subject_id`, plus a
 /// journal copy sealed under its generated subject.
-fn write_v0_2_3<S: BeliefStore + SyncStore>(
-    store: &S,
-    kms: &dyn DekProvider,
-    bank: &str,
-) -> BeliefObject {
+fn write_v0_2_3(store: &impl SlotStore, kms: &dyn DekProvider, bank: &str) -> BeliefObject {
     let mut belief = mk_belief(&unique("bel-gen"), bank, "");
     belief.proposition = format!("{} {}", belief.proposition, unique("n"));
     belief.subject_id = format!("belief:{}", belief.proposition);
-    store.create_belief(&belief, "agent").unwrap();
+    released_belief(store, &belief);
     let payload = json!({"id": belief.id, "subject_id": belief.subject_id, "proposition": belief.proposition});
     let row = sealed_row(kms, bank, &unique("m-bel"), &belief.subject_id, &payload);
     store.journal_append(&row).unwrap();
