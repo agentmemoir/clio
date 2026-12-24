@@ -134,8 +134,11 @@ clio compliance inventory --copy "$CLIO_EXPORT_ROOT/s1-bundle.json"
 
 A bank seals the content of a subject with one key slot: a slot of that bank and subject alone, or the shared slot of the subject id, which several banks can use. The evidence for this section is the code and the shipped tests, not a local run.
 
-- The first write of a subject in a bank creates a slot of that bank and subject.
-- Data stored before this release keeps the shared key of the subject until it is erased. Clio does not seal stored data again. A bank that already holds items or beliefs of the subject under the shared key also keeps that key for its later writes.
+- The first write of a subject in a bank chooses the key slot of that bank. A bank keeps the shared key when it has no key row of its own for the subject and already holds an item or a belief of the subject, or a sync copy (the stored copy of a sync change) that the server sealed under the shared key, and that key is live. Any other bank gets a slot of that bank and subject.
+- Clio makes no key and refuses the write when the shared key or the key of the bank and subject is destroyed, or closed by an erasure. Before it makes a key for a bank and subject, it also refuses when the erasure journal denies the subject, for the shared key or for this bank, or cannot be read.
+- Data stored before this release keeps the shared key of the subject until it is erased or one of these two cases moves it. In each case Clio seals the data that the bank holds under the shared key again, with the key of that bank and subject:
+  - A denial from a sync peer that keeps the shared key live covers a bank that uses that key. The bank moves to a key of its own.
+  - A sync copy that the server sealed under the shared key is stored after the bank got a key of its own.
 - The erased marker is kept for each bank and subject. A write or a sync change checks the marker of the bank that it writes to. A bank with no key row of its own for the subject is closed when the shared key is erased: its write is refused as `erased_subject`.
 
 What an erasure in one bank covers depends on the slot that the bank uses:
