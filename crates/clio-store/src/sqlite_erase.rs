@@ -109,7 +109,7 @@ use crate::sqlite_erase_purge::{
     bank_has_persona_context, purge_bank, purge_persona_context, select_items,
     write_persona_erase_tombstone,
 };
-use crate::sqlite_erase_slot::{ErasureSlot, close_shared};
+use crate::sqlite_erase_slot::{ErasureSlot, close_shared, require_confirmed_banks};
 use crate::sqlite_erase_triples::{owned_copy_banks, purge_sync_copies};
 use crate::subject_slot::begin_subject_write;
 use clio_types::{AmError, ErrorCode};
@@ -168,9 +168,11 @@ impl ComplianceStore for SqliteStore {
         subject_id: &str,
         banks: &[String],
         deleted_at: &str,
+        key_destroyed: &mut bool,
     ) -> Result<(), AmError> {
+        let kms = self.kms.as_ref();
         self.with_secure_delete(|conn| {
-            close_shared(self.kms.as_ref(), conn, subject_id, banks, deleted_at)
+            close_shared(kms, conn, subject_id, banks, deleted_at, key_destroyed)
         })
     }
 
@@ -225,6 +227,7 @@ fn erase_subject_tx(
     let tx = begin_subject_write(conn, "erase begin")?;
     let key = ErasureSlot::resolve(&tx, spec.bank_id, spec.subject_id)?;
     require_denied_slot(spec.slot, &key.slot)?;
+    require_confirmed_banks(&tx, spec, &key.slot)?;
     require_sealing_key_store(
         store.kms.as_ref(),
         &key.slot,

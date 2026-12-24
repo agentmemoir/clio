@@ -34,12 +34,26 @@ use clio_types::{AmError, Bank, ErrorCode, OpContext};
 /// Each slot gets its own denial, marker, key destruction and ledger rows. A slot
 /// this request already finished is not erased again. A failure stops the run:
 /// the finished slots stay finished, and the outcome is `PROCESSING` when there
-/// is one, so the caller retries.
+/// is one, or when the shared key is lost already, so the caller retries. The
+/// store refuses a slot that a bank outside `banks` is on by then.
 ///
 /// # Errors
 /// Validation, authorisation, confirmation, journal, DEK, or storage failures
-/// before any slot is finished.
+/// before any key is destroyed.
 pub(crate) fn erase_banks(args: &EraseArgs<'_>, banks: &[String]) -> Result<EraseOutcome, AmError> {
+    erase_covered(args, banks, Some(banks))
+}
+
+/// [`erase_banks`], where `confirmed` is `None` for a call without a confirmed
+/// bank set.
+///
+/// # Errors
+/// As [`erase_banks`].
+pub(crate) fn erase_covered(
+    args: &EraseArgs<'_>,
+    banks: &[String],
+    confirmed: Option<&[String]>,
+) -> Result<EraseOutcome, AmError> {
     validate(args)?;
     authorize(args.ctx.actor)?;
     if !args.confirm {
@@ -69,6 +83,7 @@ pub(crate) fn erase_banks(args: &EraseArgs<'_>, banks: &[String]) -> Result<Eras
             "a key slot of one bank cannot be erased without the name of the bank",
         ));
     }
+    let mut shared_lost = false;
     if plan.close_shared {
         crate::erasure_journal::record_denial(
             args.journal_path,
@@ -76,27 +91,28 @@ pub(crate) fn erase_banks(args: &EraseArgs<'_>, banks: &[String]) -> Result<Eras
             None,
             banks,
         )?;
-        args.store
-            .close_shared_slot(args.subject_id, banks, args.timestamp)?;
+        let closed =
+            args.store
+                .close_shared_slot(args.subject_id, banks, args.timestamp, &mut shared_lost);
+        if let Err(err) = closed {
+            return unfinished(args, None, shared_lost, err);
+        }
     }
     let mut total: Option<EraseOutcome> = None;
     for held in &plan.slots {
         let ctx = bank_ctx(args, held);
         let args = EraseArgs { ctx: &ctx, ..*args };
+        let on_slot = banks_on(args.subject_id, held, &plan.slots, banks);
         let finished = plan.slots.len() > 1 && probe_slot(&args)?.finished();
         let erased = if finished {
-            refresh_slot(&args)
+            refresh_slot(&args, &on_slot)
         } else {
-            erase_slot(&args, &held.slot)
+            erase_slot(&args, &held.slot, &on_slot, confirmed)
         };
         let outcome = match (erased, total.take()) {
             (Ok(outcome), None) => outcome,
             (Ok(outcome), Some(done)) => fold(&done, outcome),
-            (Err(err), None) => return Err(err),
-            (Err(_), Some(done)) => EraseOutcome {
-                status: STATUS_PROCESSING.into(),
-                ..done
-            },
+            (Err(err), done) => return unfinished(&args, done, shared_lost, err),
         };
         if outcome.status != STATUS_COMPLETED {
             return Ok(outcome);
@@ -106,19 +122,61 @@ pub(crate) fn erase_banks(args: &EraseArgs<'_>, banks: &[String]) -> Result<Eras
     Ok(total.unwrap_or_else(|| completed_outcome(args, 0)))
 }
 
-/// Refresh the derived structures of every slot of a finished erasure, and repeat
-/// no destructive step.
+/// What a run that stopped at `err` answers: `PROCESSING` once a slot is finished
+/// or the shared key is lost, because an error would deny that loss.
+///
+/// # Errors
+/// `err` when no key is destroyed.
+fn unfinished(
+    args: &EraseArgs<'_>,
+    done: Option<EraseOutcome>,
+    shared_lost: bool,
+    err: AmError,
+) -> Result<EraseOutcome, AmError> {
+    let done = match done {
+        Some(done) => done,
+        None if shared_lost => completed_outcome(args, 0),
+        None => return Err(err),
+    };
+    Ok(EraseOutcome {
+        status: STATUS_PROCESSING.into(),
+        ..done
+    })
+}
+
+/// The covered banks on the slot of `held`: its bank alone for a slot of one
+/// bank, else every one of `banks` that brings no slot of its own to `slots`.
+fn banks_on(
+    subject_id: &str,
+    held: &SubjectBankSlot,
+    slots: &[SubjectBankSlot],
+    banks: &[String],
+) -> Vec<String> {
+    if held.slot != subject_id {
+        return vec![held.bank_id.clone()];
+    }
+    let own = |bank: &String| {
+        slots
+            .iter()
+            .any(|other| other.slot != subject_id && other.bank_id == *bank)
+    };
+    banks.iter().filter(|bank| !own(bank)).cloned().collect()
+}
+
+/// Refresh the derived structures of every slot of a finished erasure of `banks`,
+/// and repeat no destructive step.
 ///
 /// # Errors
 /// Storage failures.
 pub(crate) fn refresh_banks(
     args: &EraseArgs<'_>,
     slots: &[SubjectBankSlot],
+    banks: &[String],
 ) -> Result<EraseOutcome, AmError> {
     let mut total = completed_outcome(args, 0);
     for held in slots {
-        let ctx = bank_ctx(args, held);
-        total = fold(&total, refresh_slot(&EraseArgs { ctx: &ctx, ..*args })?);
+        let on_slot = banks_on(args.subject_id, held, slots, banks);
+        total = fold(&total, refresh_slot(args, &on_slot)?);
     }
     Ok(total)
 }
@@ -131,19 +189,18 @@ pub(crate) fn bank_ctx(args: &EraseArgs<'_>, held: &SubjectBankSlot) -> OpContex
     }
 }
 
-/// Detach the erased items of the bank and refresh its derived structures. The
-/// purge keeps the identity rows of the erased items, so they are read back here.
-fn refresh_slot(args: &EraseArgs<'_>) -> Result<EraseOutcome, AmError> {
-    let bank_id = args.ctx.bank.as_str();
-    let item_ids: Vec<String> = args
-        .store
-        .list_subject_items(bank_id, args.subject_id)?
-        .into_iter()
-        .map(|identity| identity.item_id)
-        .collect();
+/// Detach the erased items of the banks on one slot and refresh their derived
+/// structures. The purge keeps the identity rows of the erased items, so they are
+/// read back here.
+fn refresh_slot(args: &EraseArgs<'_>, banks: &[String]) -> Result<EraseOutcome, AmError> {
+    let mut item_ids = Vec::new();
+    for bank_id in banks {
+        let items = args.store.list_subject_items(bank_id, args.subject_id)?;
+        item_ids.extend(items.into_iter().map(|identity| identity.item_id));
+    }
     Ok(completed_outcome(
         args,
-        propagate(args.maint, bank_id, &item_ids),
+        propagate(args.maint, banks, &item_ids),
     ))
 }
 

@@ -141,8 +141,14 @@ pub fn erase_confirmed_request(
     })?;
     let record = row_to_record(&row)?;
     preflight_erase_request(args, &record, live_banks)?;
+    let steps = match probe_erasure_steps(args, live_banks) {
+        // No plan covers the confirmed banks: refused like the preflight,
+        // before any intent.
+        Err(err) if err.code == ErrorCode::Forbidden => return Err(err),
+        steps => steps,
+    };
     ensure_erasure_intent(events, &erasure_action_id(request_id), args)?;
-    let steps = probe_erasure_steps(args, live_banks)?;
+    let steps = steps?;
     run_erasure_steps(durable, events, peers, args, live_banks, &steps)
 }
 
@@ -280,7 +286,7 @@ pub(crate) fn run_erasure_steps(
     let mut outcome = if steps.only_refresh_remains() {
         // The irreversible work and the store work are done: refresh the
         // derived structures and never repeat a destructive step.
-        refresh_banks(args, &steps.slots)?
+        refresh_banks(args, &steps.slots, banks)?
     } else {
         erase_banks(args, banks)?
     };

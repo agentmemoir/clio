@@ -36,6 +36,8 @@ pub struct ErasurePlan {
     /// ([`crate::ComplianceStore::close_shared_slot`]) before the slots are
     /// erased.
     pub close_shared: bool,
+    /// Whether an erasure of every slot finds the shared key destroyed already.
+    pub shared_destroyed: bool,
 }
 
 impl ErasurePlan {
@@ -47,6 +49,7 @@ impl ErasurePlan {
                 slot: slot.to_owned(),
             }],
             close_shared: false,
+            shared_destroyed: false,
         }
     }
 }
@@ -56,14 +59,18 @@ impl ErasurePlan {
 /// `held` is every bank that holds the subject, and `own` the banks with a key
 /// row. When a bank has a slot of its own and `banks` covers every holder, all
 /// slots are erased: the shared slot is left to close, and each covered bank
-/// brings the slot it uses. Else it is the slot of `bank_id` alone.
+/// brings the slot it uses. Else it is the slot of `bank_id` alone, and every one
+/// of `banks` must use it.
+///
+/// # Errors
+/// [`ErrorCode::Forbidden`] when one slot would leave a covered bank out.
 pub(crate) fn plan(
     bank_id: &str,
     subject_id: &str,
     banks: &[String],
     held: &[SubjectBankSlot],
     own: &[SubjectBankSlot],
-) -> ErasurePlan {
+) -> Result<ErasurePlan, AmError> {
     let slot_of = |bank: &str| slot_of(subject_id, bank, own);
     let mut plan = ErasurePlan::one(bank_id, slot_of(bank_id));
     if own.iter().any(|row| row.slot != subject_id) && covers(banks, held) {
@@ -75,8 +82,10 @@ pub(crate) fn plan(
             }
         }
         plan.slots.sort_by_key(|used| used.slot != subject_id);
+    } else if banks.iter().any(|bank| slot_of(bank) != slot_of(bank_id)) {
+        return Err(uncovered());
     }
-    plan
+    Ok(plan)
 }
 
 /// The slot `bank` uses, where `own` is the banks with a key row.
@@ -98,7 +107,7 @@ fn covers(banks: &[String], held: &[SubjectBankSlot]) -> bool {
     held.iter().all(|holder| banks.contains(&holder.bank_id))
 }
 
-/// Refuse to close the shared slot when a bank outside `banks` holds the subject.
+/// Refuse when one of the banks in `held` is not one of `banks`.
 ///
 /// # Errors
 /// [`ErrorCode::Forbidden`] as above.
@@ -106,10 +115,14 @@ pub(crate) fn require_covered(banks: &[String], held: &[SubjectBankSlot]) -> Res
     if covers(banks, held) {
         return Ok(());
     }
-    Err(AmError::new(
+    Err(uncovered())
+}
+
+fn uncovered() -> AmError {
+    AmError::new(
         ErrorCode::Forbidden,
         "another bank started to hold the subject, so the erasure does not cover every bank",
-    ))
+    )
 }
 
 /// Refuse to erase `slot` when the denial was recorded for another one.

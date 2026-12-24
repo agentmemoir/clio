@@ -10,6 +10,7 @@
 //! - Every slot erased by one request, or the slot of one bank alone
 //! - A failed slot, its retry, and the slots finished before it
 //! - A first write of a new bank while the run is between two slots
+//! - The store fixture that `erase_slots_reach_tests` shares
 //!
 //! ## Does not own
 //! - Which slots a plan has, and the erasure of one slot (`clio-store`)
@@ -37,6 +38,9 @@ use clio_store::{
 };
 use clio_types::{Actor, AmError, Bank, ErrorCode, OpContext};
 use std::path::PathBuf;
+
+#[path = "erase_slots_reach_tests.rs"]
+mod erase_slots_reach_tests;
 
 const REQUEST: &str = "request";
 const SALT: [u8; 16] = [7; 16];

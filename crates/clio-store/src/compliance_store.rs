@@ -123,6 +123,10 @@ pub struct SubjectEraseSpec<'a> {
     /// The key slot the caller recorded a denial for. The erasure refuses when
     /// the bank uses another slot by then. `None` erases the slot it uses.
     pub slot: Option<&'a str>,
+    /// The banks the request was confirmed for. The erasure refuses when another
+    /// bank holds the subject under the slot by then. `None` erases the slot for
+    /// every bank on it.
+    pub banks: Option<&'a [String]>,
 }
 
 /// Content-free tombstone row as read back for verification.
@@ -222,7 +226,8 @@ pub trait ComplianceStore: Send + Sync {
     /// completion after a retry can report zero persona context rows.
     ///
     /// # Errors
-    /// Missing subject, a slot other than the one of the spec, validation,
+    /// Missing subject, a slot other than the one of the spec, a bank on the slot
+    /// outside the banks of the spec, validation,
     /// crypto, or storage failures.
     fn erase_subject(&self, spec: &SubjectEraseSpec<'_>) -> Result<SubjectEraseOutcome, AmError>;
 
@@ -260,16 +265,18 @@ pub trait ComplianceStore: Send + Sync {
     /// also when it has no row, so that no bank starts to use it while the other
     /// slots are erased, and blank every sync copy sealed under it. The key in it
     /// is destroyed here when none of `banks` uses the slot; else the erasure of
-    /// the bank that uses it destroys the key.
+    /// the bank that uses it destroys the key. `key_destroyed` is set once this
+    /// call destroyed the key, also when it returns an error.
     ///
     /// # Errors
-    /// [`ErrorCode::Forbidden`] when a bank outside `banks` holds the subject,
-    /// or a key-store or storage failure.
+    /// [`ErrorCode::Forbidden`] when a bank outside `banks` holds the subject, a
+    /// subject id that names a reserved slot, or a key-store or storage failure.
     fn close_shared_slot(
         &self,
         _subject_id: &str,
         _banks: &[String],
         _deleted_at: &str,
+        _key_destroyed: &mut bool,
     ) -> Result<(), AmError> {
         Ok(())
     }

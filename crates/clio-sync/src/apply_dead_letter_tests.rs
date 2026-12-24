@@ -315,6 +315,7 @@ fn a_refused_copy_of_an_erased_subject_keeps_no_content() {
             deleted_at: "2026-09-17T11:00:00Z",
             salt: &salt,
             slot: None,
+            banks: None,
         })
         .expect("erase");
 

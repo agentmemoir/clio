@@ -46,7 +46,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub(crate) const T: &str = "2026-06-01T00:00:00Z";
-
 pub(crate) use crate::export_dest_fixtures::{DestPath, dest_path};
 use crate::test_unique::unique;
 
@@ -300,6 +299,7 @@ pub(crate) fn seed(store: &SqliteStore, bank: &str) {
             deleted_at: T,
             salt: &rand::random::<[u8; 16]>(),
             slot: None,
+            banks: None,
         })
         .unwrap();
 }

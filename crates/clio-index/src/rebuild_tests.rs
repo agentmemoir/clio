@@ -227,6 +227,7 @@ fn an_erased_subject_counts_as_erased_not_damage() {
             deleted_at: "2026-01-02T00:00:00Z",
             salt: &salt,
             slot: None,
+            banks: None,
         })
         .unwrap();
     let err = store

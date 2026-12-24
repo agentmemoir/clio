@@ -62,6 +62,8 @@ pub(crate) struct ErasureSteps {
     pub(crate) states: Vec<ErasureStepStatus>,
     /// The shared slot is still to be closed before the slots are erased.
     pub(crate) close_shared: bool,
+    /// An erasure of every slot destroyed the shared key already.
+    pub(crate) shared_destroyed: bool,
 }
 
 impl ErasureSteps {
@@ -83,9 +85,11 @@ impl ErasureSteps {
 
     /// A key was destroyed or a purge committed, in any slot.
     pub(crate) fn effect_seen(&self) -> bool {
-        self.states
-            .iter()
-            .any(|state| state.key_destruction_done || state.sql_work_done)
+        self.shared_destroyed
+            || self
+                .states
+                .iter()
+                .any(|state| state.key_destruction_done || state.sql_work_done)
     }
 
     /// The committed purge of a slot names another subject.
@@ -100,7 +104,8 @@ impl ErasureSteps {
 /// `banks`.
 ///
 /// # Errors
-/// A store probe failure, so an unknown state never skips work.
+/// A plan that does not cover `banks`, or a store probe failure, so an unknown
+/// state never skips work.
 pub(crate) fn probe_erasure_steps(
     args: &EraseArgs<'_>,
     banks: &[String],
@@ -120,6 +125,7 @@ pub(crate) fn probe_erasure_steps(
         slots: plan.slots,
         states,
         close_shared: plan.close_shared,
+        shared_destroyed: plan.shared_destroyed,
     })
 }
 

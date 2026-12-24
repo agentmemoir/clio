@@ -68,6 +68,7 @@ fn the_probes_follow_the_erasure_of_the_bank() {
             deleted_at: "2026-09-17T11:00:00Z",
             salt: &salt,
             slot: None,
+            banks: None,
         })
         .unwrap();
 

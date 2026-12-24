@@ -143,18 +143,20 @@ pub(crate) fn an_own_slot_erasure_keeps_shared_copies<S: EraseStore>(open: Open<
 }
 
 /// With no row left, a sealed copy or a key in the slot is still content to
-/// erase. A subject with neither is unknown.
+/// erase, also a copy whose key this key store never had. A subject with neither
+/// is unknown.
 pub(crate) fn a_copy_or_a_key_is_content<S: EraseStore>(open: Open<'_, S>) {
-    for (copy, key) in [(true, true), (false, true), (false, false)] {
+    for (copy, key) in [(true, true), (true, false), (false, true), (false, false)] {
         let store = open(local_kms());
         let subject = unique("subject");
         if copy {
-            append(&store, &sealed(&store, "other", "id", &subject));
+            let sealing = if key { &store } else { &open(local_kms()) };
+            append(&store, &sealed(sealing, "other", "id", &subject));
         } else if key {
             store.keys().ensure_dek(&subject).unwrap();
         }
         let erased = store.erase_subject(&spec("empty", &subject, "request"));
-        if key {
+        if copy || key {
             assert_eq!(erased.unwrap().tombstones_written, 1);
             assert!(store.keys().dek_destroyed(&subject).unwrap());
             assert_eq!(copies(&store, "other"), (if copy { 2 } else { 0 }, 0));

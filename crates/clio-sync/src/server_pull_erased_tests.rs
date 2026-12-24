@@ -99,6 +99,7 @@ fn sync_goes_on_after_a_shared_erasure<S: Store + SyncStore + ComplianceStore + 
             deleted_at: STAMP,
             salt: &[7; 32],
             slot: None,
+            banks: None,
         })
         .expect("erase");
     // This copy was sealed before the erasure and is stored after it.

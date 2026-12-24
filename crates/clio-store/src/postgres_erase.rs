@@ -49,7 +49,9 @@ use crate::postgres_erase::persona_purge::{
     bank_has_persona_context, lock_persona_erase, purge_persona_context,
     write_persona_erase_tombstone,
 };
-use crate::postgres_erase::slot::{ErasureSlot, banks_on_slot, close_shared};
+use crate::postgres_erase::slot::{
+    ErasureSlot, banks_on_slot, close_shared, require_confirmed_banks,
+};
 use crate::postgres_erase::tombstone::insert_tombstone;
 use crate::postgres_erase::triple_purge::{owned_copy_banks, purge_sync_copies};
 use crate::postgres_memory::lock_subject_write_tx;
@@ -118,6 +120,7 @@ impl ComplianceStore for PostgresStore {
             let mut tx = client.transaction().am("erase begin")?;
             let key = ErasureSlot::lock(&mut tx, spec.bank_id, spec.subject_id)?;
             require_denied_slot(spec.slot, &key.slot)?;
+            require_confirmed_banks(&mut tx, spec, &key.slot)?;
             require_sealing_key_store(
                 self.kms.as_ref(),
                 &key.slot,
@@ -321,9 +324,11 @@ impl ComplianceStore for PostgresStore {
         subject_id: &str,
         banks: &[String],
         deleted_at: &str,
+        key_destroyed: &mut bool,
     ) -> Result<(), AmError> {
+        let kms = self.kms.as_ref();
         self.with_client(|client| {
-            close_shared(self.kms.as_ref(), client, subject_id, banks, deleted_at)
+            close_shared(kms, client, subject_id, banks, deleted_at, key_destroyed)
         })
     }
 

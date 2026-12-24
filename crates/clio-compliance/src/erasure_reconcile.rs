@@ -332,7 +332,12 @@ fn resume_erasure_action(
     // The confirmed set decides the slots, because an erasure that started has
     // already taken banks out of the live one.
     let banks = confirmed_banks(&record);
-    let steps = probe_erasure_steps(&args, &banks)?;
+    let steps = match probe_erasure_steps(&args, &banks) {
+        // The holders changed, so no plan covers the confirmed banks. Nothing
+        // is erased for a smaller set, and the other actions still run.
+        Err(err) if err.code == ErrorCode::Forbidden => return Ok(ResumeOutcome::Pending),
+        steps => steps?,
+    };
     let peer_rows = env.peers.load_for_request(request_id)?;
     if !peers_settled(&record, &peer_rows) {
         return Ok(ResumeOutcome::Pending);

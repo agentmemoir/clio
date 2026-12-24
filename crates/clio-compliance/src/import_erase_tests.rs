@@ -53,6 +53,7 @@ fn ciphertext_backup_import_rejects_erased_subject() {
             deleted_at: "2026-06-01T00:00:00Z",
             salt: &salt,
             slot: None,
+            banks: None,
         })
         .expect("erase subject");
 

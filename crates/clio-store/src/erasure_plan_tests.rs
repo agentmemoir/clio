@@ -47,14 +47,18 @@ fn a_plan_has_every_slot_only_when_every_holder_is_covered() {
     let holders = [held("a", "s"), held("b", "slot-b"), held("c", "slot-c")];
     let of = |banks: &[&str]| plan(banks[0], "s", &names(banks), &holders, &own);
 
-    let every = of(&["b", "a", "c"]);
+    let every = of(&["b", "a", "c"]).unwrap();
     assert!(every.close_shared);
     assert_eq!(every.slots, holders, "the shared slot goes first");
-    assert_eq!(of(&["b", "a"]), ErasurePlan::one("b", "slot-b"));
-    assert_eq!(of(&["a"]), ErasurePlan::one("a", "s"));
+    assert_eq!(of(&["b"]).unwrap(), ErasurePlan::one("b", "slot-b"));
+    assert_eq!(of(&["a"]).unwrap(), ErasurePlan::one("a", "s"));
+    // One slot would leave a covered bank out.
+    for banks in [["b", "a"], ["a", "b"], ["b", "c"]] {
+        assert_eq!(of(&banks).unwrap_err().code, ErrorCode::Forbidden);
+    }
 
     let shared = [held("a", "s"), held("b", "s")];
-    let one = plan("b", "s", &names(&["a", "b"]), &shared, &[]);
+    let one = plan("b", "s", &names(&["a", "b"]), &shared, &[]).unwrap();
     assert_eq!(one, ErasurePlan::one("b", "s"), "one slot needs no close");
 }
 
@@ -79,8 +83,13 @@ pub(crate) fn closing_the_shared_slot<S: EraseStore>(open: Open<'_, S>) {
     let of: Vec<&str> = slots.iter().map(|held| held.bank_id.as_str()).collect();
     assert_eq!(of, ["bank-a", "bank-b"]);
 
-    store.close_shared_slot(&subject, &banks, "t1").unwrap();
+    let mut lost = false;
+    store
+        .close_shared_slot(&subject, &banks, "t1", &mut lost)
+        .unwrap();
 
+    assert!(lost, "the caller knows of the lost key");
+    assert!(planned().shared_destroyed);
     assert!(store.keys().dek_destroyed(&subject).unwrap());
     assert_eq!(shared_refs(&store, &subject), ["shredded"]);
     let first = store.create_memory_item(&semantic("bank-new", &subject, "item"), "agent");
@@ -94,32 +103,45 @@ pub(crate) fn closing_the_shared_slot<S: EraseStore>(open: Open<'_, S>) {
     let store = open(local_kms());
     give_own_key(&store, "bank-a", &subject);
     let banks = names(&["bank-a"]);
-    store.close_shared_slot(&subject, &banks, "t1").unwrap();
+    store
+        .close_shared_slot(&subject, &banks, "t1", &mut lost)
+        .unwrap();
     let first = store.create_memory_item(&semantic("bank-new", &subject, "item"), "agent");
     assert_eq!(first.unwrap_err().code, ErrorCode::ErasedSubject);
 }
 
 /// A bank that started to hold the subject after the plan refuses the close, and
-/// a slot other than the denied one refuses the erasure. Neither changes a row.
+/// a slot other than the denied one, or a bank on the slot that was not confirmed,
+/// refuses the erasure. So does a reserved slot name. None changes a row.
 pub(crate) fn a_changed_holder_is_refused<S: EraseStore>(open: Open<'_, S>) {
     let store = open(local_kms());
     let subject = unique("subject");
-    give_own_key(&store, "bank-a", &subject);
-    for bank in ["bank-a", "bank-new"] {
+    let own = give_own_key(&store, "bank-a", &subject);
+    for bank in ["bank-a", "bank-b", "bank-new"] {
         let item = semantic(bank, &subject, "item");
         store.create_memory_item(&item, "agent").unwrap();
     }
-    let rows = ["bank-a", "bank-new"].map(|bank| store.bank_rows(bank));
+    let rows = ["bank-a", "bank-b", "bank-new"].map(|bank| store.bank_rows(bank));
 
-    let closed = store.close_shared_slot(&subject, &names(&["bank-a"]), "t1");
+    let mut lost = false;
+    let closed = store.close_shared_slot(&subject, &names(&["bank-a"]), "t1", &mut lost);
     assert_eq!(closed.unwrap_err().code, ErrorCode::Forbidden);
+    let reserved = store.close_shared_slot(&own, &names(&["bank-a"]), "t1", &mut lost);
+    assert_eq!(reserved.unwrap_err().code, ErrorCode::InvalidArgument);
+    assert!(!lost);
+    let confirmed = names(&["bank-a", "bank-b"]);
+    let uncovered = store.erase_subject(&SubjectEraseSpec {
+        banks: Some(&confirmed),
+        ..spec("bank-b", &subject, "request")
+    });
+    assert_eq!(uncovered.unwrap_err().code, ErrorCode::Forbidden);
     let erased = store.erase_subject(&SubjectEraseSpec {
         slot: Some(&subject),
         ..spec("bank-a", &subject, "request")
     });
     assert_eq!(erased.unwrap_err().code, ErrorCode::Forbidden);
 
-    let after = ["bank-a", "bank-new"].map(|bank| store.bank_rows(bank));
+    let after = ["bank-a", "bank-b", "bank-new"].map(|bank| store.bank_rows(bank));
     assert_eq!(after, rows);
     assert!(!store.keys().dek_destroyed(&subject).unwrap());
 }

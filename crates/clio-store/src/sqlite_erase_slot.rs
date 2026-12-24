@@ -28,7 +28,9 @@
 //! A bank with a slot of its own for the subject is erased alone. The shared
 //! slot covers every bank that has no other slot for the subject.
 
-use crate::compliance_store::{BankScopeStore, SubjectBankSlot, banks_under, with_request_bank};
+use crate::compliance_store::{
+    BankScopeStore, SubjectBankSlot, SubjectEraseSpec, banks_under, with_request_bank,
+};
 use crate::dek::DekProvider;
 use crate::erase_key::{destroy_slot, require_sealing_key_store};
 use crate::erase_sync_copies::CopyBanks;
@@ -228,6 +230,24 @@ fn holders(conn: &Connection, subject_id: &str) -> Result<Vec<SubjectBankSlot>, 
     Ok(held.into_iter().collect())
 }
 
+/// Refuse the erasure of `slot` when a bank outside the confirmed ones holds the
+/// subject under it.
+///
+/// # Errors
+/// The refusal, or storage failures.
+pub(crate) fn require_confirmed_banks(
+    conn: &Connection,
+    spec: &SubjectEraseSpec<'_>,
+    slot: &str,
+) -> Result<(), AmError> {
+    let Some(banks) = spec.banks else {
+        return Ok(());
+    };
+    let mut held = holders(conn, spec.subject_id)?;
+    held.retain(|holder| holder.slot == slot);
+    require_covered(banks, &held)
+}
+
 /// The SQLite body of [`crate::ComplianceStore::close_shared_slot`].
 ///
 /// # Errors
@@ -238,7 +258,9 @@ pub(crate) fn close_shared(
     subject_id: &str,
     banks: &[String],
     deleted_at: &str,
+    key_destroyed: &mut bool,
 ) -> Result<(), AmError> {
+    crate::bank_slot::refuse_bank_slot(kms, subject_id)?;
     let tx = begin_subject_write(conn, "erase close begin")?;
     require_covered(banks, &holders(&tx, subject_id)?)?;
     let own = bank_slots(&tx, &OWN_KEYS, subject_id)?;
@@ -250,7 +272,7 @@ pub(crate) fn close_shared(
     if shared_in_use(subject_id, banks, &own) {
         return Ok(());
     }
-    destroy_slot(kms, subject_id, key.already_shredded, &mut false)
+    destroy_slot(kms, subject_id, key.already_shredded, key_destroyed)
 }
 
 impl SqliteStore {
@@ -274,13 +296,13 @@ impl SqliteStore {
                 banks,
                 &holders(conn, subject_id)?,
                 &own,
-            );
+            )?;
             if plan.close_shared {
                 let shared = ErasureSlot::named(conn, subject_id, subject_id.to_owned())?;
+                plan.shared_destroyed = self.kms.dek_destroyed(subject_id)?;
                 plan.close_shared = !shared.already_shredded
                     || !sealed_copy_banks_sqlite(conn, subject_id)?.is_empty()
-                    || !(shared_in_use(subject_id, banks, &own)
-                        || self.kms.dek_destroyed(subject_id)?);
+                    || !(shared_in_use(subject_id, banks, &own) || plan.shared_destroyed);
             }
             Ok(plan)
         })

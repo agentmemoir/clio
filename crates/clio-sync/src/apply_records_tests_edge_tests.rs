@@ -251,6 +251,7 @@ fn persona_preference_erased_bank_dead_letters() {
             deleted_at: "2026-01-02T00:00:00Z",
             salt: &salt,
             slot: None,
+            banks: None,
         })
         .expect("erase");
     let m = mut_for(
