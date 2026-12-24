@@ -188,6 +188,26 @@ fn a_new_deployment_id_is_64_lowercase_hex_characters() {
     );
 }
 
+/// Tests elsewhere confirm erasures, which write the journal this process
+/// resolves, so `.cargo/config.toml` points the data directory of a test run away
+/// from the one this machine's own Clio uses.
+#[test]
+fn a_test_process_does_not_resolve_the_default_journal() {
+    let process = |key: &str| std::env::var(key).ok();
+    let default = |key: &str| {
+        matches!(key, "HOME" | "XDG_DATA_HOME")
+            .then(|| process(key))
+            .flatten()
+    };
+
+    assert_ne!(
+        resolve_journal_path(&process).ok(),
+        resolve_journal_path(&default).ok(),
+        "this test process resolves the machine's own erasure journal; run it through cargo, or \
+         set CLIO_DATA_DIR to a scratch directory"
+    );
+}
+
 #[test]
 fn each_minted_deployment_id_is_a_fresh_value() {
     assert_ne!(

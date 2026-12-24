@@ -1,0 +1,1 @@
+Tests and `cargo run` started from a source checkout now keep their data under `target/clio-data` unless `CLIO_DATA_DIR` is set, so a test run no longer writes the erasure journal at the default location of the machine.
