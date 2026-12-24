@@ -84,9 +84,10 @@ fn an_archive_without_a_key_member_fails_closed() {
     let classified = classify_archive(&salt, &built.path, &built.manifest).expect("classify");
 
     assert!(
-        classified
-            .members
-            .contains(&MemberFacts::UnprovenKey { subject_hash: hash }),
+        classified.members.contains(&MemberFacts::UnprovenKey {
+            subject_hash: hash,
+            bank: None
+        }),
         "{:?}",
         classified.members
     );
@@ -135,6 +136,7 @@ fn a_key_store_slot_with_a_usable_key_becomes_a_live_key() {
     assert!(
         classified.members.contains(&MemberFacts::LiveKey {
             subject_hash: expected,
+            bank: None,
         }),
         "{:?}",
         classified.members
@@ -194,6 +196,7 @@ fn a_payload_subject_key_id_with_a_usable_slot_becomes_a_live_key() {
     assert!(
         classified.members.contains(&MemberFacts::LiveKey {
             subject_hash: expected,
+            bank: None,
         }),
         "{:?}",
         classified.members
@@ -268,6 +271,7 @@ fn the_owner_of_a_stored_sync_copy_is_plain_content() {
         assert!(
             classified.members.contains(&MemberFacts::PlainContent {
                 subject_hash: clio_store::sha256_hex(&salt, subject),
+                bank: None,
             }),
             "{subject}: {:?}",
             classified.members

@@ -7,7 +7,7 @@
 //! Postgres COPY text dump table.
 //!
 //! ## Owns
-//! - `copy_column`, which yields one column's value from every row
+//! - `copy_rows`, which yields the values of the chosen columns of every row
 //! - `copy_unescape`, which undoes the COPY text escapes
 //!
 //! ## Does not own
@@ -26,21 +26,23 @@
 mod restore_authority_copy_tests;
 
 use super::ClassifyRefusal;
+use super::restore_authority_slots::Rows;
 use clio_types::{AmError, ErrorCode};
 use std::io::BufRead;
 
-/// The value of column `index` in every `COPY` text row that `reader` yields.
+/// The distinct values of the columns at `indexes` in the `COPY` text rows that
+/// `reader` yields.
 ///
 /// `COPY` text separates columns with a tab and rows with a newline, and
 /// escapes a control character or a backslash with a leading backslash. `\N`
-/// is SQL NULL and is skipped, and the `\.` end marker stops the read. A
-/// value that is not UTF-8 is refused: it cannot be the subject id it would be
-/// hashed as.
-pub(super) fn copy_column<R: BufRead>(
+/// is SQL NULL and reads as `None`, as does a column with no index or a row
+/// that ends before it, and the `\.` end marker stops the read. A value that is
+/// not UTF-8 is refused: it cannot be the subject id it would be hashed as.
+pub(super) fn copy_rows<R: BufRead, const N: usize>(
     mut reader: R,
-    index: usize,
-) -> Result<Vec<String>, ClassifyRefusal> {
-    let mut values = Vec::new();
+    indexes: [Option<usize>; N],
+) -> Result<Rows<N>, ClassifyRefusal> {
+    let mut rows = Rows::new();
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -59,13 +61,17 @@ pub(super) fn copy_column<R: BufRead>(
         if line == b"\\." {
             break;
         }
-        if let Some(value) = line.split(|&byte| byte == b'\t').nth(index)
-            && value != b"\\N"
-        {
-            values.push(copy_unescape(value)?);
+        let mut row = [const { None }; N];
+        for (at, value) in line.split(|&byte| byte == b'\t').enumerate() {
+            for (cell, index) in row.iter_mut().zip(indexes) {
+                if index == Some(at) && value != b"\\N" {
+                    *cell = Some(copy_unescape(value)?);
+                }
+            }
         }
+        rows.insert(row);
     }
-    Ok(values)
+    Ok(rows)
 }
 
 /// Undo the `COPY` text escapes in one value, which is UTF-8 text.

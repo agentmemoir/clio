@@ -117,7 +117,7 @@ pub fn journal_path(tag: &str) -> PathBuf {
 }
 
 /// One synthetic item: dual content, sealed under the subject's DEK on write.
-fn item(id: &str, subject: &str, gist: &str) -> MemoryItem {
+pub fn item(id: &str, subject: &str, gist: &str) -> MemoryItem {
     MemoryItem {
         id: id.to_owned(),
         bank_id: BANK.to_owned(),
@@ -335,9 +335,14 @@ pub enum Readback {
     Failed(String),
 }
 
-/// Read one item back and classify what happened.
+/// Read one item of [`BANK`] back and classify what happened.
 pub fn readback<S: Store + ?Sized>(store: &S, item_id: &str) -> Readback {
-    match store.get_memory_item(BANK, item_id) {
+    readback_in(store, BANK, item_id)
+}
+
+/// Read one item of `bank` back and classify what happened.
+pub fn readback_in<S: Store + ?Sized>(store: &S, bank: &str, item_id: &str) -> Readback {
+    match store.get_memory_item(bank, item_id) {
         Ok(Some(_)) => Readback::Readable,
         Ok(None) => Readback::Absent,
         Err(error) if error.code == ErrorCode::ErasedSubject => Readback::DestroyedKey,

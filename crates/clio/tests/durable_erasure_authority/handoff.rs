@@ -145,8 +145,8 @@ fn new_empty_initialization_refuses_an_existing_deployment_and_a_known_old_copy_
     assert_eq!(generation, 2, "the second denial advances the generation");
     let current = observe_journal("handoff-initialize-current", &journal);
     assert_eq!(current.generation, seeded.generation + 1);
-    assert!(current.is_denied(&denied_hash()));
-    assert!(current.is_denied(&subject_hash("subject-later")));
+    assert!(current.denies_slot(&denied_hash(), None));
+    assert!(current.denies_slot(&subject_hash("subject-later"), None));
 
     let new_host = prepare(&scratch, "new-host/erasure-journal.json");
     let handed = handoff(&journal, &new_host).expect("hand the current authority to the new host");

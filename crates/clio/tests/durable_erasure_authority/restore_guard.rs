@@ -58,6 +58,7 @@ fn a_denial_between_plan_and_placement_is_caught_by_the_locked_check() {
     let claim = claim_of(&journal);
     let member = MemberFacts::LiveKey {
         subject_hash: denied_hash(),
+        bank: None,
     };
     require_authority_at_plan(&journal, &claim, std::slice::from_ref(&member));
 
