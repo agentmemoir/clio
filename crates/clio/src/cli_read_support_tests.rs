@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - `run_state`/`run_open` runners over `run_with_state` and `run_verb`
+//! - `unique_subject`, for a test that erases through the journal of the host
 //! - In-process seeding helpers for items, tasks, failures, triples, beliefs,
 //!   and graph links
 //!
@@ -26,6 +27,16 @@ use std::sync::Arc;
 
 /// A timestamp used by every seed helper.
 pub(crate) const TS: &str = "2024-01-01T00:00:00Z";
+
+/// A subject of its own for each call: an erasure records the subject as denied
+/// in the journal of the host, and a denied subject cannot be written again.
+pub(crate) fn unique_subject(label: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    format!("{label}-{}-{nanos}", std::process::id())
+}
 
 pub(crate) fn tokens(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| (*arg).to_owned()).collect()

@@ -29,7 +29,7 @@
 //! forbids `unsafe_code`, so the override cannot be set in-process. The erasing
 //! tests here share `erase_journal_serial` to serialize on that journal.
 
-use super::subject_request_tools_tests::erase_journal_serial;
+use super::subject_request_tools_tests::{erase_journal_serial, unique_subject};
 use crate::runtime::{McpOpenOptions, McpState};
 use crate::write_tools::dispatch;
 use clio_compliance::subject_request_store_wiring::{record_to_row, row_to_record};
@@ -44,7 +44,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const BANK: &str = "subject-request-scenario-bank";
-const SUBJECT: &str = "subject-request-scenario-subject";
 const PEER_BANK: &str = "subject-request-scenario-peer-bank";
 
 /// Scratch directories so far, so no two tests share a database path.
@@ -327,26 +326,27 @@ fn subject_request_retry_after_a_failed_outcome_reconciles_on_reopen() {
 #[test]
 fn subject_request_partial_bank_scope_refuses_before_effects() {
     let s = state();
+    let subject = &unique_subject("subject-scenario-partial");
     let request = "req-scenario-partial";
-    store_item(&s, "itm-scenario-partial-a", SUBJECT, BANK);
+    store_item(&s, "itm-scenario-partial-a", subject, BANK);
     let started = call(
         &s,
         "subject_request_start",
-        json!({"bank": BANK, "kind": "erasure", "subject_id": SUBJECT, "request_id": request}),
+        json!({"bank": BANK, "kind": "erasure", "subject_id": subject, "request_id": request}),
     );
     assert_eq!(started["ok"], json!(true), "{started}");
-    store_item(&s, "itm-scenario-partial-b", SUBJECT, PEER_BANK);
+    store_item(&s, "itm-scenario-partial-b", subject, PEER_BANK);
 
     let refused = call(
         &s,
         "subject_request_retry",
-        json!({"bank": BANK, "request_id": request, "subject_id": SUBJECT,
+        json!({"bank": BANK, "request_id": request, "subject_id": subject,
                "legal_basis": "GDPR_ART_17", "confirm": true}),
     );
     assert_eq!(refused["ok"], json!(false), "{refused}");
     assert_eq!(refused["code"], json!("forbidden"), "{refused}");
     assert!(
-        !s.compliance.subject_dek_destroyed(BANK, SUBJECT).unwrap(),
+        !s.compliance.subject_dek_destroyed(BANK, subject).unwrap(),
         "a refused partial-bank erasure destroys no key"
     );
     assert!(
@@ -366,14 +366,15 @@ fn subject_request_partial_bank_scope_refuses_before_effects() {
 fn subject_request_authorized_scope_with_an_offline_peer_stays_pending() {
     let _serial = erase_journal_serial();
     let s = state();
+    let subject = &unique_subject("subject-scenario-offline-peer");
     let request = "req-scenario-offline-peer";
     let peer = PEER_BANK;
-    store_item(&s, "itm-scenario-offline-a", SUBJECT, BANK);
-    store_item(&s, "itm-scenario-offline-b", SUBJECT, PEER_BANK);
+    store_item(&s, "itm-scenario-offline-a", subject, BANK);
+    store_item(&s, "itm-scenario-offline-b", subject, PEER_BANK);
     let started = call(
         &s,
         "subject_request_start",
-        json!({"bank": BANK, "kind": "erasure", "subject_id": SUBJECT, "request_id": request}),
+        json!({"bank": BANK, "kind": "erasure", "subject_id": subject, "request_id": request}),
     );
     assert_eq!(started["ok"], json!(true), "{started}");
     add_pending_peer(&s, request, peer);
@@ -382,7 +383,7 @@ fn subject_request_authorized_scope_with_an_offline_peer_stays_pending() {
     let ran = call(
         &s,
         "subject_request_retry",
-        json!({"bank": BANK, "request_id": request, "subject_id": SUBJECT,
+        json!({"bank": BANK, "request_id": request, "subject_id": subject,
                "legal_basis": "GDPR_ART_17", "confirm": true}),
     );
     assert_eq!(ran["ok"], json!(true), "{ran}");
@@ -426,7 +427,7 @@ fn subject_request_authorized_scope_with_an_offline_peer_stays_pending() {
     let retried = call(
         &s,
         "subject_request_retry",
-        json!({"bank": BANK, "request_id": request, "subject_id": SUBJECT,
+        json!({"bank": BANK, "request_id": request, "subject_id": subject,
                "legal_basis": "GDPR_ART_17", "confirm": true}),
     );
     assert_eq!(retried["ok"], json!(true), "{retried}");
