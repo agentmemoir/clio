@@ -167,6 +167,15 @@
       "candidate_sha256": "385c0af9d566f64cd2f0427c2cc01e4543d502a8eb4649dd65b1a65e898e5bb5",
       "max_bytes": 140790,
       "max_tokens": 30188
+    },
+    {
+      "decision_id": "mcp-erased-banks-output-2026-12-24",
+      "date": "2026-12-24",
+      "reason": "Decision: erased_banks is published in the MCP output schema of erase_request and subject_request_retry, and the schema token allowance is raised for it. The canonical tools array measures 140906 bytes and 30218 cl100k_base tokens: 116 bytes and 30 tokens above master's 140790 bytes and 30188 tokens. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "0640c492242041125d55234ae8e01260c0a73575",
+      "candidate_sha256": "503fe2a565520d156d97c850494243cf89725067d1dbb141643fdffb41f0b685",
+      "max_bytes": 140906,
+      "max_tokens": 30218
     }
   ]
 }
