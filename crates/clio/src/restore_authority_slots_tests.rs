@@ -32,6 +32,10 @@ const TAG: &str = "tag-1";
 const SUBJECT: &str = "s";
 
 type Verdict = Result<(), AuthorityRefusal>;
+/// The bank a denial names, and the banks it lists.
+type Denial<'a> = (Option<&'a str>, &'a [&'a str]);
+/// One payload table: its name, its columns, and its rows.
+type Table = (&'static str, &'static [&'static str], Vec<Vec<String>>);
 
 /// What one archive holds. The subject is always [`SUBJECT`].
 #[derive(Clone, Copy, Default)]
@@ -56,8 +60,8 @@ fn own_slot(bank: &str) -> String {
 }
 
 impl Contents {
-    /// The rows of each payload table: its name, its columns, and its values.
-    fn tables(&self) -> [(&'static str, &'static [&'static str], Vec<Vec<String>>); 3] {
+    /// The payload tables.
+    fn tables(&self) -> [Table; 3] {
         let items = self.items.iter().map(|bank| [*bank, SUBJECT]);
         let rows = self
             .rows
@@ -117,7 +121,7 @@ impl Contents {
     }
 
     /// The verdict on a SQLite archive of these contents.
-    fn sqlite(&self, denial: (Option<&str>, &[&str])) -> Verdict {
+    fn sqlite(&self, denial: Denial) -> Verdict {
         let scratch = Scratch::new("slots-sqlite");
         let salt = deployment_salt(&scratch);
         let mut statements = Vec::new();
@@ -145,7 +149,7 @@ impl Contents {
     }
 
     /// The verdict on a Postgres archive of these contents.
-    fn postgres(&self, denial: (Option<&str>, &[&str])) -> Verdict {
+    fn postgres(&self, denial: Denial) -> Verdict {
         let scratch = Scratch::new("slots-postgres");
         let salt = deployment_salt(&scratch);
         let tables = self.tables().map(|(table, columns, rows)| {
@@ -167,7 +171,7 @@ fn verdict(
     salt: &[u8],
     archive: &std::path::Path,
     manifest: &clio_backup::BackupManifest,
-    (bank, banks): (Option<&str>, &[&str]),
+    (bank, banks): Denial,
 ) -> Verdict {
     let hash = clio_store::sha256_hex(salt, SUBJECT);
     let mut journal = journal_denying(salt, &hash);
@@ -187,13 +191,13 @@ fn verdict(
     )
 }
 
-const OF_A: (Option<&str>, &[&str]) = (Some("a"), &["a"]);
-const OF_B: (Option<&str>, &[&str]) = (Some("b"), &["b"]);
-const SHARED_IN_A: (Option<&str>, &[&str]) = (None, &["a"]);
-const SHARED_IN_B: (Option<&str>, &[&str]) = (None, &["b"]);
+const OF_A: Denial = (Some("a"), &["a"]);
+const OF_B: Denial = (Some("b"), &["b"]);
+const SHARED_IN_A: Denial = (None, &["a"]);
+const SHARED_IN_B: Denial = (None, &["b"]);
 
 /// Assert the verdict on `contents` for each denial, over both archive kinds.
-fn assert_verdicts(contents: Contents, cases: &[((Option<&str>, &[&str]), Verdict)]) {
+fn assert_verdicts(contents: Contents, cases: &[(Denial, Verdict)]) {
     for (denial, expected) in cases {
         assert_eq!(contents.sqlite(*denial), *expected, "sqlite {denial:?}");
         assert_eq!(contents.postgres(*denial), *expected, "postgres {denial:?}");
