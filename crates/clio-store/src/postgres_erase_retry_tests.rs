@@ -277,8 +277,8 @@ fn postgres_erase_after_a_direct_key_loss_never_recreates_the_key_on_a_retry() {
     );
 }
 
-/// A duplicate erasure with the same request id is refused inside its own
-/// transaction, so it writes no second tombstone and adds no new key.
+/// A duplicate erasure with the same request id repeats without a second effect:
+/// it writes no second tombstone and adds no new key.
 #[test]
 fn postgres_duplicate_erase_creates_no_second_effect() {
     let Some(env) = open_pg() else {
@@ -295,8 +295,11 @@ fn postgres_duplicate_erase_creates_no_second_effect() {
     assert_eq!(tombstones.len(), 2, "{tombstones:?}");
     let key_rows = subject_key_rows(&env.store, &subject);
 
-    let duplicate = env.store.erase_subject(&spec(&bank, &subject, &request));
-    assert!(duplicate.is_err(), "{duplicate:?}");
+    let duplicate = env
+        .store
+        .erase_subject(&spec(&bank, &subject, &request))
+        .unwrap();
+    assert_eq!(duplicate.tombstones_written, 0, "{duplicate:?}");
 
     assert_eq!(
         env.store.read_tombstones(&bank, &request).unwrap().len(),
@@ -316,7 +319,7 @@ fn postgres_duplicate_erase_creates_no_second_effect() {
 }
 
 /// Two concurrent erasures with the same request id leave exactly one key and
-/// one request ledger: whichever call loses the race rolls back whole.
+/// one request ledger: the call that comes second adds no row.
 #[test]
 fn postgres_concurrent_duplicate_erase_creates_one_key_and_one_ledger() {
     let Some(env) = open_pg() else {
@@ -339,13 +342,11 @@ fn postgres_concurrent_duplicate_erase_creates_one_key_and_one_ledger() {
             h2.join().expect("race thread two"),
         )
     });
-    let committed = usize::from(first.is_ok()) + usize::from(second.is_ok());
-    assert_eq!(
-        committed, 1,
-        "one racing call commits: {first:?} / {second:?}"
-    );
+    let mut written = [first, second].map(|outcome| outcome.unwrap().tombstones_written);
+    written.sort_unstable();
+    assert_eq!(written, [0, 2], "one racing call writes the ledger");
 
-    // Verify on a fresh connection: the loser's transaction left nothing.
+    // Verify on a fresh connection: the second call left nothing.
     let verify =
         PostgresStore::open(env.scoped.url(), Arc::clone(&env.kms)).expect("open verify store");
     let key_rows = subject_key_rows(&verify, &subject);

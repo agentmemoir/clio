@@ -226,6 +226,7 @@ fn an_erased_subject_counts_as_erased_not_damage() {
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: "2026-01-02T00:00:00Z",
             salt: &salt,
+            slot: None,
         })
         .unwrap();
     let err = store

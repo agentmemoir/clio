@@ -120,6 +120,9 @@ pub struct RetryReport {
     pub effects_before: usize,
     /// The request's committed erasure tombstones after the retry.
     pub effects_after: usize,
+    /// The banks of the request whose key for the subject is destroyed.
+    #[serde(default)]
+    pub erased_banks: Vec<String>,
 }
 
 /// Fold one stored record, its copy rows, and its peer rows into a report.

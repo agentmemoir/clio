@@ -25,11 +25,14 @@
 use crate::compliance_store::ComplianceStore;
 use crate::compliance_store::erase_crash_window_fixtures::DestroyWindow;
 use crate::embedding_space::embedding_space_pg_space_tests::base_url;
+use crate::erase_ledger::erase_ledger_tests as ledger;
 use crate::erase_test_support::{local_kms, spec, unique};
+use crate::erasure_plan::erasure_plan_tests as plans;
 use crate::pg_scoped_schema::ScopedSchema;
 use crate::postgres::PostgresStore;
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{connect, session_of};
+use crate::sealed_copies::sealed_copies_tests as sealed;
 use crate::sqlite_erase_slot::sqlite_erase_slot_copies_tests as copies;
 use crate::sqlite_erase_slot::sqlite_erase_slot_fixtures::{EraseStore, Open, fill};
 use crate::sqlite_erase_slot::sqlite_erase_slot_tests as slots;
@@ -132,19 +135,54 @@ fn a_sync_copy_is_erasable_from_its_own_bank_only() {
 }
 
 #[test]
+fn each_bank_of_one_request_has_its_own_ledger() {
+    run(ledger::one_ledger_for_each_bank);
+}
+
+#[test]
+fn a_repeat_over_a_ledger_of_an_earlier_build_adds_no_row() {
+    run(ledger::a_repeat_over_an_earlier_ledger);
+}
+
+#[test]
+fn a_shared_erasure_blanks_shared_copies_in_a_bank_with_its_own_slot() {
+    run(sealed::shared_copies_in_an_own_slot_bank);
+}
+
+#[test]
+fn an_erasure_of_one_bank_keeps_copies_under_the_shared_slot() {
+    run(sealed::an_own_slot_erasure_keeps_shared_copies);
+}
+
+#[test]
+fn a_sealed_copy_or_a_held_key_is_erasable_without_rows() {
+    run(sealed::a_copy_or_a_key_is_content);
+}
+
+#[test]
+fn a_closed_shared_slot_takes_no_first_write() {
+    run(plans::closing_the_shared_slot);
+}
+
+#[test]
+fn a_new_holder_or_a_changed_slot_is_refused() {
+    run(plans::a_changed_holder_is_refused);
+}
+
+#[test]
 fn a_push_after_an_erasure_sends_only_what_its_bank_still_reads() {
     run(copies::push_after_an_erasure);
 }
 
-/// Erase `subject` from `bank` through two stores at one time and return how
-/// many of the two reported success. A third session holds the subject lock
+/// Erase `subject` from `bank` through two stores at one time and return the
+/// tombstones each of the two wrote, in order of size. A third session holds the subject lock
 /// until both erasures wait for it, so neither ends before the other starts.
 fn erase_twice(
     stores: &[PostgresStore; 2],
     bank: &str,
     subject: &str,
     requests: [&str; 2],
-) -> usize {
+) -> [usize; 2] {
     let mut holder = connect();
     let mut tx = holder.transaction().unwrap();
     lock_subject_write_tx(&mut tx, subject).unwrap();
@@ -172,18 +210,19 @@ fn erase_twice(
         tx.commit().unwrap();
         let ended = erasures.map(|erasure| erasure.join().unwrap());
         assert_eq!(waiting, 2, "both erasures wait for the subject: {ended:?}");
-        ended.iter().filter(|outcome| outcome.is_ok()).count()
+        let mut written = ended.map(|outcome| outcome.unwrap().tombstones_written);
+        written.sort_unstable();
+        written
     })
 }
 
 /// Two erasures of one own slot at one time leave one marked row and one
 /// destroyed key, and the other bank keeps the subject. Two requests both
-/// succeed, each with its own ledger; one request sent twice succeeds once and
-/// has one ledger.
+/// write a ledger; one request sent twice has one ledger.
 #[test]
 fn two_erasures_of_one_own_slot_at_one_time_leave_one_result() {
     let _guard = crate::lock_pg_test();
-    for (requests, succeeded) in [(["first", "second"], 2), (["same", "same"], 1)] {
+    for (requests, ledgers) in [(["first", "second"], 2), (["same", "same"], 1)] {
         let schema = ScopedSchema::new(&base_url());
         let kms = local_kms();
         let open = || PostgresStore::open(schema.url(), Arc::clone(&kms)).unwrap();
@@ -198,9 +237,10 @@ fn two_erasures_of_one_own_slot_at_one_time_leave_one_result() {
         let rows = store.bank_rows("bank-b");
         let items = store.list_subject_items("bank-a", &subject).unwrap().len();
 
-        let ok = erase_twice(&racing, "bank-a", &subject, requests);
+        let written = erase_twice(&racing, "bank-a", &subject, requests);
 
-        assert_eq!(ok, succeeded, "{requests:?}");
+        let expected = if ledgers == 2 { items } else { 0 };
+        assert_eq!(written, [expected, items], "{requests:?}");
         let status = "SELECT status FROM subject_bank_keys WHERE bank_id = $1";
         assert_eq!(store.strings(status, "bank-a"), ["shredded"]);
         assert_eq!(shared_refs(&store, &subject), NO_REFS);

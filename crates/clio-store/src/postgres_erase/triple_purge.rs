@@ -31,6 +31,7 @@ use crate::erase_sync_copies::{CopyBanks, SyncErasure, UNKNOWN_JOURNAL, owner_un
 use crate::migrate::IntoAmError;
 use crate::push_watermark::without_entity;
 use clio_types::AmError;
+use postgres::GenericClient;
 use std::collections::BTreeSet;
 
 /// Delete the SPO triple rows carried by one item (issue 20).
@@ -70,30 +71,35 @@ pub(crate) fn purge_item_triples(
     })
 }
 
-/// Whether any sync copy of `bank_id` is the subject's. See
-/// `crate::sqlite_erase_triples::sync_copy_holds_subject`.
-pub(crate) fn sync_copy_holds_subject(
-    tx: &mut postgres::Transaction<'_>,
-    bank_id: &str,
+/// The banks among `banks` with a sync copy that is the subject's. See
+/// `crate::sqlite_erase_triples::owned_copy_banks`.
+pub(crate) fn owned_copy_banks(
+    client: &mut impl GenericClient,
+    banks: &CopyBanks,
     subject_id: &str,
-) -> Result<bool, AmError> {
-    let banks = CopyBanks::Only(bank_id.to_owned());
+) -> Result<BTreeSet<String>, AmError> {
     let erasure = SyncErasure::new(subject_id);
     let owned_by = erasure.owner_match();
-    let journaled = owned_journal_rows(tx, &banks)?
+    let mut held = owned_journal_rows(client, banks)?;
+    held.retain(|row| {
+        CopyOwner::decode(row.get(2)).is_some_and(|owner| owned_by(row.get(1), &owner))
+    });
+    let mut quarantined = dead_letters(client, banks)?;
+    quarantined.retain(|row| {
+        erasure.names_envelope(row.get(1), row.get(2))
+            || CopyOwner::decode(row.get(3)).is_some_and(|owner| owned_by(row.get(1), &owner))
+    });
+    Ok(held
         .iter()
-        .any(|row| CopyOwner::decode(row.get(2)).is_some_and(|owner| owned_by(row.get(1), &owner)));
-    Ok(journaled
-        || dead_letters(tx, &banks)?.iter().any(|row| {
-            erasure.names_envelope(row.get(1), row.get(2))
-                || CopyOwner::decode(row.get(3)).is_some_and(|owner| owned_by(row.get(1), &owner))
-        }))
+        .chain(&quarantined)
+        .map(|row| row.get(1))
+        .collect())
 }
 
 /// Mutation id, bank, and owner of every journal row of `banks` that records an
 /// owner.
 fn owned_journal_rows(
-    tx: &mut postgres::Transaction<'_>,
+    tx: &mut impl GenericClient,
     banks: &CopyBanks,
 ) -> Result<Vec<postgres::Row>, AmError> {
     let mut rows = tx
@@ -110,7 +116,7 @@ fn owned_journal_rows(
 /// Mutation id, bank, envelope, and recorded owner of every dead letter of
 /// `banks`.
 fn dead_letters(
-    tx: &mut postgres::Transaction<'_>,
+    tx: &mut impl GenericClient,
     banks: &CopyBanks,
 ) -> Result<Vec<postgres::Row>, AmError> {
     let mut rows = tx

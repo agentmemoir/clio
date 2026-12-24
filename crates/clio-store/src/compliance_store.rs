@@ -26,6 +26,7 @@
 //!
 //! Keep this module focused on the erasure persistence contract.
 
+use crate::erasure_plan::ErasurePlan;
 use crate::model::ItemIdentity;
 use clio_types::{AmError, ErrorCode};
 
@@ -102,32 +103,6 @@ pub(crate) fn validate_spec(
     Ok(())
 }
 
-/// The one refusal of an erasure whose key store never sealed the subject.
-pub(crate) const ERASE_KEY_STORE_REFUSAL: &str = "this key store holds no key for the subject, so the erasure cannot destroy it; erase through the key store that sealed the subject (CLIO_KMS_FILE)";
-
-/// Refuse an erasure when the database keeps a live key row for the slot it
-/// destroys but the key store in use holds no key in it.
-///
-/// Destroying an absent slot records a shred and reports success, while the
-/// key that sealed the subject stays in another key store (one database
-/// reached through two key-store paths) and the content stays readable there.
-/// A slot already marked shredded is not checked, so a retry after a shred
-/// stays idempotent.
-///
-/// # Errors
-/// [`ErrorCode::Forbidden`] with [`ERASE_KEY_STORE_REFUSAL`], or a key-store
-/// read failure.
-pub(crate) fn require_sealing_key_store(
-    kms: &dyn crate::DekProvider,
-    slot: &str,
-    live_key_row: bool,
-) -> Result<(), AmError> {
-    if live_key_row && !kms.dek_held(slot)? {
-        return Err(AmError::new(ErrorCode::Forbidden, ERASE_KEY_STORE_REFUSAL));
-    }
-    Ok(())
-}
-
 /// Inputs for one crypto-shred transaction.
 #[derive(Debug, Clone)]
 pub struct SubjectEraseSpec<'a> {
@@ -145,6 +120,9 @@ pub struct SubjectEraseSpec<'a> {
     pub deleted_at: &'a str,
     /// Deployment salt for the one-way tombstone hashes.
     pub salt: &'a [u8],
+    /// The key slot the caller recorded a denial for. The erasure refuses when
+    /// the bank uses another slot by then. `None` erases the slot it uses.
+    pub slot: Option<&'a str>,
 }
 
 /// Content-free tombstone row as read back for verification.
@@ -232,7 +210,8 @@ pub trait ComplianceStore: Send + Sync {
     ///
     /// Returns [`clio_types::ErrorCode::NotFound`] when the requesting bank has
     /// neither items, nor beliefs, nor sync copies of the subject, nor persona
-    /// context rows, and the slot it uses has no key record (no invalid
+    /// context rows, and the slot it uses has no key record, no key in the key
+    /// store, and no sync copy sealed under it in any bank (no invalid
     /// tombstone is written), also when another bank holds the subject under a
     /// slot of its own. Persona context is bank-scoped, so
     /// a bank holding persona context rows is treated as holding erasable
@@ -243,7 +222,8 @@ pub trait ComplianceStore: Send + Sync {
     /// completion after a retry can report zero persona context rows.
     ///
     /// # Errors
-    /// Missing subject, validation, crypto, or storage failures.
+    /// Missing subject, a slot other than the one of the spec, validation,
+    /// crypto, or storage failures.
     fn erase_subject(&self, spec: &SubjectEraseSpec<'_>) -> Result<SubjectEraseOutcome, AmError>;
 
     /// [`Self::erase_subject`] that also sets `key_destroyed` once this call
@@ -260,6 +240,38 @@ pub trait ComplianceStore: Send + Sync {
         _key_destroyed: &mut bool,
     ) -> Result<SubjectEraseOutcome, AmError> {
         self.erase_subject(spec)
+    }
+
+    /// The key slots an erasure from `bank_id` that covers `banks` destroys. A
+    /// store that does not override it knows only the shared slot.
+    ///
+    /// # Errors
+    /// Storage or key-store failures.
+    fn erasure_plan(
+        &self,
+        bank_id: &str,
+        subject_id: &str,
+        _banks: &[String],
+    ) -> Result<ErasurePlan, AmError> {
+        Ok(ErasurePlan::one(bank_id, subject_id))
+    }
+
+    /// The first step of an erasure of every slot: mark the shared slot shredded,
+    /// also when it has no row, so that no bank starts to use it while the other
+    /// slots are erased, and blank every sync copy sealed under it. The key in it
+    /// is destroyed here when none of `banks` uses the slot; else the erasure of
+    /// the bank that uses it destroys the key.
+    ///
+    /// # Errors
+    /// [`ErrorCode::Forbidden`] when a bank outside `banks` holds the subject,
+    /// or a key-store or storage failure.
+    fn close_shared_slot(
+        &self,
+        _subject_id: &str,
+        _banks: &[String],
+        _deleted_at: &str,
+    ) -> Result<(), AmError> {
+        Ok(())
     }
 
     /// True when the DEK `bank_id` uses for the subject has already been destroyed
@@ -287,7 +299,7 @@ pub trait ComplianceStore: Send + Sync {
 }
 
 /// One bank that holds a data subject, with the key slot it uses for it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SubjectBankSlot {
     /// Bank isolation key.
     pub bank_id: String,
@@ -309,20 +321,32 @@ pub trait BankScopeStore: Send + Sync {
     /// Storage failures.
     fn erase_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError>;
 
-    /// Every bank that holds the subject's items or beliefs under the key slot
-    /// `bank_id` uses, sorted. `bank_id` is in it only when it holds the subject;
-    /// the set is empty when no bank on that slot does.
+    /// Every bank that holds the subject under the key slot `bank_id` uses,
+    /// sorted. `bank_id` is in it only when it holds the subject; the set is
+    /// empty when no bank on that slot does. The slot of one bank gives that
+    /// bank alone.
     ///
     /// # Errors
     /// Storage failures.
     fn subject_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError>;
 
-    /// Every bank that holds the subject's items or beliefs, sorted, with the
-    /// key slot each one uses.
+    /// Every bank that holds the subject, sorted, with the key slot it holds it
+    /// under: its items or beliefs, or a key row of its own, live or erased. A
+    /// bank also holds the subject under the shared slot while a sync copy there
+    /// is sealed under that slot, or is the subject's and the erasure of that
+    /// slot covers it, so a bank with a slot of its own can be listed twice.
     ///
     /// # Errors
     /// Storage failures.
     fn subject_bank_slots(&self, subject_id: &str) -> Result<Vec<SubjectBankSlot>, AmError>;
+}
+
+/// The banks of `held` that hold the subject under `slot`, in the same order.
+pub(crate) fn banks_under(held: Vec<SubjectBankSlot>, slot: &str) -> Vec<String> {
+    held.into_iter()
+        .filter(|holder| holder.slot == slot)
+        .map(|holder| holder.bank_id)
+        .collect()
 }
 
 /// `banks` (sorted) with `bank_id` added once, still sorted.

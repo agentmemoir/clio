@@ -33,11 +33,40 @@ use crate::compliance_store::{
     ComplianceStore, ComplianceTombstoneView, SubjectEraseOutcome, SubjectEraseSpec, validate_spec,
 };
 use crate::erase_hash::sha256_hex;
+use crate::erase_ledger::{audit_id, old_audit_id, tombstone_id};
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
 use rusqlite::params;
 
 impl SqliteStore {
+    /// Run one erasure step with the connection's `secure_delete` enabled.
+    fn with_secure_delete<T>(
+        &self,
+        body: impl FnOnce(&mut Connection) -> Result<T, AmError>,
+    ) -> Result<T, AmError> {
+        self.with_conn(|conn| {
+            // Destroying the DEK makes every sealed body unreadable, but a
+            // DELETE only unlinks a row: SQLite leaves the freed pages' bytes in
+            // the file, where a copy of the database, a backup, or a volume
+            // snapshot would still read them. `secure_delete` overwrites what it
+            // frees, so the attestation is true at the byte level and not just
+            // at the row level. It is scoped to this call, which spans both
+            // erasure transactions (the store's connection lock is held for the
+            // whole call), and restored on the way out, so ordinary writes pay
+            // nothing for it.
+            let prior_secure_delete = read_secure_delete(conn)?;
+            conn.execute_batch("PRAGMA secure_delete = ON")
+                .am("erase enable secure_delete")?;
+            let done = body(conn);
+            let restored = write_secure_delete(conn, prior_secure_delete);
+            match (done, restored) {
+                (Ok(outcome), Ok(())) => Ok(outcome),
+                (Err(e), _) => Err(e),
+                (Ok(_), Err(e)) => Err(e),
+            }
+        })
+    }
+
     fn tombstones_where(
         &self,
         where_sql: &str,
@@ -69,16 +98,19 @@ impl SqliteStore {
         })
     }
 }
-use crate::erase_sync_copies::SyncErasure;
+use crate::erase_key::{destroy_slot, require_sealing_key_store};
+use crate::erase_sync_copies::{CopyBanks, SyncErasure};
+use crate::erasure_plan::{ErasurePlan, require_denied_slot};
 use crate::model::ItemIdentity;
+use crate::sealed_copies::{blank_sqlite, sealed_copy_banks_sqlite};
 use crate::sqlite_erase_fan_out::fan_out_banks;
 use crate::sqlite_erase_notes::purge_notes;
 use crate::sqlite_erase_purge::{
     bank_has_persona_context, purge_bank, purge_persona_context, select_items,
     write_persona_erase_tombstone,
 };
-use crate::sqlite_erase_slot::ErasureSlot;
-use crate::sqlite_erase_triples::{purge_sync_copies, sync_copy_holds_subject};
+use crate::sqlite_erase_slot::{ErasureSlot, close_shared};
+use crate::sqlite_erase_triples::{owned_copy_banks, purge_sync_copies};
 use crate::subject_slot::begin_subject_write;
 use clio_types::{AmError, ErrorCode};
 use rusqlite::Connection;
@@ -119,26 +151,26 @@ impl ComplianceStore for SqliteStore {
         key_destroyed: &mut bool,
     ) -> Result<SubjectEraseOutcome, AmError> {
         validate_spec(spec, self.kms().as_ref())?;
-        self.with_conn(|conn| {
-            // Destroying the DEK makes every sealed body unreadable, but a
-            // DELETE only unlinks a row: SQLite leaves the freed pages' bytes in
-            // the file, where a copy of the database, a backup, or a volume
-            // snapshot would still read them. `secure_delete` overwrites what it
-            // frees, so the attestation is true at the byte level and not just
-            // at the row level. It is scoped to this call, which spans both
-            // erasure transactions (the store's connection lock is held for the
-            // whole call), and restored on the way out, so ordinary writes pay
-            // nothing for it.
-            let prior_secure_delete = read_secure_delete(conn)?;
-            conn.execute_batch("PRAGMA secure_delete = ON")
-                .am("erase enable secure_delete")?;
-            let erased = erase_subject_tx(self, conn, spec, key_destroyed);
-            let restored = write_secure_delete(conn, prior_secure_delete);
-            match (erased, restored) {
-                (Ok(outcome), Ok(())) => Ok(outcome),
-                (Err(e), _) => Err(e),
-                (Ok(_), Err(e)) => Err(e),
-            }
+        self.with_secure_delete(|conn| erase_subject_tx(self, conn, spec, key_destroyed))
+    }
+
+    fn erasure_plan(
+        &self,
+        bank_id: &str,
+        subject_id: &str,
+        banks: &[String],
+    ) -> Result<ErasurePlan, AmError> {
+        self.plan_erasure(bank_id, subject_id, banks)
+    }
+
+    fn close_shared_slot(
+        &self,
+        subject_id: &str,
+        banks: &[String],
+        deleted_at: &str,
+    ) -> Result<(), AmError> {
+        self.with_secure_delete(|conn| {
+            close_shared(self.kms.as_ref(), conn, subject_id, banks, deleted_at)
         })
     }
 
@@ -192,7 +224,8 @@ fn erase_subject_tx(
 ) -> Result<SubjectEraseOutcome, AmError> {
     let tx = begin_subject_write(conn, "erase begin")?;
     let key = ErasureSlot::resolve(&tx, spec.bank_id, spec.subject_id)?;
-    crate::compliance_store::require_sealing_key_store(
+    require_denied_slot(spec.slot, &key.slot)?;
+    require_sealing_key_store(
         store.kms.as_ref(),
         &key.slot,
         key.key_exists && !key.already_shredded,
@@ -208,14 +241,18 @@ fn erase_subject_tx(
     let persona_context = bank_has_persona_context(&tx, spec.bank_id)?;
     // A dead-letter envelope whose plaintext the subject owns is erasable
     // content even with no other row of the subject here: the purge below
-    // blanks it and the shred marker refuses later writes. Only the requesting
-    // bank decides: a subject that another bank holds under a slot of its own is
-    // answered like an unknown one.
+    // blanks it and the shred marker refuses later writes. So are a key in the
+    // slot and a copy sealed under it, in any bank. Nothing else outside the
+    // requesting bank decides: a subject that another bank holds under a slot of
+    // its own is answered like an unknown one.
+    let own_copies = CopyBanks::Only(spec.bank_id.to_owned());
     if items.is_empty()
         && !holds_beliefs
         && !key.key_exists
         && !persona_context
-        && !sync_copy_holds_subject(&tx, spec.bank_id, spec.subject_id)?
+        && !store.kms.dek_held(&key.slot)?
+        && owned_copy_banks(&tx, &own_copies, spec.subject_id)?.is_empty()
+        && sealed_copy_banks_sqlite(&tx, &key.slot)?.is_empty()
     {
         return Err(AmError::new(
             ErrorCode::NotFound,
@@ -240,6 +277,9 @@ fn erase_subject_tx(
     // which no data-subject erasure destroys. Blank them while the erased ids
     // are still in hand.
     purge_sync_copies(&tx, &sync)?;
+    // A copy sealed under the slot itself is found by its envelope, also in a bank
+    // that has moved to a slot of its own: no key opens it from now on.
+    blank_sqlite(&tx, &key.slot)?;
     purge_notes(&tx, &sync, spec.bank_id)?;
 
     // Persona context is bank-scoped (persona rows carry no subject
@@ -272,26 +312,16 @@ fn erase_subject_tx(
     // for writes instead of leaving a destroyed key and no marker.
     tx.commit().am("erase purge commit")?;
 
-    // A KMS may refuse an already destroyed key, so a destroy error is
-    // tolerated only when the slot was marked shredded by an earlier attempt or
-    // by the erasure of another bank on it, and the probe finds no key.
-    let destroyed = store.kms.destroy_dek(&key.slot);
-    let key_gone = matches!(store.kms.dek_destroyed(&key.slot), Ok(true));
-    *key_destroyed = key_gone;
-    if let Err(err) = destroyed {
-        if !(key.already_shredded && key_gone) {
-            return Err(err);
-        }
-    } else if !key_gone {
-        return Err(AmError::new(
-            ErrorCode::Internal,
-            "DEK destruction probe did not observe a destroyed key",
-        ));
-    }
+    destroy_slot(
+        store.kms.as_ref(),
+        &key.slot,
+        key.already_shredded,
+        key_destroyed,
+    )?;
 
-    // The tombstone rows and the audit row commit only after the destroy, so a
-    // retry re-inserts them only when the previous attempt never committed them.
-    let tx = conn.transaction().am("erase ledger begin")?;
+    // The tombstone rows and the audit row commit only after the destroy. A
+    // repeat adds only the rows no earlier attempt of the request committed.
+    let tx = begin_subject_write(conn, "erase ledger begin")?;
 
     let subject_hash = sha256_hex(spec.salt, spec.subject_id);
     let mut item_ids = Vec::with_capacity(all_rows.len());
@@ -300,7 +330,7 @@ fn erase_subject_tx(
     let mut tombstones = 0usize;
     for row in &all_rows {
         let item_hash = sha256_hex(spec.salt, &row.item_id);
-        insert_tombstone(
+        tombstones += insert_tombstone(
             &tx,
             spec,
             &subject_hash,
@@ -314,11 +344,9 @@ fn erase_subject_tx(
         }
         item_ids.push(row.item_id.clone());
         item_hashes.push(item_hash);
-        tombstones += 1;
     }
     if all_rows.is_empty() {
-        insert_tombstone(&tx, spec, &subject_hash, None, None)?;
-        tombstones += 1;
+        tombstones += insert_tombstone(&tx, spec, &subject_hash, None, None)?;
     }
     let detail = serde_json::json!({
         "request_id": spec.request_id,
@@ -333,12 +361,15 @@ fn erase_subject_tx(
     tx.execute(
         "INSERT INTO audit_events (
             id, bank_id, operation, item_id, actor, detail_json, created_at
-         ) VALUES (?1, ?2, 'compliance_erase', NULL, 'system', ?3, ?4)",
+         ) SELECT ?1, ?2, 'compliance_erase', NULL, 'system', ?3, ?4
+         WHERE NOT EXISTS (
+            SELECT 1 FROM audit_events WHERE bank_id = ?2 AND id IN (?1, ?5))",
         params![
-            format!("ct-audit-{}-{}", spec.request_id, subject_hash),
+            audit_id(spec.bank_id, spec.request_id, &subject_hash),
             spec.bank_id,
             detail,
             spec.deleted_at,
+            old_audit_id(spec.request_id, &subject_hash),
         ],
     )
     .am("erase audit")?;
@@ -359,21 +390,27 @@ fn erase_subject_tx(
     })
 }
 
+/// Insert one tombstone, unless the ledger of the request in this bank has it:
+/// the row of the item, or for the subject any row. The columns decide, so a row
+/// an earlier build named differently counts. Returns the rows inserted.
 fn insert_tombstone(
     tx: &rusqlite::Transaction<'_>,
     spec: &SubjectEraseSpec<'_>,
     subject_hash: &str,
     item_hash: Option<&str>,
     category: Option<&str>,
-) -> Result<(), AmError> {
-    let suffix = item_hash.unwrap_or(subject_hash);
+) -> Result<usize, AmError> {
     tx.execute(
         "INSERT INTO compliance_tombstones (
             id, bank_id, request_id, legal_basis, subject_hash, item_id_hash,
             category, reason_code, deleted_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+         ) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+         WHERE NOT EXISTS (
+            SELECT 1 FROM compliance_tombstones
+            WHERE bank_id = ?2 AND request_id = ?3 AND subject_hash = ?5
+              AND (?6 IS NULL OR item_id_hash = ?6))",
         params![
-            format!("ct-{}-{}", spec.request_id, suffix),
+            tombstone_id(spec.bank_id, spec.request_id, subject_hash, item_hash),
             spec.bank_id,
             spec.request_id,
             spec.legal_basis,
@@ -384,8 +421,7 @@ fn insert_tombstone(
             spec.deleted_at,
         ],
     )
-    .am("tombstone insert")?;
-    Ok(())
+    .am("tombstone insert")
 }
 
 #[cfg(test)]

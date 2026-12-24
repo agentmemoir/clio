@@ -101,6 +101,11 @@ pub(crate) const BLANK_JOURNAL: &str = r#"UPDATE sync_mutations
       entity_id = CASE WHEN entity_kind IN ('assoc_edge', 'persona', 'task', 'failure')
         THEN '' ELSE entity_id END "#;
 
+/// The one journal row a reader found, for [`BLANK_JOURNAL`], while it still holds
+/// the content the reader saw.
+pub(crate) const READ_ROW: &str =
+    "WHERE bank_id = $1 AND sync_mutation_id = $2 AND content_sealed = $3";
+
 /// The persona journal rows of a bank that still hold a payload. A row a client
 /// recorded without content is not one.
 pub(crate) const PERSONA_JOURNAL: &str = r#"entity_kind = 'persona'
@@ -184,6 +189,14 @@ pub trait CopyOwnerStore {
     /// # Errors
     /// Storage failures.
     fn record_copy_owners(&self, table: CopyTable, copies: &[OwnedCopy]) -> Result<(), AmError>;
+
+    /// Blank a journal row that no longer opens because its key is destroyed,
+    /// while the row still holds the content `row` was read with. An erasure
+    /// blanks such a row itself, except one sealed before it and stored after it.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn blank_erased_row(&self, row: &SyncJournalRow) -> Result<(), AmError>;
 }
 
 #[cfg(test)]

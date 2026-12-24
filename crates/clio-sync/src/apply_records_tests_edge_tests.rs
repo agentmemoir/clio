@@ -250,6 +250,7 @@ fn persona_preference_erased_bank_dead_letters() {
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: "2026-01-02T00:00:00Z",
             salt: &salt,
+            slot: None,
         })
         .expect("erase");
     let m = mut_for(

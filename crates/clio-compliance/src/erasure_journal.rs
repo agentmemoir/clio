@@ -121,6 +121,22 @@ impl ErasureJournal {
             .iter()
             .any(|record| record.subject_hash == subject_hash && record.bank.as_deref() == bank)
     }
+
+    /// Whether this journal denies `subject_hash` for content of `bank`: the slot
+    /// of the bank is denied, or a denial of the shared slot covered the bank, so
+    /// a slot the bank got later does not clear it.
+    #[must_use]
+    pub fn denies_bank(&self, subject_hash: &str, bank: Option<&str>) -> bool {
+        self.denies_slot(subject_hash, bank)
+            || self.denials.iter().any(|record| {
+                record.subject_hash == subject_hash
+                    && record.bank.is_none()
+                    && record
+                        .banks
+                        .iter()
+                        .any(|covered| Some(covered.as_str()) == bank)
+            })
+    }
 }
 
 /// The classification of the owner-only journal path.

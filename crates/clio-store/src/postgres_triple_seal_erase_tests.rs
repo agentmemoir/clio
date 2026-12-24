@@ -137,6 +137,7 @@ fn erase_spec<'a>(bank: &'a str, subject: &'a str, request: &'a str) -> SubjectE
         reason_code: "COMPLIANCE_CRYPTO_SHRED",
         deleted_at: "2026-09-17T11:00:00Z",
         salt: &SALT[..],
+        slot: None,
     }
 }
 

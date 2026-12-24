@@ -91,6 +91,23 @@ fn a_denial_without_a_bank_answers_for_the_shared_slot_whatever_its_scope() {
 }
 
 #[test]
+fn a_shared_denial_answers_for_the_own_slot_of_a_covered_bank() {
+    let scratch = Scratch::new();
+    let released = body(&scratch, 1, &["subject-a"]);
+    write_raw(&scratch.journal(), released.as_bytes());
+    let probe = JournalDenialProbe::new(scratch.journal());
+    assert_eq!(probe.verdict("subject-a", Some("bank-a")), Denied);
+    assert_eq!(probe.verdict("subject-a", Some("bank-b")), Clear);
+    // The slot of the bank still gets a record of its own, once.
+    for _ in 0..2 {
+        let generation = probe
+            .record_denial("subject-a", Some("bank-a"), &["bank-a".to_owned()])
+            .expect("record the denial");
+        assert_eq!(generation, 2);
+    }
+}
+
+#[test]
 fn a_journal_of_an_unknown_version_is_unavailable_and_kept() {
     let scratch = Scratch::new();
     let probe = JournalDenialProbe::new(scratch.journal());

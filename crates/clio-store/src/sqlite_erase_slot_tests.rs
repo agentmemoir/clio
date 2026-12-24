@@ -26,10 +26,9 @@
 
 use super::sqlite_erase_slot_fixtures::{EraseStore, Open, fill, name_shared_slot};
 use crate::compliance_store::erase_crash_window_fixtures::{DestroyWindow, Scratch};
-use crate::compliance_store::{
-    ComplianceTombstoneView, ERASE_KEY_STORE_REFUSAL, SubjectEraseOutcome,
-};
+use crate::compliance_store::{ComplianceTombstoneView, SubjectEraseOutcome};
 use crate::dek::DekProvider;
+use crate::erase_key::ERASE_KEY_STORE_REFUSAL;
 use crate::erase_test_support::{local_kms, seed, spec, unique};
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::subject_slot_fixtures::{

@@ -282,8 +282,12 @@ impl SqliteStore {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_execute(&self, sql: &str) -> Result<(), AmError> {
+    /// A test-support call: a test in another crate that needs raw SQL.
+    ///
+    /// # Errors
+    /// The statement fails.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_execute(&self, sql: &str) -> Result<(), AmError> {
         self.with_conn(|conn| conn.execute_batch(sql).am("test_execute"))
     }
 

@@ -183,7 +183,7 @@ impl ErasureDenial for JournalDenialProbe {
             JournalState::Current(journal) if self.under_another_salt(&journal) => {
                 DenialVerdict::AuthorityUnavailable
             }
-            JournalState::Current(journal) if journal.denies_slot(&hash, bank) => {
+            JournalState::Current(journal) if journal.denies_bank(&hash, bank) => {
                 DenialVerdict::Denied
             }
             JournalState::Current(_) | JournalState::Missing => DenialVerdict::Clear,

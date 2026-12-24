@@ -314,6 +314,7 @@ fn a_refused_copy_of_an_erased_subject_keeps_no_content() {
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: "2026-09-17T11:00:00Z",
             salt: &salt,
+            slot: None,
         })
         .expect("erase");
 

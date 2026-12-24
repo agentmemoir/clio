@@ -34,6 +34,7 @@
 
 use crate::erase::EraseArgs;
 use crate::erasure_reconcile::{ErasureRetryEnv, reconcile_request_actions};
+use crate::erasure_step_probe::{committed_effects, erased_banks};
 use crate::local_review::{LocalReviewPage, LocalReviewQuery, authorize, review_local_events};
 use crate::subject_peer::{derived_peer_states, record_disposition, snapshot_peers};
 use crate::subject_request::{
@@ -229,8 +230,8 @@ pub fn close(
 
 /// Retry a confirmed erasure and report the effect counts it moved.
 ///
-/// `effects_before`/`effects_after` are committed erasure tombstones read
-/// around the retry; `action_id` names the action while it was pending.
+/// `effects_before`/`effects_after` are committed erasure tombstones of
+/// `live_banks` read around the retry; `action_id` names the action while it was pending.
 pub fn retry_erasure(
     env: &SubjectRequestEnv<'_>,
     ctx: &OpContext,
@@ -243,10 +244,7 @@ pub fn retry_erasure(
     let action = crate::erasure_retry::erasure_action_id(request_id);
     let pending = env.events.pending_actions()?;
     let action_id = pending.into_iter().find(|id| *id == action);
-    let effects_before = args
-        .store
-        .read_tombstones(args.ctx.bank.as_str(), request_id)?
-        .len();
+    let effects_before = committed_effects(args.store, live_banks, request_id)?;
     erase_from_durable_store(
         env.durable,
         env.events,
@@ -255,15 +253,12 @@ pub fn retry_erasure(
         args,
         live_banks,
     )?;
-    let effects_after = args
-        .store
-        .read_tombstones(args.ctx.bank.as_str(), request_id)?
-        .len();
     Ok(RetryReport {
         report: report_of(env, &load_record(env, request_id)?)?,
         action_id,
         effects_before,
-        effects_after,
+        effects_after: committed_effects(args.store, live_banks, request_id)?,
+        erased_banks: erased_banks(args.store, live_banks, args.subject_id)?,
     })
 }
 

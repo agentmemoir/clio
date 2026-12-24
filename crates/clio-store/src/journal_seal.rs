@@ -15,6 +15,7 @@
 //! - Building a journal row from a wire mutation (`clio-sync`'s `journal_row`)
 //! - The generated belief subject rule (`belief_subject`)
 //! - Key custody (`dek`)
+//! - Blanking the copies of a destroyed slot (`sealed_copies`)
 //!
 //! ## Boundary
 //!
@@ -39,6 +40,7 @@ use crate::copy_owner::BLANK_JOURNAL;
 use crate::dek::{CiphertextEnvelope, DekProvider, composite_row_id};
 use crate::migrate::IntoAmError;
 use crate::postgres_subject_slot::{live_subject_slot_postgres, lock_subject_writes_tx};
+pub(crate) use crate::sealed_copies::{blank_postgres, blank_sqlite};
 use crate::subject_slot::live_subject_slot_sqlite;
 use crate::sync_store::SyncStore;
 use clio_types::{AmError, ErrorCode};
@@ -342,45 +344,6 @@ fn reseal_batch(
     }
     tx.commit().am("journal reseal commit")?;
     Ok(changed)
-}
-
-/// The server-sealed journal rows still sealed under `slot`, whose key is
-/// destroyed. Their plain envelope names the slot. Each is blanked with the
-/// erasure's content-free marker.
-const SEALED_SQLITE: &str = "WHERE encrypted = 0 AND substr(content_sealed, 1, length(?1)) = ?1";
-const SEALED_POSTGRES: &str =
-    "WHERE encrypted = 0 AND substr(content_sealed, 1, length($1::text)) = $1::text";
-
-/// The head of an envelope sealed under `slot`.
-fn envelope_head(slot: &str) -> String {
-    format!(r#"{{"subject_id":{},"#, Value::from(slot))
-}
-
-/// Blank the [`SEALED_SQLITE`] rows inside the caller's transaction.
-///
-/// # Errors
-/// Storage failures.
-pub(crate) fn blank_sqlite(tx: &rusqlite::Transaction<'_>, slot: &str) -> Result<usize, AmError> {
-    tx.execute(
-        &format!("{BLANK_JOURNAL} {SEALED_SQLITE}"),
-        [envelope_head(slot)],
-    )
-    .am("journal blank")
-}
-
-/// Blank the [`SEALED_POSTGRES`] rows inside the caller's transaction.
-///
-/// # Errors
-/// Storage failures.
-pub(crate) fn blank_postgres(
-    tx: &mut postgres::Transaction<'_>,
-    slot: &str,
-) -> Result<u64, AmError> {
-    tx.execute(
-        &format!("{BLANK_JOURNAL} {SEALED_POSTGRES}"),
-        &[&envelope_head(slot)],
-    )
-    .am("journal blank")
 }
 
 #[cfg(test)]

@@ -159,12 +159,12 @@ fn with_events(base: &McpState, events: Arc<dyn LocalEventStore>) -> Arc<McpStat
 }
 
 #[allow(clippy::needless_pass_by_value)]
-pub(super) fn call(state: &McpState, name: &str, args: Value) -> Value {
+pub(crate) fn call(state: &McpState, name: &str, args: Value) -> Value {
     dispatch(state, name, &args)
 }
 
 /// Store one item for `subject` in `bank`, so an erasure has work to do.
-pub(super) fn store_item(state: &McpState, id: &str, subject: &str, bank: &str) {
+pub(crate) fn store_item(state: &McpState, id: &str, subject: &str, bank: &str) {
     let out = call(
         state,
         "store",

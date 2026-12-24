@@ -152,8 +152,12 @@ impl PostgresStore {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_execute(&self, sql: &str) -> Result<(), AmError> {
+    /// A test-support call: a test in another crate that needs raw SQL.
+    ///
+    /// # Errors
+    /// The statement fails.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_execute(&self, sql: &str) -> Result<(), AmError> {
         self.with_client(|client| client.batch_execute(sql).am("test_execute"))
     }
 

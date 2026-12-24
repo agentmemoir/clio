@@ -28,13 +28,19 @@
 //! A bank with a slot of its own for the subject is erased alone. The shared
 //! slot covers every bank that has no other slot for the subject.
 
-use crate::compliance_store::{BankScopeStore, SubjectBankSlot, with_request_bank};
+use crate::compliance_store::{BankScopeStore, SubjectBankSlot, banks_under, with_request_bank};
+use crate::dek::DekProvider;
+use crate::erase_key::{destroy_slot, require_sealing_key_store};
 use crate::erase_sync_copies::CopyBanks;
+use crate::erasure_plan::{ErasurePlan, plan, require_covered, shared_in_use};
 use crate::migrate::IntoAmError;
+use crate::sealed_copies::{blank_sqlite, sealed_copy_banks_sqlite};
 use crate::sqlite::SqliteStore;
-use crate::subject_slot::slot_in_use_sqlite;
+use crate::sqlite_erase_triples::owned_copy_banks;
+use crate::subject_slot::{begin_subject_write, slot_in_use_sqlite};
 use clio_types::AmError;
 use rusqlite::{Connection, Transaction, params};
+use std::collections::BTreeSet;
 
 /// The key slot one erasure destroys.
 pub(crate) struct ErasureSlot {
@@ -58,6 +64,11 @@ impl ErasureSlot {
         subject_id: &str,
     ) -> Result<Self, AmError> {
         let (slot, _) = slot_in_use_sqlite(conn, bank_id, subject_id)?;
+        Self::named(conn, subject_id, slot)
+    }
+
+    /// The slot `slot` of `subject_id` with the state of its key rows.
+    fn named(conn: &Connection, subject_id: &str, slot: String) -> Result<Self, AmError> {
         let (key_exists, already_shredded) = conn
             .query_row(
                 "SELECT COUNT(*) > 0, COALESCE(MIN(shredded), 0) FROM (
@@ -87,11 +98,10 @@ impl ErasureSlot {
         tables: &[&str],
         subject_id: &str,
     ) -> Result<Vec<String>, AmError> {
-        Ok(bank_slots(conn, tables, subject_id)?
-            .into_iter()
-            .filter(|held| held.slot == self.slot)
-            .map(|held| held.bank_id)
-            .collect())
+        Ok(banks_under(
+            bank_slots(conn, tables, subject_id)?,
+            &self.slot,
+        ))
     }
 
     /// The banks whose sync copies this erasure reads: the requesting bank for
@@ -108,18 +118,7 @@ impl ErasureSlot {
         if self.slot != subject_id {
             return Ok(CopyBanks::Only(bank_id.to_owned()));
         }
-        let mut stmt = conn
-            .prepare(
-                "SELECT bank_id FROM subject_bank_keys
-                 WHERE subject_id = ?1 AND slot <> ?1 AND shredded_at IS NULL",
-            )
-            .am("erase own slots prepare")?;
-        let own = stmt
-            .query_map(params![subject_id], |r| r.get(0))
-            .am("erase own slots query")?
-            .collect::<Result<_, _>>()
-            .am("erase own slots rows")?;
-        Ok(CopyBanks::Except(own))
+        shared_copy_banks(conn, subject_id)
     }
 
     /// Mark every key row of the slot shredded. The shared slot gets its
@@ -157,8 +156,12 @@ impl ErasureSlot {
     }
 }
 
-/// The tables whose rows make a bank a holder of a subject.
-const HOLDING_TABLES: [&str; 2] = ["items", "beliefs"];
+/// The tables whose rows make a bank a holder of a subject. A key row stays
+/// after an erasure, so a repeat finds the same banks.
+const HOLDING_TABLES: [&str; 3] = ["items", "beliefs", "subject_bank_keys"];
+
+/// The key rows of single banks alone.
+const OWN_KEYS: [&str; 1] = ["subject_bank_keys"];
 
 /// Every bank with rows of the subject in one of `tables`, sorted, with the
 /// slot it uses.
@@ -189,10 +192,102 @@ fn bank_slots(
     .am("erase bank set rows")
 }
 
+/// The banks whose sync copies an erasure of the shared slot reads: every bank
+/// without a live slot of its own.
+fn shared_copy_banks(conn: &Connection, subject_id: &str) -> Result<CopyBanks, AmError> {
+    let own = conn
+        .prepare(
+            "SELECT bank_id FROM subject_bank_keys
+             WHERE subject_id = ?1 AND slot <> ?1 AND shredded_at IS NULL",
+        )
+        .am("erase own slots prepare")?
+        .query_map(params![subject_id], |r| r.get(0))
+        .am("erase own slots query")?
+        .collect::<Result<_, _>>()
+        .am("erase own slots rows")?;
+    Ok(CopyBanks::Except(own))
+}
+
+/// Every bank that holds the subject, with the slot it holds it under. A bank
+/// with a slot of its own is listed under the shared slot too while an erasure
+/// of that slot blanks one of its sync copies.
+fn holders(conn: &Connection, subject_id: &str) -> Result<Vec<SubjectBankSlot>, AmError> {
+    let mut held: BTreeSet<_> = bank_slots(conn, &HOLDING_TABLES, subject_id)?
+        .into_iter()
+        .collect();
+    let owned = owned_copy_banks(conn, &shared_copy_banks(conn, subject_id)?, subject_id)?;
+    held.extend(
+        sealed_copy_banks_sqlite(conn, subject_id)?
+            .into_iter()
+            .chain(owned)
+            .map(|bank_id| SubjectBankSlot {
+                bank_id,
+                slot: subject_id.to_owned(),
+            }),
+    );
+    Ok(held.into_iter().collect())
+}
+
+/// The SQLite body of [`crate::ComplianceStore::close_shared_slot`].
+///
+/// # Errors
+/// As the trait method.
+pub(crate) fn close_shared(
+    kms: &dyn DekProvider,
+    conn: &mut Connection,
+    subject_id: &str,
+    banks: &[String],
+    deleted_at: &str,
+) -> Result<(), AmError> {
+    let tx = begin_subject_write(conn, "erase close begin")?;
+    require_covered(banks, &holders(&tx, subject_id)?)?;
+    let own = bank_slots(&tx, &OWN_KEYS, subject_id)?;
+    let key = ErasureSlot::named(&tx, subject_id, subject_id.to_owned())?;
+    require_sealing_key_store(kms, subject_id, key.key_exists && !key.already_shredded)?;
+    blank_sqlite(&tx, subject_id)?;
+    key.mark_shredded(&tx, subject_id, deleted_at)?;
+    tx.commit().am("erase close commit")?;
+    if shared_in_use(subject_id, banks, &own) {
+        return Ok(());
+    }
+    destroy_slot(kms, subject_id, key.already_shredded, &mut false)
+}
+
 impl SqliteStore {
+    /// The slots of one erasure. The shared slot counts as closed when it is
+    /// marked shredded, no copy is sealed under it, and its key is destroyed or
+    /// belongs to one of the slots still to erase.
+    ///
+    /// # Errors
+    /// Storage or key-store failures.
+    pub(crate) fn plan_erasure(
+        &self,
+        bank_id: &str,
+        subject_id: &str,
+        banks: &[String],
+    ) -> Result<ErasurePlan, AmError> {
+        self.with_conn(|conn| {
+            let own = bank_slots(conn, &OWN_KEYS, subject_id)?;
+            let mut plan = plan(
+                bank_id,
+                subject_id,
+                banks,
+                &holders(conn, subject_id)?,
+                &own,
+            );
+            if plan.close_shared {
+                let shared = ErasureSlot::named(conn, subject_id, subject_id.to_owned())?;
+                plan.close_shared = !shared.already_shredded
+                    || !sealed_copy_banks_sqlite(conn, subject_id)?.is_empty()
+                    || !(shared_in_use(subject_id, banks, &own)
+                        || self.kms.dek_destroyed(subject_id)?);
+            }
+            Ok(plan)
+        })
+    }
+
     /// The banks one erasure from `bank_id` covers: that bank plus every bank
-    /// that holds the subject's items or beliefs under the same slot, sorted.
-    /// The erasure transaction reads the same query, so the coordination seam
+    /// that holds the subject under the same slot, sorted. The coordination seam
     /// takes its live set from here and never from a separately configured
     /// list.
     ///
@@ -213,16 +308,13 @@ impl BankScopeStore for SqliteStore {
 
     fn subject_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError> {
         self.with_conn(|conn| {
-            ErasureSlot::resolve(conn, bank_id, subject_id)?.banks(
-                conn,
-                &HOLDING_TABLES,
-                subject_id,
-            )
+            let (slot, _) = slot_in_use_sqlite(conn, bank_id, subject_id)?;
+            Ok(banks_under(holders(conn, subject_id)?, &slot))
         })
     }
 
     fn subject_bank_slots(&self, subject_id: &str) -> Result<Vec<SubjectBankSlot>, AmError> {
-        self.with_conn(|conn| bank_slots(conn, &HOLDING_TABLES, subject_id))
+        self.with_conn(|conn| holders(conn, subject_id))
     }
 }
 

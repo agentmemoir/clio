@@ -18,9 +18,12 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::{ErasureStepStatus, probe_erasure_steps};
+use super::{ErasureStepStatus, probe_slot};
 use crate::erase::erase_tests::item;
+use crate::erase::{EraseArgs, EraseVecSink};
 use clio_store::{ComplianceStore, LocalDevKms, SqliteStore, Store, SubjectEraseSpec};
+use clio_types::{Actor, Bank, OpContext};
+use std::path::Path;
 use std::sync::Arc;
 
 #[test]
@@ -30,7 +33,24 @@ fn the_probes_follow_the_erasure_of_the_bank() {
     store
         .create_memory_item(&item("item", "bank", "subject"), "tester")
         .unwrap();
-    let probe = |bank| probe_erasure_steps(&store, bank, "subject", "request", &salt).unwrap();
+    let sink = EraseVecSink::default();
+    let probe = |bank: &str| {
+        probe_slot(&EraseArgs {
+            store: &store,
+            journal_path: Path::new("unused"),
+            maint: None,
+            ctx: &OpContext::new(Bank::new(bank), Actor::Harness),
+            subject_id: "subject",
+            legal_basis: "GDPR_ART_17",
+            request_id: "request",
+            reason_code: None,
+            confirm: true,
+            salt: &salt,
+            timestamp: "2026-09-17T11:00:00Z",
+            sink: &sink,
+        })
+        .unwrap()
+    };
     let step = |key_destruction_done, committed| ErasureStepStatus {
         key_destruction_done,
         sql_work_done: committed,
@@ -47,6 +67,7 @@ fn the_probes_follow_the_erasure_of_the_bank() {
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: "2026-09-17T11:00:00Z",
             salt: &salt,
+            slot: None,
         })
         .unwrap();
 

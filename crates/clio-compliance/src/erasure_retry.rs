@@ -39,7 +39,8 @@
 //!
 //! Keep this module focused on the confirmed-erasure retry contract.
 
-use crate::erase::{EraseArgs, EraseOutcome, authorize, erase_request, propagate};
+use crate::erase::{EraseArgs, EraseOutcome, authorize};
+use crate::erase_slots::{completed_outcome, erase_banks, refresh_banks};
 use crate::subject_bank_coordination::preflight_erase_request;
 use crate::subject_peer::{peer_row_settled, row_of};
 use crate::subject_request::SubjectRequestRecord;
@@ -47,7 +48,7 @@ use crate::subject_request_events::ProtectedAction;
 use crate::subject_request_store_wiring::{peer_row_closure_facts, row_to_record};
 use clio_store::{
     DurableRequestStore, LocalEventIntent, LocalEventState, LocalEventStore, LocalEventView,
-    PeerActionRow, PeerActionStore, sha256_hex,
+    PeerActionRow, PeerActionStore,
 };
 use clio_types::{AmError, ErrorCode};
 
@@ -80,7 +81,7 @@ pub(crate) fn request_id_of(action_id: &str) -> Option<&str> {
 
 // The durable step state and its probes live in `erasure_step_probe` and are
 // re-exported here so the retry's callers keep one path.
-pub(crate) use crate::erasure_step_probe::{ErasureStepStatus, probe_erasure_steps};
+pub(crate) use crate::erasure_step_probe::{ErasureSteps, probe_erasure_steps};
 
 /// Erase a confirmed request through its durable record, one durable intent,
 /// and only the steps that are still pending.
@@ -140,17 +141,9 @@ pub fn erase_confirmed_request(
     })?;
     let record = row_to_record(&row)?;
     preflight_erase_request(args, &record, live_banks)?;
-    let action_id = erasure_action_id(request_id);
-    ensure_erasure_intent(events, &action_id, args)?;
-    let bank_id = args.ctx.bank.as_str();
-    let steps = probe_erasure_steps(
-        args.store,
-        bank_id,
-        args.subject_id,
-        args.request_id,
-        args.salt,
-    )?;
-    run_erasure_steps(durable, events, peers, args, &action_id, steps)
+    ensure_erasure_intent(events, &erasure_action_id(request_id), args)?;
+    let steps = probe_erasure_steps(args, live_banks)?;
+    run_erasure_steps(durable, events, peers, args, live_banks, &steps)
 }
 
 /// Write the action's durable intent unless this action's event already exists.
@@ -259,8 +252,9 @@ fn peer_settled(record: &SubjectRequestRecord, peer_id: &str, rows: &[PeerAction
 
 /// Run the work a confirmed erasure still owes, then settle its event.
 ///
-/// The caller supplies the step probes it already read, so a retry never
-/// probes twice. A committed purge whose tombstones name another subject keeps
+/// The erasure covers `banks`, the confirmed set. The caller supplies the step
+/// probes it already read; a run over several slots reads each slot again, just
+/// before it, to pass over a finished one. A committed purge whose tombstones name another subject keeps
 /// the run pending with no outcome: the committed evidence binds the retry to
 /// the subject the purge ran for, so neither the refresh nor a destructive
 /// step may run for a subject it does not name. A hard effect error is
@@ -273,62 +267,31 @@ pub(crate) fn run_erasure_steps(
     events: &dyn LocalEventStore,
     peers: &dyn PeerActionStore,
     args: &EraseArgs<'_>,
-    action_id: &str,
-    steps: ErasureStepStatus,
+    banks: &[String],
+    steps: &ErasureSteps,
 ) -> Result<EraseOutcome, AmError> {
-    if steps.sql_work_done && !steps.purge_names_subject {
+    if steps.names_another_subject() {
         // The committed purge names another subject: settling would report
         // another subject's effect for this retry, and running the refresh or
         // the effect would touch work the committed evidence never named.
         // Stay pending; a resume naming the purged subject still settles.
         return Ok(pending_outcome(args));
     }
-    let bank_id = args.ctx.bank.as_str();
     let mut outcome = if steps.only_refresh_remains() {
         // The irreversible work and the store work are done: refresh the
-        // derived structures and never repeat a destructive step. The purge
-        // keeps the erased subject's identity rows, so they are read back and
-        // their memtree leaves detached before the refresh.
-        let item_ids: Vec<String> = args
-            .store
-            .list_subject_items(bank_id, args.subject_id)?
-            .into_iter()
-            .map(|identity| identity.item_id)
-            .collect();
-        let refreshed = propagate(args.maint, bank_id, &item_ids);
-        completed_outcome(args, refreshed)
+        // derived structures and never repeat a destructive step.
+        refresh_banks(args, &steps.slots)?
     } else {
-        erase_request(args)?
+        erase_banks(args, banks)?
     };
     if outcome.status != STATUS_COMPLETED {
         return Ok(outcome);
     }
-    if !settle_erasure(durable, events, peers, args.request_id, action_id)? {
+    let action_id = erasure_action_id(args.request_id);
+    if !settle_erasure(durable, events, peers, args.request_id, &action_id)? {
         outcome.status = STATUS_PROCESSING.into();
     }
     Ok(outcome)
-}
-
-/// The outcome a resumed pass reports when only the derived refresh ran.
-///
-/// The store work already committed, so its per-step counts are not recovered
-/// here and stay zero; the durable record remains the authority on the request
-/// itself.
-fn completed_outcome(args: &EraseArgs<'_>, memtree_nodes_refreshed: usize) -> EraseOutcome {
-    EraseOutcome {
-        status: STATUS_COMPLETED.into(),
-        request_id: args.request_id.into(),
-        subject_hash: sha256_hex(args.salt, args.subject_id),
-        shredded_at: args.timestamp.into(),
-        item_count: 0,
-        tombstones_written: 0,
-        vectors_purged: 0,
-        assoc_edges_purged: 0,
-        memtree_nodes_refreshed,
-        triples_purged: 0,
-        derived_items_purged: 0,
-        persona_context_rows_purged: 0,
-    }
 }
 
 /// The outcome a retry reports when the committed purge names another subject.
