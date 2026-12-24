@@ -1,2 +1,8 @@
 [build]
 warnings = "deny"
+
+# Everything cargo starts (tests and `cargo run` included) keeps its data under
+# target/, so a test that confirms an erasure cannot write the journal of the Clio
+# installed on this machine. An exported CLIO_DATA_DIR still wins.
+[env]
+CLIO_DATA_DIR = { value = "target/clio-data", relative = true }

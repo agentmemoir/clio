@@ -8,16 +8,15 @@
 //! membership facts.
 //!
 //! ## Owns
-//! - `classify_sqlite_payload`, `classify_key_store`, and `live_key_hashes`
-//! - `plain_content_facts`, which marks a subject whose content a dead-letter
-//!   envelope carries in plaintext as `MemberFacts::PlainContent` (the
-//!   Postgres dump read uses it too)
-//! - The read-only SQLite column reader `sqlite_column`, `sqlite_column_where`,
-//!   `column_present`, and `column_exists`
+//! - `sqlite_slot_rows`, `classify_sqlite_payload`, `classify_key_store`, and
+//!   `live_key_hashes`
+//! - The read-only SQLite reader `sqlite_rows`, `column_present`, and
+//!   `column_exists`
 //!
 //! ## Does not own
 //! - The archive's classification as a whole (`restore_authority` owns that)
 //! - The Postgres dump-table reads (`restore_authority_dump` owns those)
+//! - The slot a reference depends on (`restore_authority_slots` owns that)
 //!
 //! ## Boundary
 //!
@@ -26,16 +25,28 @@
 //!
 //! Keep this module focused on the SQLite side of one archive.
 
+use super::restore_authority_slots::{KeySlots, Rows};
 use super::{
-    ClassifyRefusal, KEY_COLUMN, KEY_SLOTS_TABLE, SUBJECT_ID_COLUMN, TOMBSTONE_HASH_COLUMN,
-    TOMBSTONE_TABLE, facts_from_hashes,
+    BANK_COLUMN, ClassifyRefusal, KEY_COLUMN, KEY_SLOTS_TABLE, SLOT_COLUMN,
+    SUBJECT_BANK_KEYS_TABLE, SUBJECT_ID_COLUMN, TOMBSTONE_HASH_COLUMN, TOMBSTONE_TABLE,
 };
 use clio_backup::ExtractedMember;
 use clio_compliance::MemberFacts;
 use clio_store::{STORE_BUSY_TIMEOUT, sha256_hex};
-use clio_types::{AmError, ErrorCode};
+use clio_types::{AmError, ErrorCode, names_subject_bank_slot};
 use std::collections::BTreeSet;
 use std::path::Path;
+
+/// The `subject_bank_keys` rows of a payload: bank id, subject id, slot. A
+/// payload of a release without the table has none.
+pub(super) fn sqlite_slot_rows(payload: &Path) -> Result<Rows<3>, ClassifyRefusal> {
+    sqlite_rows(
+        payload,
+        SUBJECT_BANK_KEYS_TABLE,
+        [BANK_COLUMN, SUBJECT_ID_COLUMN, SLOT_COLUMN],
+        "",
+    )
+}
 
 /// Classify a SQLite payload: its tombstones and every table's subject ids.
 ///
@@ -44,34 +55,35 @@ use std::path::Path;
 /// for every other table with a subject column (beliefs, task and failure
 /// records), so every table that carries one is read, not a named list: a
 /// table this classifier did not name would otherwise prove no subject at all.
-/// A stored sync copy has no subject column but can carry a subject's content in
-/// plaintext or under the sync key, so its owners are read from the dead-letter
-/// envelope itself and from the owner either table records.
+/// The bank of a row decides the key slot the reference depends on; a row
+/// without a bank depends on the shared slot. A stored sync copy has no subject
+/// column but can carry a subject's content in plaintext or under the sync key,
+/// so its owners are read from the dead-letter envelope itself and from the
+/// owner either table records.
 pub(super) fn classify_sqlite_payload(
     salt: &[u8],
     payload: &Path,
-    live: &BTreeSet<String>,
-    keys_present: bool,
+    slots: &KeySlots,
 ) -> Result<Vec<MemberFacts>, ClassifyRefusal> {
-    let mut hashes = BTreeSet::new();
-    for hash in sqlite_column(payload, TOMBSTONE_TABLE, TOMBSTONE_HASH_COLUMN)? {
-        if !hash.is_empty() {
-            hashes.insert(hash);
+    let mut references = BTreeSet::new();
+    let tombstones = [BANK_COLUMN, TOMBSTONE_HASH_COLUMN];
+    for [bank, hash] in sqlite_rows(payload, TOMBSTONE_TABLE, tombstones, "")? {
+        if let Some(hash) = hash.filter(|hash| !hash.is_empty()) {
+            references.insert((bank, hash));
         }
     }
     for table in subject_tables(payload)? {
-        for id in sqlite_column(payload, &table, SUBJECT_ID_COLUMN)? {
-            hashes.insert(sha256_hex(salt, &id));
+        for [bank, id] in sqlite_rows(payload, &table, [BANK_COLUMN, SUBJECT_ID_COLUMN], "")? {
+            if let Some(id) = id {
+                references.insert((bank, sha256_hex(salt, &id)));
+            }
         }
     }
-    let mut facts = facts_from_hashes(hashes, live, keys_present);
-    let mut owners = sqlite_column(payload, DEAD_LETTER_TABLE, OWNER_COLUMN)?;
-    owners.extend(sqlite_column(payload, JOURNAL_TABLE, OWNER_COLUMN)?);
-    facts.extend(plain_content_facts(
-        salt,
-        sqlite_column(payload, DEAD_LETTER_TABLE, ENVELOPE_COLUMN)?,
-        owners,
-    ));
+    let mut facts = slots.facts(references);
+    for table in [DEAD_LETTER_TABLE, JOURNAL_TABLE] {
+        let copies = [BANK_COLUMN, OWNER_COLUMN, ENVELOPE_COLUMN];
+        facts.extend(slots.plain_content_facts(salt, sqlite_rows(payload, table, copies, "")?));
+    }
     Ok(facts)
 }
 
@@ -89,30 +101,6 @@ pub(super) const DEAD_LETTER_TABLE: &str = "sync_dead_letter";
 
 /// The dead-letter column holding the whole quarantined mutation.
 pub(super) const ENVELOPE_COLUMN: &str = "envelope_json";
-
-/// One [`MemberFacts::PlainContent`] per distinct subject that owns a stored
-/// sync copy, by the rules the erasure blanks with: the plaintext content of a
-/// dead-letter envelope ([`clio_store::dead_letter_subjects`]) and the owner a
-/// row records ([`clio_store::CopyOwner`]).
-pub(super) fn plain_content_facts(
-    salt: &[u8],
-    envelopes: Vec<String>,
-    owners: Vec<String>,
-) -> Vec<MemberFacts> {
-    let owned = owners
-        .into_iter()
-        .filter_map(|owner| clio_store::CopyOwner::decode(Some(&owner)))
-        .flat_map(|owner| owner.subjects);
-    envelopes
-        .into_iter()
-        .flat_map(|envelope| clio_store::dead_letter_subjects(&envelope))
-        .chain(owned)
-        .map(|subject| sha256_hex(salt, &subject))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .map(|subject_hash| MemberFacts::PlainContent { subject_hash })
-        .collect()
-}
 
 /// Every table in the SQLite database at `path` that has a subject column.
 fn subject_tables(path: &Path) -> Result<Vec<String>, ClassifyRefusal> {
@@ -139,8 +127,9 @@ fn subject_tables(path: &Path) -> Result<Vec<String>, ClassifyRefusal> {
         .map_err(|error| sqlite_error(path, "sqlite_master", &error))
 }
 
-/// The subjects whose key slot in the archive's key store still carries a
-/// usable key, as deployment-wide subject hashes.
+/// The key slots of the archive's key store that still carry a usable key, by
+/// the salted hash of their name, or `None` when the archive carries no key
+/// member.
 ///
 /// A slot whose key column is unreadable is treated as live, so an archive that
 /// cannot be shown to have destroyed the key fails closed. A key member that
@@ -149,99 +138,129 @@ fn subject_tables(path: &Path) -> Result<Vec<String>, ClassifyRefusal> {
 pub(super) fn live_key_hashes(
     salt: &[u8],
     key: Option<&ExtractedMember>,
-) -> Result<BTreeSet<String>, ClassifyRefusal> {
+) -> Result<Option<BTreeSet<String>>, ClassifyRefusal> {
     let Some(key) = key else {
-        return Ok(BTreeSet::new());
+        return Ok(None);
     };
     let path = key.file.path();
     if !column_present(path, KEY_SLOTS_TABLE, SUBJECT_ID_COLUMN)? {
         return Err(ClassifyRefusal::KeyStoreUnreadable);
     }
-    let ids = if column_present(path, KEY_SLOTS_TABLE, KEY_COLUMN)? {
-        sqlite_column_where(
-            path,
-            KEY_SLOTS_TABLE,
-            SUBJECT_ID_COLUMN,
-            "key_b64 IS NOT NULL",
-        )?
+    let usable = if column_present(path, KEY_SLOTS_TABLE, KEY_COLUMN)? {
+        "key_b64 IS NOT NULL"
     } else {
-        sqlite_column(path, KEY_SLOTS_TABLE, SUBJECT_ID_COLUMN)?
+        ""
     };
-    Ok(ids.into_iter().map(|id| sha256_hex(salt, &id)).collect())
+    let ids = sqlite_rows(path, KEY_SLOTS_TABLE, [SUBJECT_ID_COLUMN], usable)?;
+    Ok(Some(
+        ids.into_iter()
+            .flatten()
+            .flatten()
+            .map(|id| sha256_hex(salt, &id))
+            .collect(),
+    ))
 }
 
-/// Classify the archive's key member: one fact per key slot id.
+/// Classify the archive's key member: the facts of every key slot.
+///
+/// A slot that a `subject_bank_keys` row names belongs to the bank and subject
+/// of that row. A slot whose name this key store made for a bank and subject,
+/// with no row, cannot be tied to a denial, so it is [`MemberFacts::Unknown`].
+/// The name must carry the store's own random tag: a released store may hold a
+/// subject whose id only looks like such a name. Every other slot is the shared
+/// slot of the subject it is named by.
 pub(super) fn classify_key_store(
     salt: &[u8],
     key: Option<&ExtractedMember>,
-    live: &BTreeSet<String>,
+    slots: &KeySlots,
 ) -> Result<Vec<MemberFacts>, ClassifyRefusal> {
     let Some(key) = key else {
         return Ok(vec![MemberFacts::None]);
     };
-    let mut hashes = BTreeSet::new();
-    for id in sqlite_column(key.file.path(), KEY_SLOTS_TABLE, SUBJECT_ID_COLUMN)? {
-        hashes.insert(sha256_hex(salt, &id));
+    let path = key.file.path();
+    let tag = sqlite_rows(path, "meta", ["value"], "key = 'bank_slot_tag'")?
+        .into_iter()
+        .flatten()
+        .flatten()
+        .next();
+    let owners = slots.owners();
+    let mut references = BTreeSet::new();
+    let mut unknown = Vec::new();
+    for id in sqlite_rows(path, KEY_SLOTS_TABLE, [SUBJECT_ID_COLUMN], "")?
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let slot = sha256_hex(salt, &id);
+        if let Some(pairs) = owners.get(slot.as_str()) {
+            references.extend(pairs.iter().cloned());
+        } else if tag
+            .as_ref()
+            .is_some_and(|tag| names_subject_bank_slot(tag, &id))
+        {
+            unknown.push(MemberFacts::Unknown);
+        } else {
+            references.insert((None, slot));
+        }
     }
-    // The key member is present by definition here, so its slot facts are
-    // classified against the usable-key set.
-    Ok(facts_from_hashes(hashes, live, true))
+    let mut facts = slots.facts(references);
+    facts.extend(unknown);
+    Ok(facts)
 }
 
-/// Every value of `column` in `table`, read from the SQLite database at `path`.
+/// The distinct values of `columns` in the rows of `table` matching
+/// `predicate`, read from the SQLite database at `path`.
 ///
-/// A missing table or column yields no values: the store simply holds no such
-/// record. A NULL value is skipped: it names no subject, which is what the
-/// `COPY` text reader does with its `\N` marker. The member is opened
-/// read-only through [`open_member`]: a freshly extracted member has no hot
-/// journal to recover.
-fn sqlite_column(path: &Path, table: &str, column: &str) -> Result<Vec<String>, ClassifyRefusal> {
-    sqlite_column_where(path, table, column, "")
-}
-
-/// Every value of `column` in the rows of `table` matching `predicate`.
+/// A table with none of the columns, or a missing table, yields no rows: the
+/// store simply holds no such record. A NULL value and a missing column both
+/// read as `None`, which is what the `COPY` text reader does. The member is
+/// opened read-only through [`open_member`]: a freshly extracted member has no
+/// hot journal to recover.
 ///
-/// `predicate` is a constant SQL expression owned by this module; it never
-/// carries caller input.
-fn sqlite_column_where(
+/// `columns` and `predicate` are constant SQL owned by this module; they never
+/// carry caller input. An empty `predicate` matches every row.
+fn sqlite_rows<const N: usize>(
     path: &Path,
     table: &str,
-    column: &str,
+    columns: [&str; N],
     predicate: &str,
-) -> Result<Vec<String>, ClassifyRefusal> {
+) -> Result<Rows<N>, ClassifyRefusal> {
+    let failed = |error: rusqlite::Error| sqlite_error(path, table, &error);
     let connection = open_member(path, table)?;
     connection
         .busy_timeout(STORE_BUSY_TIMEOUT)
-        .map_err(|error| sqlite_error(path, table, &error))?;
+        .map_err(failed)?;
     connection
         .execute_batch("PRAGMA query_only = ON")
-        .map_err(|error| sqlite_error(path, table, &error))?;
-    if !column_exists(&connection, table, column)
-        .map_err(|error| sqlite_error(path, table, &error))?
-    {
-        return Ok(Vec::new());
+        .map_err(failed)?;
+    let mut selected = columns;
+    for column in &mut selected {
+        if !column_exists(&connection, table, column).map_err(failed)? {
+            *column = "NULL";
+        }
+    }
+    if selected.iter().all(|column| *column == "NULL") {
+        return Ok(Rows::new());
     }
     // The table name can come from the archive itself, so it is quoted as an
     // identifier and can never become SQL.
     let quoted = format!("\"{}\"", table.replace('"', "\"\""));
-    let sql = if predicate.is_empty() {
-        format!("SELECT {column} FROM {quoted}")
-    } else {
-        format!("SELECT {column} FROM {quoted} WHERE {predicate}")
-    };
-    let mut statement = connection
-        .prepare(&sql)
-        .map_err(|error| sqlite_error(path, table, &error))?;
+    let filter = if predicate.is_empty() { "1" } else { predicate };
+    let sql = format!(
+        "SELECT {} FROM {quoted} WHERE {filter}",
+        selected.join(", ")
+    );
+    let mut statement = connection.prepare(&sql).map_err(failed)?;
     let rows = statement
-        .query_map([], |row| row.get::<_, Option<String>>(0))
-        .map_err(|error| sqlite_error(path, table, &error))?;
-    let mut values = Vec::new();
-    for row in rows {
-        if let Some(value) = row.map_err(|error| sqlite_error(path, table, &error))? {
-            values.push(value);
-        }
-    }
-    Ok(values)
+        .query_map([], |row| {
+            let mut values = [const { None }; N];
+            for (index, value) in values.iter_mut().enumerate() {
+                *value = row.get(index)?;
+            }
+            Ok(values)
+        })
+        .map_err(failed)?;
+    rows.collect::<Result<_, _>>().map_err(failed)
 }
 
 /// Whether `table` holds a column named `column` in the database at `path`.

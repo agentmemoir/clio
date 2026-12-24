@@ -63,6 +63,7 @@ fn reference(subject: &str) -> MemberFacts {
 fn live_key(subject: &str) -> MemberFacts {
     MemberFacts::LiveKey {
         subject_hash: subject.to_owned(),
+        bank: None,
     }
 }
 
@@ -70,6 +71,7 @@ fn live_key(subject: &str) -> MemberFacts {
 fn unproven_key(subject: &str) -> MemberFacts {
     MemberFacts::UnprovenKey {
         subject_hash: subject.to_owned(),
+        bank: None,
     }
 }
 
@@ -210,23 +212,56 @@ fn check_passes_an_unproven_reference_to_an_un_denied_subject() {
     assert_eq!(outcome, Ok(()));
 }
 
-/// A member names no key slot, so a denial of the slot of one bank refuses the
-/// archive like a denial of the shared slot.
+/// A denial refuses the members of the slot it names, and a denial of the shared
+/// slot also refuses the members of each bank it lists.
 #[test]
-fn check_refuses_a_member_of_a_subject_denied_in_one_bank() {
-    let mut current = current_of("deployment-a", 1, &["denied"]);
-    let JournalState::Current(journal) = &mut current else {
-        panic!("expected a current journal");
-    };
-    journal.denials[0].bank = Some("bank-a".to_owned());
-    assert_eq!(
-        check_members(&current, &[live_key("denied")]),
-        Err(AuthorityRefusal::DeniedSubject)
-    );
-    assert_eq!(
-        check_members(&current, &[unproven_key("denied")]),
-        Err(AuthorityRefusal::UnprovenReference)
-    );
+fn check_matches_a_member_by_the_bank_of_its_slot() {
+    // The denied bank, the banks the denial lists, the bank of the member, and
+    // whether the check refuses.
+    for (denied, listed, member, refused) in [
+        (Some("bank-a"), "bank-a", Some("bank-a"), true),
+        (Some("bank-a"), "bank-a", Some("bank-b"), false),
+        (Some("bank-a"), "bank-a", None, false),
+        (None, "bank-a", None, true),
+        (None, "bank-a", Some("bank-a"), true),
+        (None, "bank-a", Some("bank-b"), false),
+    ] {
+        let mut current = current_of("deployment-a", 1, &["denied"]);
+        let JournalState::Current(journal) = &mut current else {
+            panic!("expected a current journal");
+        };
+        journal.denials[0].bank = denied.map(str::to_owned);
+        journal.denials[0].banks = vec![listed.to_owned()];
+        let subject_hash = "denied".to_owned();
+        let bank = member.map(str::to_owned);
+        for (fact, refusal) in [
+            (
+                MemberFacts::LiveKey {
+                    subject_hash: subject_hash.clone(),
+                    bank: bank.clone(),
+                },
+                AuthorityRefusal::DeniedSubject,
+            ),
+            (
+                MemberFacts::PlainContent {
+                    subject_hash: subject_hash.clone(),
+                    bank: bank.clone(),
+                },
+                AuthorityRefusal::DeniedSubject,
+            ),
+            (
+                MemberFacts::UnprovenKey { subject_hash, bank },
+                AuthorityRefusal::UnprovenReference,
+            ),
+        ] {
+            let expected = if refused { Err(refusal) } else { Ok(()) };
+            assert_eq!(
+                check_members(&current, std::slice::from_ref(&fact)),
+                expected,
+                "denial of {denied:?} listing {listed}, member {fact:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -245,7 +280,7 @@ fn check_passes_a_same_deployment_archive_without_denied_references() {
     let JournalState::Current(journal) = &current else {
         panic!("expected a current journal");
     };
-    assert!(!journal.is_denied("subject-b"), "still readable");
+    assert!(!journal.denies_slot("subject-b", None), "still readable");
 }
 
 /// Every refusal's code and rendered text, in variant order: (refusal, code, text).
@@ -279,6 +314,7 @@ fn check_refuses_plaintext_content_of_a_denied_subject_whatever_the_key_state() 
     let current = current_of("deployment-a", 0, &["denied"]);
     let plain = |subject: &str| MemberFacts::PlainContent {
         subject_hash: subject.to_owned(),
+        bank: None,
     };
     assert_eq!(
         check_members(&current, &[plain("denied")]),

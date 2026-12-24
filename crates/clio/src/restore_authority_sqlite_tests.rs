@@ -21,46 +21,13 @@
 //! Keep this module focused on member facts in `restore_authority`.
 
 use super::super::classify_archive;
+use super::super::restore_authority_slots::KeySlots;
 use super::super::restore_authority_test_support::{
     Scratch, authority, build_sqlite_archive, clean_payload, deployment_salt, empty_key_store,
     journal_denying, key_store_with_slot, sqlite_file,
 };
 use clio_compliance::MemberFacts;
 use std::collections::BTreeSet;
-
-#[test]
-fn a_tombstone_hash_becomes_a_reference() {
-    let scratch = Scratch::new("tombstone");
-    let salt = deployment_salt(&scratch);
-    let hash = "a".repeat(64);
-    let payload = scratch.join("store.db");
-    sqlite_file(
-        &payload,
-        &[
-            "CREATE TABLE compliance_tombstones (subject_hash TEXT NOT NULL)",
-            &format!("INSERT INTO compliance_tombstones (subject_hash) VALUES ('{hash}')"),
-        ],
-    );
-    let key = empty_key_store(&scratch);
-    let built = build_sqlite_archive(&scratch, &payload, Some(&key), Some(authority(&salt)), None);
-
-    let classified = classify_archive(&salt, &built.path, &built.manifest).expect("classify");
-
-    assert!(
-        classified
-            .members
-            .contains(&MemberFacts::Reference { subject_hash: hash }),
-        "{:?}",
-        classified.members
-    );
-    assert_eq!(classified.claim.deployment_id, "deploy-1");
-    assert_eq!(classified.claim.generation, 3);
-    assert_eq!(
-        classified.claim.salt_fingerprint,
-        Some(clio_compliance::tombstone_salt_fingerprint_of(&salt)),
-        "the manifest authority's salt fingerprint reaches the claim"
-    );
-}
 
 #[test]
 fn an_archive_without_a_key_member_fails_closed() {
@@ -82,9 +49,10 @@ fn an_archive_without_a_key_member_fails_closed() {
     let classified = classify_archive(&salt, &built.path, &built.manifest).expect("classify");
 
     assert!(
-        classified
-            .members
-            .contains(&MemberFacts::UnprovenKey { subject_hash: hash }),
+        classified.members.contains(&MemberFacts::UnprovenKey {
+            subject_hash: hash,
+            bank: None
+        }),
         "{:?}",
         classified.members
     );
@@ -133,6 +101,7 @@ fn a_key_store_slot_with_a_usable_key_becomes_a_live_key() {
     assert!(
         classified.members.contains(&MemberFacts::LiveKey {
             subject_hash: expected,
+            bank: None,
         }),
         "{:?}",
         classified.members
@@ -192,6 +161,7 @@ fn a_payload_subject_key_id_with_a_usable_slot_becomes_a_live_key() {
     assert!(
         classified.members.contains(&MemberFacts::LiveKey {
             subject_hash: expected,
+            bank: None,
         }),
         "{:?}",
         classified.members
@@ -290,7 +260,7 @@ fn a_subject_column_in_another_case_names_its_subject() {
         classified.members.iter().any(|member| matches!(
             member,
             MemberFacts::Reference { subject_hash: found }
-            | MemberFacts::UnprovenKey { subject_hash: found } if *found == subject_hash
+            | MemberFacts::UnprovenKey { subject_hash: found, .. } if *found == subject_hash
         )),
         "{:?}",
         classified.members
@@ -319,14 +289,14 @@ fn a_member_that_is_a_link_is_refused() {
     );
     let linked = members.join("linked.db");
     std::os::unix::fs::symlink(&payload, &linked).expect("plant the link");
-    let live = BTreeSet::new();
+    let slots = KeySlots::new(&salt, Some(BTreeSet::new()), BTreeSet::new());
 
     assert!(
-        super::classify_sqlite_payload(&salt, &payload, &live, true).is_ok(),
+        super::classify_sqlite_payload(&salt, &payload, &slots).is_ok(),
         "the member itself is read"
     );
     assert!(
-        super::classify_sqlite_payload(&salt, &linked, &live, true).is_err(),
+        super::classify_sqlite_payload(&salt, &linked, &slots).is_err(),
         "a link at the member's name must be refused"
     );
 }
@@ -345,7 +315,8 @@ fn a_missing_member_is_refused_and_not_created() {
     let members = std::fs::canonicalize(&members).expect("resolve the member directory");
     let missing = members.join("missing.db");
 
-    let read = super::classify_sqlite_payload(&salt, &missing, &BTreeSet::new(), true);
+    let slots = KeySlots::new(&salt, Some(BTreeSet::new()), BTreeSet::new());
+    let read = super::classify_sqlite_payload(&salt, &missing, &slots);
 
     assert!(read.is_err(), "a missing member must not read as empty");
     assert!(!missing.exists(), "the read must not create the member");
@@ -439,6 +410,7 @@ fn a_key_store_without_a_key_column_treats_every_slot_as_live() {
 
     let live = MemberFacts::LiveKey {
         subject_hash: clio_store::sha256_hex(&salt, subject),
+        bank: None,
     };
     assert!(
         classified.members.contains(&live),

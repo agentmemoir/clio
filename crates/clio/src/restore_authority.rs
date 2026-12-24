@@ -25,6 +25,7 @@
 //!   those)
 //! - The Postgres dump-meta and dump-table reads (`restore_authority_dump` owns
 //!   those)
+//! - The slot a reference depends on (`restore_authority_slots` owns that)
 //!
 //! ## Boundary
 //!
@@ -36,7 +37,6 @@
 use clio_backup::{BackupManifest, ExtractedMember, StagedFile};
 use clio_compliance::{ArchiveClaim, MemberFacts, sha256_hex_bytes, tombstone_salt_fingerprint_of};
 use clio_types::{AmError, ErrorCode};
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -53,14 +53,25 @@ mod restore_authority_sqlite;
 #[path = "restore_authority_dump.rs"]
 mod restore_authority_dump;
 
-use restore_authority_dump::{classify_dump_table, read_dump_meta, table_named};
-use restore_authority_sqlite::{classify_key_store, classify_sqlite_payload, live_key_hashes};
+/// The slot each archived reference depends on.
+#[path = "restore_authority_slots.rs"]
+mod restore_authority_slots;
+
+use restore_authority_dump::{classify_dump_table, dump_slot_rows, read_dump_meta, table_named};
+use restore_authority_slots::KeySlots;
+use restore_authority_sqlite::{
+    classify_key_store, classify_sqlite_payload, live_key_hashes, sqlite_slot_rows,
+};
 
 /// The payload table holding one-way subject hashes.
 pub(super) const TOMBSTONE_TABLE: &str = "compliance_tombstones";
 
 /// The payload table linking a subject id to its data key.
 pub(super) const SUBJECT_KEYS_TABLE: &str = "subject_keys";
+
+/// The payload table naming the key slot of its own a bank has for a subject. An
+/// archive of a release without such slots has no such table.
+pub(super) const SUBJECT_BANK_KEYS_TABLE: &str = "subject_bank_keys";
 
 /// The payload table holding one row per item, each row keeping its subject
 /// link after the subject's key was destroyed.
@@ -77,6 +88,12 @@ pub(super) const TOMBSTONE_HASH_COLUMN: &str = "subject_hash";
 
 /// The subject id columns, which are plaintext ids that must be hashed.
 pub(super) const SUBJECT_ID_COLUMN: &str = "subject_id";
+
+/// The column naming the bank a row belongs to.
+pub(super) const BANK_COLUMN: &str = "bank_id";
+
+/// The `subject_bank_keys` column naming the key-store slot.
+pub(super) const SLOT_COLUMN: &str = "slot";
 
 /// One archive's claimed authority and the membership fact of every member.
 #[derive(Debug)]
@@ -202,14 +219,17 @@ impl From<AmError> for ClassifyRefusal {
 ///   hashed `subject_keys` and `items` subject id;
 /// - a Postgres payload is the dump meta, and its `dump/tables` members name
 ///   the subject columns of the three subject tables;
-/// - the key member names every hashed `slots` subject id;
+/// - the key member names the bank and subject of every slot a
+///   `subject_bank_keys` row names, and the hashed subject id of every shared
+///   slot; a slot made for a bank and subject without a row is
+///   [`MemberFacts::Unknown`];
 /// - any other member is [`MemberFacts::Unknown`] and is never skipped.
 ///
 /// A reference is [`MemberFacts::LiveKey`] when the archive's own key store
-/// still holds a usable key for that subject, because restoring it would make
-/// the subject's content readable. Every other reference is the content-free
-/// [`MemberFacts::Reference`]: a destroyed key slot, a tombstone, or a
-/// ciphertext row the archive carries no usable key for. An archive with no key
+/// still holds a usable key in the slot the bank uses for that subject, because
+/// restoring it would make the subject's content readable. Every other reference
+/// is the content-free [`MemberFacts::Reference`]: a destroyed key slot, a
+/// tombstone, or a ciphertext row the archive carries no usable key for. An archive with no key
 /// member leaves the target's key store in place, so none of its references can
 /// be shown content-free and all of them are [`MemberFacts::UnprovenKey`]. That
 /// distinction is what lets a backup taken after an erasure be restored while a
@@ -254,14 +274,14 @@ pub fn classify_archive(
     } else {
         Some(read_dump_meta(&extracted.payload.file)?)
     };
-    // The subjects whose key slot in the archive still holds a usable key. A
-    // reference to one of them is not content-free: restoring the archive would
-    // make it readable.
+    // A reference to a slot that still holds a usable key is not content-free:
+    // restoring the archive would make it readable.
     let live = live_key_hashes(salt, extracted.key.as_ref())?;
-    // An archive that carries no key member leaves the target's key store in
-    // place, so this build cannot show that a reference is content-free: every
-    // reference is treated as usable key material.
-    let keys_present = extracted.key.is_some();
+    let slot_rows = match &meta {
+        None => sqlite_slot_rows(extracted.payload.file.path())?,
+        Some(meta) => dump_slot_rows(meta, &extracted)?,
+    };
+    let slots = KeySlots::new(salt, live, slot_rows);
 
     // The manifest records only a size for the key member, so the digest is
     // captured here and re-proved against the plan's own extraction before
@@ -289,22 +309,15 @@ pub fn classify_archive(
                 members.extend(classify_sqlite_payload(
                     salt,
                     extracted.payload.file.path(),
-                    &live,
-                    keys_present,
+                    &slots,
                 )?);
             }
         } else if manifest.keys.carries_key_member()
             && manifest.keys.member.as_deref() == Some(name.as_str())
         {
-            members.extend(classify_key_store(salt, extracted.key.as_ref(), &live)?);
+            members.extend(classify_key_store(salt, extracted.key.as_ref(), &slots)?);
         } else if let Some(table) = meta.as_ref().and_then(|meta| table_named(meta, &name)) {
-            members.extend(classify_dump_table(
-                salt,
-                table,
-                &extracted,
-                &live,
-                keys_present,
-            )?);
+            members.extend(classify_dump_table(salt, table, &extracted, &slots)?);
         } else {
             members.push(MemberFacts::Unknown);
         }
@@ -329,36 +342,6 @@ fn member_names(archive: &Path, declared: u64) -> Result<Vec<String>, ClassifyRe
         reader.skip_current()?;
     }
     Ok(names)
-}
-
-/// The distinct subject references, or one `None` when there are none.
-///
-/// Without a key member the restore leaves the target's key store in place, so
-/// no reference can be shown content-free: every one is
-/// [`MemberFacts::UnprovenKey`]. With a key member, a hash the archive still
-/// holds a usable key for is a [`MemberFacts::LiveKey`] and every other one is
-/// the content-free [`MemberFacts::Reference`].
-pub(super) fn facts_from_hashes(
-    hashes: BTreeSet<String>,
-    live: &BTreeSet<String>,
-    keys_present: bool,
-) -> Vec<MemberFacts> {
-    if hashes.is_empty() {
-        vec![MemberFacts::None]
-    } else {
-        hashes
-            .into_iter()
-            .map(|subject_hash| {
-                if !keys_present {
-                    MemberFacts::UnprovenKey { subject_hash }
-                } else if live.contains(&subject_hash) {
-                    MemberFacts::LiveKey { subject_hash }
-                } else {
-                    MemberFacts::Reference { subject_hash }
-                }
-            })
-            .collect()
-    }
 }
 
 /// The refusal for a filesystem failure, naming the path.
