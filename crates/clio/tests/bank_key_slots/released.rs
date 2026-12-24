@@ -22,7 +22,7 @@
 //!
 //! Keep this module focused on stores of an earlier release.
 
-use crate::site::{A, B, Backend, SUBJECT};
+use crate::site::{A, B, Backend, SUBJECT, on_postgres};
 use clio::store::shared_slot_test_support::RELEASED_SCHEMA;
 use serde_json::json;
 
@@ -79,8 +79,32 @@ fn a_subject_erased_before_the_upgrade_stays_refused(backend: Backend) {
     assert!(!site.reads(A));
 }
 
-on_both!(
-    banks_with_old_values_keep_the_shared_key,
-    a_new_bank_gets_a_key_beside_the_shared_one,
-    a_subject_erased_before_the_upgrade_stays_refused,
-);
+#[test]
+fn sqlite_banks_with_old_values_keep_the_shared_key() {
+    banks_with_old_values_keep_the_shared_key(Backend::Sqlite);
+}
+
+#[test]
+fn postgres_banks_with_old_values_keep_the_shared_key() {
+    on_postgres(banks_with_old_values_keep_the_shared_key);
+}
+
+#[test]
+fn sqlite_a_new_bank_gets_a_key_beside_the_shared_one() {
+    a_new_bank_gets_a_key_beside_the_shared_one(Backend::Sqlite);
+}
+
+#[test]
+fn postgres_a_new_bank_gets_a_key_beside_the_shared_one() {
+    on_postgres(a_new_bank_gets_a_key_beside_the_shared_one);
+}
+
+#[test]
+fn sqlite_a_subject_erased_before_the_upgrade_stays_refused() {
+    a_subject_erased_before_the_upgrade_stays_refused(Backend::Sqlite);
+}
+
+#[test]
+fn postgres_a_subject_erased_before_the_upgrade_stays_refused() {
+    on_postgres(a_subject_erased_before_the_upgrade_stays_refused);
+}

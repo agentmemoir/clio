@@ -9,7 +9,6 @@
 //!
 //! ## Owns
 //! - The module list of the target
-//! - The backends each scenario runs on
 //!
 //! ## Does not own
 //! - The scenarios (`first_write`, `released`, `carrier`)
@@ -21,25 +20,6 @@
 //! scenario asserts should not.
 //!
 //! Keep this target focused on the key of a bank and a subject.
-
-/// Run each scenario of a module on SQLite and on Postgres.
-macro_rules! on_both {
-    ($($scenario:ident),+ $(,)?) => {
-        mod sqlite {
-            $(#[test]
-            fn $scenario() {
-                super::$scenario(crate::site::Backend::Sqlite);
-            })+
-        }
-
-        mod postgres {
-            $(#[test]
-            fn $scenario() {
-                crate::site::on_postgres(super::$scenario);
-            })+
-        }
-    };
-}
 
 mod carrier;
 mod first_write;

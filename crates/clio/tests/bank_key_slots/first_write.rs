@@ -23,7 +23,7 @@
 //! Keep this module focused on first writes through the built binary.
 
 use crate::export_seal_test_support::{export_recipient, open_export_seal};
-use crate::site::{A, B, Backend, SUBJECT, Site};
+use crate::site::{A, B, Backend, SUBJECT, Site, on_postgres};
 use crate::sync_wire_support::TOKEN;
 use serde_json::json;
 
@@ -193,11 +193,62 @@ fn a_failed_first_write_does_not_stop_a_restore(backend: Backend) {
     assert!(site.reads(A));
 }
 
-on_both!(
-    each_bank_gets_a_key_of_its_own,
-    an_erasure_of_one_bank_and_a_restore_keep_the_other,
-    an_import_into_another_bank_gets_a_key_of_its_own,
-    two_first_writers_share_one_key,
-    a_record_from_a_peer_gets_the_key_of_its_bank,
-    a_failed_first_write_does_not_stop_a_restore,
-);
+#[test]
+fn sqlite_each_bank_gets_a_key_of_its_own() {
+    each_bank_gets_a_key_of_its_own(Backend::Sqlite);
+}
+
+#[test]
+fn postgres_each_bank_gets_a_key_of_its_own() {
+    on_postgres(each_bank_gets_a_key_of_its_own);
+}
+
+#[test]
+fn sqlite_an_erasure_of_one_bank_and_a_restore_keep_the_other() {
+    an_erasure_of_one_bank_and_a_restore_keep_the_other(Backend::Sqlite);
+}
+
+#[test]
+fn postgres_an_erasure_of_one_bank_and_a_restore_keep_the_other() {
+    on_postgres(an_erasure_of_one_bank_and_a_restore_keep_the_other);
+}
+
+#[test]
+fn sqlite_an_import_into_another_bank_gets_a_key_of_its_own() {
+    an_import_into_another_bank_gets_a_key_of_its_own(Backend::Sqlite);
+}
+
+#[test]
+fn postgres_an_import_into_another_bank_gets_a_key_of_its_own() {
+    on_postgres(an_import_into_another_bank_gets_a_key_of_its_own);
+}
+
+#[test]
+fn sqlite_two_first_writers_share_one_key() {
+    two_first_writers_share_one_key(Backend::Sqlite);
+}
+
+#[test]
+fn postgres_two_first_writers_share_one_key() {
+    on_postgres(two_first_writers_share_one_key);
+}
+
+#[test]
+fn sqlite_a_record_from_a_peer_gets_the_key_of_its_bank() {
+    a_record_from_a_peer_gets_the_key_of_its_bank(Backend::Sqlite);
+}
+
+#[test]
+fn postgres_a_record_from_a_peer_gets_the_key_of_its_bank() {
+    on_postgres(a_record_from_a_peer_gets_the_key_of_its_bank);
+}
+
+#[test]
+fn sqlite_a_failed_first_write_does_not_stop_a_restore() {
+    a_failed_first_write_does_not_stop_a_restore(Backend::Sqlite);
+}
+
+#[test]
+fn postgres_a_failed_first_write_does_not_stop_a_restore() {
+    on_postgres(a_failed_first_write_does_not_stop_a_restore);
+}

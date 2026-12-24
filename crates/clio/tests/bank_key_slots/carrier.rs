@@ -22,7 +22,7 @@
 //!
 //! Keep this module focused on the peer that receives a denial.
 
-use crate::site::{A, B, Backend, SUBJECT};
+use crate::site::{A, B, Backend, SUBJECT, on_postgres};
 use crate::sync_wire_support::peer::ServedPeer;
 use crate::sync_wire_support::{TOKEN, harness_salt, sync_cipher};
 use clio::store::{LocalDevKms, SqliteStore, Store, SyncStore};
@@ -114,7 +114,22 @@ fn the_order_of_a_denial_and_a_first_write_does_not_matter(backend: Backend) {
     }
 }
 
-on_both!(
-    a_bank_on_the_shared_key_is_erased_alone,
-    the_order_of_a_denial_and_a_first_write_does_not_matter,
-);
+#[test]
+fn sqlite_a_bank_on_the_shared_key_is_erased_alone() {
+    a_bank_on_the_shared_key_is_erased_alone(Backend::Sqlite);
+}
+
+#[test]
+fn postgres_a_bank_on_the_shared_key_is_erased_alone() {
+    on_postgres(a_bank_on_the_shared_key_is_erased_alone);
+}
+
+#[test]
+fn sqlite_the_order_of_a_denial_and_a_first_write_does_not_matter() {
+    the_order_of_a_denial_and_a_first_write_does_not_matter(Backend::Sqlite);
+}
+
+#[test]
+fn postgres_the_order_of_a_denial_and_a_first_write_does_not_matter() {
+    on_postgres(the_order_of_a_denial_and_a_first_write_does_not_matter);
+}

@@ -31,7 +31,7 @@ use serde_json::json;
 #[path = "subject_request_pg_support/mod.rs"]
 mod subject_request_pg_support;
 
-use subject_request_pg_support::{BANK, PgFixture, SUBJECT, call, load_record, store_item};
+use subject_request_pg_support::{BANK, PgFixture, call, load_record, store_item};
 
 /// One request driven through start, status, copy, retry, events, and close on
 /// the live backend, with the retry's effect counts and the final state.
@@ -41,13 +41,14 @@ fn subject_request_tools_agree_on_one_request_on_postgres() {
         return;
     };
     let state = &fixture.state;
-    store_item(state, "itm-pg-lifecycle", SUBJECT, BANK);
+    let subject = fixture.subject.as_str();
+    store_item(state, "itm-pg-lifecycle", subject, BANK);
 
     let request = "req-pg-lifecycle";
     let started = call(
         state,
         "subject_request_start",
-        json!({"bank": BANK, "kind": "erasure", "subject_id": SUBJECT, "request_id": request}),
+        json!({"bank": BANK, "kind": "erasure", "subject_id": subject, "request_id": request}),
     );
     assert_eq!(started["ok"], json!(true), "{started}");
     assert_eq!(started["request_id"], json!(request));
@@ -72,7 +73,7 @@ fn subject_request_tools_agree_on_one_request_on_postgres() {
     let retried = call(
         state,
         "subject_request_retry",
-        json!({"bank": BANK, "request_id": request, "subject_id": SUBJECT,
+        json!({"bank": BANK, "request_id": request, "subject_id": subject,
                "legal_basis": "GDPR_ART_17", "confirm": true}),
     );
     assert_eq!(retried["ok"], json!(true), "{retried}");
@@ -86,7 +87,7 @@ fn subject_request_tools_agree_on_one_request_on_postgres() {
     assert!(
         state
             .compliance
-            .subject_dek_destroyed(BANK, SUBJECT)
+            .subject_dek_destroyed(BANK, subject)
             .unwrap(),
         "the retried erasure destroys the subject key on Postgres"
     );

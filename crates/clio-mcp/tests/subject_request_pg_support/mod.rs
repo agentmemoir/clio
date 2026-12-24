@@ -29,7 +29,8 @@
 // from that resolution, and the workspace denies `unsafe_code`, so an
 // integration test cannot set the override either. Each fixture owns its
 // private schema and key-store directory; the journal's `ExclusiveHold`
-// serializes parallel writers, and no test asserts on the journal's content.
+// serializes parallel writers, and no test asserts on the journal's content. A
+// denial there outlives the schema, so each fixture has a subject of its own.
 //
 // The same module is included by two integration-test binaries. A helper only
 // one of them references must not fail the build, so cross-binary dead code is
@@ -51,8 +52,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Fixture bank for the Postgres subject-request suites.
 pub const BANK: &str = "subject-request-pg-bank";
-/// Fixture subject for the Postgres subject-request suites.
-pub const SUBJECT: &str = "subject-request-pg-subject";
 /// The second bank sharing the fixture subject's items.
 pub const PEER_BANK: &str = "subject-request-pg-peer-bank";
 
@@ -107,6 +106,8 @@ pub struct PgFixture {
     pub state: Arc<McpState>,
     /// The private schema's connection string.
     pub url: String,
+    /// A data subject that no other fixture and no earlier run erased.
+    pub subject: String,
     kms: PathBuf,
     dir: PathBuf,
     _schema: clio_store::ScopedSchema,
@@ -125,9 +126,12 @@ impl PgFixture {
         let dir = scratch_dir("pg-kms");
         let kms = dir.join("clio.kms.json");
         let state = open_pg_state(&url, &kms);
+        let name = dir.file_name().expect("the scratch directory has a name");
+        let subject = name.to_string_lossy().into_owned();
         Some(Self {
             state,
             url,
+            subject,
             kms,
             dir,
             _schema: schema,
