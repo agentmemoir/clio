@@ -55,3 +55,7 @@ pub fn on_shared_slot(banks: &[&str], subject: &str) -> String {
     }
     sql
 }
+
+#[cfg(test)]
+#[path = "shared_slot_test_support_tests.rs"]
+mod shared_slot_test_support_tests;
