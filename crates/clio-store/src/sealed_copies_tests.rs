@@ -37,7 +37,7 @@ use serde_json::json;
 
 /// A journal row of `bank` sealed under `slot`, and the dead letter that took
 /// the same sealed content.
-fn sealed(
+pub(crate) fn sealed(
     store: &impl EraseStore,
     bank: &str,
     id: &str,
@@ -45,11 +45,12 @@ fn sealed(
 ) -> (SyncJournalRow, SyncDeadLetterRow) {
     let row = sealed_row(store.keys(), bank, id, slot, &json!({"value": id}));
     let mut letter = dead_letter(bank, id, "persona", None);
+    letter.sync_mutation_id = id.to_owned();
     letter.envelope_json = row.content_sealed.clone().unwrap();
     (row, letter)
 }
 
-fn append(store: &impl EraseStore, (row, letter): &(SyncJournalRow, SyncDeadLetterRow)) {
+pub(crate) fn append(store: &impl EraseStore, (row, letter): &(SyncJournalRow, SyncDeadLetterRow)) {
     store.journal_append(row).unwrap();
     store.dead_letter_open(letter).unwrap();
 }
