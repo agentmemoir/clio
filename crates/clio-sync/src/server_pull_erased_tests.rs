@@ -71,12 +71,12 @@ fn sync_goes_on_after_a_shared_erasure<S: Store + SyncStore + ComplianceStore + 
     let (erased, live, subject) = (secret("bank"), secret("bank"), secret("subject"));
     let bank = live.as_str();
     let create = |bank: &str, id: &str| {
-        let item = item(bank, &secret(id), &subject, STAMP, "g");
+        let item = item(bank, &format!("{id}-{}", secret("")), &subject, STAMP, "g");
         store.create_memory_item(&item, "seed").expect("create");
         item.id
     };
     create(&erased, "a-other");
-    let old_item = create(bank, "a-old");
+    let old_item = create(bank, "z-old");
     let old = sealed_row(kms, bank, &secret("m-old"), &subject);
     let late = sealed_row(kms, bank, &secret("m-late"), &subject);
     store.journal_append(&old).expect("append");
@@ -87,7 +87,7 @@ fn sync_goes_on_after_a_shared_erasure<S: Store + SyncStore + ComplianceStore + 
         "INSERT INTO subject_bank_keys (bank_id, subject_id, slot, dek_ref, created_at)
          VALUES ('{bank}', '{subject}', '{slot}', 'unset', 't0')"
     ));
-    let new_item = create(bank, "b-new");
+    let new_item = create(bank, "a-new");
     let kept = sealed_row(kms, bank, &secret("m-kept"), &slot);
     store
         .erase_subject(&SubjectEraseSpec {
@@ -108,12 +108,12 @@ fn sync_goes_on_after_a_shared_erasure<S: Store + SyncStore + ComplianceStore + 
     let journal = || store.journal_list_since(bank, 0, 10).expect("journal");
     let rows = journal();
     let page = assemble_page(store.as_ref(), kms, &rows, 0).expect("pull page");
-    let served: Vec<&str> = page
+    let answered: Vec<&str> = page
         .mutations
         .iter()
         .map(|m| m.sync_mutation_id.as_str())
         .collect();
-    assert_eq!(served, [kept.sync_mutation_id.as_str()]);
+    assert_eq!(answered, [kept.sync_mutation_id.as_str()]);
     assert_eq!((page.consumed, page.last_seq), (3, rows[2].seq));
     let blanked: Vec<bool> = journal()
         .iter()

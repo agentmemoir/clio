@@ -78,3 +78,31 @@ pub(crate) fn destroy_slot(
         _ => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{ERASE_KEY_STORE_REFUSAL, destroy_slot, require_sealing_key_store};
+    use crate::{DekProvider, LocalDevKms};
+
+    #[test]
+    fn a_live_key_row_needs_a_key_in_this_store() {
+        let kms = LocalDevKms::new();
+        let refused = require_sealing_key_store(&kms, "slot", true).unwrap_err();
+        assert_eq!(refused.message, ERASE_KEY_STORE_REFUSAL);
+        require_sealing_key_store(&kms, "slot", false).unwrap();
+        kms.ensure_dek("slot").unwrap();
+        require_sealing_key_store(&kms, "slot", true).unwrap();
+    }
+
+    #[test]
+    fn a_destroyed_slot_is_reported_and_can_be_destroyed_again() {
+        let kms = LocalDevKms::new();
+        kms.ensure_dek("slot").unwrap();
+        for already_shredded in [false, true] {
+            let mut key_destroyed = false;
+            destroy_slot(&kms, "slot", already_shredded, &mut key_destroyed).unwrap();
+            assert!(key_destroyed);
+        }
+        assert!(kms.dek_destroyed("slot").unwrap());
+    }
+}

@@ -95,7 +95,7 @@ impl Case {
             .with_principal(Principal::new("erase-scope".into(), Actor::Harness, banks))
     }
 
-    fn erase(&self, state: &McpState, subject: &str) -> Value {
+    fn erase(state: &McpState, subject: &str) -> Value {
         call(
             state,
             "erase_request",
@@ -116,7 +116,7 @@ impl Case {
 fn a_bound_caller_erases_its_own_slot(case: &Case) {
     let subject = case.subject("both");
     case.own_slots(&subject, &[MINE, OTHER]);
-    let erased = case.erase(&case.bound(), &subject);
+    let erased = Case::erase(&case.bound(), &subject);
     assert_eq!(erased["ok"], json!(true), "{erased}");
     assert_eq!(erased["erased_banks"], json!([MINE]), "{erased}");
     assert!(!case.readable(MINE, &subject));
@@ -127,8 +127,8 @@ fn a_bound_caller_erases_its_own_slot(case: &Case) {
 fn another_bank_is_not_told(case: &Case) {
     let subject = case.subject("other");
     case.own_slots(&subject, &[OTHER]);
-    let held = case.erase(&case.bound(), &subject);
-    let unknown = case.erase(&case.bound(), &case.subject("nobody"));
+    let held = Case::erase(&case.bound(), &subject);
+    let unknown = Case::erase(&case.bound(), &case.subject("nobody"));
     assert_eq!(held["message"], json!(ERASE_SCOPE_REFUSAL), "{held}");
     assert_eq!(held.to_string(), unknown.to_string());
     assert!(case.readable(OTHER, &subject));
@@ -138,7 +138,7 @@ fn another_bank_is_not_told(case: &Case) {
 fn an_unbound_caller_erases_every_slot(case: &Case) {
     let subject = case.subject("every");
     case.own_slots(&subject, &[MINE, OTHER]);
-    let erased = case.erase(&case.state, &subject);
+    let erased = Case::erase(&case.state, &subject);
     assert_eq!(erased["ok"], json!(true), "{erased}");
     assert_eq!(erased["erased_banks"], json!([MINE, OTHER]), "{erased}");
     assert!(!case.readable(MINE, &subject));
@@ -177,11 +177,11 @@ fn a_copy_outside_the_grant_stays(case: &Case) {
         })
         .unwrap();
 
-    let refused = case.erase(&case.bound(), &subject);
+    let refused = Case::erase(&case.bound(), &subject);
     assert_eq!(refused["message"], json!(ERASE_SCOPE_REFUSAL), "{refused}");
     assert!(!case.copy_blanked());
 
-    let erased = case.erase(&case.state, &subject);
+    let erased = Case::erase(&case.state, &subject);
     assert_eq!(erased["ok"], json!(true), "{erased}");
     assert!(case.copy_blanked());
 }

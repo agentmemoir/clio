@@ -370,6 +370,26 @@ pub(crate) fn an_owner_is_found_through_local_records(store: &(impl Store + Sync
     assert_eq!(carriers(&bank, "uses", None), items);
 }
 
+/// A row that no key opens is blanked only while it holds the content it was read
+/// with, and no other row is.
+pub(crate) fn an_unreadable_row_is_blanked_as_it_was_read(store: &impl SyncStore) {
+    let bank = unique("owner-unreadable");
+    for id in ["read", "other"] {
+        let stored = journal(&bank, id, "task", Some(owned_by("s")));
+        store.journal_append(&stored).expect("journal");
+    }
+    let read = row(store, &bank, "read");
+    let changed = SyncJournalRow {
+        content_sealed: Some("other content".into()),
+        ..read.clone()
+    };
+    store.blank_erased_row(&changed).expect("changed since");
+    assert!(!journal_blanked(store, &bank, "read"));
+    store.blank_erased_row(&read).expect("blank");
+    assert!(journal_blanked(store, &bank, "read"));
+    assert!(!journal_blanked(store, &bank, "other"));
+}
+
 /// A reopened dead letter keeps its first envelope, so it keeps the first owner
 /// recorded for it. A content-free reopen drops both, for good.
 pub(crate) fn a_reopened_dead_letter_keeps_its_owner_with_its_envelope(store: &impl SyncStore) {

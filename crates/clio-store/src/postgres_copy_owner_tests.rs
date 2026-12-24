@@ -141,3 +141,10 @@ fn pg_an_open_adds_the_owner_column_to_an_earlier_database() {
         ))
         .expect("the dead-letter column is back too");
 }
+
+#[test]
+fn pg_an_unreadable_row_is_blanked_as_it_was_read() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    rules::an_unreadable_row_is_blanked_as_it_was_read(&schema.open());
+}

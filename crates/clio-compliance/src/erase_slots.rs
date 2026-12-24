@@ -91,7 +91,7 @@ pub(crate) fn erase_banks(args: &EraseArgs<'_>, banks: &[String]) -> Result<Eras
         };
         let outcome = match (erased, total.take()) {
             (Ok(outcome), None) => outcome,
-            (Ok(outcome), Some(done)) => fold(done, outcome),
+            (Ok(outcome), Some(done)) => fold(&done, outcome),
             (Err(err), None) => return Err(err),
             (Err(_), Some(done)) => EraseOutcome {
                 status: STATUS_PROCESSING.into(),
@@ -118,7 +118,7 @@ pub(crate) fn refresh_banks(
     let mut total = completed_outcome(args, 0);
     for held in slots {
         let ctx = bank_ctx(args, held);
-        total = fold(total, refresh_slot(&EraseArgs { ctx: &ctx, ..*args })?);
+        total = fold(&total, refresh_slot(&EraseArgs { ctx: &ctx, ..*args })?);
     }
     Ok(total)
 }
@@ -174,7 +174,7 @@ pub(crate) fn completed_outcome(
 
 /// Add the counts of the next slot to those of the slots before it. The status is
 /// the one of the next slot, because a run goes on only after a finished slot.
-fn fold(done: EraseOutcome, next: EraseOutcome) -> EraseOutcome {
+fn fold(done: &EraseOutcome, next: EraseOutcome) -> EraseOutcome {
     EraseOutcome {
         item_count: done.item_count + next.item_count,
         tombstones_written: done.tombstones_written + next.tombstones_written,

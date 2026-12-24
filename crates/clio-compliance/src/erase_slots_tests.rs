@@ -196,7 +196,7 @@ fn every_slot<S: Backend>(case: &Case<S>) {
         let read = case.store.get_memory_item(bank, &item).unwrap_err();
         assert_eq!(read.code, ErrorCode::ErasedSubject);
     }
-    assert!(case.store.pending_actions().unwrap().is_empty());
+    assert_eq!(case.store.pending_actions().unwrap().len(), 0);
 }
 
 /// Runs a step of the test once, after the first slot is erased.
@@ -260,7 +260,7 @@ fn a_failed_slot<S: Backend>(case: &Case<S>) {
     assert!(kms().dek_destroyed(&slot_b).unwrap());
     assert_eq!(banks.map(|bank| case.tombstones(bank)), [1, 1]);
     assert_eq!(case.denied().len(), 3, "a retry records no denial again");
-    assert!(case.store.pending_actions().unwrap().is_empty());
+    assert_eq!(case.store.pending_actions().unwrap().len(), 0);
 }
 
 /// A bank that never held the subject writes it after the first slot is erased.
