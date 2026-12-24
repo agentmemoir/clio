@@ -1,1 +1,1 @@
-The compliance inventory names both key tables, `subject_keys` and `subject_bank_keys`, in the key path of every family sealed under a subject key, gives the sync journal a key path, and names the bank column in the link of the `subject_bank_keys` row.
+The compliance inventory names both key tables, `subject_keys` and `subject_bank_keys`, in the key path of every family sealed under a subject key, names the bank DEK and the peer sync key on the rows whose data they seal, and names the bank column in the link of the `subject_bank_keys` row.
