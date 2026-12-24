@@ -370,6 +370,7 @@ mod erase_test_support;
 #[cfg(test)]
 mod index_queue_tests;
 mod journal_seal;
+mod late_copy;
 #[cfg(test)]
 mod pg_fixtures;
 

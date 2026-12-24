@@ -178,6 +178,7 @@ pub(crate) fn journal_append_sqlite(
     row: &crate::sync_store::SyncJournalRow,
 ) -> Result<crate::sync_store::JournalAppendOutcome, AmError> {
     use crate::copy_owner::CopyOwner;
+    use crate::late_copy::{LateCopy, recheck_sqlite};
     use crate::sync_store::JournalAppendOutcome;
     use rusqlite::OptionalExtension;
     store.with_conn(|conn| {
@@ -228,7 +229,7 @@ pub(crate) fn journal_append_sqlite(
             ],
         )
         .am("sync journal insert")?;
-        crate::journal_seal::recheck_late_row_sqlite(&tx, store.kms().as_ref(), row)?;
+        recheck_sqlite(&tx, store.kms().as_ref(), &LateCopy::journal(row))?;
         tx.commit().am("sync journal commit")?;
         Ok(JournalAppendOutcome {
             seq,

@@ -95,7 +95,8 @@ pub(crate) fn journal_append_pg(
             ],
         )
         .am("sync journal insert")?;
-        crate::journal_seal::recheck_late_row_postgres(&mut tx, store.kms().as_ref(), row)?;
+        let copy = crate::late_copy::LateCopy::journal(row);
+        crate::late_copy::recheck_postgres(&mut tx, store.kms().as_ref(), &copy)?;
         tx.commit().am("sync journal commit")?;
         Ok(JournalAppendOutcome {
             seq: i64::from(seq),
