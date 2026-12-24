@@ -135,7 +135,7 @@ clio compliance inventory --copy "$CLIO_EXPORT_ROOT/s1-bundle.json"
 A bank seals the content of a subject with one key slot: a slot of that bank and subject alone, or the shared slot of the subject id, which several banks can use. The evidence for this section is the code and the shipped tests, not a local run.
 
 - The first write of a subject in a bank creates a slot of that bank and subject.
-- Data stored before this change keeps the shared key of the subject until it is erased. Clio does not seal stored data again. A bank that already holds items or beliefs of the subject under the shared key also keeps that key for its later writes.
+- Data stored before this release keeps the shared key of the subject until it is erased. Clio does not seal stored data again. A bank that already holds items or beliefs of the subject under the shared key also keeps that key for its later writes.
 - The erased marker is kept for each bank and subject. A write or a sync change checks the marker of the bank that it writes to. A bank with no key row of its own for the subject is closed when the shared key is erased: its write is refused as `erased_subject`.
 
 What an erasure in one bank covers depends on the slot that the bank uses:
