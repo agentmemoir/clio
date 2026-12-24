@@ -98,7 +98,7 @@ static ERASE_JOURNAL_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Wait for the serialization; a poisoned lock from an earlier failing test is
 /// recovered so it cannot mask this test's own result.
-pub(super) fn erase_journal_serial() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn erase_journal_serial() -> std::sync::MutexGuard<'static, ()> {
     ERASE_JOURNAL_SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

@@ -28,6 +28,7 @@
 //!
 //! Keep this module focused on the MCP subject-request binding.
 
+use crate::erase_scope::{granted_erase_banks, holding_erasure_banks};
 use crate::read_tools::opt_usize;
 use crate::runtime::{McpState, StderrSinks};
 use crate::runtime_context::canonical_write_stamp;
@@ -144,77 +145,21 @@ fn retry(state: &McpState, args: &Value) -> Result<Value, AmError> {
         timestamp: &timestamp,
         sink: &StderrSinks,
     };
-    let live_banks = granted_erase_banks(state, &ctx, &subject_id)?;
+    let live_banks = granted_erase_banks(state, &ctx, &request_id, &subject_id)?;
     let report = svc::retry_erasure(&env(state), &ctx, &request_id, &e_args, &live_banks)?;
     Ok(retry_value(&report))
 }
 
-/// The banks an erasure of `subject_id` from `ctx.bank` fans out to: that bank
-/// and every bank with the subject's items or beliefs under the same key.
-///
-/// A bound privileged credential may erase a key only when its grant covers
-/// every bank on it and one of them holds the subject. A bank with a key of
-/// its own is not reached. Both refusals use one fixed text and run before any
-/// request row is written, so the answer never tells whether a bank outside
-/// the grant holds the subject. An unprivileged actor is left to the request
-/// service, which refuses it with its own fixed text before reading any
-/// subject data. An unbound (local owner) state keeps the full set.
-///
-/// # Errors
-/// [`ErrorCode::Forbidden`] as above, or a storage failure.
-pub(crate) fn granted_erase_banks(
-    state: &McpState,
-    ctx: &clio_types::OpContext,
-    subject_id: &str,
-) -> Result<Vec<String>, AmError> {
-    let bank = ctx.bank.as_str();
-    let mut banks = state.bank_scope.subject_bank_set(bank, subject_id)?;
-    if let Some(principal) = state.principal.as_deref()
-        && ctx.actor.is_privileged()
-        && (banks.is_empty() || !banks.iter().all(|bank| principal.covers_bank(bank)))
-    {
-        return Err(AmError::new(ErrorCode::Forbidden, ERASE_SCOPE_REFUSAL));
-    }
-    if !banks.iter().any(|held| held == bank) {
-        banks.push(bank.to_owned());
-        banks.sort();
-    }
-    Ok(banks)
-}
-
-/// Add every other bank holding the subject under the same key to the recorded
-/// `peer_banks`, when the caller reaches all of them (the local owner, or a
-/// grant on each).
-///
-/// # Errors
-/// A storage failure.
-pub(crate) fn holding_erasure_banks(
-    state: &McpState,
-    ctx: &clio_types::OpContext,
-    subject_id: &str,
-    banks: &mut BTreeSet<String>,
-) -> Result<(), AmError> {
-    let bank = ctx.bank.as_str();
-    let holding = state.bank_scope.subject_bank_set(bank, subject_id)?;
-    let covered = |p: &crate::principal::Principal| holding.iter().all(|b| p.covers_bank(b));
-    if state.principal.as_deref().is_none_or(covered) {
-        banks.extend(holding.into_iter().filter(|b| b != bank));
-    }
-    Ok(())
-}
-
-/// The one refusal a bound credential gets when its banks hold none of a
-/// subject, or when another bank also holds it.
-pub(crate) const ERASE_SCOPE_REFUSAL: &str = "this credential cannot erase this subject: its banks hold none of it, or another bank also holds it";
-
 /// Fold one erasure retry report into the flat tool result: the request status
-/// fields plus the pending action id and the effect counts the retry moved.
+/// fields plus the pending action id, the effect counts the retry moved and the
+/// banks whose key is destroyed.
 pub(crate) fn retry_value(retry: &svc::RetryReport) -> Value {
     let mut value = serde_json::to_value(&retry.report).expect("serialize request report");
     if let Value::Object(map) = &mut value {
         map.insert("action_id".to_owned(), json!(retry.action_id));
         map.insert("effects_before".to_owned(), json!(retry.effects_before));
         map.insert("effects_after".to_owned(), json!(retry.effects_after));
+        map.insert("erased_banks".to_owned(), json!(retry.erased_banks));
     }
     value
 }
@@ -439,11 +384,11 @@ mod subject_request_tools_admin_tests;
 
 #[cfg(test)]
 #[path = "subject_request_tools_tests.rs"]
-mod subject_request_tools_tests;
+pub(crate) mod subject_request_tools_tests;
 
 #[cfg(test)]
 #[path = "subject_request_tools_scenario_tests.rs"]
-mod subject_request_tools_scenario_tests;
+pub(crate) mod subject_request_tools_scenario_tests;
 
 #[cfg(test)]
 #[path = "subject_request_tools_grant_tests.rs"]

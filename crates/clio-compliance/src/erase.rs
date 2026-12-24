@@ -32,6 +32,7 @@
 //!
 //! Keep this module focused on the compliance erasure workflow.
 
+use crate::erase_slots::erase_covered;
 use clio_store::{ComplianceStore, SubjectEraseSpec, sha256_hex};
 use clio_types::{Actor, AmError, ErrorCode, OpContext};
 use clio_write::MemTreeMaint;
@@ -195,49 +196,58 @@ pub struct EraseOutcome {
 /// under the journal's exclusive placement lock, so a restore placement cannot
 /// interleave between them.
 ///
+/// The call covers the bank of `args.ctx`: it erases the key slot that bank uses,
+/// and every slot of the subject when no other bank holds it. It has no confirmed
+/// bank set, so it erases a shared slot for every bank on it.
+///
 /// # Errors
 /// Validation, authorisation, confirmation, journal, DEK, or storage failures.
 pub fn erase_request(args: &EraseArgs<'_>) -> Result<EraseOutcome, AmError> {
-    validate(args)?;
-    authorize(args.ctx.actor)?;
-    if !args.confirm {
-        return Err(AmError::new(
-            ErrorCode::Forbidden,
-            "erase_request requires confirm=true; unconfirmed calls never mutate",
-        ));
-    }
+    erase_covered(args, &[args.ctx.bank.as_str().to_owned()], None)
+}
+
+/// Record the denial of one key slot, then erase it as the bank of `args` uses
+/// it. The caller has checked `args` and the bank name, and holds the journal's
+/// placement lock.
+///
+/// The denial names the bank for a slot of that bank alone, and no bank for the
+/// shared slot. `banks` are the covered banks on the slot: the denial lists them,
+/// and the derived structures of each are refreshed. The store refuses the
+/// erasure when a bank outside `confirmed` is on the slot by then.
+///
+/// # Errors
+/// A journal, DEK, or storage failure.
+pub(crate) fn erase_slot(
+    args: &EraseArgs<'_>,
+    slot: &str,
+    banks: &[String],
+    confirmed: Option<&[String]>,
+) -> Result<EraseOutcome, AmError> {
+    let bank = args.ctx.bank.as_str();
+    let denied_bank = (slot != args.subject_id).then_some(bank);
     let reason_code = args.reason_code.unwrap_or(DEFAULT_REASON_CODE);
     let spec = SubjectEraseSpec {
-        bank_id: args.ctx.bank.as_str(),
+        bank_id: bank,
         subject_id: args.subject_id,
         request_id: args.request_id,
         legal_basis: args.legal_basis,
         reason_code,
         deleted_at: args.timestamp,
         salt: args.salt,
+        slot: Some(slot),
+        banks: confirmed,
     };
-    // Hold the placement/erasure coordination lock across the denial and the
-    // key destruction, so a restore placement cannot interleave between them.
-    // A lock-acquire failure fails closed: it returns the `AmError` the hold
-    // produced, the same `?` mapping the `record_denial` call below uses. The
-    // hold drops with this scope, after `erase_subject` returns.
-    let _hold = crate::restore_guard::JournalHold::acquire(args.journal_path)?;
     // Denial precedes key loss: the journal write fsyncs the file and its
     // directory, and a failure here aborts before `erase_subject` runs.
     let subject_hash = sha256_hex(args.salt, args.subject_id);
-    crate::erasure_journal::record_denial(
-        args.journal_path,
-        &subject_hash,
-        None,
-        &[args.ctx.bank.as_str().to_owned()],
-    )?;
+    crate::erasure_journal::record_denial(args.journal_path, &subject_hash, denied_bank, banks)?;
     let mut key_destroyed = false;
     match args
         .store
         .erase_subject_noting_key(&spec, &mut key_destroyed)
     {
         Ok(outcome) => {
-            let refreshed = propagate(args.maint, spec.bank_id, &outcome.item_ids);
+            let refreshed = propagate(args.maint, banks, &outcome.item_ids);
             args.sink.emit(EraseEvent {
                 operation: "compliance_erase".into(),
                 bank: spec.bank_id.into(),
@@ -277,7 +287,6 @@ pub fn erase_request(args: &EraseArgs<'_>) -> Result<EraseOutcome, AmError> {
                     .subject_dek_destroyed(spec.bank_id, args.subject_id)
                     .unwrap_or(false)
             {
-                let subject_hash = sha256_hex(args.salt, args.subject_id);
                 args.sink.emit(EraseEvent {
                     operation: "compliance_erase".into(),
                     bank: spec.bank_id.into(),
@@ -312,20 +321,25 @@ pub fn erase_request(args: &EraseArgs<'_>) -> Result<EraseOutcome, AmError> {
 }
 
 /// Detach erased leaves and recompute `MemTree` ancestors through the existing
-/// dirty-path engine; returns the number of refreshed nodes.
+/// dirty-path engine, in each of `banks`; returns the number of refreshed nodes.
 ///
 /// Shared with the confirmed-erasure retry path, which runs it alone when the
 /// destructive steps are already done.
 pub(crate) fn propagate(
     maint: Option<&Arc<MemTreeMaint>>,
-    bank_id: &str,
+    banks: &[String],
     item_ids: &[String],
 ) -> usize {
     let Some(maint) = maint else {
         return 0;
     };
-    maint.detach_erased(bank_id, item_ids);
-    maint.refresh_bank(bank_id).len()
+    banks
+        .iter()
+        .map(|bank_id| {
+            maint.detach_erased(bank_id, item_ids);
+            maint.refresh_bank(bank_id).len()
+        })
+        .sum()
 }
 
 /// Only harness/system actors carry compliance erasure privilege.
@@ -343,7 +357,7 @@ pub(crate) fn authorize(actor: Actor) -> Result<(), AmError> {
     ))
 }
 
-fn validate(args: &EraseArgs<'_>) -> Result<(), AmError> {
+pub(crate) fn validate(args: &EraseArgs<'_>) -> Result<(), AmError> {
     if args.ctx.bank.as_str().is_empty() {
         return Err(AmError::new(ErrorCode::MissingBank, "bank is required"));
     }

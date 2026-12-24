@@ -32,9 +32,13 @@
 //!
 //! Keep this module focused on the subject-bank coordination refusal.
 
-use crate::erase::{EraseArgs, EraseOutcome, erase_request};
+use crate::erase::{EraseArgs, EraseOutcome};
+use crate::erase_slots::erase_banks;
+use crate::erasure_retry::erasure_action_id;
 use crate::subject_request::{RequestKind, RequestScope, RequestState, SubjectRequestRecord};
-use clio_types::{AmError, ErrorCode};
+use crate::subject_request_service::SubjectRequestEnv;
+use crate::subject_request_store_wiring::row_to_record;
+use clio_types::{AmError, ErrorCode, OpContext};
 use std::collections::BTreeSet;
 
 /// Refuse when the bank set changed after confirmation.
@@ -130,14 +134,14 @@ pub fn preflight_erase_request(
 /// unchanged.
 ///
 /// # Errors
-/// A coordination refusal, or any [`erase_request`] failure.
+/// A coordination refusal, or any [`crate::erase_request`] failure.
 pub fn coordinated_erase_request(
     args: &EraseArgs<'_>,
     confirmed: &SubjectRequestRecord,
     live_banks: &[String],
 ) -> Result<EraseOutcome, AmError> {
     preflight_erase_request(args, confirmed, live_banks)?;
-    erase_request(args)
+    erase_banks(args, live_banks)
 }
 
 /// The confirmed coordination set: the scope bank plus every recorded peer
@@ -150,6 +154,50 @@ fn coordination_set(confirmed: &SubjectRequestRecord) -> BTreeSet<&str> {
         }
     }
     banks
+}
+
+/// The banks a confirmed request covers, sorted: its scope bank and every
+/// recorded peer bank.
+pub(crate) fn confirmed_banks(confirmed: &SubjectRequestRecord) -> Vec<String> {
+    coordination_set(confirmed)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The banks an erasure that already started covers, or `None` when `request_id`
+/// is no erasure of `subject_id` from the caller's bank with a recorded intent.
+///
+/// An erasure takes banks out of the live set, because it blanks their copies. A
+/// repeat of the same request compares and erases the set it was confirmed for,
+/// so it sees the banks its first run saw. The caller must still check that the
+/// live set adds no bank, and its own grant on every bank returned.
+///
+/// # Errors
+/// Storage or decoding failures.
+pub fn started_erase_banks(
+    env: &SubjectRequestEnv<'_>,
+    ctx: &OpContext,
+    request_id: &str,
+    subject_id: &str,
+) -> Result<Option<Vec<String>>, AmError> {
+    let Some(row) = env.durable.load(request_id)? else {
+        return Ok(None);
+    };
+    let record = row_to_record(&row)?;
+    let scope = RequestScope::Subject {
+        bank_id: ctx.bank.as_str().to_owned(),
+        subject_id: subject_id.to_owned(),
+    };
+    let action_id = erasure_action_id(request_id);
+    let started = record.kind == RequestKind::Erasure
+        && record.scope == scope
+        && env
+            .events
+            .list_events()?
+            .iter()
+            .any(|event| event.action_id == action_id);
+    Ok(started.then(|| confirmed_banks(&record)))
 }
 
 /// Whether the confirmed scope names the bank (and subject) the call targets.

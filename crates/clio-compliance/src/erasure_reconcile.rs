@@ -45,7 +45,7 @@ use crate::erasure_retry::{
     OUTCOME_RECONCILED, STATUS_COMPLETED, peers_settled, probe_erasure_steps, request_id_of,
     run_erasure_steps, settle_erasure,
 };
-use crate::subject_bank_coordination::preflight_erase_request;
+use crate::subject_bank_coordination::{confirmed_banks, preflight_erase_request};
 use crate::subject_request::{RequestScope, SubjectRequestRecord};
 use crate::subject_request_events::{ProtectedAction, peer_outcome};
 use crate::subject_request_store_wiring::row_to_record;
@@ -314,19 +314,6 @@ fn resume_erasure_action(
     };
     refuse_a_foreign_subject(&record, &facts)?;
     let bank_id = bank_id_of(&record.scope);
-    let steps = probe_erasure_steps(env.store, bank_id, &facts.subject_id, request_id, env.salt)?;
-    let peer_rows = env.peers.load_for_request(request_id)?;
-    if !peers_settled(&record, &peer_rows) {
-        return Ok(ResumeOutcome::Pending);
-    }
-    if steps.sql_work_done && !steps.purge_names_subject {
-        // The committed purge names another subject: this pass cannot see work
-        // for the subject it resumes, so settling would report a completion for
-        // someone else's effect, and running the effect would destroy a subject
-        // the committed evidence never touched. Keep the action pending; a
-        // resume naming the purged subject still settles it.
-        return Ok(ResumeOutcome::Pending);
-    }
     let ctx = OpContext::new(Bank::new(bank_id.to_owned()), env.actor);
     let args = EraseArgs {
         store: env.store,
@@ -342,14 +329,35 @@ fn resume_erasure_action(
         timestamp: env.timestamp,
         sink: env.sink,
     };
+    // The confirmed set decides the slots, because an erasure that started has
+    // already taken banks out of the live one.
+    let banks = confirmed_banks(&record);
+    let steps = match probe_erasure_steps(&args, &banks) {
+        // The holders changed, so no plan covers the confirmed banks. Nothing
+        // is erased for a smaller set, and the other actions still run.
+        Err(err) if err.code == ErrorCode::Forbidden => return Ok(ResumeOutcome::Pending),
+        steps => steps?,
+    };
+    let peer_rows = env.peers.load_for_request(request_id)?;
+    if !peers_settled(&record, &peer_rows) {
+        return Ok(ResumeOutcome::Pending);
+    }
+    if steps.names_another_subject() {
+        // The committed purge names another subject: this pass cannot see work
+        // for the subject it resumes, so settling would report a completion for
+        // someone else's effect, and running the effect would destroy a subject
+        // the committed evidence never touched. Keep the action pending; a
+        // resume naming the purged subject still settles it.
+        return Ok(ResumeOutcome::Pending);
+    }
     if steps.only_refresh_remains() {
         // The whole effect committed: run the derived refresh it still owes,
         // touched by no destructive step, then settle from the record's slots.
         return Ok(settled_or_pending(run_erasure_steps(
-            durable, events, env.peers, &args, action_id, steps,
+            durable, events, env.peers, &args, &banks, &steps,
         )));
     }
-    if steps.sql_work_done {
+    if steps.sql_work_done() {
         // The purge committed: this request's tombstones are written inside the
         // erase transaction, so their presence proves it committed and the key
         // destruction rode the same attempt. The live key probe can still read
@@ -364,12 +372,16 @@ fn resume_erasure_action(
             },
         );
     }
-    if !steps.key_destruction_done {
-        // No purge committed and no key loss: only here may a preflight
-        // refusal settle denied, because a denial asserts the effect never ran.
-        if preflight_erase_request(&args, &record, &facts.live_banks).is_err() {
-            return settle_denied(events, action_id);
+    if !steps.key_destruction_done()
+        && preflight_erase_request(&args, &record, &facts.live_banks).is_err()
+    {
+        // Only with no purge committed and no key loss in any slot may a
+        // preflight refusal settle denied, because a denial asserts the effect
+        // never ran.
+        if steps.effect_seen() {
+            return Ok(ResumeOutcome::Pending);
         }
+        return settle_denied(events, action_id);
     }
     // The key is destroyed and the purge never committed: an irreversible key
     // loss the store work has not caught up with. The remaining work — the
@@ -377,7 +389,7 @@ fn resume_erasure_action(
     // that work settles: a completion is never settled over uncommitted store
     // work, and the purge stays retryable instead of leaving the pending set.
     Ok(settled_or_pending(run_erasure_steps(
-        durable, events, env.peers, &args, action_id, steps,
+        durable, events, env.peers, &args, &banks, &steps,
     )))
 }
 

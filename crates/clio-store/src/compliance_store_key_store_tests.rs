@@ -12,15 +12,16 @@
 //! - The two-key-store erasure scenarios
 //!
 //! ## Does not own
-//! - The refusal itself (`compliance_store::require_sealing_key_store`)
+//! - The refusal itself (`erase_key::require_sealing_key_store`)
 //! - The erasure transaction (`sqlite_erase` / `postgres_erase`)
 //!
 //! ## Boundary
 //!
 //! Test-only. Never compiled into production builds.
 
-use crate::compliance_store::{ComplianceStore, ERASE_KEY_STORE_REFUSAL};
+use crate::compliance_store::ComplianceStore;
 use crate::dek::{DekProvider, LocalDevKms};
+use crate::erase_key::ERASE_KEY_STORE_REFUSAL;
 use crate::erase_test_support::{memory_item, spec, unique};
 use crate::postgres::PostgresStore;
 use crate::sqlite::SqliteStore;

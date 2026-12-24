@@ -53,7 +53,8 @@ pub enum DenialVerdict {
 ///
 /// A denial names one key slot of a subject: the slot of one bank, or, with no
 /// bank, the shared slot in every bank that uses it. A denial of one slot MUST
-/// NOT answer for another.
+/// NOT answer for another, except that a denial of the shared slot answers for
+/// the slot of each bank in its confirmed scope.
 pub trait ErasureDenial: Send + Sync {
     /// The verdict for one key slot of the subject named by its subject id:
     /// the slot of `bank`, or the shared slot when `bank` is `None`.

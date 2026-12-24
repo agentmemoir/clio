@@ -52,6 +52,8 @@ fn ciphertext_backup_import_rejects_erased_subject() {
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: "2026-06-01T00:00:00Z",
             salt: &salt,
+            slot: None,
+            banks: None,
         })
         .expect("erase subject");
 

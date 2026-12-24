@@ -223,6 +223,8 @@ impl Subject {
                 reason_code: "COMPLIANCE_CRYPTO_SHRED",
                 deleted_at: "2026-09-17T11:00:00Z",
                 salt: &salt,
+                slot: None,
+                banks: None,
             })
             .expect("erase");
     }

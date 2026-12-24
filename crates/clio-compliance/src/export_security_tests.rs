@@ -136,6 +136,8 @@ fn compliance_purged_content_fails_export_closed() {
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: T,
             salt: &salt,
+            slot: None,
+            banks: None,
         })
         .unwrap();
     let path = dest_path("derived");

@@ -29,7 +29,7 @@
 
 use super::subject_request_tools_scenario_tests::{add_pending_peer, call, state, store_item};
 use super::subject_request_tools_tests::erase_journal_serial;
-use super::{granted_erase_banks, holding_erasure_banks};
+use crate::erase_scope::{granted_erase_banks, holding_erasure_banks};
 use crate::principal::Principal;
 use crate::runtime::McpState;
 use clio_store::{BankScopeStore, SubjectBankSlot};
@@ -335,7 +335,11 @@ impl BankScopeStore for OwnKeys {
     }
 
     fn subject_bank_slots(&self, _subject_id: &str) -> Result<Vec<SubjectBankSlot>, AmError> {
-        unreachable!("a grant is checked against the banks on one key")
+        let own = |bank: &str| SubjectBankSlot {
+            bank_id: bank.into(),
+            slot: format!("own-{bank}"),
+        };
+        Ok(vec![own(MINE), own(OTHER)])
     }
 }
 
@@ -346,7 +350,10 @@ fn erase_grant_needs_only_the_banks_on_the_same_key() {
     let mut s = bound(&state(), Actor::Harness);
     s.bank_scope = Arc::new(OwnKeys);
     let ctx = OpContext::new(Bank::new(MINE), Actor::Harness);
-    assert_eq!(granted_erase_banks(&s, &ctx, "subject").unwrap(), [MINE]);
+    assert_eq!(
+        granted_erase_banks(&s, &ctx, "request", "subject").unwrap(),
+        [MINE]
+    );
     let mut peers = BTreeSet::new();
     holding_erasure_banks(&s, &ctx, "subject", &mut peers).unwrap();
     assert_eq!(peers, BTreeSet::new());

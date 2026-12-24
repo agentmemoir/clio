@@ -197,7 +197,18 @@ fn assemble_page(
             page.consumed += 1;
             continue;
         }
-        let (count, served) = measure(journal_row_to_mutation(kms, row)?)?;
+        let read = match journal_row_to_mutation(kms, row) {
+            // The key went after this row was read, or before it was stored:
+            // the erasure never saw the row, so it is blanked here.
+            Err(err) if err.code == ErrorCode::ErasedSubject => {
+                sync.blank_erased_row(row)?;
+                page.last_seq = row.seq;
+                page.consumed += 1;
+                continue;
+            }
+            read => read?,
+        };
+        let (count, served) = measure(read)?;
         let Some((size, mutation)) = served else {
             sync.dead_letter_open(&over_bound_record(row, count))?;
             page.last_seq = row.seq;
@@ -330,6 +341,10 @@ mod server_pull_tests;
 #[cfg(test)]
 #[path = "server_pull_withhold_tests.rs"]
 mod server_pull_withhold_tests;
+
+#[cfg(test)]
+#[path = "server_pull_erased_tests.rs"]
+mod server_pull_erased_tests;
 
 #[cfg(test)]
 #[path = "server_pull_read_tests.rs"]

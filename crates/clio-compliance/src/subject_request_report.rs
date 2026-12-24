@@ -120,6 +120,9 @@ pub struct RetryReport {
     pub effects_before: usize,
     /// The request's committed erasure tombstones after the retry.
     pub effects_after: usize,
+    /// The banks of the request whose key for the subject is destroyed.
+    #[serde(default)]
+    pub erased_banks: Vec<String>,
 }
 
 /// Fold one stored record, its copy rows, and its peer rows into a report.
@@ -243,3 +246,7 @@ fn request_action_kind(kind: CopyRequiredAction) -> RequestActionKind {
         CopyRequiredAction::Notice => RequestActionKind::Notice,
     }
 }
+
+#[cfg(test)]
+#[path = "subject_request_service_report_tests.rs"]
+mod subject_request_service_report_tests;

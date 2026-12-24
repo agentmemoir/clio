@@ -354,11 +354,12 @@ fn erase_request(state: &McpState, args: &Value) -> Result<Value, AmError> {
     };
     // The grant check reads the live bank set before the request opens, so a
     // refusal leaves no request row behind.
-    let live_banks = crate::subject_request_tools::granted_erase_banks(state, &ctx, &subject_id)?;
+    let live_banks =
+        crate::erase_scope::granted_erase_banks(state, &ctx, &request_id, &subject_id)?;
     let env = crate::subject_request_tools::env(state);
     let (enablement, peers, mut banks) =
         crate::subject_request_tools::deployment_enablement(state)?;
-    crate::subject_request_tools::holding_erasure_banks(state, &ctx, &subject_id, &mut banks)?;
+    crate::erase_scope::holding_erasure_banks(state, &ctx, &subject_id, &mut banks)?;
     let peer_refs: Vec<&str> = peers.iter().map(String::as_str).collect();
     let bank_refs: Vec<&str> = banks.iter().map(String::as_str).collect();
     clio_compliance::subject_request_service::open(

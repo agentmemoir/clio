@@ -206,6 +206,8 @@ fn postgres_list_tombstones_returns_rows_for_the_bank() {
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: "2026-06-01T00:00:00Z",
             salt: &salt,
+            slot: None,
+            banks: None,
         })
         .unwrap();
     // A subject with a key but no items writes a subject-level (null hash) row.
@@ -224,6 +226,8 @@ fn postgres_list_tombstones_returns_rows_for_the_bank() {
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: "2026-06-01T00:00:00Z",
             salt: &salt,
+            slot: None,
+            banks: None,
         })
         .unwrap();
 

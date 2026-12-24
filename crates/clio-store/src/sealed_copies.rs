@@ -1,0 +1,123 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for the sync copies this server sealed itself: which
+//! banks hold one sealed under a given key slot, and blanking them once the key
+//! in the slot is destroyed.
+//!
+//! ## Owns
+//! - The match of a server-sealed copy to the slot its plain envelope names
+//! - The banks that hold such a copy, for SQLite and Postgres
+//! - Blanking such copies in every bank, for SQLite and Postgres
+//!
+//! ## Does not own
+//! - Which slot seals a payload, and the reseal pass (`journal_seal`)
+//! - Copies matched by a record or a recorded owner (`erase_sync_copies`)
+//! - The blanked form of a row (`copy_owner`)
+//!
+//! ## Boundary
+//!
+//! Changes to how a stored copy names its key slot should normally require
+//! changes here. Changes to which erasures blank a copy should not.
+//!
+//! Keep this module focused on copies found by their key slot.
+
+use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL};
+use crate::migrate::IntoAmError;
+use clio_types::AmError;
+use postgres::GenericClient;
+use serde_json::Value;
+
+/// A journal row sealed under the slot whose envelope head is `$1`. A row a
+/// client sealed holds that client's mutation, not an envelope of this server.
+const JOURNAL: &str =
+    "WHERE encrypted = 0 AND substr(content_sealed, 1, length(CAST($1 AS TEXT))) = $1";
+
+/// A dead letter that took the sealed content of such a row. Every other dead
+/// letter holds a whole mutation, whose text never starts like an envelope.
+const DEAD_LETTER: &str = "WHERE substr(envelope_json, 1, length(CAST($1 AS TEXT))) = $1";
+
+/// The head of an envelope sealed under `slot`.
+fn envelope_head(slot: &str) -> String {
+    format!(r#"{{"subject_id":{},"#, Value::from(slot))
+}
+
+/// Both tables, for the banks of the matching rows.
+fn banks_sql() -> String {
+    format!(
+        "SELECT bank_id FROM sync_mutations {JOURNAL}
+         UNION SELECT bank_id FROM sync_dead_letter {DEAD_LETTER} ORDER BY bank_id"
+    )
+}
+
+/// The banks that hold a copy this server sealed under `slot`, sorted.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn sealed_copy_banks_sqlite(
+    conn: &rusqlite::Connection,
+    slot: &str,
+) -> Result<Vec<String>, AmError> {
+    conn.prepare(&banks_sql())
+        .am("sealed copy banks prepare")?
+        .query_map([envelope_head(slot)], |row| row.get(0))
+        .am("sealed copy banks query")?
+        .collect::<Result<_, _>>()
+        .am("sealed copy banks rows")
+}
+
+/// The Postgres twin of [`sealed_copy_banks_sqlite`].
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn sealed_copy_banks_postgres(
+    client: &mut impl GenericClient,
+    slot: &str,
+) -> Result<Vec<String>, AmError> {
+    Ok(client
+        .query(&banks_sql(), &[&envelope_head(slot)])
+        .am("sealed copy banks query")?
+        .iter()
+        .map(|row| row.get(0))
+        .collect())
+}
+
+/// Blank every copy sealed under `slot`, in every bank, inside the caller's
+/// transaction. Call it for a slot whose key is destroyed, or is destroyed next.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn blank_sqlite(tx: &rusqlite::Transaction<'_>, slot: &str) -> Result<usize, AmError> {
+    let head = envelope_head(slot);
+    let journal = tx
+        .execute(&format!("{BLANK_JOURNAL} {JOURNAL}"), [&head])
+        .am("journal blank")?;
+    let quarantined = tx
+        .execute(&format!("{BLANK_DEAD_LETTER} {DEAD_LETTER}"), [&head])
+        .am("dead letter blank")?;
+    Ok(journal + quarantined)
+}
+
+/// The Postgres twin of [`blank_sqlite`].
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn blank_postgres(
+    tx: &mut postgres::Transaction<'_>,
+    slot: &str,
+) -> Result<u64, AmError> {
+    let head = envelope_head(slot);
+    let journal = tx
+        .execute(&format!("{BLANK_JOURNAL} {JOURNAL}"), &[&head])
+        .am("journal blank")?;
+    let quarantined = tx
+        .execute(&format!("{BLANK_DEAD_LETTER} {DEAD_LETTER}"), &[&head])
+        .am("dead letter blank")?;
+    Ok(journal + quarantined)
+}
+
+#[cfg(test)]
+#[path = "sealed_copies_tests.rs"]
+pub(crate) mod sealed_copies_tests;

@@ -65,7 +65,7 @@ use crate::protocol::{
     join_watermark_body,
 };
 use clio_store::DeadLetterStatus;
-use clio_types::AmError;
+use clio_types::{AmError, ErrorCode, MemoryItem};
 
 #[path = "client_feed_package.rs"]
 pub(crate) mod package;
@@ -96,7 +96,9 @@ impl BankCtx<'_> {
     ///
     /// Only that one refusal is contained; a storage or seal failure still fails
     /// the push. It is reported once through `record_refusal`, so the kind holds
-    /// with an operator-visible record rather than the row disappearing.
+    /// with an operator-visible record rather than the row disappearing. A row
+    /// whose key an erasure destroyed has nothing left to send: it is passed over
+    /// and does not hold its kind.
     fn pack(
         &self,
         entity_id: &str,
@@ -110,6 +112,7 @@ impl BankCtx<'_> {
                 return Ok(());
             }
             Ok(None) => None,
+            Err(err) if err.code == ErrorCode::ErasedSubject => return Ok(()),
             Err(err) => Some(
                 unplaceable_stamp_value(&err)
                     .map(str::to_owned)
@@ -156,7 +159,14 @@ pub(crate) fn push_bank(
     let mut skipped = false;
     let mut reach: Option<(String, String)> = None;
     for row in &rows {
-        let Some(item) = cfg.store.get_memory_item(bank, &row.entity_id)? else {
+        let item = match cfg.store.get_memory_item(bank, &row.entity_id) {
+            Err(err) if err.code == ErrorCode::ErasedSubject => {
+                fold_item_position(&mut reach, &row.entity_id, &[&row.transaction_time]);
+                continue;
+            }
+            read => read?,
+        };
+        let Some(item) = item else {
             skipped = true;
             continue;
         };
@@ -322,11 +332,9 @@ fn package_record_kinds(
     let base = mutations.len();
     let mut skipped = false;
     for (stamp, task) in &rows {
-        let Some(item) = cfg.store.get_memory_item(bank, &task.item_id)? else {
-            skipped = true;
-            continue;
-        };
-        let packed = task_mutation(cfg, bank, stamp.as_str(), task, &item).map(Some);
+        let packed = carrier(cfg, bank, &task.item_id, |item| {
+            task_mutation(cfg, bank, stamp.as_str(), task, item)
+        });
         ctx.pack(&task.id, mutations, &mut skipped, packed)?;
     }
     batches.push(KindBatch {
@@ -345,11 +353,9 @@ fn package_record_kinds(
     let base = mutations.len();
     let mut skipped = false;
     for (stamp, failure) in &rows {
-        let Some(item) = cfg.store.get_memory_item(bank, &failure.item_id)? else {
-            skipped = true;
-            continue;
-        };
-        let packed = failure_mutation(cfg, bank, stamp.as_str(), failure, &item).map(Some);
+        let packed = carrier(cfg, bank, &failure.item_id, |item| {
+            failure_mutation(cfg, bank, stamp.as_str(), failure, item)
+        });
         ctx.pack(&failure.id, mutations, &mut skipped, packed)?;
     }
     batches.push(KindBatch {
@@ -360,6 +366,19 @@ fn package_record_kinds(
         end: mutations.len(),
     });
     Ok(batches)
+}
+
+/// Package a record with its carrier item, or `None` when the item is missing.
+fn carrier(
+    cfg: &SyncClientConfig,
+    bank: &str,
+    item_id: &str,
+    package: impl FnOnce(&MemoryItem) -> Result<SyncMutation, AmError>,
+) -> Result<Option<SyncMutation>, AmError> {
+    cfg.store
+        .get_memory_item(bank, item_id)?
+        .map(|item| package(&item))
+        .transpose()
 }
 
 /// Outbound mutation count for `bank`: each feed kind's rows past that kind's

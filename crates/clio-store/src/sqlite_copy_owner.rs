@@ -21,7 +21,7 @@
 //!
 //! Keep this module focused on the SQLite copy-owner statements.
 
-use crate::copy_owner::{CopyOwnerStore, CopyTable, OwnedCopy};
+use crate::copy_owner::{BLANK_JOURNAL, CopyOwnerStore, CopyTable, OwnedCopy, READ_ROW};
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
 use crate::sqlite_sync_rows::{read_dlq_row, read_journal_row};
@@ -133,6 +133,17 @@ impl CopyOwnerStore for SqliteStore {
                 .am("copy owner write")?;
             }
             tx.commit().am("copy owner commit")
+        })
+    }
+
+    fn blank_erased_row(&self, row: &SyncJournalRow) -> Result<(), AmError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                &format!("{BLANK_JOURNAL} {READ_ROW}"),
+                params![row.bank_id, row.sync_mutation_id, row.content_sealed],
+            )
+            .am("erased journal row blank")
+            .map(|_| ())
         })
     }
 }

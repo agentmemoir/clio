@@ -184,34 +184,37 @@ fn purge_push_watermarks(tx: &rusqlite::Transaction<'_>, banks: &CopyBanks) -> R
     Ok(())
 }
 
-/// Whether any sync copy of `bank_id` is the subject's: a dead letter whose
-/// plaintext content the subject owns, or a copy whose recorded owner is the
-/// subject. Such a copy is erasable content even when the subject has no other
-/// row here: a refused peer write leaves only the quarantined envelope, and a
-/// server that relays a change it could not apply leaves only the journal row.
-pub(crate) fn sync_copy_holds_subject(
-    tx: &rusqlite::Transaction<'_>,
-    bank_id: &str,
+/// The banks among `banks` with a sync copy that is the subject's: a dead letter
+/// whose plaintext content the subject owns, or a copy whose recorded owner is
+/// the subject. Such a copy is erasable content even when the subject has no
+/// other row there: a refused peer write leaves only the quarantined envelope,
+/// and a server that relays a change it could not apply leaves only the journal
+/// row.
+pub(crate) fn owned_copy_banks(
+    conn: &rusqlite::Connection,
+    banks: &CopyBanks,
     subject_id: &str,
-) -> Result<bool, AmError> {
-    let banks = CopyBanks::Only(bank_id.to_owned());
+) -> Result<BTreeSet<String>, AmError> {
     let erasure = SyncErasure::new(subject_id);
     let owned_by = erasure.owner_match();
-    Ok(owned_journal_rows(tx, &banks)?
-        .iter()
-        .any(|(_, bank_id, owner)| owned_by(bank_id, owner))
-        || dead_letters(tx, &banks)?
-            .iter()
-            .any(|(_, bank_id, envelope, owner)| {
-                erasure.names_envelope(bank_id, envelope)
-                    || owner.as_ref().is_some_and(|owner| owned_by(bank_id, owner))
-            }))
+    let journal = owned_journal_rows(conn, banks)?
+        .into_iter()
+        .filter(|(_, bank_id, owner)| owned_by(bank_id, owner))
+        .map(|(_, bank_id, _)| bank_id);
+    let quarantined = dead_letters(conn, banks)?
+        .into_iter()
+        .filter(|(_, bank_id, envelope, owner)| {
+            erasure.names_envelope(bank_id, envelope)
+                || owner.as_ref().is_some_and(|owner| owned_by(bank_id, owner))
+        })
+        .map(|(_, bank_id, ..)| bank_id);
+    Ok(journal.chain(quarantined).collect())
 }
 
 /// Mutation id, bank, and owner of every journal row of `banks` that records an
 /// owner.
 fn owned_journal_rows(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     banks: &CopyBanks,
 ) -> Result<Vec<(String, String, CopyOwner)>, AmError> {
     let mut stmt = tx
@@ -241,7 +244,7 @@ fn owned_journal_rows(
 /// is a Rust-side envelope parse.
 #[expect(clippy::type_complexity, reason = "one private row shape, two readers")]
 fn dead_letters(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     banks: &CopyBanks,
 ) -> Result<Vec<(String, String, String, Option<CopyOwner>)>, AmError> {
     let mut stmt = tx

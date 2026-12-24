@@ -1,0 +1,124 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for the banks one erasure request reaches and for
+//! the check of a caller's grant against them.
+//!
+//! ## Owns
+//! - The choice between the banks on one key slot and every bank that holds the subject
+//! - The one refusal a bound credential gets for a subject outside its grant
+//!
+//! ## Does not own
+//! - The erasure tools (`mutator_tools`, `subject_request_tools`)
+//! - Which banks hold a subject (`clio-store`)
+//! - The comparison with the confirmed request (`clio-compliance`)
+//!
+//! ## Boundary
+//!
+//! Changes to how far one request reaches should normally require changes here.
+//!
+//! Keep this module focused on the scope of an erasure request.
+
+use crate::runtime::McpState;
+use crate::subject_request_tools::env;
+use clio_compliance::subject_bank_coordination::started_erase_banks;
+use clio_types::{AmError, ErrorCode, OpContext};
+use std::collections::BTreeSet;
+
+/// The one refusal a bound credential gets when its banks hold none of a
+/// subject, or when another bank also holds it.
+pub(crate) const ERASE_SCOPE_REFUSAL: &str = "this credential cannot erase this subject: its banks hold none of it, or another bank also holds it";
+
+/// The banks an erasure of `subject_id` from `ctx.bank` covers: that bank, and
+/// every bank [`reached_banks`] returns. An erasure of this request that already
+/// started covers the banks it was confirmed for, as long as no other bank joined.
+///
+/// A bound privileged credential may erase only when its grant covers every bank
+/// the erasure reaches and one of them holds the subject. Both refusals use one
+/// fixed text and run before any request row is written, so the answer never tells
+/// whether a bank outside the grant holds the subject. An unprivileged actor is
+/// left to the request service, which refuses it with its own fixed text before
+/// reading any subject data. An unbound (local owner) state keeps the full set.
+///
+/// # Errors
+/// [`ErrorCode::Forbidden`] as above, or a storage failure.
+pub(crate) fn granted_erase_banks(
+    state: &McpState,
+    ctx: &OpContext,
+    request_id: &str,
+    subject_id: &str,
+) -> Result<Vec<String>, AmError> {
+    let bank = ctx.bank.as_str();
+    let mut banks = reached_banks(state, ctx, subject_id)?;
+    if let Some(started) = started_erase_banks(&env(state), ctx, request_id, subject_id)?
+        && banks.iter().all(|bank| started.contains(bank))
+    {
+        banks = started;
+    }
+    if let Some(principal) = state.principal.as_deref()
+        && ctx.actor.is_privileged()
+        && (banks.is_empty() || !banks.iter().all(|bank| principal.covers_bank(bank)))
+    {
+        return Err(AmError::new(ErrorCode::Forbidden, ERASE_SCOPE_REFUSAL));
+    }
+    if !banks.iter().any(|held| held == bank) {
+        banks.push(bank.to_owned());
+        banks.sort();
+    }
+    Ok(banks)
+}
+
+/// Add every other bank an erasure reaches to the recorded `peer_banks`, when
+/// the caller reaches all of them (the local owner, or a grant on each).
+///
+/// # Errors
+/// A storage failure.
+pub(crate) fn holding_erasure_banks(
+    state: &McpState,
+    ctx: &OpContext,
+    subject_id: &str,
+    banks: &mut BTreeSet<String>,
+) -> Result<(), AmError> {
+    let reached = reached_banks(state, ctx, subject_id)?;
+    if covers(state, &reached) {
+        banks.extend(reached.into_iter().filter(|b| b != ctx.bank.as_str()));
+    }
+    Ok(())
+}
+
+/// Every bank that holds the subject when the caller reaches all of them, sorted;
+/// the request then erases every key slot of the subject. Else the banks that
+/// hold it under the key slot of `ctx.bank`, which is erased alone.
+fn reached_banks(
+    state: &McpState,
+    ctx: &OpContext,
+    subject_id: &str,
+) -> Result<Vec<String>, AmError> {
+    let holders: BTreeSet<String> = state
+        .bank_scope
+        .subject_bank_slots(subject_id)?
+        .into_iter()
+        .map(|held| held.bank_id)
+        .collect();
+    let holders: Vec<String> = holders.into_iter().collect();
+    if covers(state, &holders) {
+        return Ok(holders);
+    }
+    state
+        .bank_scope
+        .subject_bank_set(ctx.bank.as_str(), subject_id)
+}
+
+/// Whether the caller reaches every one of `banks`.
+fn covers(state: &McpState, banks: &[String]) -> bool {
+    state
+        .principal
+        .as_deref()
+        .is_none_or(|principal| banks.iter().all(|bank| principal.covers_bank(bank)))
+}
+
+#[cfg(test)]
+#[path = "erase_scope_tests.rs"]
+mod erase_scope_tests;

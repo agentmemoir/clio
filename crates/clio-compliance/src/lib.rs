@@ -49,6 +49,7 @@ mod canonical;
 mod copy_disposition;
 mod correct;
 mod erase;
+mod erase_slots;
 mod erasure_journal;
 mod erasure_journal_file;
 mod erasure_reconcile;

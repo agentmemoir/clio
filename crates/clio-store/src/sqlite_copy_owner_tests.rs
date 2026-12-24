@@ -47,3 +47,8 @@ fn an_owner_is_found_through_local_records() {
 fn a_reopened_dead_letter_keeps_its_owner_with_its_envelope() {
     rules::a_reopened_dead_letter_keeps_its_owner_with_its_envelope(&store());
 }
+
+#[test]
+fn an_unreadable_row_is_blanked_as_it_was_read() {
+    rules::an_unreadable_row_is_blanked_as_it_was_read(&store());
+}
