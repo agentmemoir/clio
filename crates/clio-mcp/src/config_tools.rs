@@ -131,7 +131,8 @@ pub(crate) fn dispatch_write(state: &McpState, name: &str, args: &Value) -> Resu
 /// - `sync.allow_public_bind`: whether `sync_serve` may bind a non-loopback
 ///   address.
 /// - `sync.trust_erasure_carriers`: whether a pulled erasure carrier records a
-///   denial that refuses a subject for every bank here.
+///   denial, which cannot be undone. It refuses a subject in every bank it covers,
+///   and in every bank that uses the shared key when that key is destroyed.
 /// - `sync.max_envelope_skew_secs`: how old a signed push envelope may be.
 ///
 /// The `credentials.*` keys stay settable: a key is a value the caller

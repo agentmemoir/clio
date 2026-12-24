@@ -98,9 +98,9 @@ impl SqliteStore {
         })
     }
 }
-use crate::erase_key::{destroy_slot, require_sealing_key_store};
+use crate::erase_key::destroy_slot;
 use crate::erase_sync_copies::{CopyBanks, SyncErasure};
-use crate::erasure_plan::{ErasurePlan, require_denied_slot};
+use crate::erasure_plan::{ErasurePlan, names_request_bank, persona_banks, require_denied_slot};
 use crate::model::ItemIdentity;
 use crate::sealed_copies::{blank_sqlite, sealed_copy_banks_sqlite};
 use crate::sqlite_erase_fan_out::fan_out_banks;
@@ -109,7 +109,7 @@ use crate::sqlite_erase_purge::{
     bank_has_persona_context, purge_bank, purge_persona_context, select_items,
     write_persona_erase_tombstone,
 };
-use crate::sqlite_erase_slot::{ErasureSlot, close_shared, require_confirmed_banks};
+use crate::sqlite_erase_slot::{ErasureSlot, close_shared};
 use crate::sqlite_erase_triples::{owned_copy_banks, purge_sync_copies};
 use crate::subject_slot::begin_subject_write;
 use clio_types::{AmError, ErrorCode};
@@ -161,6 +161,20 @@ impl ComplianceStore for SqliteStore {
         banks: &[String],
     ) -> Result<ErasurePlan, AmError> {
         self.plan_erasure(bank_id, subject_id, banks)
+    }
+
+    fn check_erasure(
+        &self,
+        subject_id: &str,
+        slot: &str,
+        banks: Option<&[String]>,
+    ) -> Result<(), AmError> {
+        let kms = self.kms.as_ref();
+        crate::bank_slot::refuse_bank_slot(kms, subject_id)?;
+        self.with_conn(|conn| {
+            ErasureSlot::named(conn, subject_id, slot.to_owned())?
+                .require_erasable(conn, kms, subject_id, banks)
+        })
     }
 
     fn close_shared_slot(
@@ -227,12 +241,7 @@ fn erase_subject_tx(
     let tx = begin_subject_write(conn, "erase begin")?;
     let key = ErasureSlot::resolve(&tx, spec.bank_id, spec.subject_id)?;
     require_denied_slot(spec.slot, &key.slot)?;
-    require_confirmed_banks(&tx, spec, &key.slot)?;
-    require_sealing_key_store(
-        store.kms.as_ref(),
-        &key.slot,
-        key.key_exists && !key.already_shredded,
-    )?;
+    key.require_erasable(&tx, store.kms.as_ref(), spec.subject_id, spec.banks)?;
     let items = select_items(&tx, spec.bank_id, spec.subject_id)?;
     let subject_banks = key.banks(&tx, &["items"], spec.subject_id)?;
     let belief_banks = key.banks(&tx, &["beliefs"], spec.subject_id)?;
@@ -241,7 +250,7 @@ fn erase_subject_tx(
     // attribution: when the subject has neither items nor a key, its
     // bank's persona context rows are still erasable content (fail
     // closed) so the verified erasure can purge them.
-    let persona_context = bank_has_persona_context(&tx, spec.bank_id)?;
+    let persona_context = names_request_bank(spec) && bank_has_persona_context(&tx, spec.bank_id)?;
     // A dead-letter envelope whose plaintext the subject owns is erasable
     // content even with no other row of the subject here: the purge below
     // blanks it and the shred marker refuses later writes. So are a key in the
@@ -286,22 +295,14 @@ fn erase_subject_tx(
     purge_notes(&tx, &sync, spec.bank_id)?;
 
     // Persona context is bank-scoped (persona rows carry no subject
-    // attribution): purge it in the requesting bank plus every bank that
-    // holds the subject's items under this slot. A bank that holds only the
-    // subject's beliefs is not one: its persona context belongs to other
-    // subjects. A bank whose purge destroyed persona content gets a bank-level
+    // attribution): purge it in the banks `persona_banks` names. A bank whose
+    // purge destroyed persona content gets a bank-level
     // persona erase tombstone so later persona writes into it fail closed
     // instead of resurrecting the purged context (persona rows cannot
     // name the erased subject); a bank with nothing purged has no
     // purged context to resurrect, so it stays writable.
-    let mut persona_rows = purge_persona_context(&tx, spec.bank_id)?;
-    if persona_rows > 0 {
-        write_persona_erase_tombstone(&tx, spec.bank_id, spec.deleted_at)?;
-    }
-    for bank in &subject_banks {
-        if bank.as_str() == spec.bank_id {
-            continue;
-        }
+    let mut persona_rows = 0;
+    for bank in &persona_banks(spec, subject_banks) {
         let bank_rows = purge_persona_context(&tx, bank)?;
         if bank_rows > 0 {
             write_persona_erase_tombstone(&tx, bank, spec.deleted_at)?;

@@ -286,7 +286,7 @@ pub use embedding_space::{
 };
 pub use erase_hash::sha256_hex;
 pub use erasure_denial::{DenialVerdict, ErasureDenial};
-pub use erasure_plan::ErasurePlan;
+pub use erasure_plan::{DeniedSlot, ErasurePlan};
 pub use history_store::HistoryStore;
 pub use hygiene_store::{HygieneLogEntry, HygieneStore};
 pub use index_store::IndexStore;

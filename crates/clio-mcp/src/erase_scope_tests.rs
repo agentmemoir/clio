@@ -37,6 +37,7 @@ use std::sync::Arc;
 
 const MINE: &str = "erase-scope-mine";
 const OTHER: &str = "erase-scope-other";
+const THIRD: &str = "erase-scope-third";
 const STAMP: &str = "2026-01-01T00:00:00Z";
 
 /// A second handle on the store of a state, for rows no tool writes yet.
@@ -186,6 +187,66 @@ fn a_copy_outside_the_grant_stays(case: &Case) {
     assert!(case.copy_blanked());
 }
 
+/// Store the first item of the subject in `THIRD`, with a credential for it.
+fn first_write(case: &Case, subject: &str) -> Value {
+    let banks = vec![THIRD.into()];
+    let third = case
+        .state
+        .with_principal(Principal::new("third".into(), Actor::Harness, banks));
+    let item = json!({"id": format!("late-{subject}"), "subject_id": subject, "gist": "g",
+                      "snapshot": {"entity": "g", "amount": 1, "date": "2024-01-01"}});
+    call(
+        &third,
+        "store",
+        json!({"item": item, "category": "persona", "epistemic_kind": "fact", "bank": THIRD,
+               "source_text": "The user has g (1 note since 2024-01-01)."}),
+    )
+}
+
+/// An erasure that covers every holder also closes the shared slot, so the first
+/// write of the subject in another bank is refused from then on. While a bank
+/// outside the grant holds the subject, that slot stays open. The later write can
+/// therefore tell the two apart, and the documentation says so; the answers to the
+/// erasure do not.
+fn a_later_write_tells_whether_the_shared_slot_closed(case: &Case) {
+    let answer = |name: &str, holders: &[&str]| {
+        let subject = case.subject(name);
+        case.own_slots(&subject, holders);
+        let mut erased = Case::erase(&case.bound(), &subject);
+        erased.as_object_mut().unwrap().remove("request_id");
+        erased["scope"] = Value::Null;
+        (erased, first_write(case, &subject))
+    };
+    let (alone, refused) = answer("alone", &[MINE]);
+    let (elsewhere, stored) = answer("elsewhere", &[MINE, OTHER]);
+    assert_eq!(alone["ok"], json!(true), "{alone}");
+    assert_eq!(alone, elsewhere);
+    assert_eq!(refused["code"], json!("erased_subject"), "{refused}");
+    assert_eq!(stored["ok"], json!(true), "{stored}");
+}
+
+/// The shared key is destroyed already and the key of the slot that is left is
+/// missing: the answer is an unfinished request with the error that stopped it.
+fn a_stopped_erasure_gives_its_reason(case: &Case) {
+    let subject = case.subject("stopped");
+    let kms = case.state.kms.as_ref();
+    let slot = subject_bank_slot(kms, MINE, &subject).unwrap();
+    case.raw.sql(&format!(
+        "INSERT INTO subject_bank_keys (bank_id, subject_id, slot, dek_ref, created_at)
+         VALUES ('{MINE}', '{subject}', '{slot}', 'elsewhere', 't0')"
+    ));
+    kms.ensure_dek(&subject).unwrap();
+    kms.destroy_dek(&subject).unwrap();
+    let stopped = Case::erase(&case.state, &subject);
+    assert_eq!(
+        stopped["technical_completion"],
+        json!("pending"),
+        "{stopped}"
+    );
+    let reason = stopped["unfinished_reason"].as_str().unwrap();
+    assert!(reason.contains("this key store holds no key"), "{stopped}");
+}
+
 /// Run one scenario over a new state on `backend`.
 fn run(
     backend: &str,
@@ -221,11 +282,13 @@ fn unique(name: &str) -> String {
     format!("{name}-{}-{nanos}", std::process::id())
 }
 
-const SCENARIOS: [fn(&Case); 4] = [
+const SCENARIOS: [fn(&Case); 6] = [
     a_bound_caller_erases_its_own_slot,
     another_bank_is_not_told,
     an_unbound_caller_erases_every_slot,
     a_copy_outside_the_grant_stays,
+    a_later_write_tells_whether_the_shared_slot_closed,
+    a_stopped_erasure_gives_its_reason,
 ];
 
 #[test]

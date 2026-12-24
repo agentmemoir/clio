@@ -151,8 +151,9 @@ fn retry(state: &McpState, args: &Value) -> Result<Value, AmError> {
 }
 
 /// Fold one erasure retry report into the flat tool result: the request status
-/// fields plus the pending action id, the effect counts the retry moved and the
-/// banks whose key is destroyed.
+/// fields plus the pending action id, the effect counts the retry moved, the
+/// banks whose key is destroyed and, for a run that stopped, the error that
+/// stopped it.
 pub(crate) fn retry_value(retry: &svc::RetryReport) -> Value {
     let mut value = serde_json::to_value(&retry.report).expect("serialize request report");
     if let Value::Object(map) = &mut value {
@@ -160,6 +161,9 @@ pub(crate) fn retry_value(retry: &svc::RetryReport) -> Value {
         map.insert("effects_before".to_owned(), json!(retry.effects_before));
         map.insert("effects_after".to_owned(), json!(retry.effects_after));
         map.insert("erased_banks".to_owned(), json!(retry.erased_banks));
+        if let Some(reason) = &retry.unfinished_reason {
+            map.insert("unfinished_reason".to_owned(), json!(reason));
+        }
     }
     value
 }

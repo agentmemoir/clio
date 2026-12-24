@@ -257,7 +257,8 @@ fn render(sub: &str, payload: &Value) -> String {
 }
 
 /// Render the separated request fields: state, technical completion, pending
-/// operator actions, and request outcome, each its own field. The `erase` verb
+/// operator actions, and request outcome, each its own field, and the error that
+/// stopped an erasure, when there is one. The `erase` verb
 /// renders its request report through this same view.
 pub(crate) fn render_request(payload: &Value) -> String {
     let id = payload
@@ -274,9 +275,13 @@ pub(crate) fn render_request(payload: &Value) -> String {
         .get("request_outcome")
         .and_then(Value::as_str)
         .unwrap_or("?");
+    let stopped = payload
+        .get("unfinished_reason")
+        .and_then(Value::as_str)
+        .map_or_default(|reason| format!("; unfinished_reason={reason}"));
     format!(
         "request {id}: state={state}; technical_completion={completion}; \
-         pending_operator_actions={pending}; request_outcome={outcome}"
+         pending_operator_actions={pending}; request_outcome={outcome}{stopped}"
     )
 }
 

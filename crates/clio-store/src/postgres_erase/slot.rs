@@ -29,9 +29,7 @@
 //! A bank with a slot of its own for the subject is erased alone. The shared
 //! slot covers every bank that has no other slot for the subject.
 
-use crate::compliance_store::{
-    BankScopeStore, SubjectBankSlot, SubjectEraseSpec, banks_under, with_request_bank,
-};
+use crate::compliance_store::{BankScopeStore, SubjectBankSlot, banks_under, with_request_bank};
 use crate::dek::DekProvider;
 use crate::erase_key::{destroy_slot, require_sealing_key_store};
 use crate::erase_sync_copies::CopyBanks;
@@ -75,7 +73,10 @@ impl ErasureSlot {
     }
 
     /// The slot `slot` of `subject_id`, with its key rows locked.
-    fn named(
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub(crate) fn named(
         client: &mut impl GenericClient,
         subject_id: &str,
         slot: String,
@@ -104,6 +105,27 @@ impl ErasureSlot {
             key_exists,
             already_shredded: key_exists && rows.iter().all(|row| row.get(0)),
         })
+    }
+
+    /// Refuse the erasure of this slot when a bank outside the confirmed `banks`
+    /// holds the subject under it, or when `kms` never held the key a live row of
+    /// the slot records.
+    ///
+    /// # Errors
+    /// The refusal, or key-store or storage failures.
+    pub(crate) fn require_erasable(
+        &self,
+        client: &mut impl GenericClient,
+        kms: &dyn DekProvider,
+        subject_id: &str,
+        banks: Option<&[String]>,
+    ) -> Result<(), AmError> {
+        if let Some(banks) = banks {
+            let mut held = holders(client, subject_id)?;
+            held.retain(|holder| holder.slot == self.slot);
+            require_covered(banks, &held)?;
+        }
+        require_sealing_key_store(kms, &self.slot, self.key_exists && !self.already_shredded)
     }
 
     /// The banks whose sync copies this erasure reads: the requesting bank for
@@ -246,24 +268,6 @@ fn holders(
             }),
     );
     Ok(held.into_iter().collect())
-}
-
-/// Refuse the erasure of `slot` when a bank outside the confirmed ones holds the
-/// subject under it.
-///
-/// # Errors
-/// The refusal, or storage failures.
-pub(crate) fn require_confirmed_banks(
-    client: &mut impl GenericClient,
-    spec: &SubjectEraseSpec<'_>,
-    slot: &str,
-) -> Result<(), AmError> {
-    let Some(banks) = spec.banks else {
-        return Ok(());
-    };
-    let mut held = holders(client, spec.subject_id)?;
-    held.retain(|holder| holder.slot == slot);
-    require_covered(banks, &held)
 }
 
 /// The Postgres body of [`crate::ComplianceStore::close_shared_slot`].

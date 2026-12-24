@@ -120,6 +120,7 @@ pub fn deliver_denial(
             .iter()
             .map(|bank| (*bank).to_owned())
             .collect(),
+        shared_slot_live: false,
     };
     carrier.validate()?;
     let mutation = denial_mutation(

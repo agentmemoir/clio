@@ -221,6 +221,19 @@ fn compliance_request_start_then_status_reports_the_separated_fields() {
     );
 }
 
+#[test]
+fn a_stopped_erasure_prints_its_reason() {
+    let text = super::render_request(&serde_json::json!({
+        "request_id": "r1", "state": "InProgress", "technical_completion": "pending",
+        "pending_operator_actions": [], "request_outcome": "open",
+        "unfinished_reason": "forbidden: the key is missing"
+    }));
+    assert!(
+        text.ends_with("request_outcome=open; unfinished_reason=forbidden: the key is missing"),
+        "{text}"
+    );
+}
+
 /// `request-start` round-trips the operator verification decision and the
 /// optional deadline, and the stored terms are reported by start and status.
 #[test]

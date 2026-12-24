@@ -245,7 +245,7 @@ pub fn retry_erasure(
     let pending = env.events.pending_actions()?;
     let action_id = pending.into_iter().find(|id| *id == action);
     let effects_before = committed_effects(args.store, live_banks, request_id)?;
-    erase_from_durable_store(
+    let outcome = erase_from_durable_store(
         env.durable,
         env.events,
         env.peers,
@@ -259,6 +259,7 @@ pub fn retry_erasure(
         effects_before,
         effects_after: committed_effects(args.store, live_banks, request_id)?,
         erased_banks: erased_banks(args.store, live_banks, args.subject_id)?,
+        unfinished_reason: outcome.unfinished_reason,
     })
 }
 

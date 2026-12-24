@@ -80,6 +80,36 @@ fn a_denial_mutation_decodes_to_its_request_and_banks() {
     assert_eq!(m.entity_id, "s-1", "the subject rides the entity id");
 }
 
+/// Version 0.3.2 reads and writes these two fields alone.
+#[test]
+fn a_carrier_keeps_the_released_wire_form() {
+    #[derive(serde::Deserialize)]
+    struct Released {
+        request_ref: String,
+        banks: Vec<String>,
+    }
+    let old = json!({"request_ref": "req-1", "banks": ["b-a"]});
+    let mut carrier = DenialCarrier::new("req-1", &["b-a"]);
+    assert_eq!(carrier.content(), SyncContent::Plain(old.clone()));
+    let read: DenialCarrier = serde_json::from_value(old).expect("the released form");
+    assert!(
+        !read.shared_slot_live,
+        "the shared slot counts as destroyed"
+    );
+
+    carrier.shared_slot_live = true;
+    let SyncContent::Plain(new) = carrier.content() else {
+        panic!("a carrier is plaintext");
+    };
+    let read: DenialCarrier = serde_json::from_value(new.clone()).expect("the new form");
+    assert!(read.shared_slot_live);
+    let released: Released = serde_json::from_value(new).expect("an earlier version");
+    assert_eq!(
+        (released.request_ref.as_str(), released.banks),
+        ("req-1", carrier.banks)
+    );
+}
+
 #[test]
 fn a_mutation_of_another_kind_is_not_a_carrier() {
     let mut item = request_mutation("s-1", "req-1", &["b-a"]);

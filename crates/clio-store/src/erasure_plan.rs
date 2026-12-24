@@ -23,7 +23,7 @@
 //!
 //! Keep this module focused on choosing slots.
 
-use crate::compliance_store::SubjectBankSlot;
+use crate::compliance_store::{SubjectBankSlot, SubjectEraseSpec, with_request_bank};
 use clio_types::{AmError, ErrorCode};
 
 /// The key slots one erasure destroys.
@@ -38,6 +38,16 @@ pub struct ErasurePlan {
     pub close_shared: bool,
     /// Whether an erasure of every slot finds the shared key destroyed already.
     pub shared_destroyed: bool,
+}
+
+/// The key slot one step of a request erases.
+#[derive(Debug, Clone, Copy)]
+pub struct DeniedSlot<'a> {
+    /// The slot the caller recorded a denial for.
+    pub slot: &'a str,
+    /// The bank the request names. A request that erases several slots erases
+    /// each as one bank that uses it, which can be another bank.
+    pub request_bank: &'a str,
 }
 
 impl ErasurePlan {
@@ -125,12 +135,34 @@ fn uncovered() -> AmError {
     )
 }
 
+/// Whether `spec` erases a slot as the bank its request names. A persona context
+/// names no subject, so an erasure takes that of the bank it was asked for even
+/// when nothing there names the subject, but not that of another bank.
+pub(crate) fn names_request_bank(spec: &SubjectEraseSpec<'_>) -> bool {
+    spec.slot
+        .is_none_or(|denied| denied.request_bank == spec.bank_id)
+}
+
+/// The banks whose persona context the erasure of `spec` purges, sorted: every
+/// bank in `item_banks`, which hold an item under the slot, and the bank the
+/// request names. A bank with only a belief or a key row of the subject keeps its
+/// persona context, because that belongs to other subjects.
+pub(crate) fn persona_banks(spec: &SubjectEraseSpec<'_>, item_banks: Vec<String>) -> Vec<String> {
+    if names_request_bank(spec) {
+        return with_request_bank(item_banks, spec.bank_id);
+    }
+    item_banks
+}
+
 /// Refuse to erase `slot` when the denial was recorded for another one.
 ///
 /// # Errors
 /// [`ErrorCode::Forbidden`] as above.
-pub(crate) fn require_denied_slot(denied: Option<&str>, slot: &str) -> Result<(), AmError> {
-    if denied.is_none_or(|denied| denied == slot) {
+pub(crate) fn require_denied_slot(
+    denied: Option<DeniedSlot<'_>>,
+    slot: &str,
+) -> Result<(), AmError> {
+    if denied.is_none_or(|denied| denied.slot == slot) {
         return Ok(());
     }
     Err(AmError::new(

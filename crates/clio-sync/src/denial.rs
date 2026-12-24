@@ -9,8 +9,8 @@
 //! reserved bank markers that carry a bank's serve answer.
 //!
 //! ## Owns
-//! - `DenialCarrier` (the request reference and the covered banks) and its
-//!   decode and validation
+//! - `DenialCarrier` (the request reference, the covered banks and the state of
+//!   the shared slot) and its decode and validation
 //! - The stable denial mutation id convention
 //! - `DenialProof`, `DenialProofBinding`, and the fail-closed verification
 //! - `DenialAck`: the proof riding one push acknowledgement
@@ -74,15 +74,23 @@ pub struct DenialCarrier {
     pub request_ref: String,
     /// The banks the request coordinates. The denial covers every one of them.
     pub banks: Vec<String>,
+    /// The erasure left the subject's shared key slot live, because it destroyed
+    /// only slots of single banks. A carrier without the field, as every earlier
+    /// version sends it, says that the shared slot is destroyed; a peer that does
+    /// not know the field reads this one the same way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared_slot_live: bool,
 }
 
 impl DenialCarrier {
-    /// A carrier for `request_ref` covering `banks`.
+    /// A carrier for `request_ref` covering `banks`, whose shared slot is
+    /// destroyed.
     #[must_use]
     pub fn new(request_ref: impl Into<String>, banks: &[&str]) -> Self {
         Self {
             request_ref: request_ref.into(),
             banks: banks.iter().map(|bank| (*bank).to_owned()).collect(),
+            shared_slot_live: false,
         }
     }
 

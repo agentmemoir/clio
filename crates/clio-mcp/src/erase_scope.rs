@@ -38,7 +38,10 @@ pub(crate) const ERASE_SCOPE_REFUSAL: &str = "this credential cannot erase this 
 /// A bound privileged credential may erase only when its grant covers every bank
 /// the erasure reaches and one of them holds the subject. Both refusals use one
 /// fixed text and run before any request row is written, so the answer never tells
-/// whether a bank outside the grant holds the subject. An unprivileged actor is
+/// whether a bank outside the grant holds the subject. A later write can: full
+/// cover also closes the shared slot, which then refuses the first write of the
+/// subject in every other bank. It is closed all the same, because an open slot
+/// would take an erased subject back. An unprivileged actor is
 /// left to the request service, which refuses it with its own fixed text before
 /// reading any subject data. An unbound (local owner) state keeps the full set.
 ///
@@ -89,7 +92,8 @@ pub(crate) fn holding_erasure_banks(
 }
 
 /// Every bank that holds the subject when the caller reaches all of them, sorted;
-/// the request then erases every key slot of the subject. Else the banks that
+/// the request then erases every key slot of the subject and closes the shared
+/// one. Else the banks that
 /// hold it under the key slot of `ctx.bank`, which is erased alone.
 fn reached_banks(
     state: &McpState,
