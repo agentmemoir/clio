@@ -10,6 +10,7 @@
 //! - The pull refusal for each bank a recorded carrier covers
 //! - The refusal of a credential that cannot reach a covered bank
 //! - The refusal of an authority that reports no salt fingerprint
+//! - What a pulled carrier needs before it is recorded: a peer the operator trusts
 //!
 //! ## Does not own
 //! - The sealed subject guard (`denial_guard_sealed_tests`)
@@ -22,10 +23,18 @@
 //!
 //! Keep this module focused on the record one carrier makes.
 
+use crate::bank_marker_fixtures::{Node, OwnRow, on_postgres, on_sqlite};
+use crate::copy_owner_fixtures::STAMP;
+use crate::credential_fixtures::secret;
 use crate::denial::{DenialCarrier, denial_mutation};
 use crate::denial_fixtures::FakeDenial;
-use crate::denial_guard::{CarrierAuthority, carrier_refusal, pull_refusal, record_carrier_proof};
-use crate::protocol::{REASON_UNAUTHORIZED_ACTOR, REASON_UNAUTHORIZED_BANK, SyncMutation};
+use crate::denial_guard::{
+    CarrierAuthority, PullCarrierAuthority, apply_pulled_row, carrier_refusal, pull_refusal,
+    record_carrier_proof,
+};
+use crate::protocol::{
+    ENTITY_KIND_ITEM, REASON_UNAUTHORIZED_ACTOR, REASON_UNAUTHORIZED_BANK, SyncMutation,
+};
 use clio_types::ErrorCode;
 
 const SUBJECT: &str = "subject-denied";
@@ -97,4 +106,44 @@ fn an_authority_without_a_fingerprint_records_nothing() {
         .expect_err("no fingerprint to bind the proof to");
     assert_eq!(refusal.code, ErrorCode::ConfigCorrupt);
     assert_eq!(authority.generation(), 0, "nothing was recorded");
+}
+
+/// A pulled carrier stops the pull and records nothing until the operator trusts
+/// the peer. Once it is recorded, a pulled change of its subject stops the pull.
+fn a_pulled_carrier_needs_a_trusted_peer(node: &Node<'_>) {
+    let subject = secret("subject");
+    let covered = node.bank(&subject, OwnRow::Live);
+    let bank = covered.bank.as_str();
+    let carrier = DenialCarrier::new("request-1", &[bank]);
+    let carrier = denial_mutation(bank, &subject, &carrier, "device-a", STAMP);
+    let denial = FakeDenial::new("pull-fingerprint");
+    let stops = |trusted, m: &SyncMutation| {
+        let peer = PullCarrierAuthority::new(trusted);
+        let envelope = serde_json::to_string(m).expect("envelope");
+        apply_pulled_row(
+            &node.engine(),
+            Some(denial.as_ref()),
+            &peer,
+            bank,
+            m,
+            &envelope,
+        )
+        .expect("pulled row")
+    };
+
+    assert!(stops(false, &carrier));
+    assert_eq!(denial.generation(), 0, "nothing was recorded");
+    assert!(!stops(true, &carrier));
+    assert!(denial.generation() > 0);
+    assert!(stops(true, &covered.change(ENTITY_KIND_ITEM)));
+}
+
+#[test]
+fn a_pulled_carrier_needs_a_trusted_peer_on_sqlite() {
+    on_sqlite(a_pulled_carrier_needs_a_trusted_peer);
+}
+
+#[test]
+fn a_pulled_carrier_needs_a_trusted_peer_on_postgres() {
+    on_postgres(a_pulled_carrier_needs_a_trusted_peer);
 }
