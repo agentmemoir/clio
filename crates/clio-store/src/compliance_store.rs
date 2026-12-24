@@ -26,7 +26,7 @@
 //!
 //! Keep this module focused on the erasure persistence contract.
 
-use crate::erasure_plan::ErasurePlan;
+use crate::erasure_plan::{DeniedSlot, ErasurePlan};
 use crate::model::ItemIdentity;
 use clio_types::{AmError, ErrorCode};
 
@@ -122,7 +122,7 @@ pub struct SubjectEraseSpec<'a> {
     pub salt: &'a [u8],
     /// The key slot the caller recorded a denial for. The erasure refuses when
     /// the bank uses another slot by then. `None` erases the slot it uses.
-    pub slot: Option<&'a str>,
+    pub slot: Option<DeniedSlot<'a>>,
     /// The banks the request was confirmed for. The erasure refuses when another
     /// bank holds the subject under the slot by then. `None` erases the slot for
     /// every bank on it.
@@ -259,6 +259,24 @@ pub trait ComplianceStore: Send + Sync {
         _banks: &[String],
     ) -> Result<ErasurePlan, AmError> {
         Ok(ErasurePlan::one(bank_id, subject_id))
+    }
+
+    /// Refuse what an erasure of `slot` would refuse now, and change nothing: a
+    /// bank outside `banks` holds the subject under it, or this key store never
+    /// held its key. A caller asks before it records a denial, which cannot be
+    /// taken back; the erasure checks again in its own transaction. A store that
+    /// does not override it refuses nothing here.
+    ///
+    /// # Errors
+    /// [`ErrorCode::Forbidden`] as above, a subject id that names a reserved
+    /// slot, or a key-store or storage failure.
+    fn check_erasure(
+        &self,
+        _subject_id: &str,
+        _slot: &str,
+        _banks: Option<&[String]>,
+    ) -> Result<(), AmError> {
+        Ok(())
     }
 
     /// The first step of an erasure of every slot: mark the shared slot shredded,

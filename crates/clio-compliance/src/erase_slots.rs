@@ -26,15 +26,16 @@
 use crate::erase::{EraseArgs, EraseOutcome, authorize, erase_slot, propagate, validate};
 use crate::erasure_retry::{STATUS_COMPLETED, STATUS_PROCESSING};
 use crate::erasure_step_probe::probe_slot;
-use clio_store::{SubjectBankSlot, sha256_hex};
+use clio_store::{DeniedSlot, ErasurePlan, SubjectBankSlot, sha256_hex};
 use clio_types::{AmError, Bank, ErrorCode, OpContext};
 
 /// Erase the subject for a request that covers `banks`.
 ///
-/// Each slot gets its own denial, marker, key destruction and ledger rows. A slot
+/// Each slot gets its own denial, marker, key destruction and ledger rows, and the
+/// store is asked about every slot before the first denial. A slot
 /// this request already finished is not erased again. A failure stops the run:
 /// the finished slots stay finished, and the outcome is `PROCESSING` when there
-/// is one, or when the shared key is lost already, so the caller retries. The
+/// is one, or when a key is lost already, so the caller retries. The
 /// store refuses a slot that a bank outside `banks` is on by then.
 ///
 /// # Errors
@@ -83,7 +84,19 @@ pub(crate) fn erase_covered(
             "a key slot of one bank cannot be erased without the name of the bank",
         ));
     }
-    let mut shared_lost = false;
+    // A denial cannot be taken back, so what the store would refuse now is refused
+    // before the first one. The store checks again when it erases.
+    let shared = plan.close_shared.then_some((args.subject_id, Some(banks)));
+    let slots = plan
+        .slots
+        .iter()
+        .map(|held| (held.slot.as_str(), confirmed));
+    for (slot, banks) in shared.into_iter().chain(slots) {
+        if let Err(err) = args.store.check_erasure(args.subject_id, slot, banks) {
+            return unfinished(args, None, key_lost(args, &plan), err);
+        }
+    }
+    let mut shared_lost = plan.shared_destroyed;
     if plan.close_shared {
         crate::erasure_journal::record_denial(
             args.journal_path,
@@ -98,6 +111,7 @@ pub(crate) fn erase_covered(
             return unfinished(args, None, shared_lost, err);
         }
     }
+    let request_bank = args.ctx.bank.as_str();
     let mut total: Option<EraseOutcome> = None;
     for held in &plan.slots {
         let ctx = bank_ctx(args, held);
@@ -107,7 +121,11 @@ pub(crate) fn erase_covered(
         let erased = if finished {
             refresh_slot(&args, &on_slot)
         } else {
-            erase_slot(&args, &held.slot, &on_slot, confirmed)
+            let denied = DeniedSlot {
+                slot: &held.slot,
+                request_bank,
+            };
+            erase_slot(&args, denied, &on_slot, confirmed)
         };
         let outcome = match (erased, total.take()) {
             (Ok(outcome), None) => outcome,
@@ -122,24 +140,35 @@ pub(crate) fn erase_covered(
     Ok(total.unwrap_or_else(|| completed_outcome(args, 0)))
 }
 
-/// What a run that stopped at `err` answers: `PROCESSING` once a slot is finished
-/// or the shared key is lost, because an error would deny that loss.
+/// Whether a key of `plan` is destroyed already, by an earlier run.
+fn key_lost(args: &EraseArgs<'_>, plan: &ErasurePlan) -> bool {
+    let lost = |held: &SubjectBankSlot| {
+        args.store
+            .subject_dek_destroyed(&held.bank_id, args.subject_id)
+            .unwrap_or(false)
+    };
+    plan.shared_destroyed || plan.slots.iter().any(lost)
+}
+
+/// What a run that stopped at `err` answers: `PROCESSING` with the text of `err`
+/// once a slot is finished or a key is lost, because an error would deny that loss.
 ///
 /// # Errors
 /// `err` when no key is destroyed.
 fn unfinished(
     args: &EraseArgs<'_>,
     done: Option<EraseOutcome>,
-    shared_lost: bool,
+    key_lost: bool,
     err: AmError,
 ) -> Result<EraseOutcome, AmError> {
     let done = match done {
         Some(done) => done,
-        None if shared_lost => completed_outcome(args, 0),
+        None if key_lost => completed_outcome(args, 0),
         None => return Err(err),
     };
     Ok(EraseOutcome {
         status: STATUS_PROCESSING.into(),
+        unfinished_reason: Some(err.to_string()),
         ..done
     })
 }
@@ -226,6 +255,7 @@ pub(crate) fn completed_outcome(
         triples_purged: 0,
         derived_items_purged: 0,
         persona_context_rows_purged: 0,
+        unfinished_reason: None,
     }
 }
 

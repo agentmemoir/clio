@@ -41,6 +41,7 @@
 //! the new subject erases the belief and the sync copies that name it, as for
 //! any subject.
 
+use crate::bank_slot::subject_key_destroyed;
 use crate::belief_store::{seal_belief_context, seal_proposition};
 use crate::belief_subject_erased::{drop_erased_postgres, drop_erased_sqlite, erased_postgres};
 use crate::dek::{CiphertextEnvelope, DekProvider};
@@ -85,7 +86,10 @@ pub(crate) fn restored_subject(
     };
     let erased = match sync.subject_key_slot(bank_id, text) {
         Err(e) if e.code == ErrorCode::ErasedSubject => true,
-        slot => kms.dek_destroyed(&slot?)?,
+        Err(e) => return Err(e),
+        // Also the answer for a bank whose key row of its own is missing.
+        Ok(slot) if slot == *text => subject_key_destroyed(kms, bank_id, text)?,
+        Ok(slot) => kms.dek_destroyed(&slot)?,
     };
     Ok(if erased { text.clone() } else { keyed })
 }

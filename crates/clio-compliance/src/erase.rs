@@ -33,7 +33,7 @@
 //! Keep this module focused on the compliance erasure workflow.
 
 use crate::erase_slots::erase_covered;
-use clio_store::{ComplianceStore, SubjectEraseSpec, sha256_hex};
+use clio_store::{ComplianceStore, DeniedSlot, SubjectEraseSpec, sha256_hex};
 use clio_types::{Actor, AmError, ErrorCode, OpContext};
 use clio_write::MemTreeMaint;
 use serde::{Deserialize, Serialize};
@@ -178,6 +178,9 @@ pub struct EraseOutcome {
     /// Persona context rows rendered unreadable by this erasure (bank-scoped
     /// persona context attribution; 0 when unknown during `PROCESSING`).
     pub persona_context_rows_purged: usize,
+    /// The error that stopped a `PROCESSING` run after a key was destroyed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfinished_reason: Option<String>,
 }
 
 /// In-process `erase_request(subject_id, legal_basis, request_id, confirm)`.
@@ -210,7 +213,8 @@ pub fn erase_request(args: &EraseArgs<'_>) -> Result<EraseOutcome, AmError> {
 /// it. The caller has checked `args` and the bank name, and holds the journal's
 /// placement lock.
 ///
-/// The denial names the bank for a slot of that bank alone, and no bank for the
+/// The caller has asked [`ComplianceStore::check_erasure`] about the slot. The
+/// denial names the bank for a slot of that bank alone, and no bank for the
 /// shared slot. `banks` are the covered banks on the slot: the denial lists them,
 /// and the derived structures of each are refreshed. The store refuses the
 /// erasure when a bank outside `confirmed` is on the slot by then.
@@ -219,12 +223,12 @@ pub fn erase_request(args: &EraseArgs<'_>) -> Result<EraseOutcome, AmError> {
 /// A journal, DEK, or storage failure.
 pub(crate) fn erase_slot(
     args: &EraseArgs<'_>,
-    slot: &str,
+    slot: DeniedSlot<'_>,
     banks: &[String],
     confirmed: Option<&[String]>,
 ) -> Result<EraseOutcome, AmError> {
     let bank = args.ctx.bank.as_str();
-    let denied_bank = (slot != args.subject_id).then_some(bank);
+    let denied_bank = (slot.slot != args.subject_id).then_some(bank);
     let reason_code = args.reason_code.unwrap_or(DEFAULT_REASON_CODE);
     let spec = SubjectEraseSpec {
         bank_id: bank,
@@ -273,6 +277,7 @@ pub(crate) fn erase_slot(
                 triples_purged: outcome.triples_purged,
                 derived_items_purged: outcome.derived_items_purged,
                 persona_context_rows_purged: outcome.persona_context_rows_purged,
+                unfinished_reason: None,
             })
         }
         Err(err) => {
@@ -312,6 +317,7 @@ pub(crate) fn erase_slot(
                     triples_purged: 0,
                     derived_items_purged: 0,
                     persona_context_rows_purged: 0,
+                    unfinished_reason: Some(err.to_string()),
                 })
             } else {
                 Err(err)

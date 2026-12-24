@@ -14,6 +14,7 @@
 //! Test-only. Never compiled into production builds.
 
 use super::move_generated_subjects_postgres;
+use crate::bank_slot::subject_bank_slot;
 use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
 use crate::postgres_memory::lock_subject_write_tx;
@@ -152,6 +153,7 @@ fn an_erased_text_subject_stops_the_move<S: SlotStore>(open: &dyn Fn() -> S) {
 /// the erasure of its bank, and of no other, refuses it.
 fn a_restored_belief_meets_the_erasure_of_its_bank(store: &impl SlotStore) {
     let [erased, live, shared, destroyed] = ["erased", "live", "shared", "gone"].map(unique);
+    let rowless = unique("rowless");
     let belief = generated(&live);
     let text = belief.subject_id.clone();
     let keyed = format!("belief:{}", belief.id);
@@ -160,21 +162,25 @@ fn a_restored_belief_meets_the_erasure_of_its_bank(store: &impl SlotStore) {
     }
     let slot = store.subject_key_slot(&destroyed, &text).unwrap();
     store.keys().ensure_dek(&slot).unwrap();
+    // The key of this pair is destroyed below, and no key row names its slot.
+    let lost = subject_bank_slot(store.keys(), &rowless, &text).unwrap();
+    store.keys().ensure_dek(&lost).unwrap();
     let restored = || {
-        [&erased, &live, &shared, &destroyed].map(|bank| {
+        [&erased, &live, &shared, &destroyed, &rowless].map(|bank| {
             let subject = store.restored_subject(bank, &belief).unwrap();
             assert!(subject == text || subject == keyed, "{subject}");
             subject == keyed
         })
     };
-    assert_eq!(restored(), [true; 4]);
+    assert_eq!(restored(), [true; 5]);
 
     shred_own_key(store, &erased, &text);
     store.keys().destroy_dek(&slot).unwrap();
-    assert_eq!(restored(), [false, true, true, false]);
+    store.keys().destroy_dek(&lost).unwrap();
+    assert_eq!(restored(), [false, true, true, false, false]);
 
     shred_shared_key(store, &text);
-    assert_eq!(restored(), [false, true, false, false]);
+    assert_eq!(restored(), [false, true, false, false, false]);
 }
 
 #[test]

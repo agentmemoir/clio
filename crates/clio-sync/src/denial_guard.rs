@@ -50,19 +50,17 @@ use clio_store::{DenialVerdict, ErasureDenial, SyncStore};
 use clio_types::{AmError, ErrorCode};
 use serde_json::Value;
 
-/// The refusal a denial carrier from a credential whose actor carries no
-/// erasure privilege gets.
+/// The refusal for a credential whose actor carries no erasure privilege.
 const DENIAL_ACTOR_REFUSAL: &str = "refused denial carrier: this credential's actor may not record a denial. An \
-     erasure denial refuses a subject for every bank on this node and cannot be undone, so it requires a harness \
-     or system actor";
+     erasure denial refuses a subject in every bank it covers, or in every bank that uses the shared key when that \
+     key is destroyed, and cannot be undone, so it requires a harness or system actor";
 
 /// What the presenting credential may do with a denial carrier.
 ///
 /// A carrier records one serve marker per covered bank before its proof exists,
-/// so every covered bank must be authorized; and it durably refuses its subject
-/// on this whole node, so its actor must carry the erasure privilege. A call
-/// site passes `None` only when the mutation arrived without a credential to
-/// check.
+/// so every covered bank must be authorized; and its denial can reach every bank
+/// on the shared slot, so its actor must carry the erasure privilege. `None` at a
+/// call site means the mutation arrived without a credential to check.
 pub(crate) trait CarrierAuthority {
     /// Whether the presenting token's actor may durably record a denial.
     fn may_record_denial(&self) -> bool;
@@ -83,9 +81,8 @@ pub(crate) trait CarrierAuthority {
 /// operator's trust decision for that peer is the only authority there.
 pub(crate) const REASON_UNAUTHORIZED_PEER: &str = "unauthorized_peer";
 
-/// The refusal the presenting credential earns for `carrier`, if any: the
-/// reason code and detail for an actor without erasure privilege, or for a
-/// covered bank the credential cannot reach.
+/// The reason code and detail that refuse `carrier`, if any: its actor has no
+/// erasure privilege, or it covers a bank the credential cannot reach.
 fn carrier_refusal(
     authority: Option<&dyn CarrierAuthority>,
     carrier: &DenialCarrier,
@@ -217,10 +214,10 @@ pub(crate) fn guard_subject(
 /// Durably record the denial one carrier names and return the proof that
 /// acknowledges it.
 ///
-/// Every covered bank is recorded first, under its reserved marker and for its
-/// own key slot; the denial of the shared slot follows, and the proof carries its
-/// generation. A redelivery repeats no effect: an already-recorded identity
-/// makes no change and returns the generation the authority carries.
+/// Every covered bank is recorded under its reserved marker and for its own key
+/// slot. The denial of the shared slot follows, unless the carrier says that slot
+/// is live. The proof carries the last generation. A redelivery repeats no effect
+/// and returns the generation the authority carries.
 ///
 /// # Errors
 /// The authority's own error when it refuses or cannot be read, and a refusal
@@ -238,12 +235,15 @@ pub(crate) fn record_carrier_proof(
             "the denial authority reports no salt fingerprint; refusing the acknowledgement",
         ));
     }
+    let mut generation = 0;
     for bank in carrier.covered_banks() {
         let banks = [bank];
         denial.record_denial(&denied_bank_marker(&banks[0]), None, &banks)?;
-        denial.record_denial(&m.entity_id, Some(&banks[0]), &banks)?;
+        generation = denial.record_denial(&m.entity_id, Some(&banks[0]), &banks)?;
     }
-    let generation = denial.record_denial(&m.entity_id, None, &carrier.banks)?;
+    if !carrier.shared_slot_live {
+        generation = denial.record_denial(&m.entity_id, None, &carrier.banks)?;
+    }
     let proof = DenialProof {
         request_ref: carrier.request_ref.clone(),
         peer_id: peer_id.to_owned(),
@@ -382,9 +382,9 @@ impl CarrierAuthority for PullCarrierAuthority {
         (
             REASON_UNAUTHORIZED_PEER,
             "refused denial carrier: the configured sync peer is not trusted to record erasure \
-             denials on this node. A denial refuses a subject for every bank here and cannot be \
-             undone. Set `sync.trust_erasure_carriers` to true only for a peer you trust with \
-             destructive operations"
+             denials on this node. A denial refuses a subject in every bank it covers, or in every bank \
+             that uses the shared key when that key is destroyed, and cannot be undone. Set \
+             `sync.trust_erasure_carriers` to true only for a peer you trust with destructive operations"
                 .to_owned(),
         )
     }

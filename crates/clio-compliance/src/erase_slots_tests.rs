@@ -10,7 +10,8 @@
 //! - Every slot erased by one request, or the slot of one bank alone
 //! - A failed slot, its retry, and the slots finished before it
 //! - A first write of a new bank while the run is between two slots
-//! - The store fixture that `erase_slots_reach_tests` shares
+//! - The store fixture that `erase_slots_reach_tests` and
+//!   `erase_slots_check_tests` share
 //!
 //! ## Does not own
 //! - Which slots a plan has, and the erasure of one slot (`clio-store`)
@@ -41,6 +42,9 @@ use std::path::PathBuf;
 
 #[path = "erase_slots_reach_tests.rs"]
 mod erase_slots_reach_tests;
+
+#[path = "erase_slots_check_tests.rs"]
+mod erase_slots_check_tests;
 
 const REQUEST: &str = "request";
 const SALT: [u8; 16] = [7; 16];
@@ -246,6 +250,8 @@ fn a_failed_slot<S: Backend>(case: &Case<S>) {
     };
     let stopped = case.erase(&banks, &first).unwrap();
     assert_eq!(stopped.status, "PROCESSING");
+    let reason = stopped.unfinished_reason.unwrap();
+    assert!(reason.contains("changed the key slot"), "{reason}");
     assert_eq!(erased(&first.seen), ["bank-a"]);
     assert!(kms().dek_destroyed(&slot_a).unwrap());
     assert!(!kms().dek_destroyed(&slot_b).unwrap());

@@ -123,6 +123,9 @@ pub struct RetryReport {
     /// The banks of the request whose key for the subject is destroyed.
     #[serde(default)]
     pub erased_banks: Vec<String>,
+    /// The error that stopped the retry after a key was destroyed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfinished_reason: Option<String>,
 }
 
 /// Fold one stored record, its copy rows, and its peer rows into a report.

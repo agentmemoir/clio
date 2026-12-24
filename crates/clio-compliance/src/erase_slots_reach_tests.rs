@@ -56,8 +56,8 @@ fn a_holder_that_was_not_confirmed<S: Backend>(case: &Case<S>) {
     }
 }
 
-/// The same with every bank on the shared slot: the store refuses the erasure and
-/// keeps the key.
+/// The same with every bank on the shared slot: the store refuses the erasure
+/// before a denial, and keeps the key.
 fn a_holder_on_the_shared_slot<S: Backend>(case: &Case<S>) {
     let banks = ["bank-a", "bank-b"];
     let items = ["bank-a", "bank-b", "bank-new"].map(|bank| (bank, case.write(bank).unwrap()));
@@ -66,6 +66,7 @@ fn a_holder_on_the_shared_slot<S: Backend>(case: &Case<S>) {
     let refused = case.erase(&banks, &EraseVecSink::default()).unwrap_err();
 
     assert_eq!(refused.code, ErrorCode::Forbidden);
+    assert_eq!(case.denied(), Vec::new());
     assert!(!kms().dek_destroyed(&case.subject).unwrap());
     for (bank, item) in items {
         assert!(case.store.get_memory_item(bank, &item).unwrap().is_some());
@@ -174,9 +175,10 @@ fn every_bank_of_the_shared_slot<S: Backend>(case: &Case<S>) {
     assert!(!denials.denies_bank(&hash, Some("bank-new")));
 }
 
-/// The shared key is destroyed and the first slot is refused, because the key
-/// store does not have its key. The run answers unfinished work, not an error,
-/// and the steps show the loss. The retry finishes.
+/// An earlier run closed the shared slot and destroyed its key, and now the key
+/// store does not have the key of the slot that is left. The run answers
+/// unfinished work with the reason, not an error, and the steps show the loss. The
+/// retry finishes.
 fn a_stop_after_the_shared_key<S: Backend>(case: &Case<S>) {
     let slot = subject_bank_slot(kms().as_ref(), "bank-a", &case.subject).unwrap();
     case.store.sql(&format!(
@@ -185,13 +187,20 @@ fn a_stop_after_the_shared_key<S: Backend>(case: &Case<S>) {
         case.subject
     ));
     kms().ensure_dek(&case.subject).unwrap();
+    let mut lost = false;
+    case.store
+        .close_shared_slot(&case.subject, &names(&["bank-a"]), "t1", &mut lost)
+        .unwrap();
+    assert!(lost);
     case.confirm(&["bank-a"]);
 
     let sink = EraseVecSink::default();
     let stopped = case.erase(&["bank-a"], &sink).unwrap();
 
     assert_eq!(stopped.status, "PROCESSING");
-    assert!(kms().dek_destroyed(&case.subject).unwrap());
+    let reason = stopped.unfinished_reason.unwrap();
+    assert!(reason.contains("this key store holds no key"), "{reason}");
+    assert_eq!(case.denied(), Vec::new());
     assert_eq!(case.tombstones("bank-a"), 0);
     assert_eq!(case.store.pending_actions().unwrap().len(), 1);
     let ctx = OpContext::new(Bank::new("bank-a"), Actor::Harness);

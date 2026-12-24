@@ -172,6 +172,8 @@ fn partial_shred_reports_processing_and_plain_error_propagates() {
     };
     let out = erase_request(&e).unwrap();
     assert_eq!(out.status, "PROCESSING");
+    let reason = out.unfinished_reason.unwrap();
+    assert!(reason.contains("injected erase failure"), "{reason}");
     assert_eq!(out.item_count, 0);
     assert_eq!(sink.events().len(), 1);
     assert_eq!(sink.events()[0].reason_code, "CUSTOM_REASON");

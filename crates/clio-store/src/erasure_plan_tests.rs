@@ -22,7 +22,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::{ErasurePlan, plan};
+use super::{DeniedSlot, ErasurePlan, plan};
 use crate::compliance_store::{SubjectBankSlot, SubjectEraseSpec};
 use crate::erase_test_support::{local_kms, spec, unique};
 use crate::sqlite::SqliteStore;
@@ -56,6 +56,22 @@ fn a_plan_has_every_slot_only_when_every_holder_is_covered() {
     for banks in [["b", "a"], ["a", "b"], ["b", "c"]] {
         assert_eq!(of(&banks).unwrap_err().code, ErrorCode::Forbidden);
     }
+
+    // Bank "a" has a slot of its own and still a copy under the shared one, and a
+    // bank outside the request holds the subject. No slot covers both banks, so
+    // the request is refused until it covers every holder.
+    let copy = [
+        held("a", "s"),
+        held("a", "slot-a"),
+        held("b", "s"),
+        held("c", "s"),
+    ];
+    let own = [held("a", "slot-a")];
+    let of = |banks: &[&str]| plan("b", "s", &names(banks), &copy, &own);
+    assert_eq!(of(&["a", "b"]).unwrap_err().code, ErrorCode::Forbidden);
+    let every = of(&["a", "b", "c"]).unwrap();
+    assert!(every.close_shared);
+    assert_eq!(every.slots, [held("b", "s"), held("a", "slot-a")]);
 
     let shared = [held("a", "s"), held("b", "s")];
     let one = plan("b", "s", &names(&["a", "b"]), &shared, &[]).unwrap();
@@ -112,7 +128,8 @@ pub(crate) fn closing_the_shared_slot<S: EraseStore>(open: Open<'_, S>) {
 
 /// A bank that started to hold the subject after the plan refuses the close, and
 /// a slot other than the denied one, or a bank on the slot that was not confirmed,
-/// refuses the erasure. So does a reserved slot name. None changes a row.
+/// refuses the erasure, and the check before it. So does a reserved slot name.
+/// None changes a row.
 pub(crate) fn a_changed_holder_is_refused<S: EraseStore>(open: Open<'_, S>) {
     let store = open(local_kms());
     let subject = unique("subject");
@@ -135,8 +152,22 @@ pub(crate) fn a_changed_holder_is_refused<S: EraseStore>(open: Open<'_, S>) {
         ..spec("bank-b", &subject, "request")
     });
     assert_eq!(uncovered.unwrap_err().code, ErrorCode::Forbidden);
+    let asked = |slot: &str, banks| store.check_erasure(&subject, slot, banks);
+    let unasked = asked(&subject, Some(&confirmed)).unwrap_err();
+    assert_eq!(
+        unasked.code,
+        ErrorCode::Forbidden,
+        "asked before the erasure"
+    );
+    asked(&subject, None).unwrap();
+    asked(&own, Some(&confirmed)).unwrap();
+    let reserved = store.check_erasure(&own, &own, None).unwrap_err();
+    assert_eq!(reserved.code, ErrorCode::InvalidArgument);
     let erased = store.erase_subject(&SubjectEraseSpec {
-        slot: Some(&subject),
+        slot: Some(DeniedSlot {
+            slot: &subject,
+            request_bank: "bank-a",
+        }),
         ..spec("bank-a", &subject, "request")
     });
     assert_eq!(erased.unwrap_err().code, ErrorCode::Forbidden);

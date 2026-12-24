@@ -8,7 +8,7 @@
 //!
 //! ## Owns
 //! - The verdict for a plain and for a sealed mutation, per state of the key row
-//! - The slots an applied carrier records a denial for
+//! - The slots an applied carrier records a denial for, in both arrival orders
 //!
 //! ## Does not own
 //! - The erased markers without a denial (`apply_bank_marker_tests`)
@@ -29,7 +29,7 @@ use crate::copy_owner_fixtures::{STAMP, Subject, wire};
 use crate::credential_fixtures::secret;
 use crate::denial_fixtures::FakeDenial;
 use crate::denial_guard::{sealed_verdict, subject_verdict};
-use crate::protocol::ENTITY_KIND_ITEM;
+use crate::protocol::{ENTITY_KIND_ITEM, SyncMutation};
 use clio_store::{DenialVerdict, ErasureDenial};
 use clio_types::ErrorCode;
 use std::slice;
@@ -110,6 +110,47 @@ fn a_carrier_reaches_the_slot_of_every_bank_it_covers(node: &Node<'_>) {
     assert_eq!(verdict(node, &denial, &other), DenialVerdict::Clear);
 }
 
+/// A carrier for one bank, and a change of a bank that has no key row, in both
+/// arrival orders. A live shared slot gives one answer in both. The form without
+/// the field refuses the bank from then on.
+fn a_carrier_says_whether_the_shared_slot_is_live(node: &Node<'_>) {
+    for (shared_slot_live, change_first) in
+        [(true, true), (true, false), (false, true), (false, false)]
+    {
+        let subject = secret("subject");
+        let covered = node.bank(&subject, OwnRow::Live);
+        let other = node.bank(&subject, OwnRow::None);
+        let denial = FakeDenial::new("fp-1");
+        let apply = |m: &SyncMutation| {
+            let envelope = serde_json::to_string(m).expect("envelope");
+            apply_mutation_guarded(&node.engine(), Some(denial.as_ref()), m, &envelope)
+                .expect("apply")
+        };
+        let change = other.change(ENTITY_KIND_ITEM);
+        if change_first {
+            assert_eq!(apply(&change).outcome, ApplyOutcome::Applied);
+        }
+
+        let carrier = DenialCarrier {
+            shared_slot_live,
+            ..DenialCarrier::new("req-1", &[&covered.bank])
+        };
+        let m = denial_mutation(&covered.bank, &subject, &carrier, "dev-a", STAMP);
+        let applied = apply(&m);
+        assert_eq!(applied.outcome, ApplyOutcome::Applied);
+        let proof = applied.denial_proof.expect("proof");
+        assert_eq!(proof.generation, denial.generation());
+
+        if !change_first {
+            let applied = apply(&change).outcome == ApplyOutcome::Applied;
+            assert_eq!(applied, shared_slot_live);
+        }
+        let left = verdict(node, &denial, &other) == DenialVerdict::Clear;
+        assert_eq!(left, shared_slot_live, "change first: {change_first}");
+        assert_eq!(verdict(node, &denial, &covered), DenialVerdict::Denied);
+    }
+}
+
 #[test]
 fn a_carrier_with_a_blank_bank_records_no_denial() {
     on_sqlite(|node| {
@@ -164,4 +205,14 @@ fn a_carrier_reaches_the_slot_of_every_bank_it_covers_on_sqlite() {
 #[test]
 fn a_carrier_reaches_the_slot_of_every_bank_it_covers_on_postgres() {
     on_postgres(a_carrier_reaches_the_slot_of_every_bank_it_covers);
+}
+
+#[test]
+fn a_carrier_says_whether_the_shared_slot_is_live_on_sqlite() {
+    on_sqlite(a_carrier_says_whether_the_shared_slot_is_live);
+}
+
+#[test]
+fn a_carrier_says_whether_the_shared_slot_is_live_on_postgres() {
+    on_postgres(a_carrier_says_whether_the_shared_slot_is_live);
 }
