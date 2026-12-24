@@ -234,6 +234,7 @@ fn denied_and_unknown_membership_refuse_while_un_denied_membership_passes() {
         &claim,
         &[MemberFacts::LiveKey {
             subject_hash: denied_hash(),
+            bank: None,
         }],
     );
     assert_eq!(
@@ -271,7 +272,7 @@ fn denied_and_unknown_membership_refuse_while_un_denied_membership_passes() {
         Ok(())
     );
     assert!(
-        !current.is_denied(&control_hash()),
+        !current.denies_slot(&control_hash(), None),
         "the control subject must not be denied"
     );
     let control = check_archive_authority(

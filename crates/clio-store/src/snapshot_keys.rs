@@ -46,9 +46,10 @@ pub struct KeyMemberSource {
     /// Path of the live key-store file. Copy it with
     /// [`snapshot_key_store_into`], never byte for byte.
     pub path: PathBuf,
-    /// How many data-subject slots the key store holds. The reserved lexical
-    /// blind-index slot is key infrastructure, not a data subject, and is not
-    /// counted.
+    /// How many data-subject slots the key store holds: the shared slot of a
+    /// subject and each slot a bank has of its own for one. The reserved lexical
+    /// blind-index slot and a bank's own slot are key infrastructure, not data
+    /// subjects, and are not counted.
     pub subjects: u64,
 }
 

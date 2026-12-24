@@ -195,6 +195,7 @@ fn postgres_content_free_membership_passes_while_usable_key_material_refuses() {
         &claim,
         &[MemberFacts::LiveKey {
             subject_hash: subject_hash.clone(),
+            bank: None,
         }],
     );
     assert_eq!(

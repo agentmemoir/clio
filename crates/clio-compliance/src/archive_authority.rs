@@ -60,6 +60,8 @@ pub enum MemberFacts {
     LiveKey {
         /// The referenced subject key's deployment-wide identity.
         subject_hash: String,
+        /// The bank the key serves, or `None` for the shared slot.
+        bank: Option<String>,
     },
     /// The member carries a subject's content in plaintext, so restoring it
     /// would make that content readable whatever the key state. Plaintext
@@ -67,6 +69,8 @@ pub enum MemberFacts {
     PlainContent {
         /// The owning subject's deployment-wide identity.
         subject_hash: String,
+        /// The bank of the content, or `None` for the shared slot.
+        bank: Option<String>,
     },
     /// The member references a subject, and the archive carries no key member,
     /// so the restore leaves the target's key store in place and nothing proves
@@ -74,6 +78,8 @@ pub enum MemberFacts {
     UnprovenKey {
         /// The referenced subject key's deployment-wide identity.
         subject_hash: String,
+        /// The bank of the reference, or `None` for the shared slot.
+        bank: Option<String>,
     },
     /// The member cannot be classified.
     Unknown,
@@ -176,7 +182,9 @@ impl std::error::Error for AuthorityRefusal {}
 /// classified. Content-free references to a denied subject — a destroyed key
 /// slot, a tombstone, or a ciphertext row without a usable DEK — do not refuse:
 /// they carry nothing that could make the erased content readable again, which
-/// is why a backup taken from a store after its erasure can be restored.
+/// is why a backup taken from a store after its erasure can be restored. A
+/// member names the bank of its key slot or the shared slot, and a denial
+/// matches it by [`super::ErasureJournal::denies_bank`].
 ///
 /// # Errors
 /// The [`AuthorityRefusal`] naming the first refusal, in check order.
@@ -223,13 +231,14 @@ pub fn check_archive_authority(
             // again, so it is safe to restore even when the subject is denied.
             MemberFacts::None | MemberFacts::Reference { .. } => {}
             MemberFacts::Unknown => return Err(AuthorityRefusal::UnknownMember),
-            MemberFacts::LiveKey { subject_hash } | MemberFacts::PlainContent { subject_hash } => {
-                if current.is_denied(subject_hash) {
+            MemberFacts::LiveKey { subject_hash, bank }
+            | MemberFacts::PlainContent { subject_hash, bank } => {
+                if current.denies_bank(subject_hash, bank.as_deref()) {
                     return Err(AuthorityRefusal::DeniedSubject);
                 }
             }
-            MemberFacts::UnprovenKey { subject_hash } => {
-                if current.is_denied(subject_hash) {
+            MemberFacts::UnprovenKey { subject_hash, bank } => {
+                if current.denies_bank(subject_hash, bank.as_deref()) {
                     return Err(AuthorityRefusal::UnprovenReference);
                 }
             }

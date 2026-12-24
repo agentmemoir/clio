@@ -195,6 +195,7 @@ fn plan_check_refuses_a_denied_subject_member() {
     let (path, journal) = denied_journal(&scratch);
     let members = [MemberFacts::LiveKey {
         subject_hash: DENIED.to_owned(),
+        bank: None,
     }];
     assert_eq!(
         check_restore_at_plan(&path, None, &claim_for(&journal), &members),

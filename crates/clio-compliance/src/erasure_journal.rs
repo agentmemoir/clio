@@ -104,15 +104,6 @@ impl ErasureJournal {
             .find(|record| record.subject_hash == subject_hash)
     }
 
-    /// Whether this journal denies any key slot of `subject_hash`.
-    ///
-    /// A caller that cannot tell which slot it holds asks this, so a denial of
-    /// one slot refuses the whole subject there.
-    #[must_use]
-    pub fn is_denied(&self, subject_hash: &str) -> bool {
-        self.denied(subject_hash).is_some()
-    }
-
     /// Whether this journal denies one key slot of `subject_hash`: the slot of
     /// `bank`, or the shared slot when `bank` is `None`.
     #[must_use]

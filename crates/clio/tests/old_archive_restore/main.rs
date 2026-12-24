@@ -25,6 +25,7 @@
 //! Keep this target focused on measuring restore readability, not on the
 //! primitives it measures.
 
+mod bank_slots;
 mod guard_cli;
 mod guard_cli_erase_route;
 mod guard_cli_erasure;

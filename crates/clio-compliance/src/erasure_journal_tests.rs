@@ -127,8 +127,8 @@ fn a_recorded_denial_survives_a_fresh_load() {
     let banks = &first.denials[0].banks;
     assert_eq!(banks, &["bank-a", "bank-b"], "sorted, deduplicated");
     assert_eq!(load_current(&path), first, "the restart proof");
-    assert!(first.is_denied("subject-a"));
-    assert!(!first.is_denied("subject-b"));
+    assert!(first.denies_slot("subject-a", None));
+    assert!(!first.denies_slot("subject-b", None));
 }
 
 #[test]
@@ -231,10 +231,10 @@ fn a_journal_recorded_under_the_resolved_salt_accepts_a_denial() {
     );
     let loaded = load_current(&path);
     assert!(
-        loaded.is_denied("subject-recorded"),
+        loaded.denies_slot("subject-recorded", None),
         "the recorded denial is kept"
     );
-    assert!(loaded.is_denied("subject-new"));
+    assert!(loaded.denies_slot("subject-new", None));
     assert_eq!(
         loaded.salt_fingerprint,
         Some(live),
@@ -329,7 +329,7 @@ fn handoff_preserves_deployment_generation_and_denials() {
     let handed = handoff(&source, &destination).expect("hand off");
     assert_eq!(load_current(&source), handed, "the source is preserved");
     assert_eq!(load_current(&destination), handed, "the copy verifies");
-    assert!(handed.is_denied("subject-a"));
+    assert!(handed.denies_slot("subject-a", None));
     assert_eq!(handed.generation, 1);
 }
 

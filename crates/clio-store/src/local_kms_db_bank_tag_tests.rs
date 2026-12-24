@@ -62,4 +62,12 @@ fn the_subject_count_leaves_out_only_this_stores_bank_slots() {
         .unwrap();
     db.insert_if_absent("alice", 1, &key).unwrap();
     assert_eq!(db.subject_count().unwrap(), 2, "alice and the old subject");
+
+    let own = clio_types::subject_bank_key_slot(&tag, "bank-a", "alice");
+    db.insert_if_absent(&own, 1, &key).unwrap();
+    assert_eq!(
+        db.subject_count().unwrap(),
+        3,
+        "the slot bank-a has for alice"
+    );
 }
