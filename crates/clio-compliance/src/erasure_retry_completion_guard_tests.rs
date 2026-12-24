@@ -50,7 +50,7 @@ use crate::subject_request::{
 use crate::test_unique::unique;
 use clio_store::{
     ComplianceStore, LocalEventIntent, LocalEventState, LocalEventStore, LocalEventView,
-    SqliteStore, Store,
+    SqliteStore, Store, subject_bank_slot,
 };
 use clio_types::{Actor, AmError, Bank, ErrorCode, OpContext};
 
@@ -157,7 +157,14 @@ fn a_bank_scoped_resume_does_not_settle_over_another_subjects_purge() {
     // The reviewer's edge: a direct key loss leaves the resumed subject's key
     // already destroyed while this request's tombstones name the purged
     // subject; the retry entry must stay pending with no effect for it.
-    kms.destroy_dek(&other_subject).expect("the key loss");
+    let slot = subject_bank_slot(kms.as_ref(), &bank, &other_subject).expect("slot");
+    kms.destroy_dek(&slot).expect("the key loss");
+    assert!(
+        store
+            .subject_dek_destroyed(&bank, &other_subject)
+            .expect("probe the lost key"),
+        "the key in use is the lost one"
+    );
     let retry = EraseArgs {
         subject_id: &other_subject,
         ..args
