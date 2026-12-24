@@ -72,10 +72,11 @@ fn journal_content_is_bound_to_its_bank() {
 fn a_nested_carrier_subject_names_the_sealing_dek() {
     let (store, kms) = fixture();
     let slot = |content| journal_seal_slot(&*kms, &*store, "bank-1", content).unwrap();
+    let own = |subject| clio_store::subject_bank_slot(&*kms, "bank-1", subject).unwrap();
     let task = serde_json::json!({"item": {"subject_id": "subj-t"}, "task": {"task_id": "t"}});
-    assert_eq!(slot(&task), "subj-t");
+    assert_eq!(slot(&task), own("subj-t"));
     let top = serde_json::json!({"subject_id": "subj-b", "item": {"subject_id": "other"}});
-    assert_eq!(slot(&top), "subj-b", "the payload's own subject wins");
+    assert_eq!(slot(&top), own("subj-b"), "the payload's own subject wins");
 }
 
 /// A payload that names no subject is sealed under the bank's own slot, which
@@ -118,7 +119,8 @@ fn a_task_journal_copy_is_shredded_with_its_subject() {
     let sealed = row.content_sealed.as_deref().expect("sealed");
     assert!(open_journal_content(&row, sealed, &*kms).is_ok());
 
-    kms.destroy_dek("subj-task").expect("destroy");
+    let slot = clio_store::subject_bank_slot(&*kms, "bank-1", "subj-task").expect("slot");
+    kms.destroy_dek(&slot).expect("destroy");
     assert_eq!(
         open_journal_content(&row, sealed, &*kms).unwrap_err().code,
         ErrorCode::ErasedSubject,

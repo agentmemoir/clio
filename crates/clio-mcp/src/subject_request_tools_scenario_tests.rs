@@ -225,6 +225,8 @@ fn begin_peer_row(state: &McpState, request_id: &str, peer: &str) {
 fn subject_request_retry_after_a_failed_outcome_reconciles_on_reopen() {
     let _serial = erase_journal_serial();
     let scratch = Scratch::new("restart");
+    // The erasure journal outlives the run, so the subject is new in each.
+    let subject = scratch.path().file_name().unwrap().to_str().unwrap();
     let db = scratch.path().join("store.db");
     let kms = scratch.path().join("clio.kms.json");
     let request = "req-scenario-restart";
@@ -235,17 +237,17 @@ fn subject_request_retry_after_a_failed_outcome_reconciles_on_reopen() {
             inner: Arc::clone(&base.events),
         });
         let first = with_events(&base, failing);
-        store_item(&first, "itm-scenario-restart", SUBJECT, BANK);
+        store_item(&first, "itm-scenario-restart", subject, BANK);
         let started = call(
             &first,
             "subject_request_start",
-            json!({"bank": BANK, "kind": "erasure", "subject_id": SUBJECT, "request_id": request}),
+            json!({"bank": BANK, "kind": "erasure", "subject_id": subject, "request_id": request}),
         );
         assert_eq!(started["ok"], json!(true), "{started}");
         let failed = call(
             &first,
             "subject_request_retry",
-            json!({"bank": BANK, "request_id": request, "subject_id": SUBJECT,
+            json!({"bank": BANK, "request_id": request, "subject_id": subject,
                    "legal_basis": "GDPR_ART_17", "confirm": true}),
         );
         assert_eq!(failed["ok"], json!(false), "{failed}");
@@ -296,7 +298,7 @@ fn subject_request_retry_after_a_failed_outcome_reconciles_on_reopen() {
     let retried = call(
         &second,
         "subject_request_retry",
-        json!({"bank": BANK, "request_id": request, "subject_id": SUBJECT,
+        json!({"bank": BANK, "request_id": request, "subject_id": subject,
                "legal_basis": "GDPR_ART_17", "confirm": true}),
     );
     assert_eq!(retried["ok"], json!(true), "{retried}");

@@ -109,7 +109,7 @@ fn request(
         duration_ms: facts.duration_ms,
         // Every user table was counted, so the counted set is exhaustive.
         counts_complete: true,
-        keys: key_member(target, backup_dir)?,
+        keys: key_member(target, backup_dir, &facts.key_slots)?,
         label: label.map(str::to_owned),
         note: note.map(str::to_owned),
         authority,

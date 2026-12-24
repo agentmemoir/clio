@@ -76,6 +76,7 @@ mod credential;
 pub mod crypto;
 pub mod delivery;
 pub mod denial;
+pub(crate) mod denial_carrier;
 pub(crate) mod denial_guard;
 mod envelope;
 mod handle_resolution;

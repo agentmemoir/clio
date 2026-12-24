@@ -25,8 +25,8 @@
 
 use crate::compliance_store::ComplianceStore;
 use crate::erase_test_support::{
-    assert_erased, link_hub, local_kms, memory_item, seed, seed_ghost, seed_hub, spec, unique,
-    validation_arms,
+    assert_erased, link_hub, local_kms, memory_item, on_shared_slot, seed, seed_ghost, seed_hub,
+    spec, unique, validation_arms,
 };
 use crate::index_store::IndexStore;
 use crate::migrate::IntoAmError;
@@ -190,6 +190,9 @@ fn postgres_erase_fans_out_to_other_banks_before_dek_shred() {
     let home = unique("pg-home-bank");
     let request_bank = unique("pg-request-bank");
     let subject = unique("subject");
+    store
+        .test_execute(&on_shared_slot(&[&home], &subject))
+        .unwrap();
     let (item_a, parent) = seed(&store, &home, &subject);
 
     let outcome = store

@@ -9,6 +9,7 @@
 //!
 //! ## Owns
 //! - `journal_seal_slot`, the slot a plain journal payload is sealed under
+//! - The check of that slot when the sealed row is stored
 //! - The journal reseal pass for SQLite and Postgres
 //!
 //! ## Does not own
@@ -36,14 +37,19 @@
 //! `sync-journal` can be a real subject's key.
 
 use crate::belief_subject::keyed_generated_subject;
-use crate::copy_owner::BLANK_JOURNAL;
+use crate::copy_owner::{BLANK_JOURNAL, READ_ROW};
 use crate::dek::{CiphertextEnvelope, DekProvider, composite_row_id};
 use crate::migrate::IntoAmError;
-use crate::postgres_subject_slot::{live_subject_slot_postgres, lock_subject_writes_tx};
+use crate::postgres_subject_slot::{
+    live_subject_slot_postgres, lock_subject_writes_tx, slot_in_use_postgres,
+    subject_is_shredded_postgres_tx,
+};
 pub(crate) use crate::sealed_copies::{blank_postgres, blank_sqlite};
-use crate::subject_slot::live_subject_slot_sqlite;
-use crate::sync_store::SyncStore;
-use clio_types::{AmError, ErrorCode};
+use crate::subject_slot::{
+    live_subject_slot_sqlite, slot_in_use_sqlite, subject_is_shredded_sqlite,
+};
+use crate::sync_store::{SyncJournalRow, SyncStore};
+use clio_types::{AmError, ErrorCode, subject_bank_key_slot};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
@@ -85,10 +91,11 @@ pub fn journal_subject(content: &Value) -> Option<String> {
 /// The key slot that seals a plain journal payload of `bank_id`: the slot the
 /// bank uses for its subject ([`journal_subject`]), or, for a payload that names
 /// no subject (a persona record, say), the bank's own slot, which no subject id
-/// can name.
+/// can name. The caller seals next, so a bank and subject with no key row get
+/// one here; the reseal passes below only read.
 ///
 /// # Errors
-/// An erased subject, storage failures, or a key store that cannot be created,
+/// An erased or denied subject, storage failures, or a key store that cannot be created,
 /// written, or read.
 pub fn journal_seal_slot(
     kms: &dyn DekProvider,
@@ -97,9 +104,89 @@ pub fn journal_seal_slot(
     content: &Value,
 ) -> Result<String, AmError> {
     match journal_subject(content) {
-        Some(subject) => sync.subject_key_slot(bank_id, &subject),
+        Some(subject) => sync.subject_seal_slot(bank_id, &subject),
         None => crate::bank_slot::bank_slot(kms, bank_id),
     }
+}
+
+/// The subject whose key in the row's bank seals `row`, and whether that key is
+/// the shared one, or `None` for a row this server did not seal. The slot of a
+/// pair names its subject last; any other slot is named by the subject itself.
+fn sealing_subject(
+    kms: &dyn DekProvider,
+    row: &SyncJournalRow,
+) -> Result<Option<(String, bool)>, AmError> {
+    let sealed = row
+        .content_sealed
+        .as_deref()
+        .filter(|_| !row.client_encrypted);
+    let Some(envelope) = sealed.and_then(|raw| CiphertextEnvelope::from_storage_string(raw).ok())
+    else {
+        return Ok(None);
+    };
+    let slot = envelope.subject_id;
+    let own = kms.bank_slot_tag()?.and_then(|tag| {
+        let head = subject_bank_key_slot(&tag, &row.bank_id, "");
+        slot.strip_prefix(&head).map(str::to_owned)
+    });
+    Ok(Some(own.map_or((slot, true), |subject| (subject, false))))
+}
+
+/// Recheck `row`, stored by the caller's transaction, against a change of its slot
+/// after it was sealed. An erasure could not see the row, so it is blanked. A
+/// bank that moved off the shared slot gets the row under the slot it has now.
+///
+/// # Errors
+/// Storage failures, or a key store that cannot be read.
+pub(crate) fn recheck_late_row_sqlite(
+    tx: &rusqlite::Transaction<'_>,
+    kms: &dyn DekProvider,
+    row: &SyncJournalRow,
+) -> Result<(), AmError> {
+    let Some((subject, shared)) = sealing_subject(kms, row)? else {
+        return Ok(());
+    };
+    if subject_is_shredded_sqlite(tx, &row.bank_id, &subject)? {
+        tx.execute(
+            &format!("{BLANK_JOURNAL} {READ_ROW}"),
+            rusqlite::params![row.bank_id, row.sync_mutation_id, row.content_sealed],
+        )
+        .am("late journal row blank")?;
+    } else if shared {
+        let (slot, _) = slot_in_use_sqlite(tx, &row.bank_id, &subject)?;
+        if slot != subject {
+            crate::slot_move::move_sqlite(tx, kms, &row.bank_id, &subject, &slot)?;
+        }
+    }
+    Ok(())
+}
+
+/// The Postgres twin of [`recheck_late_row_sqlite`]. The subject write lock it
+/// takes makes the row wait for an erasure in flight.
+///
+/// # Errors
+/// Storage failures, or a key store that cannot be read.
+pub(crate) fn recheck_late_row_postgres(
+    tx: &mut postgres::Transaction<'_>,
+    kms: &dyn DekProvider,
+    row: &SyncJournalRow,
+) -> Result<(), AmError> {
+    let Some((subject, shared)) = sealing_subject(kms, row)? else {
+        return Ok(());
+    };
+    if subject_is_shredded_postgres_tx(tx, &row.bank_id, &subject)? {
+        tx.execute(
+            &format!("{BLANK_JOURNAL} {READ_ROW}"),
+            &[&row.bank_id, &row.sync_mutation_id, &row.content_sealed],
+        )
+        .am("late journal row blank")?;
+    } else if shared {
+        let slot = slot_in_use_postgres(tx, &row.bank_id, &subject)?;
+        if slot != subject {
+            crate::slot_move::move_postgres(tx, kms, &row.bank_id, &subject, &slot)?;
+        }
+    }
+    Ok(())
 }
 
 /// Server-sealed rows an earlier build may have sealed under another slot.

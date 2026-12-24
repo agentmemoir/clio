@@ -388,7 +388,8 @@ fn postgres_history_erased_subject_fails_closed_and_hides_context() {
         Some("attempt 1 of 3"),
     );
 
-    kms.destroy_dek(&subject).unwrap();
+    let slot = crate::subject_bank_slot(kms.as_ref(), &bank, &subject).unwrap();
+    kms.destroy_dek(&slot).unwrap();
     let raw = store
         .inspect_content_ciphertext(&bank, &failure_item_id)
         .unwrap()

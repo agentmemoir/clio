@@ -17,7 +17,7 @@ use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
 use crate::compliance_store::ComplianceStore;
 use crate::dek::{CiphertextEnvelope, DekProvider, LocalDevKms};
-use crate::erase_test_support::spec;
+use crate::erase_test_support::{as_released, on_shared_slot, spec};
 use crate::sqlite::SqliteStore;
 use crate::test_unique::{scratch_dir, unique};
 use clio_types::{BeliefObject, proposition_key};
@@ -60,12 +60,16 @@ fn write_as_v0_2_3(store: &SqliteStore, bank: &str) -> BeliefObject {
     let mut belief = mk_belief(&unique("bel-gen"), bank, "");
     belief.subject_id = format!("belief:{}", belief.proposition);
     belief.context = Some("said over lunch".into());
+    store
+        .test_execute(&on_shared_slot(&[bank], &belief.subject_id))
+        .unwrap();
     store.create_belief(&belief, "agent").unwrap();
     store
         .test_execute(&format!(
-            "UPDATE beliefs SET proposition_key = '{}' WHERE id = '{}'",
+            "UPDATE beliefs SET proposition_key = '{}' WHERE id = '{}'; {}",
             proposition_key(&belief.proposition),
-            belief.id
+            belief.id,
+            as_released(&belief.subject_id)
         ))
         .unwrap();
     belief

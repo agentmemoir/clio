@@ -27,6 +27,7 @@ use crate::batch_test_support_tests::{item, store};
 use crate::belief_store::belief_store_belief_tests::mk_belief;
 use crate::copy_owner::{CopyTable, OwnedCopy};
 use crate::copy_owner_fixtures::{journal, owned_by};
+use crate::erase_test_support::on_shared_slot;
 use crate::model::{AssocEdgeRecord, AssocKind, OpaqueItemRecord};
 use crate::test_unique::unique;
 use clio_types::{AmError, ConfidenceEntry, ErrorCode, SourceType};
@@ -109,6 +110,7 @@ pub(crate) fn an_erased_own_key_refuses_its_guarded_writes<S: SlotStore>(store: 
     let (bank, other) = (unique("b-guard"), unique("b-guard-other"));
     let subject = unique("s-guard");
     give_own_key(store, &bank, &subject);
+    store.sql(&on_shared_slot(&[&other], &subject));
     seed(store, &bank, &subject);
     seed(store, &other, &subject);
     shred_own_key(store, &bank, &subject);

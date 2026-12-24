@@ -25,6 +25,7 @@
 //!
 //! Keep this module focused on the Postgres sync feed surface.
 
+use crate::feed_page::{FeedPage, first_open_page, unless_erased};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::postgres_sync_rows::limit_i64;
@@ -94,6 +95,7 @@ pub(crate) fn journal_append_pg(
             ],
         )
         .am("sync journal insert")?;
+        crate::journal_seal::recheck_late_row_postgres(&mut tx, store.kms().as_ref(), row)?;
         tx.commit().am("sync journal commit")?;
         Ok(JournalAppendOutcome {
             seq: i64::from(seq),
@@ -320,14 +322,24 @@ pub(crate) fn feed_persona_prefs_pg(
     })
 }
 
-/// Postgres body of `SyncStore::feed_beliefs`: opened propositions, contexts,
-/// and full trajectories with each row's change stamp.
+/// Postgres body of `SyncStore::feed_beliefs`.
 pub(crate) fn feed_beliefs_pg(
     store: &PostgresStore,
     bank_id: &str,
     since: &str,
     limit: usize,
 ) -> Result<Vec<(String, BeliefObject)>, AmError> {
+    first_open_page(since, |since| beliefs_page(store, bank_id, since, limit))
+}
+
+/// One page of opened propositions, contexts, and full trajectories with each
+/// row's change stamp.
+fn beliefs_page(
+    store: &PostgresStore,
+    bank_id: &str,
+    since: &str,
+    limit: usize,
+) -> Result<FeedPage<BeliefObject>, AmError> {
     let (since_stamp, since_entity) = split_push_watermark(since);
     store.with_client(|client| {
         let rows = client
@@ -341,6 +353,7 @@ pub(crate) fn feed_beliefs_pg(
                 &[&bank_id, &since_stamp, &since_entity, &limit_i64(limit)],
             )
             .am("sync feed beliefs")?;
+        let end = rows.last().map(|row| (row.get(7), row.get(0)));
         // Trajectories read on the same client: `with_client` is not
         // re-entrant, so nested store calls would deadlock here. The load is
         // bounded to this page's belief ids AND a per-belief cap, so one feed
@@ -383,11 +396,14 @@ pub(crate) fn feed_beliefs_pg(
             let context_cipher: Option<String> = row.get(4);
             let context_as_of: Option<String> = row.get(5);
             let created_at: String = row.get(6);
-            let proposition = crate::belief_store::open_proposition(
+            let Some(proposition) = unless_erased(crate::belief_store::open_proposition(
                 store.kms().as_ref(),
                 &id,
                 &row.get::<_, String>(3),
-            )?;
+            ))?
+            else {
+                continue;
+            };
             let history: Vec<ConfidenceEntry> = entries
                 .iter()
                 .filter(|(belief_id, _)| belief_id == &id)
@@ -416,7 +432,7 @@ pub(crate) fn feed_beliefs_pg(
                 },
             ));
         }
-        Ok(out)
+        Ok(FeedPage { rows: out, end })
     })
 }
 

@@ -104,13 +104,14 @@ fn the_slot_is_the_payload_subject_its_keyed_form_or_the_bank_slot() {
     let kms = kms.as_ref();
     let slot =
         |content: &serde_json::Value| journal_seal_slot(kms, &store, "bank-a", content).unwrap();
+    let own = |subject: &str| crate::subject_bank_slot(kms, "bank-a", subject).unwrap();
     let generated =
         json!({"id": "bel-1", "subject_id": "belief:likes tea", "proposition": "likes tea"});
-    assert_eq!(slot(&generated), "belief:bel-1");
+    assert_eq!(slot(&generated), own("belief:bel-1"));
     let real = json!({"id": "bel-2", "subject_id": "belief:tea", "proposition": "likes tea"});
-    assert_eq!(slot(&real), "belief:tea");
+    assert_eq!(slot(&real), own("belief:tea"));
     let nested = json!({"item": {"subject_id": "alice"}});
-    assert_eq!(slot(&nested), "alice");
+    assert_eq!(slot(&nested), own("alice"));
     let persona = json!({"attr_key": "tone"});
     assert_eq!(slot(&persona), crate::bank_slot(kms, "bank-a").unwrap());
 }

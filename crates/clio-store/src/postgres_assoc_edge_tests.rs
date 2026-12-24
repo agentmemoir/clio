@@ -198,30 +198,32 @@ fn postgres_crypto_and_dim_errors() {
     let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
     let store = PostgresStore::open(&url, Arc::clone(&kms)).unwrap();
     let id = format!("pg-mal-{}", std::process::id());
+    let bank = crate::test_unique::unique("b-mal");
     store
-        .create_memory_item(&sample_item(&id, "b"), "actor")
+        .create_memory_item(&sample_item(&id, &bank), "actor")
         .unwrap();
     store
         .test_execute(&format!(
             "UPDATE items SET content_ciphertext = '{{bad' WHERE id = '{id}'"
         ))
         .unwrap();
-    assert!(store.get_memory_item("b", &id).is_err());
+    assert!(store.get_memory_item(&bank, &id).is_err());
     assert!(
         store
             .upsert_vector(&VectorSlot {
                 item_id: id,
-                bank_id: "b".into(),
+                bank_id: bank.clone(),
                 model_id: crate::DEFAULT_EMBEDDING_MODEL.into(),
                 embedding: vec![0.0; 2],
             })
             .is_err()
     );
-    kms.destroy_dek("s").unwrap();
+    let slot = crate::subject_bank_slot(kms.as_ref(), &bank, "s").unwrap();
+    kms.destroy_dek(&slot).unwrap();
     assert!(
         store
             .create_memory_item(
-                &sample_item(&format!("pg-dek-{}", std::process::id()), "b"),
+                &sample_item(&format!("pg-dek-{}", std::process::id()), &bank),
                 "actor"
             )
             .is_err()

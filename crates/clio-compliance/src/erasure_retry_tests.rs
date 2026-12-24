@@ -37,6 +37,7 @@ use crate::subject_peer::{begin_denial, mark_acknowledged};
 use crate::subject_request::{PeerState, RequestScope};
 use crate::subject_request_store_wiring::record_to_row;
 use crate::test_unique::unique;
+use clio_store::shared_slot_test_support::on_shared_slot;
 use clio_store::{
     ComplianceStore, DurableRequestRow, DurableRequestStore, LocalEventIntent, LocalEventState,
     LocalEventStore, LocalEventView, SqliteStore, Store,
@@ -78,6 +79,18 @@ impl Attempt {
 
     pub(crate) fn store_path(&self) -> PathBuf {
         self.scratch.0.join("store.db")
+    }
+
+    /// An item of the subject in each of `banks`, all under one key.
+    pub(crate) fn seed_shared(&self, store: &SqliteStore, banks: &[&str]) {
+        store
+            .test_execute(&on_shared_slot(banks, &self.subject))
+            .expect("one key for the banks");
+        for bank in banks {
+            store
+                .create_memory_item(&wiring_item(bank, &self.subject), "tester")
+                .expect("seed the subject item");
+        }
     }
 
     pub(crate) fn ctx(&self) -> OpContext {

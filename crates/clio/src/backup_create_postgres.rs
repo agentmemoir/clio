@@ -131,7 +131,7 @@ fn take_snapshot_postgres_with(
         started_at: facts.started_at.clone(),
         duration_ms: facts.duration_ms,
         counts_complete: true,
-        keys: key_member(target, backup_dir)?,
+        keys: key_member(target, backup_dir, &facts.key_slots)?,
         label: label.map(str::to_owned),
         note: note.map(str::to_owned),
         authority,

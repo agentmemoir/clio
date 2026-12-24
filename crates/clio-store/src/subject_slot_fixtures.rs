@@ -72,8 +72,10 @@ impl SlotStore for SqliteStore {
         self.kms().as_ref()
     }
 
+    // A row a fixture takes back leaves no bytes in the file.
     fn sql(&self, statement: &str) {
-        self.test_execute(statement).unwrap();
+        self.with_secure_delete(|conn| conn.execute_batch(statement).am("test sql"))
+            .unwrap();
     }
 
     fn strings(&self, query: &str, param: &str) -> Vec<String> {
@@ -135,8 +137,13 @@ pub(crate) fn shred_own_key(store: &impl SlotStore, bank: &str, subject: &str) {
     ));
 }
 
-/// Mark the shared row of `subject` erased, creating it when it is missing.
+/// Mark the shared row of `subject` erased, creating it when it is missing, and
+/// with it the row of each bank that uses the shared slot.
 pub(crate) fn shred_shared_key(store: &impl SlotStore, subject: &str) {
+    store.sql(&format!(
+        "UPDATE subject_bank_keys SET status = 'shredded', shredded_at = 't1'
+         WHERE slot = '{subject}'"
+    ));
     store.sql(&format!(
         "INSERT INTO subject_keys (subject_id, dek_ref, status, shredded_at, created_at)
          VALUES ('{subject}', 'gone', 'shredded', 't1', 't0')

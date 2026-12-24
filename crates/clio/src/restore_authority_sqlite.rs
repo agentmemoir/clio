@@ -25,7 +25,7 @@
 //!
 //! Keep this module focused on the SQLite side of one archive.
 
-use super::restore_authority_slots::{KeySlots, Rows};
+use super::restore_authority_slots::{KeySlots, Rows, unowned_bank};
 use super::{
     BANK_COLUMN, ClassifyRefusal, KEY_COLUMN, KEY_SLOTS_TABLE, SLOT_COLUMN,
     SUBJECT_BANK_KEYS_TABLE, SUBJECT_ID_COLUMN, TOMBSTONE_HASH_COLUMN, TOMBSTONE_TABLE,
@@ -84,6 +84,10 @@ pub(super) fn classify_sqlite_payload(
         let copies = [BANK_COLUMN, OWNER_COLUMN, ENVELOPE_COLUMN];
         facts.extend(slots.plain_content_facts(salt, sqlite_rows(payload, table, copies, "")?));
     }
+    let content = format!("{CONTENT_COLUMN} <> '{}'", clio_store::ERASED_SYNC_PAYLOAD);
+    let journal = [BANK_COLUMN, OWNER_COLUMN, KIND_COLUMN];
+    let journal = sqlite_rows(payload, JOURNAL_TABLE, journal, &content)?;
+    facts.extend(slots.unowned_facts(journal.into_iter().filter_map(unowned_bank).collect()));
     Ok(facts)
 }
 
@@ -94,6 +98,12 @@ pub(super) const JOURNAL_TABLE: &str = "sync_mutations";
 /// The column of both sync tables that records whose content a row holds. An
 /// archive of an earlier release has none.
 pub(super) const OWNER_COLUMN: &str = "copy_owner";
+
+/// The journal column that names what a change is about.
+pub(super) const KIND_COLUMN: &str = "entity_kind";
+
+/// The journal column holding the content of a change.
+pub(super) const CONTENT_COLUMN: &str = "content_sealed";
 
 /// The sync quarantine table, whose envelopes can carry a subject's content in
 /// plaintext with no subject column.

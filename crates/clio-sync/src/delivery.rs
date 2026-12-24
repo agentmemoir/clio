@@ -54,6 +54,11 @@ pub struct DenialTarget<'a> {
     pub subject_id: &'a str,
     /// The banks the carrier covers. The peer records one serve guard for each.
     pub covering: &'a [&'a str],
+    /// Whether the erasure left the subject's shared key slot live, because it
+    /// destroyed only slots of single banks. Keep this value and `covering` with
+    /// the request before its first delivery and send both unchanged on every
+    /// retry: a peer refuses a retry with other content.
+    pub shared_slot_live: bool,
     /// The salt fingerprint the answering deployment must prove.
     pub salt_fingerprint: &'a str,
 }
@@ -113,15 +118,10 @@ pub fn deliver_denial(
             ));
         }
     }
-    let carrier = DenialCarrier {
-        request_ref: target.request_ref.to_owned(),
-        banks: target
-            .covering
-            .iter()
-            .map(|bank| (*bank).to_owned())
-            .collect(),
-        shared_slot_live: false,
-    };
+    let mut carrier = DenialCarrier::new(target.request_ref, target.covering);
+    // The order of the banks is no part of the request.
+    carrier.banks = carrier.covered_banks();
+    carrier.shared_slot_live = target.shared_slot_live;
     carrier.validate()?;
     let mutation = denial_mutation(
         target.bank,

@@ -26,7 +26,7 @@ use super::envelope_head;
 use crate::ERASED_SYNC_PAYLOAD;
 use crate::compliance_store::{BankScopeStore, SubjectBankSlot};
 use crate::copy_owner_fixtures::dead_letter;
-use crate::erase_test_support::{local_kms, spec, unique};
+use crate::erase_test_support::{local_kms, on_shared_slot, spec, unique};
 use crate::journal_seal::journal_seal_tests::sealed_row;
 use crate::sqlite::SqliteStore;
 use crate::sqlite_erase_slot::sqlite_erase_slot_fixtures::{EraseStore, Open};
@@ -52,6 +52,25 @@ fn sealed(
 fn append(store: &impl EraseStore, (row, letter): &(SyncJournalRow, SyncDeadLetterRow)) {
     store.journal_append(row).unwrap();
     store.dead_letter_open(letter).unwrap();
+}
+
+/// Store copies sealed under the shared slot of `subject` in a bank that has the
+/// slot `own`, past the check of a new row.
+fn append_shared(
+    store: &impl EraseStore,
+    copies: &(SyncJournalRow, SyncDeadLetterRow),
+    [subject, own]: [&str; 2],
+) {
+    let name = |slot: &str| {
+        store.sql(&format!(
+            "UPDATE subject_bank_keys SET slot = '{slot}'
+             WHERE bank_id = '{}' AND subject_id = '{subject}'",
+            copies.0.bank_id
+        ));
+    };
+    name(subject);
+    append(store, copies);
+    name(own);
 }
 
 /// How many copies of `bank` are blanked, and how many are not.
@@ -87,13 +106,15 @@ pub(crate) fn shared_copies_in_an_own_slot_bank<S: EraseStore + BankScopeStore>(
     let subject = unique("subject");
     let (shared, old) = ("bank-shared", "bank-old");
     let own_slot = give_own_key(&store, old, &subject);
+    store.sql(&on_shared_slot(&[shared], &subject));
     for bank in [shared, old] {
         let item = semantic(bank, &subject, "item");
         store.create_memory_item(&item, "agent").unwrap();
     }
-    append(&store, &sealed(&store, old, "before", &subject));
-    append(&store, &sealed(&store, old, "own", &own_slot));
+    let slots = [subject.as_str(), own_slot.as_str()];
+    append_shared(&store, &sealed(&store, old, "before", &subject), slots);
     let late = sealed(&store, old, "late", &subject);
+    append(&store, &sealed(&store, old, "own", &own_slot));
 
     let held = |bank: &str, slot: &str| SubjectBankSlot {
         bank_id: bank.into(),
@@ -119,7 +140,7 @@ pub(crate) fn shared_copies_in_an_own_slot_bank<S: EraseStore + BankScopeStore>(
     assert!(item.is_some(), "the other bank keeps its key");
     assert_eq!(store.subject_bank_set(shared, &subject).unwrap(), [shared]);
 
-    append(&store, &late);
+    append_shared(&store, &late, slots);
     assert_eq!(copies(&store, old), (2, 4));
     store.erase_subject(&spec).unwrap();
     assert_eq!(copies(&store, old), (4, 2));

@@ -9,7 +9,8 @@
 //!
 //! ## Owns
 //! - The match of a server-sealed copy to the slot its plain envelope names
-//! - The banks that hold such a copy, for SQLite and Postgres
+//! - The banks that hold such a copy, and whether one bank does, for SQLite and
+//!   Postgres
 //! - Blanking such copies in every bank, for SQLite and Postgres
 //!
 //! ## Does not own
@@ -40,7 +41,7 @@ const JOURNAL: &str =
 const DEAD_LETTER: &str = "WHERE substr(envelope_json, 1, length(CAST($1 AS TEXT))) = $1";
 
 /// The head of an envelope sealed under `slot`.
-fn envelope_head(slot: &str) -> String {
+pub(crate) fn envelope_head(slot: &str) -> String {
     format!(r#"{{"subject_id":{},"#, Value::from(slot))
 }
 
@@ -82,6 +83,47 @@ pub(crate) fn sealed_copy_banks_postgres(
         .iter()
         .map(|row| row.get(0))
         .collect())
+}
+
+/// Both tables, for one matching row of the bank `$2`.
+fn holds_sql() -> String {
+    format!(
+        "SELECT EXISTS (SELECT 1 FROM sync_mutations {JOURNAL} AND bank_id = $2)
+             OR EXISTS (SELECT 1 FROM sync_dead_letter {DEAD_LETTER} AND bank_id = $2)"
+    )
+}
+
+/// Whether `bank_id` holds a copy this server sealed under `slot`. Reads the rows
+/// of that bank only.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn holds_sealed_copy_sqlite(
+    conn: &rusqlite::Connection,
+    bank_id: &str,
+    slot: &str,
+) -> Result<bool, AmError> {
+    conn.query_row(
+        &holds_sql(),
+        rusqlite::params![envelope_head(slot), bank_id],
+        |row| row.get(0),
+    )
+    .am("sealed copy of a bank")
+}
+
+/// The Postgres twin of [`holds_sealed_copy_sqlite`].
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn holds_sealed_copy_postgres(
+    client: &mut impl GenericClient,
+    bank_id: &str,
+    slot: &str,
+) -> Result<bool, AmError> {
+    Ok(client
+        .query_one(&holds_sql(), &[&envelope_head(slot), &bank_id])
+        .am("sealed copy of a bank")?
+        .get(0))
 }
 
 /// Blank every copy sealed under `slot`, in every bank, inside the caller's

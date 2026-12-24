@@ -29,6 +29,7 @@
 //! Test-only. Never compiled into production builds.
 
 use super::*;
+use clio_store::LocalDevKms;
 use clio_types::ErrorCode;
 use serde_json::json;
 

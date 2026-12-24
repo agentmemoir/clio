@@ -24,8 +24,9 @@
 
 use crate::compliance_store::ComplianceStore;
 use crate::copy_owner::{CopyOwner, CopyTable, OwnedCopy};
-use crate::erase_test_support::{memory_item, spec, unique};
+use crate::erase_test_support::{memory_item, on_shared_slot, spec, unique};
 use crate::store::Store;
+use crate::subject_slot::subject_slot_fixtures::SlotStore;
 use crate::sync_store::{DeadLetterStatus, SyncDeadLetterRow, SyncJournalRow, SyncStore};
 use clio_types::TripleRecord;
 
@@ -132,11 +133,12 @@ pub(crate) fn letter_blanked(store: &impl SyncStore, bank: &str, id: &str) -> bo
 /// too: a dead letter in every bank, a journal row only in a bank where the
 /// erasure destroyed or blanked something.
 pub(crate) fn an_erasure_takes_owned_and_unknown_copies(
-    store: &(impl Store + SyncStore + ComplianceStore),
+    store: &(impl SlotStore + ComplianceStore),
 ) {
     let [bank, copies, untouched] = ["owner-a", "owner-b", "owner-c"].map(unique);
     let subject = unique("subject");
     let item = unique("item");
+    store.sql(&on_shared_slot(&[&bank], &subject));
     store
         .create_memory_item(&memory_item(&bank, &item, &subject), "tester")
         .expect("item");

@@ -33,7 +33,7 @@
 use crate::compliance_store::{ComplianceStore, SubjectEraseOutcome};
 use crate::db_url::postgres_url_from_env;
 use crate::dek::{DekProvider, LocalDevKms};
-use crate::erase_test_support::{assert_erased, memory_item, seed, spec, unique};
+use crate::erase_test_support::{assert_erased, memory_item, own_slot, seed, spec, unique};
 use crate::migrate::IntoAmError;
 use crate::pg_lock::{PgTestGuard, lock_pg_test};
 use crate::pg_scoped_schema::ScopedSchema;
@@ -51,7 +51,9 @@ fn subject_key_rows(store: &PostgresStore, subject: &str) -> Vec<(String, String
             let rows = client
                 .query(
                     "SELECT status, dek_ref, shredded_at::text FROM subject_keys
-                     WHERE subject_id = $1 ORDER BY status, dek_ref",
+                     WHERE subject_id = $1
+                     UNION ALL SELECT status, dek_ref, shredded_at::text FROM subject_bank_keys
+                     WHERE subject_id = $1 ORDER BY 1, 2",
                     &[&subject],
                 )
                 .am("subject key rows query")?;
@@ -160,7 +162,9 @@ fn erased_after_a_direct_key_loss(env: PgEnv) -> DirectKeyLoss {
     assert_eq!(key_rows.len(), 1, "{key_rows:?}");
     // The key loss happens outside the store's transaction, so the store's own
     // rows do not move: the two effects are independent.
-    env.kms.destroy_dek(&subject).unwrap();
+    env.kms
+        .destroy_dek(&own_slot(&env.kms, &bank, &subject))
+        .unwrap();
     assert!(env.store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(subject_key_rows(&env.store, &subject), key_rows);
     assert!(
@@ -224,7 +228,10 @@ fn postgres_erase_after_a_direct_key_loss_completes_and_refuses_a_new_key() {
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::ErasedSubject);
     assert_eq!(
-        env.kms.ensure_dek(&subject).unwrap_err().code,
+        env.kms
+            .ensure_dek(&own_slot(&env.kms, &bank, &subject))
+            .unwrap_err()
+            .code,
         ErrorCode::ErasedSubject,
         "the key is never recreated"
     );
@@ -272,7 +279,10 @@ fn postgres_erase_after_a_direct_key_loss_never_recreates_the_key_on_a_retry() {
     assert!(env.store.subject_is_shredded(&bank, &subject).unwrap());
     assert!(env.store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(
-        env.kms.ensure_dek(&subject).unwrap_err().code,
+        env.kms
+            .ensure_dek(&own_slot(&env.kms, &bank, &subject))
+            .unwrap_err()
+            .code,
         ErrorCode::ErasedSubject
     );
 }
@@ -313,7 +323,10 @@ fn postgres_duplicate_erase_creates_no_second_effect() {
     );
     assert!(env.store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(
-        env.kms.ensure_dek(&subject).unwrap_err().code,
+        env.kms
+            .ensure_dek(&own_slot(&env.kms, &bank, &subject))
+            .unwrap_err()
+            .code,
         ErrorCode::ErasedSubject
     );
 }
@@ -359,7 +372,10 @@ fn postgres_concurrent_duplicate_erase_creates_one_key_and_one_ledger() {
         "one request ledger, not two"
     );
     assert_eq!(
-        env.kms.ensure_dek(&subject).unwrap_err().code,
+        env.kms
+            .ensure_dek(&own_slot(&env.kms, &bank, &subject))
+            .unwrap_err()
+            .code,
         ErrorCode::ErasedSubject
     );
 }

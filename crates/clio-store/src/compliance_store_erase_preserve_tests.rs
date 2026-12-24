@@ -33,7 +33,7 @@ use crate::compliance_store::{ComplianceStore, SubjectEraseOutcome};
 use crate::dek::DekProvider;
 use crate::distilled_unit::DistilledUnitRecord;
 use crate::erase_test_support::{
-    assert_erased, link_hub, local_kms, memory_item, seed, spec, unique,
+    assert_erased, link_hub, local_kms, memory_item, own_slot, seed, spec, unique,
 };
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
@@ -52,7 +52,9 @@ fn subject_key_rows(store: &SqliteStore, subject: &str) -> Vec<(String, String, 
             let mut stmt = conn
                 .prepare(
                     "SELECT status, dek_ref, shredded_at FROM subject_keys
-                     WHERE subject_id = ?1 ORDER BY status, dek_ref",
+                     WHERE subject_id = ?1
+                     UNION ALL SELECT status, dek_ref, shredded_at FROM subject_bank_keys
+                     WHERE subject_id = ?1 ORDER BY 1, 2",
                 )
                 .am("subject key rows prepare")?;
             let rows = stmt
@@ -289,7 +291,9 @@ fn sqlite_erase_refuses_a_later_item_write_without_recreating_the_key() {
         "the refused write adds no key row"
     );
     assert_eq!(
-        kms.ensure_dek(&subject).unwrap_err().code,
+        kms.ensure_dek(&own_slot(&kms, &bank, &subject))
+            .unwrap_err()
+            .code,
         ErrorCode::ErasedSubject,
         "the key is never recreated"
     );
@@ -330,7 +334,9 @@ fn sqlite_erase_refuses_an_import_batch_without_recreating_the_key() {
         "the store's shredded-subject probe reports shredded; the route refuses on ensure_dek"
     );
     assert_eq!(
-        kms.ensure_dek(&subject).unwrap_err().code,
+        kms.ensure_dek(&own_slot(&kms, &bank, &subject))
+            .unwrap_err()
+            .code,
         ErrorCode::ErasedSubject
     );
 }
@@ -360,7 +366,7 @@ fn erased_after_a_direct_key_loss() -> DirectKeyLoss {
     assert_eq!(key_rows.len(), 1, "{key_rows:?}");
     // The key loss happens outside the store's transaction, so the store's own
     // rows do not move: the two effects are independent.
-    kms.destroy_dek(&subject).unwrap();
+    kms.destroy_dek(&own_slot(&kms, &bank, &subject)).unwrap();
     assert!(store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(subject_key_rows(&store, &subject), key_rows);
 
@@ -401,7 +407,9 @@ fn sqlite_erase_after_a_direct_key_loss_still_completes_the_sql_work() {
     assert_eq!(erased_key_rows[0].0, "shredded", "{erased_key_rows:?}");
     assert!(store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(
-        kms.ensure_dek(&subject).unwrap_err().code,
+        kms.ensure_dek(&own_slot(&kms, &bank, &subject))
+            .unwrap_err()
+            .code,
         ErrorCode::ErasedSubject
     );
 }
@@ -428,7 +436,9 @@ fn sqlite_erase_after_a_direct_key_loss_never_recreates_the_key_on_a_retry() {
     );
     assert!(store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(
-        kms.ensure_dek(&subject).unwrap_err().code,
+        kms.ensure_dek(&own_slot(&kms, &bank, &subject))
+            .unwrap_err()
+            .code,
         ErrorCode::ErasedSubject
     );
 }

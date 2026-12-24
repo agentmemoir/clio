@@ -93,7 +93,9 @@ pub fn key_member_source(kms_path: Option<&Path>) -> Result<Option<KeyMemberSour
 }
 
 /// Copy the key store at `source` to `staged` as one consistent read, and
-/// return the copy's size and lowercase-hex SHA-256.
+/// return the copy's size, its lowercase-hex SHA-256, and how many subjects it
+/// holds. `recorded` are the slots the copied rows name: a slot of a bank and
+/// subject that is not one of them stays out of the copy.
 ///
 /// The key store is a live SQLite database in rollback-journal mode: a commit
 /// rewrites its pages in place, so a byte copy taken during a commit can mix
@@ -108,7 +110,11 @@ pub fn key_member_source(kms_path: Option<&Path>) -> Result<Option<KeyMemberSour
 /// # Errors
 /// The key store cannot be opened or read in time, `staged` already exists,
 /// or the copy or its digest fails.
-pub fn snapshot_key_store_into(source: &Path, staged: &Path) -> Result<(u64, String), AmError> {
+pub fn snapshot_key_store_into(
+    source: &Path,
+    staged: &Path,
+    recorded: &crate::RecordedSlots,
+) -> Result<(u64, String, u64), AmError> {
     let conn = crate::sqlite_path::open_sqlite(source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.busy_timeout(crate::sqlite::STORE_BUSY_TIMEOUT)
         .am("key store snapshot busy timeout")?;
@@ -124,9 +130,10 @@ pub fn snapshot_key_store_into(source: &Path, staged: &Path) -> Result<(u64, Str
         .am("copy the key store into the staged snapshot")?;
     drop(held);
     drop(conn);
-    let digest = crate::sqlite_snapshot::digest_file(staged)?;
+    let subjects = crate::snapshot_slots::keep_recorded_slots(staged, recorded)?;
+    let (bytes, sha256) = crate::sqlite_snapshot::digest_file(staged)?;
     staged_copy.release();
-    Ok(digest)
+    Ok((bytes, sha256, subjects))
 }
 
 /// Tell an absent key store from one that is present but cannot be carried.

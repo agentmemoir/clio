@@ -29,6 +29,7 @@ use crate::apply_fixtures::fixture;
 use crate::copy_owner_fixtures::{STAMP, Subject};
 use crate::credential_fixtures::secret;
 use crate::protocol::SyncMutation;
+use clio_store::shared_slot_test_support::on_shared_slot;
 use clio_store::{
     DeadLetterStatus, DekProvider, LocalDevKms, PostgresStore, ScopedSchema, Store, SyncStore,
     subject_bank_slot,
@@ -38,6 +39,7 @@ use std::sync::Arc;
 /// The key row a bank has for a subject.
 #[derive(Clone, Copy)]
 pub(crate) enum OwnRow {
+    /// The bank uses the shared slot.
     None,
     Live,
     /// Marked erased. Its key stays, so only the marker can refuse a change.
@@ -56,7 +58,9 @@ impl Node<'_> {
     /// `subject` in a new bank that has the key row `row` for it.
     pub(crate) fn bank(&self, subject: &str, row: OwnRow) -> Subject {
         let bank = secret("bank");
-        if !matches!(row, OwnRow::None) {
+        if matches!(row, OwnRow::None) {
+            (self.sql)(&on_shared_slot(&[&bank], subject));
+        } else {
             let slot = subject_bank_slot(self.kms, &bank, subject).expect("slot");
             (self.sql)(&format!(
                 "INSERT INTO subject_bank_keys (bank_id, subject_id, slot, dek_ref, created_at)
@@ -79,8 +83,12 @@ impl Node<'_> {
         ));
     }
 
-    /// Mark the shared row of `subject` erased.
+    /// Mark the shared row of `subject` erased, and the row of each bank on it.
     pub(crate) fn erase_shared_row(&self, subject: &str) {
+        (self.sql)(&format!(
+            "UPDATE subject_bank_keys SET status = 'shredded', shredded_at = 't1'
+             WHERE slot = '{subject}'"
+        ));
         (self.sql)(&format!(
             "INSERT INTO subject_keys (subject_id, dek_ref, status, shredded_at, created_at)
              VALUES ('{subject}', 'gone', 'shredded', 't1', 't0')

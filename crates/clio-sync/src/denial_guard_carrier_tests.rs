@@ -27,10 +27,10 @@ use crate::bank_marker_fixtures::{Node, OwnRow, on_postgres, on_sqlite};
 use crate::copy_owner_fixtures::STAMP;
 use crate::credential_fixtures::secret;
 use crate::denial::{DenialCarrier, denial_mutation};
+use crate::denial_carrier::record_carrier_proof;
 use crate::denial_fixtures::FakeDenial;
 use crate::denial_guard::{
     CarrierAuthority, PullCarrierAuthority, apply_pulled_row, carrier_refusal, pull_refusal,
-    record_carrier_proof,
 };
 use crate::protocol::{
     ENTITY_KIND_ITEM, REASON_UNAUTHORIZED_ACTOR, REASON_UNAUTHORIZED_BANK, SyncMutation,

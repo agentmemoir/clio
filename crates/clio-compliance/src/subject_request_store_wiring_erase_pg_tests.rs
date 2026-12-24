@@ -45,6 +45,7 @@ use clio_store::{
     ComplianceStore, ComplianceTombstoneView, DurableRequestRow, DurableRequestStore, ItemIdentity,
     LocalEventState, LocalEventStore, PostgresStore, Store, SubjectEraseOutcome, SubjectEraseSpec,
 };
+use clio_store::shared_slot_test_support::on_shared_slot;
 use clio_types::{AmError, ErrorCode};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -79,6 +80,8 @@ fn postgres_a_new_subject_bank_write_after_confirmation_cannot_widen_the_erasure
     let new_bank = unique("new-bank");
     let original = wiring_item(&attempt.bank, &attempt.subject);
     let new_item = wiring_item(&new_bank, &attempt.subject);
+    let shared = on_shared_slot(&[&attempt.bank, &new_bank], &attempt.subject);
+    fixture.execute(&shared).expect("one key for both banks");
     fixture
         .store
         .create_memory_item(&original, "tester")
@@ -327,6 +330,9 @@ fn postgres_a_partial_erasure_retry_never_reports_completion_early() {
         &fixture.store,
         &started_record(&attempt.request_id, &attempt.scope),
     );
+    // The counting store below knows only the shared slot.
+    let shared = on_shared_slot(&[&attempt.bank], &attempt.subject);
+    fixture.execute(&shared).expect("the shared key");
     fixture
         .store
         .create_memory_item(&wiring_item(&attempt.bank, &attempt.subject), "tester")

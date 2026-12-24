@@ -63,8 +63,9 @@ fn sqlite_the_shred_marker_is_durable_before_the_dek_destroy() {
     );
     assert!(store.subject_is_shredded(&bank, &subject).unwrap());
     assert!(store.subject_dek_destroyed(&bank, &subject).unwrap());
+    let slot = crate::subject_bank_slot(window.as_ref(), &bank, &subject).unwrap();
     assert_eq!(
-        window.ensure_dek(&subject).unwrap_err().code,
+        window.ensure_dek(&slot).unwrap_err().code,
         ErrorCode::ErasedSubject
     );
 }

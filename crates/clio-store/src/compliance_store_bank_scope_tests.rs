@@ -22,7 +22,7 @@
 
 use crate::compliance_store::{BankScopeStore, SubjectBankSlot};
 use crate::dek::{DekProvider, LocalDevKms};
-use crate::erase_test_support::{memory_item, unique};
+use crate::erase_test_support::{memory_item, on_shared_slot, unique};
 use crate::postgres::PostgresStore;
 use crate::sqlite::SqliteStore;
 use crate::store::Store;
@@ -40,11 +40,12 @@ fn seed_subject_items(store: &dyn Store, banks: &[String], subject: &str) {
 
 /// The bank set is every bank holding the subject's items plus the requesting
 /// bank, sorted, read through the trait object.
-fn run_bank_scope<T: Store + BankScopeStore>(store: &T) {
+fn run_bank_scope(store: &(impl SlotStore + BankScopeStore)) {
     let subject = unique("bank-scope-subject");
     let bank_a = unique("bank-scope-a");
     let bank_b = unique("bank-scope-b");
     let requesting = unique("bank-scope-req");
+    store.sql(&on_shared_slot(&[&bank_a, &bank_b], &subject));
     seed_subject_items(store, &[bank_a.clone(), bank_b.clone()], &subject);
 
     let scoped: &dyn BankScopeStore = store;
@@ -86,12 +87,13 @@ fn postgres_bank_scope_lists_every_affected_bank() {
 
 /// A requesting bank that already holds a subject item is kept once, and a bank
 /// holding only another subject stays out of the set.
-fn run_bank_scope_duplicate_and_other_subject<T: Store + BankScopeStore>(store: &T) {
+fn run_bank_scope_duplicate_and_other_subject(store: &(impl SlotStore + BankScopeStore)) {
     let subject = unique("bank-scope-subject");
     let bank_a = unique("bank-scope-a");
     let requesting = unique("bank-scope-req");
     let other_subject = unique("bank-scope-subject-other");
     let bank_other = unique("bank-scope-other");
+    store.sql(&on_shared_slot(&[&bank_a, &requesting], &subject));
     seed_subject_items(store, &[bank_a.clone(), requesting.clone()], &subject);
     seed_subject_items(store, std::slice::from_ref(&bank_other), &other_subject);
 
@@ -127,6 +129,7 @@ fn run_bank_slots(store: &(impl SlotStore + BankScopeStore)) -> [Vec<&'static st
     let names = ["shared", "other", "own"];
     let banks = names.map(|name| unique(&format!("bank-slot-{name}")));
     let slot = give_own_key(store, &banks[2], &subject);
+    store.sql(&on_shared_slot(&[&banks[0], &banks[1]], &subject));
     seed_subject_items(store, &banks, &subject);
 
     let mut expected: Vec<SubjectBankSlot> = banks

@@ -25,7 +25,9 @@
 //! Keep this module focused on the key slots of one archive.
 
 use clio_compliance::MemberFacts;
-use clio_store::{CopyOwner, dead_letter_subjects, sha256_hex};
+use clio_store::{
+    CopyOwner, ERASED_SYNC_PAYLOAD, REFUSED_SYNC_PAYLOAD, dead_letter_subjects, sha256_hex,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The distinct values of `N` columns of one table. A value is `None` when it
@@ -125,18 +127,24 @@ impl KeySlots {
     /// `rows` are the bank id, the owner, and the envelope of each copy. A dead
     /// letter counts for the bank that keeps it and for the bank its change was
     /// written for, as the sync apply path counts it.
+    ///
+    /// An envelope that still holds content and gives no subject either way adds
+    /// the fact of [`Self::unowned_facts`] for the same banks.
     pub(super) fn plain_content_facts(&self, salt: &[u8], rows: Rows<3>) -> Vec<MemberFacts> {
         let mut references = BTreeSet::new();
+        let mut unowned = BTreeSet::new();
         for [bank, owner, envelope] in rows {
             let envelope = envelope.unwrap_or_default();
             let written_for = serde_json::from_str::<serde_json::Value>(&envelope)
                 .ok()
                 .and_then(|change| Some(change.get("bank")?.as_str()?.to_owned()));
-            let owned = CopyOwner::decode(owner.as_deref()).unwrap_or_default();
-            for subject in dead_letter_subjects(&envelope)
-                .into_iter()
-                .chain(owned.subjects)
-            {
+            let owned = CopyOwner::decode(owner.as_deref());
+            let mut subjects = dead_letter_subjects(&envelope);
+            if owned.is_none() && subjects.is_empty() && holds_content(&envelope) {
+                unowned.extend(bank.iter().chain(&written_for).cloned());
+            }
+            subjects.extend(owned.unwrap_or_default().subjects);
+            for subject in subjects {
                 let subject_hash = sha256_hex(salt, &subject);
                 if written_for.is_some() {
                     references.insert((written_for.clone(), subject_hash.clone()));
@@ -147,8 +155,41 @@ impl KeySlots {
         self.denial_scopes(references)
             .into_iter()
             .map(|(bank, subject_hash)| MemberFacts::PlainContent { subject_hash, bank })
+            .chain(self.unowned_facts(unowned))
             .collect()
     }
+
+    /// One [`MemberFacts::UnownedCopy`] per bank that keeps a sync copy with
+    /// content and no recorded owner.
+    pub(super) fn unowned_facts(&self, banks: BTreeSet<String>) -> Vec<MemberFacts> {
+        let subjects: Option<BTreeSet<String>> = self.live.as_ref().map(|live| {
+            let own = self.own.iter().filter(|(_, slot)| live.contains(*slot));
+            own.map(|((_, subject_hash), _)| subject_hash)
+                .chain(live)
+                .cloned()
+                .collect()
+        });
+        banks
+            .into_iter()
+            .map(|bank| MemberFacts::UnownedCopy {
+                bank,
+                subjects: subjects.clone(),
+            })
+            .collect()
+    }
+}
+
+/// Whether a stored sync payload is more than the marker of a blanked one.
+pub(super) fn holds_content(payload: &str) -> bool {
+    !["", ERASED_SYNC_PAYLOAD, REFUSED_SYNC_PAYLOAD].contains(&payload)
+}
+
+/// The bank of one journal row that holds content, when the row records no
+/// owner. The columns are the bank id, the owner, and the kind of the change; a
+/// persona or tombstone change has no subject to record.
+pub(super) fn unowned_bank([bank, owner, kind]: [Option<String>; 3]) -> Option<String> {
+    let ownerless = ["persona", "tombstone_meta"].contains(&kind.as_deref()?);
+    bank.filter(|_| !ownerless && CopyOwner::decode(owner.as_deref()).is_none())
 }
 
 #[cfg(test)]

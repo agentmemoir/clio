@@ -55,7 +55,7 @@ use std::path::{Path, PathBuf};
 pub(crate) const KEY_LEN: usize = 32;
 
 /// Reads the store's random bank-slot tag, 16 bytes as hex.
-const BANK_TAG_READ: &str = "SELECT value FROM meta WHERE key = 'bank_slot_tag'";
+pub(crate) const BANK_TAG_READ: &str = "SELECT value FROM meta WHERE key = 'bank_slot_tag'";
 
 /// SQLite file magic.
 pub(crate) const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
@@ -157,33 +157,13 @@ impl KmsDb {
         }
     }
 
-    /// How many data-subject slots this store holds; `0` when the store file is
-    /// absent. The reserved lexical blind-index slot names key infrastructure,
-    /// not a data subject, so it is not counted (see
-    /// [`crate::dek::BLIND_INDEX_KEY_SUBJECT`]), and neither is a bank's own
-    /// slot, which carries this store's bank-slot tag: a one-subject store must
-    /// not report two subjects to a backup operator.
+    /// How many data-subject slots this store holds, by the rule of
+    /// [`count_subjects`]; `0` when the store file is absent.
     ///
     /// # Errors
     /// The store file appeared but cannot be opened or read.
     pub(crate) fn subject_count(&mut self) -> Result<u64, AmError> {
-        let Some(conn) = self.connection()? else {
-            return Ok(0);
-        };
-        let count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM slots WHERE subject_id != ?1 \
-                 AND NOT EXISTS (SELECT 1 FROM meta WHERE meta.key = 'bank_slot_tag' \
-                 AND substr(slots.subject_id, 1, length(?2) + length(meta.value) + 1) \
-                 = ?2 || meta.value || ':')",
-                params![
-                    crate::dek::BLIND_INDEX_KEY_SUBJECT,
-                    clio_types::BANK_KEY_SLOT_PREFIX
-                ],
-                |row| row.get(0),
-            )
-            .am("count DEK slots")?;
-        Ok(u64::try_from(count.max(0)).unwrap_or(0))
+        self.connection()?.map_or(Ok(0), count_subjects)
     }
 
     /// Insert a subject's key unless another writer got there first.
@@ -364,6 +344,31 @@ fn shred_slot(conn: &Connection, subject_id: &str) -> Result<(), AmError> {
     )
     .am("shred DEK slot")?;
     Ok(())
+}
+
+/// How many data-subject slots the key store of `conn` holds. The reserved
+/// lexical blind-index slot names key infrastructure, not a data subject, so it
+/// is not counted (see [`crate::dek::BLIND_INDEX_KEY_SUBJECT`]), and neither is a
+/// bank's own slot, which carries this store's bank-slot tag: a one-subject
+/// store must not report two subjects to a backup operator.
+///
+/// # Errors
+/// The slots cannot be read.
+pub(crate) fn count_subjects(conn: &Connection) -> Result<u64, AmError> {
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM slots WHERE subject_id != ?1 \
+             AND NOT EXISTS (SELECT 1 FROM meta WHERE meta.key = 'bank_slot_tag' \
+             AND substr(slots.subject_id, 1, length(?2) + length(meta.value) + 1) \
+             = ?2 || meta.value || ':')",
+            params![
+                crate::dek::BLIND_INDEX_KEY_SUBJECT,
+                clio_types::BANK_KEY_SLOT_PREFIX
+            ],
+            |row| row.get(0),
+        )
+        .am("count DEK slots")?;
+    Ok(u64::try_from(count.max(0)).unwrap_or(0))
 }
 
 /// Encode key bytes for storage.

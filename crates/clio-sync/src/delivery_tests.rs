@@ -105,6 +105,7 @@ fn target(fingerprint: &str) -> DenialTarget<'_> {
         bank: "b-a",
         subject_id: "s-held",
         covering: &["b-a", "b-b"],
+        shared_slot_live: false,
         salt_fingerprint: fingerprint,
     }
 }

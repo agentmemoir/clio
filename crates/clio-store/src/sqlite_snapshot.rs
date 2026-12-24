@@ -74,6 +74,8 @@ pub struct SnapshotFacts {
     pub table_counts: Vec<(String, u64)>,
     /// The store's recorded `schema_version`, when the store has one.
     pub schema_version: Option<String>,
+    /// The key slot of each bank and subject the staged copy records.
+    pub key_slots: crate::RecordedSlots,
 }
 
 impl SnapshotFacts {
@@ -253,6 +255,7 @@ fn measure(
         started_at,
         table_counts,
         schema_version,
+        key_slots: crate::snapshot_slots::copied_slots_sqlite(staged)?,
     })
 }
 

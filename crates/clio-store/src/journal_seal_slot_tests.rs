@@ -15,6 +15,8 @@
 
 use super::journal_seal_tests::{open_row, sealed_row, slot_of};
 use super::{BATCH, journal_seal_slot, reseal_postgres};
+use crate::bank_slot::subject_bank_slot;
+use crate::erase_test_support::on_shared_slot;
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{
     connect, is_waited_for, session_of, waiter_for,
@@ -47,12 +49,21 @@ fn the_slot_of_the_pair_seals_a_payload<S: SlotStore>(open: &dyn Fn() -> S) {
     let payload = json!({"item": {"subject_id": subject}});
     let resolve = |bank: &str| journal_seal_slot(store.keys(), &store, bank, &payload);
     assert_eq!(resolve(&bank).unwrap(), slot);
+    store.sql(&on_shared_slot(&[&other], &subject));
     assert_eq!(resolve(&other).unwrap(), subject);
+    // The first copy of a pair creates its slot, its key and its row.
+    let first = unique("b-first");
+    let own = subject_bank_slot(store.keys(), &first, &subject).unwrap();
+    assert_eq!(resolve(&first).unwrap(), own);
+    assert!(store.keys().dek_held(&own).unwrap());
+    let row = "SELECT slot FROM subject_bank_keys WHERE bank_id = $1";
+    assert_eq!(store.strings(row, &first), [own]);
 
     shred_own_key(&store, &bank, &subject);
     assert_eq!(resolve(&bank).unwrap_err().code, ErrorCode::ErasedSubject);
     shred_shared_key(&store, &subject);
-    assert_eq!(resolve(&other).unwrap_err().code, ErrorCode::ErasedSubject);
+    let new = unique("b-new");
+    assert_eq!(resolve(&new).unwrap_err().code, ErrorCode::ErasedSubject);
 }
 
 /// A row of an earlier build moves to the slot of its pair, and a row that is

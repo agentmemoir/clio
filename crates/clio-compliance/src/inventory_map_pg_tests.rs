@@ -59,8 +59,8 @@ const PINNED: &[(&str, FamilyClass, u64, u64, u64, bool)] = &[
     ("bank_structures", FamilyClass::InseparableShared, 0, 0, 7, true),
     ("events", FamilyClass::OtherOnly, 0, 0, 16, true),
     ("sync_state", FamilyClass::InseparableShared, 0, 0, 0, true),
-    ("subject_keys", FamilyClass::OtherOnly, 0, 0, 4, true),
-    ("subject_bank_keys", FamilyClass::OtherOnly, 0, 0, 0, true),
+    ("subject_keys", FamilyClass::OtherOnly, 0, 0, 2, true),
+    ("subject_bank_keys", FamilyClass::OtherOnly, 0, 0, 3, true),
     ("persona_erase_tombstones", FamilyClass::InseparableShared, 0, 0, 0, true),
     ("legacy_tasks", FamilyClass::InseparableShared, 0, 0, 0, true),
     ("legacy_failures", FamilyClass::InseparableShared, 0, 0, 0, true),
@@ -253,7 +253,7 @@ fn inventory_map_pg_the_fixture_store_gives_exact_per_family_counts() {
     }
     let reason = family(&mapping, "items").omission.as_deref();
     assert_eq!(reason, Some(ITEMS_OMISSION));
-    assert_eq!((mapping.selected_total, mapping.omitted_total), (10, 53));
+    assert_eq!((mapping.selected_total, mapping.omitted_total), (10, 54));
     assert!(!mapping.complete, "named omissions keep the mapping open");
     assert_no_other_subject(&mapping);
 

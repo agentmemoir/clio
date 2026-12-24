@@ -33,7 +33,7 @@
 //! Test-only. Never compiled into production builds.
 
 use super::super::super::subject_request_store_wiring_tests::{
-    open_sqlite, persist, started_record, wiring_item,
+    open_sqlite, persist, started_record,
 };
 use super::super::{Attempt, action_rows, live_set, tombstone_count};
 use super::load_peer_row;
@@ -48,7 +48,7 @@ use crate::subject_request_events::record_peer_denial_intent;
 use crate::test_unique::unique;
 use clio_store::{
     LocalEventState, LocalEventStore, PeerActionDisposition, PeerActionState, PeerActionStore,
-    SqliteStore, Store,
+    SqliteStore,
 };
 use clio_types::Actor;
 
@@ -61,11 +61,7 @@ fn record_with_a_pending_peer(attempt: &Attempt, peer_bank: &str) -> SqliteStore
         .insert(peer_bank.to_owned(), PeerState::Pending);
     record.peer_banks.insert(peer_bank.to_owned());
     persist(&store, &record);
-    for bank in [&attempt.bank, peer_bank] {
-        store
-            .create_memory_item(&wiring_item(bank, &attempt.subject), "tester")
-            .expect("seed the subject item");
-    }
+    attempt.seed_shared(&store, &[&attempt.bank, peer_bank]);
     store
 }
 
@@ -185,11 +181,7 @@ fn a_second_peer_without_its_own_evidence_keeps_the_completion_open() {
     record.peer_banks.insert(settled_peer.clone());
     record.peer_banks.insert(open_peer.clone());
     persist(&store, &record);
-    for bank in [&attempt.bank, &settled_peer, &open_peer] {
-        store
-            .create_memory_item(&wiring_item(bank, &attempt.subject), "tester")
-            .expect("seed the subject item");
-    }
+    attempt.seed_shared(&store, &[&attempt.bank, &settled_peer, &open_peer]);
     begin_denial(&store, &attempt.request_id, &settled_peer).expect("the peer row begins");
     mark_acknowledged(&store, &attempt.request_id, &settled_peer, "deletion-9")
         .expect("the settled peer acknowledges");

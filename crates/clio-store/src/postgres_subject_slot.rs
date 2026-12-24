@@ -9,6 +9,7 @@
 //! ## Owns
 //! - `subject_slot_postgres`, the resolver, and `PostgresStore::subject_key`,
 //!   the resolved slot with its live key
+//! - The key row a pair gets at its first write
 //! - `live_subject_slot_postgres`, the slot of a subject no erasure reached
 //! - `lock_subject_writes_tx`, the locks of a write that reaches several subjects
 //! - `record_subject_key_postgres`, the key-row write with its erased guard
@@ -17,6 +18,7 @@
 //! - The body of `PostgresStore::upsert_subject_key_ref`
 //!
 //! ## Does not own
+//! - The choice of the slot a new pair starts with (`first_write`)
 //! - The slot names (`bank_slot`) and the keys behind them (the key store)
 //! - Sealing content (callers seal under the slot they get here)
 //! - Erasure, sync, and the slot of a bank itself
@@ -31,16 +33,18 @@
 //! before the commit. A write that locks other rows takes the subject lock
 //! before them.
 
+use crate::first_write::first_slot;
 use crate::item_persist::{check_subject_reactivation, shredded_subject_err};
 use crate::migrate::{IntoAmError, now_iso};
 use crate::postgres::PostgresStore;
 use crate::postgres_memory::lock_subject_write_tx;
+use crate::sealed_copies::holds_sealed_copy_postgres;
 use crate::subject_slot::SubjectKey;
 use clio_types::AmError;
 use postgres::{GenericClient, Transaction};
 
 /// The locked row of the pair, when it has one: its slot and erased marker.
-fn own_row(
+pub(crate) fn own_row(
     tx: &mut Transaction<'_>,
     bank_id: &str,
     subject_id: &str,
@@ -178,6 +182,14 @@ pub(crate) fn subject_is_shredded_postgres_tx(
     if let Some((_, shredded)) = own_row(tx, bank_id, subject_id)? {
         return Ok(shredded);
     }
+    Ok(shared_row(tx, subject_id)?.unwrap_or(false))
+}
+
+/// The erased marker of the locked `subject_keys` row, when there is one.
+pub(crate) fn shared_row(
+    tx: &mut Transaction<'_>,
+    subject_id: &str,
+) -> Result<Option<bool>, AmError> {
     let row = tx
         .query_opt(
             "SELECT shredded_at IS NOT NULL FROM subject_keys
@@ -185,22 +197,65 @@ pub(crate) fn subject_is_shredded_postgres_tx(
             &[&subject_id],
         )
         .am("check subject erasure")?;
-    Ok(row.is_some_and(|row| row.get(0)))
+    Ok(row.map(|row| row.get(0)))
+}
+
+/// The Postgres form of the holdings probe in `subject_slot`.
+pub(crate) fn holds_shared_postgres(
+    tx: &mut Transaction<'_>,
+    bank_id: &str,
+    subject_id: &str,
+) -> Result<bool, AmError> {
+    let holds_rows: bool = tx
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM items WHERE bank_id = $1 AND subject_id = $2)
+                 OR EXISTS (SELECT 1 FROM beliefs WHERE bank_id = $1 AND subject_id = $2)",
+            &[&bank_id, &subject_id],
+        )
+        .am("shared slot holdings")?
+        .get(0);
+    Ok(holds_rows || holds_sealed_copy_postgres(tx, bank_id, subject_id)?)
 }
 
 impl PostgresStore {
-    /// The slot `bank_id` uses for `subject_id`, with a live key in it.
+    /// The slot `bank_id` uses for `subject_id`, with a live key in it. The first
+    /// write of a pair chooses its slot and records its key row. The subject write
+    /// lock makes two first writes of one pair run one after the other.
     ///
     /// # Errors
-    /// An erased subject, or storage and key-store failures.
+    /// An erased or denied subject, or storage and key-store failures.
     pub(crate) fn subject_key(
         &self,
         tx: &mut Transaction<'_>,
         bank_id: &str,
         subject_id: &str,
     ) -> Result<SubjectKey, AmError> {
-        let slot = live_subject_slot_postgres(tx, bank_id, subject_id)?;
+        match own_row(tx, bank_id, subject_id)? {
+            Some((_, true)) => return Err(shredded_subject_err(subject_id)),
+            Some((slot, false)) => {
+                let dek_ref = self.kms().ensure_dek(&slot)?;
+                return Ok(SubjectKey { slot, dek_ref });
+            }
+            None => {}
+        }
+        let shared_row = shared_row(tx, subject_id)?;
+        let slot = first_slot(
+            self.kms().as_ref(),
+            self.denial.as_ref(),
+            bank_id,
+            subject_id,
+            shared_row,
+            || holds_shared_postgres(tx, bank_id, subject_id),
+        )?;
+        // The key comes first, so a committed row always has one. A key that a
+        // failed write left behind is found again by its name.
         let dek_ref = self.kms().ensure_dek(&slot)?;
+        tx.execute(
+            "INSERT INTO subject_bank_keys (bank_id, subject_id, slot, dek_ref, created_at)
+             VALUES ($1, $2, $3, $4, $5)",
+            &[&bank_id, &subject_id, &slot, &dek_ref, &now_iso()],
+        )
+        .am("subject_bank_keys insert")?;
         Ok(SubjectKey { slot, dek_ref })
     }
 

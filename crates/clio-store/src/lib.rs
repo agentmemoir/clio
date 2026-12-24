@@ -96,6 +96,8 @@ mod erase_sync_copies;
 pub use erase_sync_copies::{ERASED_SYNC_PAYLOAD, dead_letter_subjects};
 mod erasure_denial;
 mod erasure_plan;
+mod feed_page;
+mod first_write;
 mod history_store;
 mod hygiene_seq;
 mod hygiene_store;
@@ -120,6 +122,7 @@ mod model;
 mod opaque_item_persist;
 mod open_handles;
 mod ops_store;
+mod pair_slot_store;
 mod peer_actions;
 mod persona_store;
 mod postgres;
@@ -177,7 +180,9 @@ mod restore_swap;
 mod schema_converge;
 mod schema_reshape;
 mod sealed_copies;
+mod slot_move;
 mod snapshot_keys;
+mod snapshot_slots;
 mod space_reconcile;
 mod sqlite;
 mod sqlite_assoc;
@@ -285,7 +290,7 @@ pub use embedding_space::{
     MAX_VECTOR_DIMS, SETTING_EMBEDDING_DIM, SETTING_EMBEDDING_MODEL,
 };
 pub use erase_hash::sha256_hex;
-pub use erasure_denial::{DenialVerdict, ErasureDenial};
+pub use erasure_denial::{DenialCheck, DenialVerdict, ErasureDenial};
 pub use erasure_plan::{DeniedSlot, ErasurePlan};
 pub use history_store::HistoryStore;
 pub use hygiene_store::{HygieneLogEntry, HygieneStore};
@@ -304,6 +309,7 @@ pub use model::{
     OpaqueItemRecord, SearchHit, VectorSlot,
 };
 pub use ops_store::{IntegritySignals, OpsStore, StoreCounts};
+pub use pair_slot_store::PairSlotStore;
 pub use peer_actions::{
     PeerActionBinding, PeerActionDisposition, PeerActionKind, PeerActionRow, PeerActionState,
     PeerActionStore, PeerActionTarget,
@@ -329,6 +335,7 @@ pub use restore_swap::{
     KeyPlacement, SwapReport, SwapRequest, refuse_not_a_key_store, swap_sqlite_store,
 };
 pub use snapshot_keys::{KeyMemberSource, key_member_source, snapshot_key_store_into};
+pub use snapshot_slots::RecordedSlots;
 pub use space_reconcile::{SpaceReconcile, configured_embedding_space, space_switch_confirmed};
 pub use sqlite::{STORE_BUSY_TIMEOUT, SqliteStore};
 pub use sqlite_content::sqlite_content_digest;
@@ -377,6 +384,8 @@ pub mod pg_test_target;
 mod pg_tls;
 mod pg_tls_warning;
 mod pg_url;
+#[cfg(any(test, feature = "test-support"))]
+pub mod shared_slot_test_support;
 mod tls_trust;
 
 #[cfg(test)]

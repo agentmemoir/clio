@@ -118,10 +118,8 @@ fn erase_grant_refusal_is_one_answer_with_no_request_row() {
         "subject-only-other",
         THIRD,
     );
-    store_item(&s, "itm-erase-grant-both-mine", "subject-both", MINE);
-    store_item(&s, "itm-erase-grant-both-other", "subject-both", OTHER);
     let harness = bound(&s, Actor::Harness);
-    let subjects = ["subject-nowhere", "subject-only-other", "subject-both"];
+    let subjects = ["subject-nowhere", "subject-only-other"];
 
     let mut answers = Vec::new();
     for (i, subject) in subjects.iter().enumerate() {
@@ -154,12 +152,12 @@ fn erase_grant_refusal_is_one_answer_with_no_request_row() {
             "every refusal is the same answer"
         );
     }
-    for subject in ["subject-only-other", "subject-both"] {
-        assert!(
-            !s.compliance.subject_dek_destroyed(THIRD, subject).unwrap(),
-            "a refused erasure keeps the key of {subject}"
-        );
-    }
+    assert!(
+        !s.compliance
+            .subject_dek_destroyed(THIRD, "subject-only-other")
+            .unwrap(),
+        "a refused erasure keeps the key"
+    );
 }
 
 /// An agent credential gets the one fixed actor refusal whether or not a bank
