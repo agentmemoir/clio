@@ -33,11 +33,18 @@ use clio_types::{Actor, AmError, ErrorCode};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 
 const BANK: &str = "subject-request-pg-bank";
-const SUBJECT: &str = "subject-request-pg-subject";
+/// A subject of its own for each run: the tests share the erasure journal of the
+/// host, and a denied subject cannot be written again.
+static SUBJECT: LazyLock<String> = LazyLock::new(|| {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock");
+    format!("subject-request-pg-{}", now.as_nanos())
+});
 
 /// Scratch directories so far, so no two fixtures share a key-store path.
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -236,7 +243,7 @@ fn store_item(state: &McpState, id: &str, subject: &str, bank: &str) {
 /// Store an item and run a start plus a confirmed retry whose outcome write
 /// fails, returning the pending action ids the failure leaves behind.
 fn fail_start_and_retry(state: &Arc<McpState>, request: &str, item: &str) -> Vec<String> {
-    store_item(state, item, SUBJECT, BANK);
+    store_item(state, item, &SUBJECT, BANK);
     let (code, out, err) = run_json(
         "request-start",
         &[
@@ -245,7 +252,7 @@ fn fail_start_and_retry(state: &Arc<McpState>, request: &str, item: &str) -> Vec
             "--kind",
             "erasure",
             "--subject-id",
-            SUBJECT,
+            &SUBJECT,
         ],
         state,
     );
@@ -256,7 +263,7 @@ fn fail_start_and_retry(state: &Arc<McpState>, request: &str, item: &str) -> Vec
             "--request-id",
             request,
             "--subject-id",
-            SUBJECT,
+            &SUBJECT,
             "--legal-basis",
             "GDPR_ART_17",
             "--confirm",
@@ -323,7 +330,7 @@ fn compliance_cli_pg_retry_reconciles_a_pending_action_across_a_restart() {
             "--request-id",
             request,
             "--subject-id",
-            SUBJECT,
+            &SUBJECT,
             "--legal-basis",
             "GDPR_ART_17",
             "--confirm",

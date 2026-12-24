@@ -34,6 +34,7 @@ use crate::support::{
 use crate::support_pg::{
     archive_postgres_with_authority, pg_url, postgres_reachable, require_postgres,
 };
+use clio::store::shared_slot_test_support::on_shared_slot;
 use clio::store::{
     ComplianceStore, DekProvider, LocalDevKms, PostgresStore, ScopedSchema, SqliteStore, Store,
     lock_pg_test, subject_bank_slot,
@@ -271,6 +272,8 @@ fn postgres_slot_of_a_bank_without_a_row_is_refused() {
 fn an_archive_of_the_released_format_keeps_its_result(pg: Option<&str>) {
     let (scratch, backups, journal) = deployment("bank-slots-released");
     let source = Site::new(&scratch, "source", pg);
+    source.execute(&on_shared_slot(&[A], SUBJECT));
+    source.execute(&on_shared_slot(&[B], "control"));
     source.write(A, SUBJECT);
     source.write(B, "control");
     source.execute(
@@ -324,8 +327,9 @@ fn postgres_archive_of_the_released_format_keeps_its_result() {
 fn a_store_with_slots_of_both_kinds_round_trips(pg: Option<&str>) {
     let (scratch, backups, journal) = deployment("bank-slots-round-trip");
     let source = Site::new(&scratch, "source", pg);
+    source.execute(&on_shared_slot(&[A, B], "shared"));
+    source.execute(&on_shared_slot(&["bank-c"], SUBJECT));
     for bank in [A, B] {
-        source.give_own_slot(bank, SUBJECT);
         source.write(bank, SUBJECT);
         source.write(bank, "shared");
     }

@@ -145,7 +145,9 @@ fn archived_subject_ids(archive: &Path, dir: &Path) -> Vec<String> {
         .execute_batch("PRAGMA query_only = ON")
         .expect("keep the archived payload read-only");
     let mut statement = connection
-        .prepare("SELECT subject_id FROM subject_keys")
+        .prepare(
+            "SELECT subject_id FROM subject_keys UNION SELECT subject_id FROM subject_bank_keys",
+        )
         .expect("prepare the subject keys read");
     statement
         .query_map([], |row| row.get::<_, String>(0))
@@ -244,19 +246,16 @@ fn sqlite_real_erase_refuses_every_pre_erasure_restore_route() {
     let JournalState::Current(live) = load_journal(&journal) else {
         panic!("the live journal must be current");
     };
+    let denied_slots: Vec<_> = live
+        .denials
+        .iter()
+        .map(|denial| (denial.subject_hash.clone(), denial.bank.clone()))
+        .collect();
+    let hash = subject_hash(&denied);
     assert_eq!(
-        live.denials.len(),
-        1,
-        "the journal must deny the erased subject alone: {live:?}"
-    );
-    assert_eq!(
-        live.denials[0].subject_hash,
-        subject_hash(&denied),
-        "the journal must deny the erased subject"
-    );
-    assert_eq!(
-        live.denials[0].bank, None,
-        "the erasure must deny the shared slot"
+        denied_slots,
+        [(hash.clone(), None), (hash, Some(BANK.to_owned()))],
+        "the erasure must deny the shared slot and the slot of the bank alone"
     );
 
     // The target keeps its own readable subject, so a placement changes it and

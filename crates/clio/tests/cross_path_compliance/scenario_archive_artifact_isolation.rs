@@ -57,7 +57,9 @@ enum Artifact {
     Tombstone,
     /// The subject's shredded row in `subject_keys`.
     SubjectKey,
-    /// The subject's destroyed slot in the key store the archive carries.
+    /// The erased row of the subject and its bank in `subject_bank_keys`.
+    BankKey,
+    /// The subject's destroyed slots in the key store the archive carries.
     KeySlot,
     /// The subject's ciphertext-only row in `items`.
     ItemRow,
@@ -65,23 +67,35 @@ enum Artifact {
 
 /// The artifact kinds the archive-kind loop drives, in the order the cases
 /// drive them. Each one is content-free on its own, so it restores.
-const CONTENT_FREE_ARTIFACTS: [Artifact; 4] = [
+const CONTENT_FREE_ARTIFACTS: [Artifact; 5] = [
     Artifact::Tombstone,
     Artifact::SubjectKey,
+    Artifact::BankKey,
     Artifact::KeySlot,
     Artifact::ItemRow,
 ];
 
 /// The artifact kinds the store itself holds, in the order they are removed.
-const STORE_ARTIFACTS: [Artifact; 3] =
-    [Artifact::Tombstone, Artifact::SubjectKey, Artifact::ItemRow];
+const STORE_ARTIFACTS: [Artifact; 4] = [
+    Artifact::Tombstone,
+    Artifact::SubjectKey,
+    Artifact::BankKey,
+    Artifact::ItemRow,
+];
 
 impl Artifact {
+    /// Whether an archive that carries `keep` alone carries this kind too. A
+    /// backup copies the slot of a bank only with the row that names it.
+    fn stays_with(self, keep: Self) -> bool {
+        self == keep || (self, keep) == (Self::BankKey, Self::KeySlot)
+    }
+
     /// The kind's short name, used in the per-case paths and the messages.
     fn tag(self) -> &'static str {
         match self {
             Self::Tombstone => "tombstone",
             Self::SubjectKey => "subject-key",
+            Self::BankKey => "bank-key",
             Self::KeySlot => "key-slot",
             Self::ItemRow => "item-row",
         }
@@ -101,7 +115,13 @@ fn drop_sql(kind: Artifact) -> String {
         ),
         Artifact::SubjectKey => format!("DELETE FROM subject_keys WHERE subject_id = '{subject}'"),
         Artifact::ItemRow => format!("DELETE FROM items WHERE subject_id = '{subject}'"),
-        Artifact::KeySlot => format!("DELETE FROM slots WHERE subject_id = '{subject}'"),
+        Artifact::BankKey => {
+            format!("DELETE FROM subject_bank_keys WHERE subject_id = '{subject}'")
+        }
+        // The slot of a bank ends with the subject.
+        Artifact::KeySlot => format!(
+            "DELETE FROM slots WHERE subject_id = '{subject}' OR subject_id LIKE '%:{subject}'"
+        ),
     }
 }
 
@@ -109,7 +129,7 @@ fn drop_sql(kind: Artifact) -> String {
 /// store, so the next archive carries `keep` alone.
 fn isolate_store(connection: &Connection, keep: Artifact) {
     for kind in STORE_ARTIFACTS {
-        if kind == keep {
+        if kind.stays_with(keep) {
             continue;
         }
         connection
@@ -122,7 +142,7 @@ fn isolate_store(connection: &Connection, keep: Artifact) {
 /// schema, so the next archive carries `keep` alone.
 fn isolate_schema(schema: &ScopedSchema, keep: Artifact) {
     for kind in STORE_ARTIFACTS {
-        if kind == keep {
+        if kind.stays_with(keep) {
             continue;
         }
         schema

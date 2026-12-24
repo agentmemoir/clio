@@ -41,7 +41,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const BANK: &str = "subject-request-pg-bank";
 const PEER_BANK: &str = "subject-request-pg-peer-bank";
-const SUBJECT: &str = "subject-request-pg-subject";
+/// A subject of its own for each test and run: the tests share the erasure
+/// journal of the host, and a denied subject cannot be written again.
+fn unique_subject() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock");
+    let thread = std::thread::current();
+    let test = thread.name().unwrap_or("test").rsplit("::").next();
+    format!("{}-{}", test.unwrap_or("test"), now.as_nanos())
+}
 
 /// Scratch directories so far, so no two fixtures share a key-store path.
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -144,7 +153,7 @@ fn run_json(sub: &str, args: &[&str], state: &Arc<McpState>) -> (ExitCode, Strin
 }
 
 /// Open an erasure request for the shared subject through the CLI.
-fn start(state: &Arc<McpState>, request: &str) -> (ExitCode, String, String) {
+fn start(state: &Arc<McpState>, request: &str, subject: &str) -> (ExitCode, String, String) {
     run_json(
         "request-start",
         &[
@@ -153,21 +162,21 @@ fn start(state: &Arc<McpState>, request: &str) -> (ExitCode, String, String) {
             "--kind",
             "erasure",
             "--subject-id",
-            SUBJECT,
+            subject,
         ],
         state,
     )
 }
 
 /// Retry a confirmed erasure through the CLI.
-fn retry(state: &Arc<McpState>, request: &str) -> (ExitCode, String, String) {
+fn retry(state: &Arc<McpState>, request: &str, subject: &str) -> (ExitCode, String, String) {
     run_json(
         "request-retry",
         &[
             "--request-id",
             request,
             "--subject-id",
-            SUBJECT,
+            subject,
             "--legal-basis",
             "GDPR_ART_17",
             "--confirm",
@@ -261,17 +270,18 @@ fn gist_readable(state: &McpState, bank: &str, id: &str) -> bool {
 fn compliance_cli_pg_partial_bank_scope_refuses_before_effects() {
     let fixture = PgFixture::open();
     let s = &fixture.state;
+    let subject = unique_subject();
     let request = "req-cli-pg-partial";
-    store_item(s, "itm-cli-pg-partial-a", SUBJECT, BANK);
-    let (code, out, err) = start(s, request);
+    store_item(s, "itm-cli-pg-partial-a", &subject, BANK);
+    let (code, out, err) = start(s, request, &subject);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
-    store_item(s, "itm-cli-pg-partial-b", SUBJECT, PEER_BANK);
+    store_item(s, "itm-cli-pg-partial-b", &subject, PEER_BANK);
     let before = status_of(s, request);
 
-    let (code, _out, err) = retry(s, request);
+    let (code, _out, err) = retry(s, request, &subject);
     assert_refusal(code, &err, "forbidden");
     assert!(
-        !s.compliance.subject_dek_destroyed(BANK, SUBJECT).unwrap(),
+        !s.compliance.subject_dek_destroyed(BANK, &subject).unwrap(),
         "a refused partial-bank erasure destroys no key"
     );
     assert!(
@@ -291,21 +301,22 @@ fn compliance_cli_pg_partial_bank_scope_refuses_before_effects() {
 fn compliance_cli_pg_owner_erasure_covers_every_holding_bank() {
     let fixture = PgFixture::open();
     let s = &fixture.state;
+    let subject = unique_subject();
     let request = "req-cli-pg-every-bank";
     let items = [
         (BANK, "itm-cli-pg-every-a"),
         (PEER_BANK, "itm-cli-pg-every-b"),
     ];
     for (bank, id) in items {
-        store_item(s, id, SUBJECT, bank);
+        store_item(s, id, &subject, bank);
         assert!(gist_readable(s, bank, id), "{bank}/{id} reads back first");
     }
-    let (code, out, err) = start(s, request);
+    let (code, out, err) = start(s, request, &subject);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
 
-    let (code, out, err) = retry(s, request);
+    let (code, out, err) = retry(s, request, &subject);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
-    assert!(s.compliance.subject_dek_destroyed(BANK, SUBJECT).unwrap());
+    assert!(s.compliance.subject_dek_destroyed(BANK, &subject).unwrap());
     for (bank, id) in items {
         assert!(!gist_readable(s, bank, id), "{bank}/{id} still reads back");
     }
@@ -318,16 +329,17 @@ fn compliance_cli_pg_owner_erasure_covers_every_holding_bank() {
 fn compliance_cli_pg_authorized_scope_with_offline_peer_stays_pending() {
     let fixture = PgFixture::open();
     let s = &fixture.state;
+    let subject = unique_subject();
     let request = "req-cli-pg-offline-peer";
     let peer = PEER_BANK;
-    store_item(s, "itm-cli-pg-offline-a", SUBJECT, BANK);
-    store_item(s, "itm-cli-pg-offline-b", SUBJECT, PEER_BANK);
-    let (code, out, err) = start(s, request);
+    store_item(s, "itm-cli-pg-offline-a", &subject, BANK);
+    store_item(s, "itm-cli-pg-offline-b", &subject, PEER_BANK);
+    let (code, out, err) = start(s, request, &subject);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     add_pending_peer(s, request, peer);
     begin_peer_row(s, request, peer);
 
-    let (code, out, err) = retry(s, request);
+    let (code, out, err) = retry(s, request, &subject);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     let ran = json_of(&out);
     assert!(
@@ -373,7 +385,7 @@ fn compliance_cli_pg_authorized_scope_with_offline_peer_stays_pending() {
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     assert_eq!(json_of(&out)["request_id"], json!(request));
 
-    let (code, out, err) = retry(s, request);
+    let (code, out, err) = retry(s, request, &subject);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     let retried = json_of(&out);
     assert!(
