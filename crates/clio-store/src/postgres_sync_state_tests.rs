@@ -167,7 +167,7 @@ fn postgres_sync_state_reads_back_what_was_written() {
 
     assert!(
         !store
-            .subject_is_shredded(&unique("pg-state-subject"))
+            .subject_is_shredded(&bank, &unique("pg-state-subject"))
             .expect("probe")
     );
     assert!(!store.persona_context_erased(&bank).expect("probe"));

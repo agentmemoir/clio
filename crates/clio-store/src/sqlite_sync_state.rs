@@ -25,6 +25,7 @@
 //!
 //! Keep this module focused on SQLite sync state persistence.
 
+use crate::bank_slot::subject_key_destroyed;
 use crate::copy_owner::{CopyOwner, REOPENED_OWNER};
 use crate::migrate::{IntoAmError, now_iso8601};
 use crate::sqlite::SqliteStore;
@@ -390,21 +391,23 @@ pub(crate) fn dead_letter_count_sqlite(
 /// SQLite body of `SyncStore::subject_is_shredded`: the erasure probe.
 pub(crate) fn subject_is_shredded_sqlite(
     store: &SqliteStore,
+    bank_id: &str,
     subject_id: &str,
 ) -> Result<bool, AmError> {
     let status: Option<String> = store.with_conn(|conn| {
         conn.query_row(
-            "SELECT status FROM subject_keys WHERE subject_id = ?1",
-            params![subject_id],
+            "SELECT COALESCE(
+                (SELECT status FROM subject_bank_keys WHERE bank_id = ?1 AND subject_id = ?2),
+                (SELECT status FROM subject_keys WHERE subject_id = ?2))",
+            params![bank_id, subject_id],
             |r| r.get(0),
         )
-        .optional()
         .am("sync shredded probe")
     })?;
     // With no key row, a destroyed key slot still refuses its subject.
     match status {
         Some(status) => Ok(status == "shredded"),
-        None => Ok(!subject_id.is_empty() && store.kms().dek_destroyed(subject_id)?),
+        None => subject_key_destroyed(store.kms().as_ref(), bank_id, subject_id),
     }
 }
 

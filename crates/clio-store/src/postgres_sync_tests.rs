@@ -215,10 +215,10 @@ fn pg_sync_dead_letter_status_and_shredded_probe() {
     );
     let live = unique("subj-live");
     let gone = unique("subj-gone");
-    assert!(!s.subject_is_shredded(&live).expect("probe"));
+    assert!(!s.subject_is_shredded("b", &live).expect("probe"));
     s.upsert_subject_key_ref("b", &gone, "shredded", "shredded")
         .expect("shred");
-    assert!(s.subject_is_shredded(&gone).expect("probe"));
+    assert!(s.subject_is_shredded("b", &gone).expect("probe"));
 }
 
 #[test]

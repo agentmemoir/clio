@@ -148,6 +148,45 @@ fn an_erased_text_subject_stops_the_move<S: SlotStore>(open: &dyn Fn() -> S) {
     }
 }
 
+/// A belief of an older copy keeps the text form where that form was erased, so
+/// the erasure of its bank, and of no other, refuses it.
+fn a_restored_belief_meets_the_erasure_of_its_bank(store: &impl SlotStore) {
+    let [erased, live, shared, destroyed] = ["erased", "live", "shared", "gone"].map(unique);
+    let belief = generated(&live);
+    let text = belief.subject_id.clone();
+    let keyed = format!("belief:{}", belief.id);
+    for bank in [&erased, &live, &destroyed] {
+        give_own_key(store, bank, &text);
+    }
+    let slot = store.subject_key_slot(&destroyed, &text).unwrap();
+    store.keys().ensure_dek(&slot).unwrap();
+    let restored = || {
+        [&erased, &live, &shared, &destroyed].map(|bank| {
+            let subject = store.restored_subject(bank, &belief).unwrap();
+            assert!(subject == text || subject == keyed, "{subject}");
+            subject == keyed
+        })
+    };
+    assert_eq!(restored(), [true; 4]);
+
+    shred_own_key(store, &erased, &text);
+    store.keys().destroy_dek(&slot).unwrap();
+    assert_eq!(restored(), [false, true, true, false]);
+
+    shred_shared_key(store, &text);
+    assert_eq!(restored(), [false, true, false, false]);
+}
+
+#[test]
+fn a_belief_is_restored_under_the_subject_its_bank_allows() {
+    on_sqlite(|open| a_restored_belief_meets_the_erasure_of_its_bank(&open()));
+}
+
+#[test]
+fn postgres_a_belief_is_restored_under_the_subject_its_bank_allows() {
+    on_postgres(|open| a_restored_belief_meets_the_erasure_of_its_bank(&open()));
+}
+
 #[test]
 fn a_moved_belief_is_sealed_under_the_slot_of_the_pair() {
     on_sqlite(|open| a_move_seals_under_the_slot_of_the_pair(open));

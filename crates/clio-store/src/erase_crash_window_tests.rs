@@ -61,7 +61,7 @@ fn sqlite_the_shred_marker_is_durable_before_the_dek_destroy() {
         1,
         "the destroy ran once"
     );
-    assert!(store.subject_is_shredded(&subject).unwrap());
+    assert!(store.subject_is_shredded(&bank, &subject).unwrap());
     assert!(store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(
         window.ensure_dek(&subject).unwrap_err().code,
@@ -96,7 +96,7 @@ fn sqlite_a_refused_destroy_leaves_the_subject_closed_and_the_request_retryable(
     );
     // The marker committed before the attempted destroy, so the subject is
     // closed for writes even though the key is still live.
-    assert!(store.subject_is_shredded(&subject).unwrap());
+    assert!(store.subject_is_shredded(&bank, &subject).unwrap());
     assert!(!store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert!(
         store.read_tombstones(&bank, &request).unwrap().is_empty(),
@@ -157,7 +157,7 @@ fn sqlite_a_first_attempt_does_not_tolerate_a_destroy_error() {
     );
     // The marker committed before the failed destroy, so the subject is
     // closed for writes, and the failure kept the ledger empty.
-    assert!(store.subject_is_shredded(&subject).unwrap());
+    assert!(store.subject_is_shredded(&bank, &subject).unwrap());
     assert!(
         store.read_tombstones(&bank, &request).unwrap().is_empty(),
         "the failed attempt writes no tombstone"
@@ -202,7 +202,7 @@ fn sqlite_a_retry_tolerates_a_destroy_error_over_the_committed_marker() {
         1,
         "the destroy was attempted once"
     );
-    assert!(store.subject_is_shredded(&subject).unwrap());
+    assert!(store.subject_is_shredded(&bank, &subject).unwrap());
     assert!(!store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert!(
         store.read_tombstones(&bank, &request).unwrap().is_empty(),
@@ -246,7 +246,7 @@ fn sqlite_a_retry_with_a_live_key_still_reports_the_destroy_error() {
         .erase_subject(&spec(&bank, &subject, &request))
         .expect_err("a refused destroy fails the first attempt");
     assert_eq!(first.code, ErrorCode::Internal, "{first:?}");
-    assert!(store.subject_is_shredded(&subject).unwrap());
+    assert!(store.subject_is_shredded(&bank, &subject).unwrap());
 
     let err = store
         .erase_subject(&spec(&bank, &subject, &request))
@@ -257,7 +257,7 @@ fn sqlite_a_retry_with_a_live_key_still_reports_the_destroy_error() {
         2,
         "the retry attempted the destroy again"
     );
-    assert!(store.subject_is_shredded(&subject).unwrap());
+    assert!(store.subject_is_shredded(&bank, &subject).unwrap());
     assert!(
         !store.subject_dek_destroyed(&bank, &subject).unwrap(),
         "the refused destroy left the key alive"

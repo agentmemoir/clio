@@ -81,12 +81,12 @@ pub trait BeliefStore: Send + Sync {
     fn get_belief(&self, bank_id: &str, belief_id: &str) -> Result<Option<BeliefObject>, AmError>;
 
     /// The subject a belief from an older copy restores under: the keyed form
-    /// of a generated `belief:<proposition>` subject, unless that subject's
-    /// key was destroyed.
+    /// of a generated `belief:<proposition>` subject, unless that subject was
+    /// erased in `bank_id`, the bank it restores into.
     ///
     /// # Errors
-    /// A key store that cannot be read.
-    fn restored_subject(&self, belief: &BeliefObject) -> Result<String, AmError>;
+    /// Storage failures, or a key store that cannot be read.
+    fn restored_subject(&self, bank_id: &str, belief: &BeliefObject) -> Result<String, AmError>;
 
     /// Resolve a belief by its normalized proposition key, scoped by bank.
     ///

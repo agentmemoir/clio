@@ -261,11 +261,8 @@ fn a_denied_subject_triple_close_is_dead_lettered_before_any_write() {
     assert_refused(store.as_ref(), denial.as_ref(), &close(json!("s-held")));
     for clear in [json!("s-clear"), Value::Null] {
         assert_eq!(
-            crate::denial_guard::subject_verdict(
-                denial.as_ref(),
-                ENTITY_KIND_TRIPLE,
-                close(clear).content_value(),
-            ),
+            crate::denial_guard::subject_verdict(denial.as_ref(), store.as_ref(), &close(clear))
+                .unwrap(),
             clio_store::DenialVerdict::Clear
         );
     }

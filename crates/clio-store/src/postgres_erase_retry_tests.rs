@@ -164,7 +164,7 @@ fn erased_after_a_direct_key_loss(env: PgEnv) -> DirectKeyLoss {
     assert!(env.store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(subject_key_rows(&env.store, &subject), key_rows);
     assert!(
-        !env.store.subject_is_shredded(&subject).unwrap(),
+        !env.store.subject_is_shredded(&bank, &subject).unwrap(),
         "the direct loss leaves no SQL shred marker"
     );
 
@@ -211,7 +211,7 @@ fn postgres_erase_after_a_direct_key_loss_completes_and_refuses_a_new_key() {
     assert_eq!(erased_key_rows.len(), 1, "{erased_key_rows:?}");
     assert_eq!(erased_key_rows[0].0, "shredded", "{erased_key_rows:?}");
     assert!(erased_key_rows[0].2.is_some(), "{erased_key_rows:?}");
-    assert!(env.store.subject_is_shredded(&subject).unwrap());
+    assert!(env.store.subject_is_shredded(&bank, &subject).unwrap());
     assert!(env.store.subject_dek_destroyed(&bank, &subject).unwrap());
 
     // A new content key is refused for the erased subject.
@@ -269,7 +269,7 @@ fn postgres_erase_after_a_direct_key_loss_never_recreates_the_key_on_a_retry() {
         erased_key_rows,
         "the repeat adds no key row"
     );
-    assert!(env.store.subject_is_shredded(&subject).unwrap());
+    assert!(env.store.subject_is_shredded(&bank, &subject).unwrap());
     assert!(env.store.subject_dek_destroyed(&bank, &subject).unwrap());
     assert_eq!(
         env.kms.ensure_dek(&subject).unwrap_err().code,

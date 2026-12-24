@@ -3,16 +3,17 @@
 //
 //! Test-only units owned by `import_rows.rs`: the derived id a cross-bank
 //! restore writes into a carrier and its row, plus the existence caches
-//! `preplan` keys on it. Fixtures: `import_fixture.rs`; repro:
+//! `preplan` keys on it, and the bank whose erasure a restored belief meets.
+//! Fixtures: `import_fixture.rs`; repro:
 //! `import_rekey_tests.rs`. Never compiled into production builds.
 
-use clio_store::BatchWrite;
-use clio_types::{Actor, Bank, OpContext};
+use clio_store::{BatchWrite, LocalDevKms, subject_bank_slot};
+use clio_types::{Actor, Bank, ErrorCode, OpContext};
 
-use super::Planner;
-use crate::bundle::ExportContentMode;
+use super::{Planner, opaque_record};
+use crate::bundle::{ExportContentMode, ExportEntities};
 use crate::import::import;
-use crate::import_fixture::{Harness, write_bundle};
+use crate::import_fixture::{Harness, entry, write_bundle};
 
 const SOURCE_BANK: &str = "exported-bank";
 
@@ -73,5 +74,82 @@ fn cross_bank_carriers_and_rows_stage_under_derived_ids() {
             row("task", &task.item_id),
             row("failure", &failure.item_id),
         ]
+    );
+}
+
+/// A belief stored without a subject has one made from its text. A restore
+/// moves it to the keyed form, except in the bank that erased the text form.
+#[test]
+fn a_belief_without_a_subject_restores_unless_its_own_bank_erased_it() {
+    let h = Harness::new();
+    let mut entities = h.belief_entities(vec![entry("2026-01-01", 0.7, "turn_1")]);
+    let text = format!("belief:{}", entities.beliefs[0].proposition);
+    entities.beliefs[0].subject_id.clone_from(&text);
+    let bundle = write_bundle(&entities, ExportContentMode::DsarPlaintext);
+    let kms = LocalDevKms::new();
+    for (bank, marker) in [
+        ("bank-erased", "'shredded', 't1'"),
+        ("bank-live", "'active', NULL"),
+    ] {
+        let slot = subject_bank_slot(&kms, bank, &text).expect("slot");
+        h.store
+            .test_execute(&format!(
+                "INSERT INTO subject_bank_keys
+                   (bank_id, subject_id, slot, dek_ref, status, shredded_at, created_at)
+                 VALUES ('{bank}', '{text}', '{slot}', 'unset', {marker}, 't0')"
+            ))
+            .expect("key row");
+    }
+    let restore = |bank: &str| {
+        let ctx = OpContext::new(Bank::new(bank), Actor::Agent);
+        import(&h.args(&ctx, h.policy(), bundle.path(), false, false, None))
+    };
+    let refused = restore("bank-erased").expect_err("the bank erased the subject");
+    assert_eq!(refused.code, ErrorCode::ErasedSubject);
+    restore("bank-live").expect("the other bank restores it");
+}
+
+/// The held belief decides what a later restore adds: nothing, the entries it
+/// does not have, or nothing because another subject holds it.
+#[test]
+fn a_held_belief_gains_only_the_entries_it_does_not_have() {
+    let h = Harness::new();
+    let ctx = h.ctx();
+    let restore = |entities: &ExportEntities| {
+        let bundle = write_bundle(entities, ExportContentMode::DsarPlaintext);
+        let args = h.args(&ctx, h.policy(), bundle.path(), false, false, None);
+        let report = import(&args).expect("import");
+        (report.would_create, report.would_skip, report.would_reject)
+    };
+    let first = vec![entry("2026-01-01", 0.7, "turn_1")];
+    let mut later = first.clone();
+    later.push(entry("2026-02-01", 0.8, "turn_2"));
+    assert_eq!(restore(&h.belief_entities(first.clone())), (1, 0, 0));
+    assert_eq!(restore(&h.belief_entities(first)), (0, 1, 0));
+    let mut grown = h.belief_entities(later);
+    assert_eq!(restore(&grown), (1, 0, 0));
+    grown.beliefs[0].subject_id = "someone else".into();
+    assert_eq!(restore(&grown), (0, 0, 1));
+}
+
+#[test]
+fn rows_the_bank_already_holds_are_skipped() {
+    let h = Harness::new();
+    let ctx = h.ctx();
+    let bundle = write_bundle(&h.full_entities(), ExportContentMode::DsarPlaintext);
+    let restore = || import(&h.args(&ctx, h.policy(), bundle.path(), false, false, None));
+    restore().expect("first import");
+    let again = restore().expect("second import");
+    assert_eq!(again.would_create, 0, "{again:?}");
+}
+
+#[test]
+fn an_opaque_row_is_bound_to_the_restore_bank() {
+    let row = Harness::new().opaque_entities().opaque_items.remove(0);
+    let record = opaque_record(&row, "restore-bank");
+    assert_eq!(record.bank_id, "restore-bank");
+    assert_eq!(
+        (record.id, record.subject_id, record.content_cipher),
+        (row.id, row.subject_id, row.content_cipher)
     );
 }

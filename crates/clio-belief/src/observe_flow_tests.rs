@@ -207,13 +207,16 @@ impl BeliefStore for StaleFindStore {
         self.inner.get_belief(bank_id, belief_id)
     }
 
-    fn restored_subject(&self, belief: &BeliefObject) -> Result<String, clio_types::AmError> {
-        self.inner.restored_subject(belief)
+    fn restored_subject(
+        &self,
+        bank_id: &str,
+        belief: &BeliefObject,
+    ) -> Result<String, clio_types::AmError> {
+        self.inner.restored_subject(bank_id, belief)
     }
 
-    /// `hide` is a budget: it hides exactly that many lookups and then
-    /// delegates, which is what the second lookup on the race-loser path relies
-    /// on. A call that finds the budget spent is behaving correctly.
+    /// `hide` is a budget: it hides exactly that many lookups and then delegates,
+    /// as the second lookup on the race-loser path needs.
     fn find_belief_by_proposition(
         &self,
         bank_id: &str,

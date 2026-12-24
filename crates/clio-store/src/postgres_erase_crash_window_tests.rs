@@ -156,10 +156,11 @@ impl DekProvider for DestroyWindow {
         if let Some(witness) = &self.witness {
             // The witness store was opened before the erasure was called, so
             // this read uses an already-open connection and starts no store
-            // bootstrap or migration inside the destroy.
+            // bootstrap or migration inside the destroy. No bank has a key row of
+            // its own here, so the shared row answers for every bank.
             assert!(
                 witness
-                    .subject_is_shredded(subject_id)
+                    .subject_is_shredded("", subject_id)
                     .expect("witness shred marker read"),
                 "the shred marker is committed before the destroy"
             );
@@ -250,7 +251,7 @@ fn postgres_tombstone_failure_after_the_shred_marker_leaves_the_subject_closed()
     // The purge and the shred marker committed before the destroy, so the
     // subject is closed for writes even though the ledger rolled back.
     assert!(
-        env.store.subject_is_shredded(&subject).unwrap(),
+        env.store.subject_is_shredded(&bank, &subject).unwrap(),
         "the shred marker committed"
     );
     assert!(
@@ -327,7 +328,7 @@ fn postgres_the_shred_marker_is_committed_before_the_dek_destroy() {
         .expect("the erasure completes");
     assert_eq!(outcome.tombstones_written, 2, "{outcome:?}");
     assert!(
-        env.store.subject_is_shredded(&subject).unwrap(),
+        env.store.subject_is_shredded(&bank, &subject).unwrap(),
         "the shred marker is committed"
     );
     assert!(
@@ -361,7 +362,7 @@ fn postgres_a_retry_tolerates_a_destroy_error_over_the_committed_marker() {
         .erase_subject(&spec(&bank, &subject, &request))
         .expect_err("a refused destroy fails the erasure");
     assert_eq!(err.code, ErrorCode::Internal, "{err:?}");
-    assert!(env.store.subject_is_shredded(&subject).unwrap());
+    assert!(env.store.subject_is_shredded(&bank, &subject).unwrap());
     assert!(
         !env.store.subject_dek_destroyed(&bank, &subject).unwrap(),
         "the refused destroy left the key alive"
@@ -408,14 +409,14 @@ fn postgres_a_retry_with_a_live_key_still_reports_the_destroy_error() {
         .erase_subject(&spec(&bank, &subject, &request))
         .expect_err("a refused destroy fails the first attempt");
     assert_eq!(first.code, ErrorCode::Internal, "{first:?}");
-    assert!(env.store.subject_is_shredded(&subject).unwrap());
+    assert!(env.store.subject_is_shredded(&bank, &subject).unwrap());
 
     let err = env
         .store
         .erase_subject(&spec(&bank, &subject, &request))
         .expect_err("a retry over a live key still reports the destroy error");
     assert_eq!(err.code, ErrorCode::Internal, "{err:?}");
-    assert!(env.store.subject_is_shredded(&subject).unwrap());
+    assert!(env.store.subject_is_shredded(&bank, &subject).unwrap());
     assert!(
         !env.store.subject_dek_destroyed(&bank, &subject).unwrap(),
         "the refused destroy left the key alive"

@@ -164,7 +164,7 @@ pub(crate) fn task_apply(
             ),
         );
     }
-    if engine.sync.subject_is_shredded(&item.subject_id)? {
+    if engine.sync.subject_is_shredded(&m.bank, &item.subject_id)? {
         return dead_letter(
             engine,
             m,
@@ -273,7 +273,7 @@ pub(crate) fn failure_apply(
             ),
         );
     }
-    if engine.sync.subject_is_shredded(&item.subject_id)? {
+    if engine.sync.subject_is_shredded(&m.bank, &item.subject_id)? {
         return dead_letter(
             engine,
             m,

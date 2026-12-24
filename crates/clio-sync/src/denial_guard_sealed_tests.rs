@@ -23,6 +23,7 @@
 //!
 //! Keep this module focused on the sealed subject guard.
 
+use crate::apply_fixtures::fixture;
 use crate::client::client_tests::paired_key;
 use crate::credential_fixtures::secret;
 use crate::crypto::SyncCipherKey;
@@ -49,6 +50,11 @@ fn key() -> SyncCipherKey {
 /// The authority's fingerprint value; the guard never reads it.
 fn denial() -> std::sync::Arc<FakeDenial> {
     FakeDenial::new("sealed-guard-fingerprint")
+}
+
+/// A store without a key row, so every subject is under its shared slot.
+fn store() -> std::sync::Arc<clio_store::SqliteStore> {
+    fixture().0
 }
 
 /// One item upsert whose content is the payload `content`.
@@ -103,8 +109,8 @@ fn a_sealed_item_for_an_erased_subject_is_denied() {
     );
     assert!(
         matches!(
-            sealed_verdict(authority.as_ref(), &key(), &m),
-            DenialVerdict::Denied
+            sealed_verdict(authority.as_ref(), store().as_ref(), &key(), &m),
+            Ok(DenialVerdict::Denied)
         ),
         "a sealed create for an erased subject is denied"
     );
@@ -133,8 +139,8 @@ fn a_sealed_item_for_a_clear_subject_still_applies() {
     );
     assert!(
         matches!(
-            sealed_verdict(authority.as_ref(), &key(), &m),
-            DenialVerdict::Clear
+            sealed_verdict(authority.as_ref(), store().as_ref(), &key(), &m),
+            Ok(DenialVerdict::Clear)
         ),
         "only the erased subject is refused; an unrelated one is untouched"
     );
@@ -151,8 +157,8 @@ fn an_unreadable_authority_is_never_clear() {
     );
     assert!(
         matches!(
-            sealed_verdict(authority.as_ref(), &key(), &m),
-            DenialVerdict::AuthorityUnavailable
+            sealed_verdict(authority.as_ref(), store().as_ref(), &key(), &m),
+            Ok(DenialVerdict::AuthorityUnavailable)
         ),
         "a damaged authority refuses rather than clearing the subject"
     );
@@ -176,8 +182,8 @@ fn a_payload_another_key_sealed_resolves_nothing() {
     );
     assert!(
         matches!(
-            sealed_verdict(authority.as_ref(), &key(), &m),
-            DenialVerdict::Clear
+            sealed_verdict(authority.as_ref(), store().as_ref(), &key(), &m),
+            Ok(DenialVerdict::Clear)
         ),
         "an unopenable sealed row keeps the behavior it had before the guard"
     );
@@ -233,8 +239,8 @@ fn the_plaintext_reader_still_answers_for_a_sealed_payload() {
     );
     assert!(
         matches!(
-            subject_verdict(authority.as_ref(), &m.entity_kind, m.content_value()),
-            DenialVerdict::Clear
+            subject_verdict(authority.as_ref(), store().as_ref(), &m),
+            Ok(DenialVerdict::Clear)
         ),
         "the plaintext reader sees no subject on a sealed row, which is why the sealed guard runs"
     );

@@ -31,7 +31,7 @@
 //!
 //! Keep this module focused on the denial operation's wire vocabulary.
 
-use clio_store::{DenialVerdict, ErasureDenial};
+use clio_store::{DenialVerdict, ErasureDenial, SyncStore};
 use clio_types::{AmError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
@@ -327,6 +327,33 @@ pub fn bank_verdict(denial: &dyn ErasureDenial, bank: &str) -> DenialVerdict {
     denial.verdict(&denied_bank_marker(bank), None)
 }
 
+/// The verdict for the subject a mutation of `bank` carries, `Clear` when it has
+/// none. It is the denial of the bank's own key slot or, for a bank that seals
+/// the subject under the shared slot, the denial of that slot. A bank whose key
+/// row is marked erased is asked about both.
+///
+/// # Errors
+/// Storage failures.
+pub fn subject_slot_verdict(
+    denial: &dyn ErasureDenial,
+    sync: &dyn SyncStore,
+    bank: &str,
+    subject_id: Option<&str>,
+) -> Result<DenialVerdict, AmError> {
+    let Some(subject_id) = subject_id else {
+        return Ok(DenialVerdict::Clear);
+    };
+    let own = denial.verdict(subject_id, Some(bank));
+    if own != DenialVerdict::Clear {
+        return Ok(own);
+    }
+    match sync.subject_key_slot(bank, subject_id) {
+        Ok(slot) if slot != subject_id => Ok(DenialVerdict::Clear),
+        Err(e) if e.code != ErrorCode::ErasedSubject => Err(e),
+        _ => Ok(denial.verdict(subject_id, None)),
+    }
+}
+
 /// The refusal for an acknowledgement that does not bind.
 fn refusal(message: impl Into<String>) -> AmError {
     AmError::new(ErrorCode::Forbidden, message.into())
@@ -351,6 +378,9 @@ pub(crate) fn test_other_fingerprint() -> &'static str {
     FP.as_str()
 }
 
+#[cfg(test)]
+#[path = "denial_slot_tests.rs"]
+mod denial_slot_tests;
 #[cfg(test)]
 #[path = "denial_tests.rs"]
 mod denial_tests;

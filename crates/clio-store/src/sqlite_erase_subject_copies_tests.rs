@@ -421,7 +421,7 @@ fn erasure_blanks_a_dead_letter_that_is_the_subjects_only_copy() {
     );
     assert!(envelope(&s, &bank, &kept_m).contains(NEEDLE));
     assert!(
-        s.subject_is_shredded(&subject).expect("probe"),
+        s.subject_is_shredded(&bank, &subject).expect("probe"),
         "later writes of the subject are refused"
     );
 }
