@@ -10,6 +10,7 @@
 //! ## Owns
 //! - `on_shared_slot`, for banks that write under the shared slot
 //! - `as_released`, for a store without key rows of a bank
+//! - `RELEASED_SCHEMA`, for a store without the table of those rows
 //!
 //! ## Does not own
 //! - The slot a first write gets (`first_write`)
@@ -22,6 +23,12 @@
 //! Test-only. Never compiled into production builds.
 
 use std::fmt::Write as _;
+
+/// The statements that take a store back to the format of the last release, which
+/// has no table for the key of a bank and records no owner of a sync copy.
+pub const RELEASED_SCHEMA: &str = "DROP TABLE subject_bank_keys;
+     ALTER TABLE sync_mutations DROP COLUMN copy_owner;
+     ALTER TABLE sync_dead_letter DROP COLUMN copy_owner;";
 
 /// The statement that takes back the key rows `on_shared_slot` made, after the
 /// writes, as a released store has none.

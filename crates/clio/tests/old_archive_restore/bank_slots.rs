@@ -34,7 +34,7 @@ use crate::support::{
 use crate::support_pg::{
     archive_postgres_with_authority, pg_url, postgres_reachable, require_postgres,
 };
-use clio::store::shared_slot_test_support::on_shared_slot;
+use clio::store::shared_slot_test_support::{RELEASED_SCHEMA, on_shared_slot};
 use clio::store::{
     ComplianceStore, DekProvider, LocalDevKms, PostgresStore, ScopedSchema, SqliteStore, Store,
     lock_pg_test, subject_bank_slot,
@@ -276,11 +276,7 @@ fn an_archive_of_the_released_format_keeps_its_result(pg: Option<&str>) {
     source.execute(&on_shared_slot(&[B], "control"));
     source.write(A, SUBJECT);
     source.write(B, "control");
-    source.execute(
-        "DROP TABLE subject_bank_keys;
-         ALTER TABLE sync_mutations DROP COLUMN copy_owner;
-         ALTER TABLE sync_dead_letter DROP COLUMN copy_owner;",
-    );
+    source.execute(RELEASED_SCHEMA);
     let archive = source.archive(&backups, &journal);
 
     let verified = run_cli(
