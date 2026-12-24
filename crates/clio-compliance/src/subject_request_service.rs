@@ -419,10 +419,6 @@ fn closure_refusal(block: ClosureBlock) -> AmError {
 }
 
 #[cfg(test)]
-#[path = "subject_request_service_report_tests.rs"]
-mod subject_request_service_report_tests;
-
-#[cfg(test)]
 #[path = "subject_request_service_tests.rs"]
 mod subject_request_service_tests;
 

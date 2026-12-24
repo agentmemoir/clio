@@ -246,3 +246,7 @@ fn request_action_kind(kind: CopyRequiredAction) -> RequestActionKind {
         CopyRequiredAction::Notice => RequestActionKind::Notice,
     }
 }
+
+#[cfg(test)]
+#[path = "subject_request_service_report_tests.rs"]
+mod subject_request_service_report_tests;

@@ -63,3 +63,39 @@ pub(crate) fn insert_tombstone(
     .am("tombstone insert")
     .map(|rows| rows as usize)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::insert_tombstone;
+    use crate::embedding_space::embedding_space_pg_space_tests::base_url;
+    use crate::erase_test_support::{local_kms, spec};
+    use crate::migrate::IntoAmError;
+    use crate::{PostgresStore, ScopedSchema};
+
+    #[test]
+    fn a_row_is_inserted_once_for_each_bank_and_item() {
+        let _guard = crate::lock_pg_test();
+        let schema = ScopedSchema::new(&base_url());
+        let store = PostgresStore::open(schema.url(), local_kms()).unwrap();
+        let inserted = [
+            ("bank-a", Some("item-1")),
+            ("bank-a", Some("item-1")),
+            ("bank-a", Some("item-2")),
+            ("bank-a", None),
+            ("bank-b", None),
+            ("bank-b", None),
+        ]
+        .map(|(bank, item)| {
+            store
+                .with_client(|client| {
+                    let mut tx = client.transaction().am("begin")?;
+                    let spec = spec(bank, "subject", "request");
+                    let rows = insert_tombstone(&mut tx, &spec, "hash", item, None)?;
+                    tx.commit().am("commit")?;
+                    Ok(rows)
+                })
+                .unwrap()
+        });
+        assert_eq!(inserted, [1, 0, 1, 0, 1, 0]);
+    }
+}

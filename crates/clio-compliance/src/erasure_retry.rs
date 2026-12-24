@@ -366,3 +366,41 @@ fn completion_allowed(record: &SubjectRequestRecord, rows: &[PeerActionRow]) -> 
             .open_copy_actions
             == 0
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{erasure_action_id, request_id_of, resume_intent_row};
+    use clio_store::{LocalEventIntent, LocalEventStore, SqliteStore};
+    use clio_types::ErrorCode;
+
+    #[test]
+    fn an_action_id_gives_its_request_back() {
+        let action_id = erasure_action_id("a:b");
+        assert_eq!(request_id_of(&action_id), Some("a:b"));
+        assert_eq!(request_id_of("a:b"), None);
+    }
+
+    #[test]
+    fn only_an_open_row_of_the_same_kind_is_resumed() {
+        let store =
+            SqliteStore::open_in_memory(std::sync::Arc::new(clio_store::LocalDevKms::new()))
+                .unwrap();
+        store
+            .record_intent(&LocalEventIntent {
+                action_id: "action",
+                actor: "harness",
+                scope: "erasure",
+                kind: "erasure",
+                event_time: "2026-06-01T00:00:00Z",
+            })
+            .unwrap();
+        let row = || store.list_events().unwrap().remove(0);
+        resume_intent_row("action", "erasure", &row()).unwrap();
+        let foreign = resume_intent_row("action", "export", &row()).unwrap_err();
+        assert_eq!(foreign.code, ErrorCode::Internal);
+
+        store.record_outcome("action", true, "denied").unwrap();
+        let denied = resume_intent_row("action", "erasure", &row()).unwrap_err();
+        assert_eq!(denied.code, ErrorCode::Forbidden);
+    }
+}
