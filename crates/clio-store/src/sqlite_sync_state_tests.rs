@@ -279,15 +279,19 @@ fn dead_letter_reopen_with_the_erased_marker_replaces_the_envelope() {
 #[test]
 fn subject_is_shredded_only_for_a_shredded_subject_key() {
     let store = store();
-    assert!(!store.subject_is_shredded("subj-absent").expect("probe"));
+    assert!(
+        !store
+            .subject_is_shredded("b", "subj-absent")
+            .expect("probe")
+    );
     store
         .upsert_subject_key_ref("b", "subj-live", "dek-live", "active")
         .expect("key");
-    assert!(!store.subject_is_shredded("subj-live").expect("probe"));
+    assert!(!store.subject_is_shredded("b", "subj-live").expect("probe"));
     store
         .upsert_subject_key_ref("b", "subj-gone", "dek-gone", "shredded")
         .expect("key");
-    assert!(store.subject_is_shredded("subj-gone").expect("probe"));
+    assert!(store.subject_is_shredded("b", "subj-gone").expect("probe"));
 }
 
 #[test]

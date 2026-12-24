@@ -122,7 +122,14 @@ fn open_row(
     } else {
         copy_owner(engine.sync, m)?
     };
-    let envelope = kept_envelope(engine.sync, reason_code, owner.as_ref(), envelope_json)?;
+    let banks = [bank_id, m.bank.as_str()];
+    let envelope = kept_envelope(
+        engine.sync,
+        banks,
+        reason_code,
+        owner.as_ref(),
+        envelope_json,
+    )?;
     let row = SyncDeadLetterRow {
         sync_mutation_id: m.sync_mutation_id.clone(),
         bank_id: bank_id.to_owned(),
@@ -162,10 +169,14 @@ pub(crate) const ERASED_ENVELOPE: &str = clio_store::ERASED_SYNC_PAYLOAD;
 /// whether its envelope is plaintext or this node opened it, so a late sync copy
 /// cannot put erased content back on this node.
 ///
+/// `banks` are the bank that keeps the row and the bank the change was written
+/// for. They differ only for a refused bank, and an erasure in either counts.
+///
 /// # Errors
 /// Storage failures of the shred probe.
 fn kept_envelope<'a>(
     sync: &dyn SyncStore,
+    banks: [&str; 2],
     reason_code: &str,
     owner: Option<&CopyOwner>,
     envelope_json: &'a str,
@@ -175,7 +186,9 @@ fn kept_envelope<'a>(
     }
     let named = clio_store::dead_letter_subjects(envelope_json);
     for subject in named.iter().chain(owner.iter().flat_map(|o| &o.subjects)) {
-        if sync.subject_is_shredded(subject)? {
+        if sync.subject_is_shredded(banks[0], subject)?
+            || (banks[1] != banks[0] && sync.subject_is_shredded(banks[1], subject)?)
+        {
             return Ok(ERASED_ENVELOPE);
         }
     }

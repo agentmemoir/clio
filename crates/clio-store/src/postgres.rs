@@ -152,10 +152,10 @@ impl PostgresStore {
         })
     }
 
-    /// A test-support call: a test in another crate that needs raw SQL.
+    /// The Postgres twin of `SqliteStore::test_execute`.
     ///
     /// # Errors
-    /// The statement fails.
+    /// The SQL fails.
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_execute(&self, sql: &str) -> Result<(), AmError> {
         self.with_client(|client| client.batch_execute(sql).am("test_execute"))

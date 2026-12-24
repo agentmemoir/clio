@@ -404,6 +404,9 @@ pub(crate) fn lww_loser(
 }
 
 #[cfg(test)]
+#[path = "apply_bank_marker_tests.rs"]
+mod apply_bank_marker_tests;
+#[cfg(test)]
 #[path = "apply_concurrency_tests.rs"]
 mod apply_concurrency_tests;
 #[cfg(test)]

@@ -299,7 +299,7 @@ impl Planner<'_> {
         let actor = args.ctx.actor.as_str();
         for belief in &self.envelope.entities.beliefs {
             let key = clio_types::proposition_key(&belief.proposition);
-            let subject_id = args.belief.restored_subject(belief)?;
+            let subject_id = args.belief.restored_subject(bank, belief)?;
             if let Some(existing) = args.belief.find_belief_by_proposition(bank, &key)? {
                 // A generated subject also matches the keyed subject the held
                 // belief moved to.

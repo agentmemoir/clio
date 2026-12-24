@@ -119,7 +119,7 @@ fn check_sealed_subject(
     let (Some(denial), Some(key)) = (options.denial.as_deref(), options.sync_key.as_deref()) else {
         return Ok(SealedCheck::Apply);
     };
-    match crate::denial_guard::sealed_verdict(denial, key, m) {
+    match crate::denial_guard::sealed_verdict(denial, engine.sync, key, m)? {
         DenialVerdict::Clear => Ok(SealedCheck::Apply),
         DenialVerdict::Denied => {
             refuse(

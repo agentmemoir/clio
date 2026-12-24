@@ -71,7 +71,7 @@ fn reads_empty<S: SyncStore>(s: &S, bank: &str, mid: &str) {
             .is_none()
     );
     assert!(
-        !s.subject_is_shredded(&format!("{bank}-subj"))
+        !s.subject_is_shredded(bank, &format!("{bank}-subj"))
             .expect("shredded")
     );
     assert!(!s.persona_context_erased(bank).expect("erased"));

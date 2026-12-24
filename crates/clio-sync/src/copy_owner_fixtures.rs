@@ -72,9 +72,14 @@ pub(crate) struct Subject {
 
 impl Subject {
     pub(crate) fn seed(store: &impl Store) -> Self {
+        Self::seed_as(store, secret("bank"), secret("subject"))
+    }
+
+    /// The subject `id` in `bank`, for a test that has one in two banks.
+    pub(crate) fn seed_as(store: &dyn Store, bank: String, id: String) -> Self {
         let subject = Self {
-            bank: secret("bank"),
-            id: secret("subject"),
+            bank,
+            id,
             marker: secret("marker"),
         };
         for end in ["source", "target"] {

@@ -197,12 +197,14 @@ pub trait SyncStore: crate::CopyOwnerStore + Send + Sync {
     /// Storage failures.
     fn dead_letter_count(&self, bank_id: &str, status: DeadLetterStatus) -> Result<i64, AmError>;
 
-    /// Fail-closed probe: `true` when the subject's DEK was shredded.
+    /// Fail-closed probe: `true` when the subject was erased in `bank_id`.
+    /// The bank's own key row for the subject decides; without one, the shared
+    /// row does, and without either, a destroyed key.
     /// Sync apply MUST reject items for shredded subjects (no resurrect).
     ///
     /// # Errors
     /// Storage failures.
-    fn subject_is_shredded(&self, subject_id: &str) -> Result<bool, AmError>;
+    fn subject_is_shredded(&self, bank_id: &str, subject_id: &str) -> Result<bool, AmError>;
 
     /// The key slot the bank seals this subject's content under.
     ///
@@ -425,6 +427,10 @@ pub trait SyncStore: crate::CopyOwnerStore + Send + Sync {
         actor: &str,
     ) -> Result<(), AmError>;
 }
+
+#[cfg(test)]
+#[path = "sync_store_bank_marker_tests.rs"]
+mod sync_store_bank_marker_tests;
 
 #[cfg(test)]
 #[path = "sync_store_model_tests.rs"]

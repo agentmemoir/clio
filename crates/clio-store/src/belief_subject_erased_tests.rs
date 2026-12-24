@@ -49,7 +49,7 @@ fn a_belief_erased_before_the_move_leaves_no_text_key_row_and_stays_erased() {
         let store = SqliteStore::open(&path, Arc::clone(&dyn_kms)).unwrap();
         let belief = stored(&store, &bank);
         assert_eq!(
-            store.restored_subject(&belief).unwrap(),
+            store.restored_subject(&bank, &belief).unwrap(),
             format!("belief:{}", belief.id)
         );
         store
@@ -61,9 +61,16 @@ fn a_belief_erased_before_the_move_leaves_no_text_key_row_and_stays_erased() {
 
     let store = SqliteStore::open(&path, dyn_kms).unwrap();
     assert_eq!(shared_refs(&store, &belief.subject_id), NO_REFS);
-    assert!(store.subject_is_shredded(&belief.subject_id).unwrap());
+    assert!(
+        store
+            .subject_is_shredded(&bank, &belief.subject_id)
+            .unwrap()
+    );
     // A replayed copy keeps the erased name, so the write is refused.
-    assert_eq!(store.restored_subject(&belief).unwrap(), belief.subject_id);
+    assert_eq!(
+        store.restored_subject(&bank, &belief).unwrap(),
+        belief.subject_id
+    );
     assert!(store.create_belief(&belief, "agent").is_err());
     drop(store);
     let _ = std::fs::remove_dir_all(dir);
@@ -120,7 +127,11 @@ fn postgres_a_belief_erased_before_the_move_leaves_no_text_key_row() {
 
     let store = PostgresStore::open(url.as_str(), Arc::clone(&kms)).unwrap();
     assert_eq!(shared_refs(&store, &belief.subject_id), NO_REFS);
-    assert!(store.subject_is_shredded(&belief.subject_id).unwrap());
+    assert!(
+        store
+            .subject_is_shredded(&bank, &belief.subject_id)
+            .unwrap()
+    );
     assert!(store.create_belief(&belief, "agent").is_err());
 }
 

@@ -282,10 +282,11 @@ impl SqliteStore {
         })
     }
 
-    /// A test-support call: a test in another crate that needs raw SQL.
+    /// Run one batch of SQL: a test-support call for the key rows and the
+    /// triggers no store call writes, like `ScopedSchema::execute`.
     ///
     /// # Errors
-    /// The statement fails.
+    /// The SQL fails.
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_execute(&self, sql: &str) -> Result<(), AmError> {
         self.with_conn(|conn| conn.execute_batch(sql).am("test_execute"))

@@ -74,7 +74,7 @@ pub(crate) fn apply_item_upsert(
             ),
         );
     }
-    if engine.sync.subject_is_shredded(&item.subject_id)? {
+    if engine.sync.subject_is_shredded(&m.bank, &item.subject_id)? {
         return dead_letter(
             engine,
             m,
@@ -143,7 +143,7 @@ pub(crate) fn refuse_erased_close(
     else {
         return Ok(None);
     };
-    if !engine.sync.subject_is_shredded(&subject)? {
+    if !engine.sync.subject_is_shredded(&m.bank, &subject)? {
         return Ok(None);
     }
     let err = AmError::new(ErrorCode::ErasedSubject, "the item's subject is erased");

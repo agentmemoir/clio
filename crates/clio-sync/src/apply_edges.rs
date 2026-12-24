@@ -126,7 +126,7 @@ pub(super) fn apply_triple_invalidate(
         );
     }
     if let Some(subject_id) = v.get("subject_id").and_then(serde_json::Value::as_str)
-        && engine.sync.subject_is_shredded(subject_id)?
+        && engine.sync.subject_is_shredded(&m.bank, subject_id)?
     {
         return dead_letter(
             engine,
