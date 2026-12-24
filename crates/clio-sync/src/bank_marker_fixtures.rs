@@ -74,6 +74,11 @@ impl Node<'_> {
         seeded
     }
 
+    /// Destroy the key of `slot`.
+    pub(crate) fn destroy_key(&self, slot: &str) {
+        self.kms.destroy_dek(slot).expect("destroy the key");
+    }
+
     /// Mark the row the bank of `subject` has for it erased.
     pub(crate) fn erase_own_row(&self, subject: &Subject) {
         (self.sql)(&format!(
