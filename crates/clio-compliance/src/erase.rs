@@ -213,7 +213,8 @@ pub fn erase_request(args: &EraseArgs<'_>) -> Result<EraseOutcome, AmError> {
 /// it. The caller has checked `args` and the bank name, and holds the journal's
 /// placement lock.
 ///
-/// The caller has asked [`ComplianceStore::check_erasure`] about the slot. The
+/// The caller has asked [`ComplianceStore::check_erasure`] and
+/// [`ComplianceStore::check_found`] about the slot. The
 /// denial names the bank for a slot of that bank alone, and no bank for the
 /// shared slot. `banks` are the covered banks on the slot: the denial lists them,
 /// and the derived structures of each are refreshed. The store refuses the

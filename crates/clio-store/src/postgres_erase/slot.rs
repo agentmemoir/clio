@@ -33,9 +33,10 @@ use crate::compliance_store::{BankScopeStore, SubjectBankSlot, banks_under, with
 use crate::dek::DekProvider;
 use crate::erase_key::{destroy_slot, require_sealing_key_store};
 use crate::erase_sync_copies::CopyBanks;
-use crate::erasure_plan::{ErasurePlan, plan, require_covered, shared_in_use};
+use crate::erasure_plan::{ErasurePlan, not_found, plan, require_covered, shared_in_use};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
+use crate::postgres_erase::persona_purge::bank_has_persona_context;
 use crate::postgres_erase::triple_purge::owned_copy_banks;
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::postgres_subject_slot::slot_in_use_postgres;
@@ -126,6 +127,33 @@ impl ErasureSlot {
             require_covered(banks, &held)?;
         }
         require_sealing_key_store(kms, &self.slot, self.key_exists && !self.already_shredded)
+    }
+
+    /// Refuse an erasure as `bank_id` that would find nothing. See
+    /// `crate::sqlite_erase_slot::ErasureSlot::require_found`.
+    ///
+    /// # Errors
+    /// [`clio_types::ErrorCode::NotFound`], or key-store or storage failures.
+    pub(crate) fn require_found(
+        &self,
+        tx: &mut Transaction<'_>,
+        kms: &dyn DekProvider,
+        bank_id: &str,
+        subject_id: &str,
+        with_persona: bool,
+    ) -> Result<(), AmError> {
+        let own_copies = CopyBanks::Only(bank_id.to_owned());
+        let holders = banks_on_slot(tx, &self.slot, &["items", "beliefs"], subject_id)?;
+        if self.key_exists
+            || holders.iter().any(|bank| bank == bank_id)
+            || (with_persona && bank_has_persona_context(tx, bank_id)?)
+            || kms.dek_held(&self.slot)?
+            || !owned_copy_banks(tx, &own_copies, subject_id)?.is_empty()
+            || !sealed_copy_banks_postgres(tx, &self.slot)?.is_empty()
+        {
+            return Ok(());
+        }
+        Err(not_found(subject_id))
     }
 
     /// The banks whose sync copies this erasure reads: the requesting bank for

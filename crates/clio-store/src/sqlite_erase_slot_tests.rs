@@ -29,7 +29,9 @@ use crate::compliance_store::erase_crash_window_fixtures::{DestroyWindow, Scratc
 use crate::compliance_store::{ComplianceTombstoneView, SubjectEraseOutcome};
 use crate::dek::DekProvider;
 use crate::erase_key::ERASE_KEY_STORE_REFUSAL;
-use crate::erase_test_support::{as_released, local_kms, on_shared_slot, seed, spec, unique};
+use crate::erase_test_support::{
+    as_released, local_kms, on_shared_slot, persona_with_context, seed, spec, unique,
+};
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::subject_slot_fixtures::{
     NO_REFS, give_own_key, semantic, shared_refs, shred_shared_key,
@@ -289,6 +291,30 @@ pub(crate) fn subject_of_another_bank<S: EraseStore>(open: Open<'_, S>) {
     assert_eq!(shared_refs(&store, &subject), NO_REFS);
 }
 
+/// The question a caller asks before it records a denial has the answer of the
+/// erasure, and persona context counts only for the bank the request names.
+pub(crate) fn check_before_a_denial<S: EraseStore>(open: Open<'_, S>) {
+    let store = open(local_kms());
+    let subject = unique("subject");
+    let (holder, empty) = ("bank-holder", "bank-empty");
+    give_own_key(&store, holder, &subject);
+
+    store.check_found(holder, &subject, holder).unwrap();
+    for id in [subject.as_str(), "nobody"] {
+        let asked = store.check_found(empty, id, empty).unwrap_err();
+        let erased = erase(&store, empty, id).unwrap_err();
+        assert_eq!(asked.code, ErrorCode::NotFound);
+        assert_eq!(asked.message, erased.message);
+    }
+
+    store
+        .put_stable_entry(&persona_with_context(empty), "agent")
+        .unwrap();
+    store.check_found(empty, "nobody", empty).unwrap();
+    let other = store.check_found(empty, "nobody", holder).unwrap_err();
+    assert_eq!(other.code, ErrorCode::NotFound);
+}
+
 /// The live key row of the pair names a slot this key store never held: the
 /// erasure is refused before it changes a row.
 pub(crate) fn slot_of_another_key_store<S: EraseStore>(open: Open<'_, S>) {
@@ -353,6 +379,11 @@ fn the_shared_slot_and_an_own_slot_are_erased_apart() {
 #[test]
 fn a_subject_of_another_bank_is_answered_like_an_unknown_one() {
     subject_of_another_bank(&in_memory);
+}
+
+#[test]
+fn a_check_before_a_denial_has_the_answer_of_the_erasure() {
+    check_before_a_denial(&in_memory);
 }
 
 #[test]
