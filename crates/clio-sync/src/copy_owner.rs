@@ -316,6 +316,10 @@ fn opened_content(m: &SyncMutation, keys: &[&SyncCipherKey]) -> Option<Value> {
 }
 
 #[cfg(test)]
+#[path = "copy_owner_close_tests.rs"]
+mod copy_owner_close_tests;
+
+#[cfg(test)]
 #[path = "copy_owner_erase_tests.rs"]
 mod copy_owner_erase_tests;
 

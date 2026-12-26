@@ -150,11 +150,19 @@ These two rules apply to a credential whose banks do not cover every bank that h
 
 To erase a subject in every bank, run the erasure from the local CLI, or with a credential whose banks cover every bank that holds the subject. Use [Step 6](#step-6-run-a-confirmed-erasure-retry) or a direct `clio erase`. Such an erasure destroys every key of the subject, also when it names one bank.
 
-A `not_found` answer (`no rows for subject ... in bank`) erased nothing and recorded no denial. It covers only the bank that the erasure ran in, and it is the same for a subject that no bank holds and for a subject that another bank holds. After it, repeat the erasure from each bank that syncs the subject, with a new request id for each bank. Another bank can hold only a sync copy of the subject, and an erasure in this bank does not reach that copy.
+A `not_found` answer (`no rows for subject ... in bank`) did not erase the subject and recorded no denial. It covers only the bank that the erasure ran in, and it is the same for a subject that no bank holds and for a subject that another bank holds. After it, repeat the erasure from each bank that syncs the subject, with a new request id for each bank. Another bank can hold only a sync copy of the subject, and an erasure in this bank does not reach that copy. A request that ends as `not_found` can still have emptied old triple closes, as described below.
 
 A dead letter is a sync change that the store could not apply. Some have no known owner: a triple change whose sender named no subject, or a change that the server sealed as a whole. An erasure of the shared slot blanks all of them in every bank that has no slot of its own for the subject, also in a bank that never held the subject. An erasure of a slot of one bank blanks them in that bank only.
 
-A triple close from an earlier release does not name the subject. Such a close may match no triple on the node. Once the database records an erasure, that erasure may have removed the triple, so the node keeps no content of the close, in the sync journal or among the dead letters, in every bank. A new one is stored empty. A sync server start or a pull empties the ones already stored. This also applies to a close of a triple the node never had, so a peer does not get that close from this node. A close from a sender on this release names the subject and is not affected.
+A triple close from an earlier release does not name the subject. Such a close may match no triple on the node. Once the database records an erasure, that erasure may have removed the triple, so the node empties such a close if it can read it, in the sync journal and among the dead letters, in every bank. This also applies to a close of a triple the node never had, so a peer does not get that close from this node. A close from a sender on this release names the subject and is not affected.
+
+A new close of this kind that the node can read is stored empty. The node empties the ones already stored at these points:
+
+- A sync server start empties them.
+- An erasure request from a `harness` or `system` actor empties them before it answers: a confirmed erasure, also one that ends as `not_found` or is refused because the credential does not cover the banks, and a request that is only opened.
+- A pull does not use the key store for this. It empties the dead letters that hold a change and the closes sealed with the sync key, but not the journal rows that the node sealed itself.
+
+A node needs the sync key to read a sealed close. A server without that key keeps its sealed closes and still sends them to its peers.
 
 ## Step 6: Run a confirmed erasure retry
 
