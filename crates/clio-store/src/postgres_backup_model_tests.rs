@@ -159,6 +159,30 @@ fn compare_table_sets_accepts_only_a_table_added_since_a_release() {
 }
 
 #[test]
+fn compare_table_sets_refuses_an_archive_with_part_of_a_release() {
+    // One release added both tables, so no archive has one without the other.
+    let (target, archive) = sets(
+        &[("local_events", &["id"]), ("peer_actions", &["id"])],
+        &[("local_events", &["id"])],
+    );
+    let error = compare_table_sets(&target, &archive).unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidArgument);
+    assert!(error.message.contains("the target has \"peer_actions\""));
+}
+
+#[test]
+fn compare_table_sets_refuses_an_archive_with_a_later_table_and_no_earlier_one() {
+    // `subject_bank_keys` came after `local_events`, so no release has it alone.
+    let (target, archive) = sets(
+        &[("local_events", &["id"]), ("subject_bank_keys", &["id"])],
+        &[("subject_bank_keys", &["id"])],
+    );
+    let error = compare_table_sets(&target, &archive).unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidArgument);
+    assert!(error.message.contains("the target has \"local_events\""));
+}
+
+#[test]
 fn compare_table_sets_refuses_a_missing_target_column() {
     let (target, archive) = sets(&[("items", &["id"])], &[("items", &["id", "bank_id"])]);
     let error = compare_table_sets(&target, &archive).unwrap_err();
