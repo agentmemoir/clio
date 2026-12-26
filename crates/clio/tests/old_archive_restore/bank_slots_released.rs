@@ -1,0 +1,79 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for driving the real `clio backup` commands over
+//! a store of the released format, on both backends.
+//!
+//! ## Owns
+//! - The released-format scenario
+//!
+//! ## Does not own
+//! - The store and deployment helpers (see `bank_slots`)
+//! - The shared CLI fixtures (see `guard_fixtures`)
+//!
+//! ## Boundary
+//!
+//! Changes to how an archive of the released format verifies or restores should
+//! normally require changes here. Changes to a refusal's text should not.
+//!
+//! Keep this module focused on archives of the released format.
+
+use crate::bank_slots::{A, B, SUBJECT, Site, deployment, on_postgres};
+use crate::guard_fixtures::{assert_refused, run_cli, run_restore, subject_hash};
+use crate::support::Readback;
+use clio::store::shared_slot_test_support::{RELEASED_SCHEMA, on_shared_slot};
+use clio_compliance::record_denial;
+
+/// An archive of the released format, which has no table for the slots of a bank
+/// and no owner of a sync copy, verifies and restores, and is refused for a
+/// denial of the shared slot and of one bank that uses it.
+fn an_archive_of_the_released_format_keeps_its_result(pg: Option<&str>) {
+    let (scratch, backups, journal) = deployment("bank-slots-released");
+    let source = Site::new(&scratch, "source", pg);
+    source.execute(&on_shared_slot(&[A], SUBJECT));
+    source.execute(&on_shared_slot(&[B], "control"));
+    source.write(A, SUBJECT);
+    source.write(B, "control");
+    source.execute(RELEASED_SCHEMA);
+    let archive = source.archive(&backups, &journal);
+
+    let verified = run_cli(
+        &journal,
+        &source.kms,
+        &backups,
+        &["backup", "verify", &archive.id],
+    );
+    assert_eq!(verified.code, Some(0), "{}", verified.stderr);
+    let target = Site::new(&scratch, "target", pg);
+    let restore = || {
+        run_restore(
+            &journal,
+            &target.kms,
+            &backups,
+            target.target(),
+            &[&archive.id],
+        )
+    };
+    let output = restore();
+    assert_eq!(output.code, Some(0), "{}", output.stderr);
+    assert_eq!(target.read(A, SUBJECT), Readback::Readable);
+    assert_eq!(target.read(B, "control"), Readback::Readable);
+
+    record_denial(&journal, &subject_hash(SUBJECT), Some(A), &[A.to_owned()]).expect("deny bank A");
+    assert_refused(&restore(), "denied subject");
+    record_denial(&journal, &subject_hash("control"), None, &[B.to_owned()])
+        .expect("deny the shared slot");
+    assert_refused(&restore(), "denied subject");
+}
+
+#[test]
+fn sqlite_archive_of_the_released_format_keeps_its_result() {
+    an_archive_of_the_released_format_keeps_its_result(None);
+}
+
+#[test]
+fn postgres_archive_of_the_released_format_keeps_its_result() {
+    on_postgres(an_archive_of_the_released_format_keeps_its_result);
+}

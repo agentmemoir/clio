@@ -5,15 +5,16 @@
 //!
 //! This module is responsible for driving the real `clio backup` commands over
 //! stores whose subjects have key slots of both kinds, the shared slot and the
-//! slot of one bank, and over a store of the released format, on both backends.
+//! slot of one bank, on both backends.
 //!
 //! ## Owns
 //! - The scenarios of a denied, an allowed, and an unknown slot of a bank
 //! - The round trip of a store with slots of both kinds
 //! - A backup made after an erasure that destroyed no key
-//! - The released-format scenario
+//! - The store, deployment, and Postgres helpers of these scenarios
 //!
 //! ## Does not own
+//! - The released-format scenario (see `bank_slots_released`)
 //! - The shared CLI fixtures (see `guard_fixtures`)
 //! - The archive assembly (see `support` and `support_pg`)
 //!
@@ -35,7 +36,7 @@ use crate::support::{
 use crate::support_pg::{
     archive_postgres_with_authority, pg_url, postgres_reachable, require_postgres,
 };
-use clio::store::shared_slot_test_support::{RELEASED_SCHEMA, on_shared_slot};
+use clio::store::shared_slot_test_support::on_shared_slot;
 use clio::store::{
     ComplianceStore, DekProvider, LocalDevKms, PostgresStore, ScopedSchema, SqliteStore, Store,
     lock_pg_test, subject_bank_slot,
@@ -46,9 +47,9 @@ use clio_compliance::{
 };
 use std::path::{Path, PathBuf};
 
-const A: &str = "bank-a";
-const B: &str = "bank-b";
-const SUBJECT: &str = "subject-shared-by-banks";
+pub(crate) const A: &str = "bank-a";
+pub(crate) const B: &str = "bank-b";
+pub(crate) const SUBJECT: &str = "subject-shared-by-banks";
 
 trait AnyStore: Store + ComplianceStore {}
 impl AnyStore for SqliteStore {}
@@ -60,14 +61,14 @@ enum Database {
 }
 
 /// One store and its key store.
-struct Site {
+pub(crate) struct Site {
     database: Database,
-    kms: PathBuf,
+    pub(crate) kms: PathBuf,
 }
 
 impl Site {
     /// A new empty store under `scratch`, on Postgres when `pg` names a server.
-    fn new(scratch: &Scratch, name: &str, pg: Option<&str>) -> Self {
+    pub(crate) fn new(scratch: &Scratch, name: &str, pg: Option<&str>) -> Self {
         let dir = scratch.join(name);
         std::fs::create_dir_all(&dir).expect("create the store directory");
         let site = Self {
@@ -81,7 +82,7 @@ impl Site {
         site
     }
 
-    fn target(&self) -> &str {
+    pub(crate) fn target(&self) -> &str {
         match &self.database {
             Database::Sqlite(path) => path.to_str().expect("the path is UTF-8"),
             Database::Postgres(schema) => schema.url(),
@@ -99,7 +100,7 @@ impl Site {
         }
     }
 
-    fn execute(&self, sql: &str) {
+    pub(crate) fn execute(&self, sql: &str) {
         match &self.database {
             Database::Sqlite(path) => rusqlite::Connection::open(path)
                 .and_then(|connection| connection.execute_batch(sql))
@@ -109,7 +110,7 @@ impl Site {
     }
 
     /// Write one item whose id is `<bank>-<subject>`.
-    fn write(&self, bank: &str, subject: &str) {
+    pub(crate) fn write(&self, bank: &str, subject: &str) {
         let mut new = item(&format!("{bank}-{subject}"), subject, "a sealed gist");
         bank.clone_into(&mut new.bank_id);
         self.open()
@@ -117,7 +118,7 @@ impl Site {
             .expect("write the item");
     }
 
-    fn read(&self, bank: &str, subject: &str) -> Readback {
+    pub(crate) fn read(&self, bank: &str, subject: &str) -> Readback {
         readback_in(self.open().as_ref(), bank, &format!("{bank}-{subject}"))
     }
 
@@ -172,7 +173,7 @@ impl Site {
 
     /// Archive the store under the authority `journal` holds, with the custody
     /// row a restore of it needs.
-    fn archive(&self, backups: &Path, journal: &Path) -> Archive {
+    pub(crate) fn archive(&self, backups: &Path, journal: &Path) -> Archive {
         let authority = Some(current_authority(journal));
         let archive = match &self.database {
             Database::Sqlite(path) => {
@@ -192,7 +193,7 @@ impl Site {
 }
 
 /// Run `scenario` on Postgres, when a server is there or required.
-fn on_postgres(scenario: fn(Option<&str>)) {
+pub(crate) fn on_postgres(scenario: fn(Option<&str>)) {
     let base = pg_url();
     if require_postgres(postgres_reachable(&base)) {
         let _guard = lock_pg_test();
@@ -201,7 +202,7 @@ fn on_postgres(scenario: fn(Option<&str>)) {
 }
 
 /// The directories and the current empty journal of one scenario.
-fn deployment(tag: &str) -> (Scratch, PathBuf, PathBuf) {
+pub(crate) fn deployment(tag: &str) -> (Scratch, PathBuf, PathBuf) {
     let scratch = Scratch::new(tag);
     let backups = backup_dir(&scratch);
     let journal = journal_file(&scratch, "journal/erasure-journal.json");
@@ -356,58 +357,6 @@ fn sqlite_slot_of_a_bank_without_a_row_is_refused() {
 #[test]
 fn postgres_slot_of_a_bank_without_a_row_is_refused() {
     on_postgres(a_slot_of_a_bank_without_a_row_is_refused);
-}
-
-/// An archive of the released format, which has no table for the slots of a bank
-/// and no owner of a sync copy, verifies and restores, and is refused for a
-/// denial of the shared slot and of one bank that uses it.
-fn an_archive_of_the_released_format_keeps_its_result(pg: Option<&str>) {
-    let (scratch, backups, journal) = deployment("bank-slots-released");
-    let source = Site::new(&scratch, "source", pg);
-    source.execute(&on_shared_slot(&[A], SUBJECT));
-    source.execute(&on_shared_slot(&[B], "control"));
-    source.write(A, SUBJECT);
-    source.write(B, "control");
-    source.execute(RELEASED_SCHEMA);
-    let archive = source.archive(&backups, &journal);
-
-    let verified = run_cli(
-        &journal,
-        &source.kms,
-        &backups,
-        &["backup", "verify", &archive.id],
-    );
-    assert_eq!(verified.code, Some(0), "{}", verified.stderr);
-    let target = Site::new(&scratch, "target", pg);
-    let restore = || {
-        run_restore(
-            &journal,
-            &target.kms,
-            &backups,
-            target.target(),
-            &[&archive.id],
-        )
-    };
-    let output = restore();
-    assert_eq!(output.code, Some(0), "{}", output.stderr);
-    assert_eq!(target.read(A, SUBJECT), Readback::Readable);
-    assert_eq!(target.read(B, "control"), Readback::Readable);
-
-    record_denial(&journal, &subject_hash(SUBJECT), Some(A), &[A.to_owned()]).expect("deny bank A");
-    assert_refused(&restore(), "denied subject");
-    record_denial(&journal, &subject_hash("control"), None, &[B.to_owned()])
-        .expect("deny the shared slot");
-    assert_refused(&restore(), "denied subject");
-}
-
-#[test]
-fn sqlite_archive_of_the_released_format_keeps_its_result() {
-    an_archive_of_the_released_format_keeps_its_result(None);
-}
-
-#[test]
-fn postgres_archive_of_the_released_format_keeps_its_result() {
-    on_postgres(an_archive_of_the_released_format_keeps_its_result);
 }
 
 /// A backup taken after the erasure of one bank round-trips: every other value
