@@ -1,0 +1,1 @@
+A PostgreSQL restore no longer refuses an archive because it lacks the tables that v0.2.0 added: an archive with the v0.1.0 table set restores, and those tables are left empty. An archive that v0.1.0 itself made is still refused because it records no erasure authority, and content that v0.1.0 sealed still cannot be read.
