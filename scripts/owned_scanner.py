@@ -43,6 +43,9 @@ _TEST_GATE = re.compile(r"cfg\(\s*(?:all\((?:(?:[^()]|\([^()]*\))*?,)?\s*)?test\
 _MOD = re.compile(r"(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z_0-9]*)\s*(\{|;)")
 _PATH_ATTR = re.compile(r'path\s*=\s*"([^"]+)"')
 _WORD = re.compile(r"[A-Za-z_0-9]")
+#: A raw string opener: r, br or cr, zero or more hashes, then a quote. The same
+#: form as RAW_OPEN in executable_code.py, kept here so this module imports nothing new.
+RAW_OPEN = re.compile(r'(?<!\w)[bc]?r(#*)"')
 
 
 class Declaration(NamedTuple):
@@ -101,9 +104,13 @@ def strip_comments(source: str) -> str:
                     i += 2
                 else:
                     i += 1
-        elif ch == "r" and source.startswith('r#"', i):
-            end = source.find('"#', i + 3)
-            end = n if end == -1 else end + 2
+        elif ch in "rbc" and (raw := RAW_OPEN.match(source, i)):
+            # A raw string has no escapes. It ends at the first quote followed by
+            # as many hashes as its opener, so a comment marker or a backslash
+            # inside it is text, not a comment or an escape.
+            close = '"' + raw.group(1)
+            end = source.find(close, raw.end())
+            end = n if end < 0 else end + len(close)
             out.append(source[i:end])
             i = end
         elif ch == '"':
