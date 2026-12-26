@@ -1,0 +1,180 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module tests what `clio backup verify` says about a restore of the
+//! archive on this deployment.
+//!
+//! ## Owns
+//! - The pass, refused, and not-checked answers in both views
+//! - The proof that verify creates no journal and no salt
+//!
+//! ## Does not own
+//! - An unknown key slot and the denial of a bank, on both backends (see the
+//!   `old_archive_restore` scenarios)
+//!
+//! ## Boundary
+//!
+//! Test-only. Never compiled into production builds.
+
+use super::*;
+use crate::backup_cli_fixtures::{
+    Scratch, archive_with_wrong_digest, populated_store, run_in, run_json_in, snapshot,
+};
+use crate::restore_authority::ClassifyRefusal;
+use clio_types::AmError;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+/// The journal of the deployment `scratch` holds.
+fn journal(scratch: &Scratch) -> PathBuf {
+    scratch.join(clio_config::ERASURE_JOURNAL_FILE_NAME)
+}
+
+/// The salt file of that journal.
+fn salt(scratch: &Scratch) -> PathBuf {
+    journal(scratch).with_extension("json.salt")
+}
+
+/// Verify `id` and return the exit code and the JSON report.
+fn verify(scratch: &Scratch, id: &str) -> (ExitCode, Value) {
+    let (code, report, _) = run_json_in(scratch, &["verify", id]);
+    (code, report)
+}
+
+#[test]
+fn an_archive_the_guard_accepts_passes_and_states_the_time_of_the_denials() {
+    let scratch = Scratch::new("guard-pass");
+    let id = snapshot(&scratch, 2);
+
+    let (code, report) = verify(&scratch, &id);
+    assert_eq!(code, ExitCode::SUCCESS, "{report}");
+    assert_eq!(report["restore_guard"]["result"], "pass", "{report}");
+    assert_eq!(report["restore_guard"]["denials"], DENIALS, "{report}");
+    let (_, text, _) = run_in(&scratch, &["verify", &id], true);
+    assert!(text.contains("pass restore guard"), "{text}");
+    assert!(text.contains(DENIALS), "{text}");
+}
+
+#[test]
+fn a_live_key_of_a_subject_denied_after_the_backup_fails_the_verify() {
+    let scratch = Scratch::new("guard-denied");
+    let id = snapshot(&scratch, 1);
+    let key = clio_compliance::tombstone_salt_at(&journal(&scratch)).expect("the salt");
+    let hash = clio_store::sha256_hex(&key, "subject-other");
+    clio_compliance::record_denial(&journal(&scratch), &hash, None, &["demo".to_owned()])
+        .expect("deny another subject");
+    assert_eq!(verify(&scratch, &id).0, ExitCode::SUCCESS);
+
+    let hash = clio_store::sha256_hex(&key, "subject-item-0000");
+    clio_compliance::record_denial(&journal(&scratch), &hash, None, &["demo".to_owned()])
+        .expect("deny the archived subject");
+
+    let (code, report) = verify(&scratch, &id);
+    assert_eq!(code, ExitCode::from(1), "{report}");
+    assert_eq!(report["ok"], false, "{report}");
+    assert_eq!(report["failed"], json!(["restore guard"]), "{report}");
+    let (code, text, _) = run_in(&scratch, &["verify", &id], true);
+    assert_eq!(code, ExitCode::from(1), "{text}");
+    assert!(text.contains(") FAILED\n"), "{text}");
+    let reason = AuthorityRefusal::DeniedSubject.to_string();
+    let line = format!("FAIL restore guard · {reason} · {DENIALS}");
+    assert!(text.contains(&line), "{text}");
+}
+
+/// The archive is sound, and only this host cannot compare it, so the verdict
+/// of earlier releases stays and the report says what was not checked.
+#[test]
+fn a_host_without_a_journal_keeps_the_verdict_and_creates_nothing() {
+    let scratch = Scratch::new("guard-no-journal");
+    let id = snapshot(&scratch, 1);
+    std::fs::remove_file(journal(&scratch)).expect("remove the journal");
+    std::fs::remove_file(salt(&scratch)).expect("remove the salt");
+
+    let (code, report) = verify(&scratch, &id);
+
+    assert_eq!(code, ExitCode::SUCCESS, "{report}");
+    let guard = &report["restore_guard"];
+    assert_eq!(guard["result"], "not_checked", "{report}");
+    assert_eq!(guard["reason"], "the erasure journal is missing");
+    assert_eq!(guard["denials"], Value::Null, "{report}");
+    let (_, text, _) = run_in(&scratch, &["verify", &id], true);
+    assert!(text.contains("restore guard not checked"), "{text}");
+    assert!(!journal(&scratch).exists() && !salt(&scratch).exists());
+}
+
+#[test]
+fn a_journal_without_its_salt_is_not_checked_and_gets_no_new_salt() {
+    let scratch = Scratch::new("guard-no-salt");
+    let id = snapshot(&scratch, 1);
+    std::fs::remove_file(salt(&scratch)).expect("remove the salt");
+
+    let (code, report) = verify(&scratch, &id);
+
+    assert_eq!(code, ExitCode::SUCCESS, "{report}");
+    let guard = &report["restore_guard"];
+    assert_eq!(guard["result"], "not_checked", "{report}");
+    assert_eq!(guard["reason"], "the erasure journal has no salt file");
+    assert!(!salt(&scratch).exists(), "verify writes no salt");
+}
+
+#[test]
+fn a_damaged_journal_is_not_checked() {
+    let scratch = Scratch::new("guard-damaged");
+    let id = snapshot(&scratch, 1);
+    std::fs::write(journal(&scratch), "{").expect("damage the journal");
+
+    let (code, report) = verify(&scratch, &id);
+
+    assert_eq!(code, ExitCode::SUCCESS, "{report}");
+    assert_eq!(
+        report["restore_guard"]["reason"],
+        "the erasure journal is damaged"
+    );
+}
+
+#[test]
+fn an_archive_that_fails_its_digests_is_not_compared() {
+    let scratch = Scratch::new("guard-digest");
+    let store = scratch.join("clio.db");
+    populated_store(&store, 1, 0);
+    let (id, _) = archive_with_wrong_digest(&scratch, &store);
+
+    let (code, report) = verify(&scratch, &id);
+
+    assert_eq!(code, ExitCode::from(1), "{report}");
+    assert_eq!(report["restore_guard"]["result"], "not_checked", "{report}");
+}
+
+/// Only what the archive carries refuses it. A refusal that stops before the
+/// members says nothing about them.
+#[test]
+fn only_a_refusal_of_the_archive_content_is_refused() {
+    for refusal in [
+        AuthorityRefusal::UnknownMember,
+        AuthorityRefusal::DeniedSubject,
+        AuthorityRefusal::UnprovenReference,
+    ] {
+        assert!(RestoreGuardCheck::from(refusal).is_refused(), "{refusal}");
+    }
+    for refusal in [
+        AuthorityRefusal::ClaimOtherDeployment,
+        AuthorityRefusal::ClaimNewerGeneration,
+    ] {
+        assert!(!RestoreGuardCheck::from(refusal).is_refused(), "{refusal}");
+    }
+    for refusal in [
+        ClassifyRefusal::UnknownMember("extra".to_owned()),
+        ClassifyRefusal::KeyStoreUnreadable,
+    ] {
+        assert!(RestoreGuardCheck::from(refusal).is_refused());
+    }
+    for refusal in [
+        ClassifyRefusal::ArchiveMissingAuthority,
+        ClassifyRefusal::SaltFingerprintMismatch,
+        ClassifyRefusal::Io(AmError::new(ErrorCode::Internal, "no space")),
+    ] {
+        assert!(!RestoreGuardCheck::from(refusal).is_refused());
+    }
+}

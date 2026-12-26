@@ -11,7 +11,7 @@ clio backup verify ID | clio backup verify --latest [--output json|text]
 
 ## Description
 
-reads the archive, not a store, so --db and --backend are refused because they cannot change the verdict; it re-reads the payload and the key member, compares both with the manifest, and asks each backend's own payload check whether the payload is valid
+reads the archive, not a store, so --db and --backend are refused because they cannot change the verdict; it re-reads the payload and the key member, compares both with the manifest, and asks each backend's own payload check whether the payload is valid; for a valid archive it also runs the restore guard against the erasure journal of this host, and fails when a restore refuses what the archive carries
 
 ## Arguments
 

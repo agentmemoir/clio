@@ -192,6 +192,27 @@ fn deployment(tag: &str) -> (Scratch, PathBuf, PathBuf) {
     (scratch, backups, journal)
 }
 
+/// `backup verify` passes the archive, or fails it for `refusal`, the reason a
+/// restore refuses it.
+fn assert_verify(
+    site: &Site,
+    backups: &Path,
+    journal: &Path,
+    archive: &Archive,
+    refusal: Option<&str>,
+) {
+    let args = ["backup", "verify", &archive.id, "--output", "json"];
+    let output = run_cli(journal, &site.kms, backups, &args);
+    let report: serde_json::Value = serde_json::from_str(&output.stdout).expect("one JSON report");
+    assert_eq!(output.code, Some(i32::from(refusal.is_some())), "{report}");
+    assert_eq!(report["ok"], refusal.is_none(), "{report}");
+    let guard = &report["restore_guard"];
+    let result = refusal.map_or("pass", |_| "refused");
+    assert_eq!(guard["result"], result, "{report}");
+    let reason = guard["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains(refusal.unwrap_or_default()), "{report}");
+}
+
 /// An archive with a live key of bank A restores while only bank B is denied,
 /// and is refused before any placement once bank A is.
 fn a_live_slot_of_a_bank_follows_the_denial_of_that_bank(pg: Option<&str>) {
@@ -216,8 +237,11 @@ fn a_live_slot_of_a_bank_follows_the_denial_of_that_bank(pg: Option<&str>) {
     let output = restore(&allowed);
     assert_eq!(output.code, Some(0), "{}", output.stderr);
     assert_eq!(allowed.read(A, SUBJECT), Readback::Readable);
+    assert_verify(&source, &backups, &journal, &archive, None);
 
     record_denial(&journal, &hash, Some(A), &[A.to_owned()]).expect("deny bank A");
+    let denied = "usable key material for a currently denied subject";
+    assert_verify(&source, &backups, &journal, &archive, Some(denied));
     let refused = Site::new(&scratch, "refused", pg);
     refused.write(B, "control");
     assert_refused(&restore(&refused), "denied subject");
@@ -242,6 +266,8 @@ fn a_slot_of_a_bank_without_a_row_is_refused(pg: Option<&str>) {
     source.make_slot(A, SUBJECT);
     source.write(B, "control");
     let archive = source.archive(&backups, &journal);
+    let unknown = "an archive member cannot be classified";
+    assert_verify(&source, &backups, &journal, &archive, Some(unknown));
     let target = Site::new(&scratch, "target", pg);
 
     let output = run_restore(

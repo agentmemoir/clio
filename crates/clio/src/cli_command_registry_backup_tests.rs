@@ -226,7 +226,8 @@ fn backup_verify_matches_the_registered_usage_and_parser() {
          reads the archive, not a store, so --db and --backend are refused because they \
          cannot change the verdict; it re-reads the payload and the key member, compares both \
          with the manifest, and asks each backend's own payload check whether the payload is \
-         valid",
+         valid; for a valid archive it also runs the restore guard against the erasure journal \
+         of this host, and fails when a restore refuses what the archive carries",
         "backup verify full usage"
     );
     let pinned = spec.usage_override.expect("the verify line is pinned");
