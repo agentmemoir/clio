@@ -88,3 +88,63 @@ fn removed_id(detail: &str) -> Option<String> {
     let detail: serde_json::Value = serde_json::from_str(detail).ok()?;
     Some(detail.get("removed_id")?.as_str()?.to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::UnitLinks;
+    use crate::distilled_evidence::EvidenceEntry;
+    use crate::distilled_unit::DistilledUnitRecord;
+
+    fn pair(from: &str, to: &str) -> (String, String) {
+        (from.to_owned(), to.to_owned())
+    }
+
+    fn built_from(links: UnitLinks, erased: &str) -> Vec<String> {
+        links.built_from(&[erased.to_owned()])
+    }
+
+    #[test]
+    fn edges_are_followed_from_the_quoted_item_to_the_unit_only() {
+        let edges = || UnitLinks {
+            edges: vec![pair("u1", "a"), pair("u1", "b"), pair("u2", "u1")],
+            records: Vec::new(),
+            removed: Vec::new(),
+        };
+        assert_eq!(built_from(edges(), "a"), ["u1", "u2"]);
+        assert_eq!(built_from(edges(), "u1"), ["u2"]);
+        assert_eq!(built_from(edges(), "u2"), [""; 0]);
+    }
+
+    #[test]
+    fn units_that_quote_each_other_end_the_walk() {
+        let links = UnitLinks {
+            edges: vec![pair("u1", "u2"), pair("u2", "u1"), pair("u1", "a")],
+            records: Vec::new(),
+            removed: Vec::new(),
+        };
+        assert_eq!(built_from(links, "a"), ["u1", "u2"]);
+    }
+
+    #[test]
+    fn a_record_names_every_revision_for_each_source_it_ever_had() {
+        for source in ["hub", "current", "former", "discarded"] {
+            let mut unit = DistilledUnitRecord::new(
+                "b",
+                "u",
+                "hub",
+                ["current".to_owned()],
+                "hub_distilled",
+                "2026-01-01T00:00:00Z",
+            );
+            let entry = EvidenceEntry::new("former", None::<String>).unwrap();
+            unit.record_evidence(vec![entry], "2026-01-01T00:00:00Z");
+            unit.revision = 2;
+            let links = UnitLinks {
+                edges: Vec::new(),
+                records: vec![unit],
+                removed: vec![pair("u", r#"{"removed_id":"discarded"}"#)],
+            };
+            assert_eq!(built_from(links, source), ["u", "u:v2"], "{source}");
+        }
+    }
+}
