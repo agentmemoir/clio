@@ -24,7 +24,7 @@
 
 use crate::audit_model::{CorrectionOutcome, CorrectionSpec};
 use crate::item_persist::{
-    kind_columns, map_item_insert, require_actor, seal_dual, source_type_sql,
+    kind_columns, map_item_insert, refuse_purged_content, require_actor, seal_dual, source_type_sql,
 };
 use crate::migrate::{IntoAmError, close_stamp, refuse_close_before_start};
 use crate::sqlite::SqliteStore;
@@ -73,16 +73,27 @@ impl SqliteStore {
                 Option<String>,
                 String,
                 String,
+                Option<String>,
             )> = tx
                 .query_row(
-                    "SELECT discarded_at, tx_until, subject_id, tx_from, valid_from FROM items \
-                     WHERE id = ?1 AND bank_id = ?2",
+                    "SELECT discarded_at, tx_until, subject_id, tx_from, valid_from, \
+                     content_ciphertext FROM items WHERE id = ?1 AND bank_id = ?2",
                     params![spec.prior_item_id, spec.bank_id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                        ))
+                    },
                 )
                 .optional()
                 .am("correct prior lookup")?;
-            let Some((discarded, tx_until, prior_subject, prior_from, prior_valid_from)) = prior
+            let Some((discarded, tx_until, prior_subject, prior_from, prior_valid_from, content)) =
+                prior
             else {
                 return Err(AmError::new(
                     ErrorCode::ItemNotFound,
@@ -109,6 +120,7 @@ impl SqliteStore {
                     &spec.prior_item_id,
                 ));
             }
+            refuse_purged_content(content.as_deref())?;
             refuse_close_before_start(&spec.prior_item_id, &prior_valid_from, &spec.timestamp)?;
             let close = close_stamp(&prior_from, &spec.timestamp);
             let n = tx

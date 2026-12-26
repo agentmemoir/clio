@@ -4,7 +4,8 @@
 //! # Responsibility
 //!
 //! This module tests that `update_memory_item` refuses a crypto-shredded
-//! subject and changes no stored content when it does.
+//! subject and an item whose content an erasure purged, and changes no stored
+//! content when it does.
 //!
 //! ## Owns
 //! - SQLite + Postgres regression coverage for the update path after erasure
@@ -20,9 +21,10 @@
 //!
 //! Test-only. Never compiled into production builds.
 
+use crate::batch_model::{BatchStore, BatchWrite};
 use crate::compliance_store::ComplianceStore;
 use crate::db_url::postgres_url_from_env;
-use crate::erase_test_support::{local_kms, memory_item, spec, unique};
+use crate::erase_test_support::{local_kms, memory_item, purged_derivative, spec, unique};
 use crate::pg_lock::lock_pg_test;
 use crate::postgres::PostgresStore;
 use crate::sqlite::SqliteStore;
@@ -182,4 +184,35 @@ fn postgres_update_path_keeps_and_refuses() {
              DELETE FROM items WHERE bank_id = '{bank}';"
         ))
         .unwrap();
+}
+
+/// A writer that read an item before an erasure purged it writes nothing back,
+/// through the single update and through the batch.
+fn check_stale_update_is_refused(store: &(impl Store + ComplianceStore + BatchStore), bank: &str) {
+    let stale = purged_derivative(store, bank);
+    let err = store
+        .update_memory_item(&revised(&stale), "tester")
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::UnreadableContent, "{err}");
+    store
+        .apply_batch(&[BatchWrite::UpsertMemoryItem {
+            item: revised(&stale),
+            actor: "tester".into(),
+        }])
+        .unwrap_err();
+    let content = store.inspect_content_ciphertext(bank, &stale.id).unwrap();
+    assert_eq!(content, None, "the purged content stays purged");
+}
+
+#[test]
+fn sqlite_update_of_purged_content_is_refused() {
+    let store = SqliteStore::open_in_memory(local_kms()).unwrap();
+    check_stale_update_is_refused(&store, &unique("upd-purged-bank"));
+}
+
+#[test]
+fn postgres_update_of_purged_content_is_refused() {
+    let _guard = lock_pg_test();
+    let store = PostgresStore::open(postgres_url_from_env().as_str(), local_kms()).unwrap();
+    check_stale_update_is_refused(&store, &unique("pg-upd-purged-bank"));
 }

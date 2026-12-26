@@ -27,31 +27,34 @@
 //! Split out of `hub_distill.rs` to keep that file inside the 450-line limit.
 
 use super::HubDistillEngine;
-use clio_store::{AssocEdgeRecord, AssocKind, explicit_id};
+use clio_store::{AssocEdgeRecord, AssocKind, DistilledUnitRecord, explicit_id};
 use clio_types::{AmError, MemoryItem, OpContext};
 
 impl HubDistillEngine {
-    /// Write the explicit cross-reference edges for a distilled unit (hub
-    /// weight 1.0, each source 0.5) and record the PII-safe audit row.
+    /// Write the explicit cross-reference edges for the current revision of a
+    /// distilled unit (hub weight 1.0, each source 0.5) and record the PII-safe
+    /// audit row.
+    ///
+    /// Called before the unit itself is stored: an erasure finds the units built
+    /// from an item by these edges, so a unit stored without them would keep the
+    /// erased text readable.
     pub(super) fn cross_reference(
         &self,
-        bank: &str,
-        item_id: &str,
-        hub_id: &str,
-        neighbors: &[MemoryItem],
+        record: &DistilledUnitRecord,
         ctx: &OpContext,
     ) -> Result<(), AmError> {
-        let mut endpoints: Vec<(String, f64)> = vec![(hub_id.to_owned(), 1.0)];
-        endpoints.extend(neighbors.iter().map(|n| (n.id.clone(), 0.5)));
-        let count = crate::hub_distill_model::endpoints_count(item_id, hub_id, neighbors);
-        for (endpoint, weight) in endpoints {
-            if endpoint == item_id {
-                continue;
-            }
+        let bank = record.bank_id.as_str();
+        let hub_id = record.hub_id.as_str();
+        let item_id = record.current_revision_item_id();
+        let mut endpoints = record.claim_ids();
+        endpoints.remove(&item_id);
+        let count = endpoints.len();
+        for endpoint in endpoints {
+            let weight = if endpoint == hub_id { 1.0 } else { 0.5 };
             let record = AssocEdgeRecord {
-                id: explicit_id(bank, item_id, &endpoint, super::HUB_DISTILL_JOB),
+                id: explicit_id(bank, &item_id, &endpoint, super::HUB_DISTILL_JOB),
                 bank_id: bank.to_owned(),
-                source_id: item_id.to_owned(),
+                source_id: item_id.clone(),
                 target_id: endpoint,
                 assoc_kind: AssocKind::Explicit,
                 relationship: Some(super::HUB_DISTILL_JOB.to_owned()),
@@ -63,7 +66,7 @@ impl HubDistillEngine {
         self.store.record_assoc_audit(
             bank,
             "hub_distill_cross_ref",
-            Some(item_id),
+            Some(&item_id),
             ctx.actor.as_str(),
             &serde_json::json!({"hub_id": hub_id, "endpoints": count}),
         )
@@ -122,3 +125,7 @@ impl HubDistillEngine {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "hub_distill_edges_tests.rs"]
+mod hub_distill_edges_tests;

@@ -82,6 +82,7 @@ mod distill_intent;
 mod distilled_evidence;
 mod distilled_freshness;
 mod distilled_revision;
+mod distilled_source_guard;
 mod distilled_unit;
 mod distilled_unit_codec;
 mod distilled_unit_store;

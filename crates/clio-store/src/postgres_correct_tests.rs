@@ -7,7 +7,7 @@
 
 use crate::audit_model::CorrectionSpec;
 use crate::db_url::postgres_url_from_env;
-use crate::erase_test_support::{local_kms, memory_item, unique};
+use crate::erase_test_support::{local_kms, memory_item, purged_derivative, unique};
 use crate::pg_lock::lock_pg_test;
 use crate::postgres::PostgresStore;
 use crate::store::Store;
@@ -198,4 +198,29 @@ fn pg_correct_after_the_priors_start_keeps_the_requested_stamp() {
         "a later close is stored byte for byte"
     );
     assert_eq!(row.valid_until.as_deref(), Some(LATER));
+}
+
+/// A corrected copy of an item read before an erasure purged it is refused:
+/// it would store the erased text under a new id.
+#[test]
+fn pg_correct_of_purged_content_is_refused() {
+    let Some((_guard, s)) = setup() else {
+        return;
+    };
+    let bank = unique("b-correct-purged");
+    let mut new_item = purged_derivative(&s, &bank);
+    let prior_id = std::mem::replace(&mut new_item.id, unique("item-corrected"));
+    let new_id = new_item.id.clone();
+    let err = s
+        .correct_item(&CorrectionSpec {
+            bank_id: bank.clone(),
+            prior_item_id: prior_id,
+            new_item,
+            reason: "stale correction".to_owned(),
+            actor: "tester".to_owned(),
+            timestamp: "2026-07-01T00:00:00Z".to_owned(),
+        })
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::UnreadableContent, "{err}");
+    assert!(s.get_memory_item(&bank, &new_id).unwrap().is_none());
 }

@@ -9,7 +9,7 @@
 //!
 //! ## Owns
 //! - The one-shot armed flags and fired counters behind them
-//! - The failing `commit_distilled_unit` override
+//! - The failing `commit_distilled_unit` and `revise_distilled_unit` overrides
 //! - The failing `complete_distill_intent` override
 //!
 //! ## Does not own
@@ -133,6 +133,26 @@ impl CrashSeam {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .claim_fired
+    }
+
+    /// Fail and disarm when the unit-write fault is armed, so the wave sees a
+    /// storage error exactly where a crash would have struck.
+    /// The explicit closure keeps the poisoned mutex usable.
+    #[allow(clippy::redundant_closure_for_method_calls)]
+    fn take_unit_write_fault(&self) -> Result<(), AmError> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if !state.armed {
+            return Ok(());
+        }
+        state.armed = false;
+        state.fired += 1;
+        Err(AmError::new(
+            ErrorCode::Internal,
+            "crash seam refused the distilled-unit write",
+        ))
     }
 }
 
@@ -258,35 +278,14 @@ impl Store for CrashSeam {
         ) -> Result<Option<DistilledUnitRecord>, AmError>;
     }
 
-    /// The unit-write fault: when armed, fail once and disarm, so the
-    /// wave sees a storage error exactly where a crash would have struck.
-    /// The explicit closure keeps the poisoned mutex usable.
-    #[allow(clippy::redundant_closure_for_method_calls)]
+    /// The unit-write fault, on a first distillation.
     fn commit_distilled_unit(
         &self,
         item: &MemoryItem,
         record: &DistilledUnitRecord,
         actor: &str,
     ) -> Result<(), AmError> {
-        let fire = {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            if state.armed {
-                state.armed = false;
-                state.fired += 1;
-                true
-            } else {
-                false
-            }
-        };
-        if fire {
-            return Err(AmError::new(
-                ErrorCode::Internal,
-                "crash seam refused the distilled-unit write",
-            ));
-        }
+        self.take_unit_write_fault()?;
         self.inner.commit_distilled_unit(item, record, actor)
     }
 }
@@ -294,11 +293,6 @@ impl Store for CrashSeam {
 impl clio_store::DistilledUnitStore for CrashSeam {
     forward_store! {
         list_distilled_units(bank_id: &str) -> Result<Vec<DistilledUnitRecord>, AmError>;
-        revise_distilled_unit(
-            record: &DistilledUnitRecord,
-            new_item: &MemoryItem,
-            actor: &str,
-        ) -> Result<(), AmError>;
         update_distilled_unit(
             record: &DistilledUnitRecord,
             actor: &str,
@@ -317,6 +311,17 @@ impl clio_store::DistilledUnitStore for CrashSeam {
             bank_id: &str,
             hub_id: &str,
         ) -> Result<Option<DistillIntent>, AmError>;
+    }
+
+    /// The unit-write fault, on a revision.
+    fn revise_distilled_unit(
+        &self,
+        record: &DistilledUnitRecord,
+        new_item: &MemoryItem,
+        actor: &str,
+    ) -> Result<(), AmError> {
+        self.take_unit_write_fault()?;
+        self.inner.revise_distilled_unit(record, new_item, actor)
     }
 
     /// The seam's second fault: when armed, fail the one claim completion and

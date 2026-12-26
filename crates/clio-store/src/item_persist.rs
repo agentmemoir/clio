@@ -153,6 +153,16 @@ pub(crate) fn missing_ciphertext() -> AmError {
     )
 }
 
+/// Refuse to write new content over a row whose content an erasure purged. The
+/// purge keeps the row of a derived item, whose own subject is not erased, and
+/// a writer that read the item before the purge still holds the erased text.
+pub(crate) fn refuse_purged_content(stored: Option<&str>) -> Result<(), AmError> {
+    match stored {
+        Some(cipher) if !cipher.is_empty() => Ok(()),
+        _ => Err(missing_ciphertext()),
+    }
+}
+
 /// Ciphertext decrypted but is not content this build can read: legacy
 /// opaque bytes, or a newer DualContent version.
 pub(crate) fn content_format_mismatch() -> AmError {
