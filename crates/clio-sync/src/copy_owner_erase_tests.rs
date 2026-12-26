@@ -37,7 +37,8 @@ use crate::protocol::{
 use clio_store::shared_slot_test_support::on_shared_slot;
 use clio_store::{
     AssocEdgeRecord, AssocKind, ComplianceStore, CopyTable, DeadLetterStatus, DekProvider,
-    HUB_DISTILL_EDGE_RELATIONSHIP, LocalDevKms, PostgresStore, ScopedSchema, Store, SyncStore,
+    ERASED_SYNC_PAYLOAD, HUB_DISTILL_EDGE_RELATIONSHIP, LocalDevKms, PostgresStore, ScopedSchema,
+    Store, SyncStore,
 };
 use std::sync::Arc;
 
@@ -171,6 +172,19 @@ fn an_erasure_leaves_no_readable_close_it_cannot_attribute(
             store_copy(store, kms, table, late.change(EARLIER_TRIPLE), sealed);
             check(&late, table, format!("late, {table:?}, sealed: {sealed}"));
         }
+        // An earlier server's record of a row too large for a pull page holds
+        // the row itself.
+        let large = Subject::seed(store);
+        let row = earlier_row(store, kms, &large, EARLIER_TRIPLE, sealed);
+        let whole = row.content_sealed.clone().expect("content");
+        let record = earlier_letter(&large.bank, &row.sync_mutation_id, whole);
+        large.erase(store);
+        store.journal_append(&row).expect("journal");
+        store.dead_letter_open(&record).expect("dead letter");
+        record_copy_owners(store, &[&paired_key()], Some(kms)).expect("backfill");
+        let records = store.dead_letter_list(&large.bank, DeadLetterStatus::Open, 50);
+        let kept = records.expect("dead letters").remove(0).envelope_json;
+        assert_eq!(kept, ERASED_SYNC_PAYLOAD, "whole row, sealed: {sealed}");
     }
     assert!(left.is_empty(), "closes left readable: {left:#?}");
 }

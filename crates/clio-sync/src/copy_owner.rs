@@ -34,7 +34,9 @@ use crate::protocol::{
     ENTITY_KIND_ASSOC, ENTITY_KIND_BELIEF, ENTITY_KIND_FAILURE, ENTITY_KIND_ITEM,
     ENTITY_KIND_PERSONA, ENTITY_KIND_TASK, ENTITY_KIND_TRIPLE, SyncContent, SyncMutation,
 };
-use clio_store::{CopyOwner, CopyTable, DekProvider, OwnedCopy, SyncJournalRow, SyncStore};
+use clio_store::{
+    CopyOwner, CopyTable, DekProvider, ERASED_SYNC_PAYLOAD, OwnedCopy, SyncJournalRow, SyncStore,
+};
 use clio_types::AmError;
 use serde_json::Value;
 
@@ -204,7 +206,7 @@ fn sealed_copy_without_owner(sync: &dyn SyncStore) -> Result<bool, AmError> {
 /// for a node that can.
 ///
 /// The journal goes first: a dead letter that holds a whole server-sealed row
-/// takes the owner its journal row has.
+/// takes the owner its journal row has, and is blanked once that row is.
 ///
 /// # Errors
 /// Storage failures.
@@ -248,25 +250,32 @@ pub(crate) fn record_copy_owners(
         after = (last.bank_id.clone(), last.sync_mutation_id.clone());
         let mut found = Vec::new();
         for row in &rows {
-            let owner = if let Ok(m) = serde_json::from_str::<SyncMutation>(&row.envelope_json) {
+            let letter = serde_json::from_str::<SyncMutation>(&row.envelope_json);
+            let (owner, blank) = if let Ok(m) = letter {
                 match opened_content(&m, keys) {
                     Some(content) => {
                         let owner = change_owner(sync, &row.bank_id, &m, &content)?;
-                        if unattributable(sync, &m.entity_kind, owner.as_ref())? {
-                            sync.blank_unowned_copy(
-                                CopyTable::DeadLetter,
-                                &row.bank_id,
-                                &row.sync_mutation_id,
-                            )?;
-                        }
-                        owner
+                        let blank = unattributable(sync, &m.entity_kind, owner.as_ref())?;
+                        (owner, blank)
                     }
-                    None => None,
+                    None => (None, false),
                 }
             } else {
-                sync.journal_get(&row.bank_id, &row.sync_mutation_id)?
-                    .and_then(|journaled| journaled.copy_owner)
+                // It holds the whole journal row, so it keeps no content once
+                // that row keeps none.
+                let journaled = sync.journal_get(&row.bank_id, &row.sync_mutation_id)?;
+                let emptied = journaled.as_ref().is_some_and(|journaled| {
+                    journaled.content_sealed.as_deref() == Some(ERASED_SYNC_PAYLOAD)
+                });
+                (
+                    journaled.and_then(|journaled| journaled.copy_owner),
+                    emptied,
+                )
             };
+            if blank {
+                let id = &row.sync_mutation_id;
+                sync.blank_unowned_copy(CopyTable::DeadLetter, &row.bank_id, id)?;
+            }
             found.extend(owned(&row.bank_id, &row.sync_mutation_id, owner));
         }
         sync.record_copy_owners(CopyTable::DeadLetter, &found)?;
