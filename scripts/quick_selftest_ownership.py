@@ -408,6 +408,29 @@ class OwnershipTests(unittest.TestCase):
         self.assertFalse(owned_scanner._is_gated("cfg(all(unix, not(test)))"))
         self.assertFalse(owned_scanner._is_gated('cfg(all(feature = "test"))'))
 
+    def test_a_raw_string_is_one_literal_in_every_form(self) -> None:
+        # A raw string has no escapes and may hold comment markers or quotes. Before
+        # the fix, a backslash before its closing quote, or a quote inside a hashed
+        # literal, ended it early: a comment after it was kept, and text inside it
+        # was read as a comment. The single-hash form was already right.
+        cases = (
+            ('const P: &str = r"C:\\";\n// mod gone;\nmod kept;\n', ["mod kept;"], ["mod gone;"]),
+            ('const P: &str = br"C:\\";\n// mod gone;\nmod kept;\n', ["mod kept;"], ["mod gone;"]),
+            ('const P: &str = cr"C:\\";\n// mod gone;\nmod kept;\n', ["mod kept;"], ["mod gone;"]),
+            ('const S: &str = r##"a "# // b"##; mod kept;\n', ['r##"a "# // b"##; mod kept;'], []),
+            ('const S: &str = r##"a "# /* b"##;\nmod kept;\n/* real */\n', ['r##"a "# /* b"##;', "mod kept;"], []),
+            ('const S: &str = r#"a "b // c"#; mod kept;\n', ['r#"a "b // c"#; mod kept;'], []),
+            ('// r##" opens nothing\nmod kept;\n', ["mod kept;"], ['r##"']),
+            ('pub mod r#type;\n// mod gone;\nmod kept;\n', ["pub mod r#type;", "mod kept;"], ["mod gone;"]),
+        )
+        for source, keep, drop in cases:
+            out = owned_scanner.strip_comments(source)
+            with self.subTest(source=source):
+                for text in keep:
+                    self.assertIn(text, out)
+                for text in drop:
+                    self.assertNotIn(text, out)
+
 
 if __name__ == "__main__":
     unittest.main()

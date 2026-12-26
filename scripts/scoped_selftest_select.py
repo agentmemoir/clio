@@ -105,6 +105,14 @@ def run(check) -> tuple:
         ("a mention of fn in a comment does not", "// fn never_defined() {}\n", False),
         ("a mention of fn in a doc comment does not", "/// calls fn thing() elsewhere\n", False),
         ("fn inside a string does not", 'const S: &str = "fn thing() {}";\n', False),
+        ("a raw string with a lone quote does not hide a function", 'const S: &str = r#"he said "x"#;\n\nfn thing() {}\n', True),
+        ("a raw string ending in a backslash does not hide a function", 'const P: &str = r"C:\\";\n\nfn thing() {}\n', True),
+        ("a byte raw string with a lone quote does not hide a function", 'const B: &[u8] = br#"a "q"#;\n\nfn thing() {}\n', True),
+        ("a C raw string with a lone quote does not hide a function", 'const C: &CStr = cr#"a "q"#;\n\nfn thing() {}\n', True),
+        ("a raw string closes only at its own hash count", 'const S: &str = r##"x "# y"##;\n\nfn thing() {}\n', True),
+        ("a function inside a raw string does not disqualify", 'const S: &str = r#"fn thing() {}"#;\n', False),
+        ("a raw string opener in a comment starts nothing", '// r#" opens nothing\n\nfn thing() {}\n', True),
+        ("a raw identifier is not a raw string", "pub mod r#type;\n", False),
         ("an empty file does not", "", False),
     ):
         check(case_name, bool(offenders(source)), must_flag)

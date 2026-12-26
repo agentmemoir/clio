@@ -34,8 +34,14 @@ MACRO = re.compile(
 )
 
 
+#: The opening of a raw string literal: `r`, `br` or `cr`, zero or more `#`, then a
+#: quote. The lookbehind stops it matching the end of a name, as in `bar"`. A raw
+#: string has no escapes, so its quotes and backslashes are never read as code.
+RAW_OPEN = re.compile(r'(?<!\w)[bc]?r(#*)"')
+
+
 def _strip_noise(source: str) -> str:
-    """Blank comments, string literals and char literals, keeping offsets.
+    """Blank comments, string and raw string literals, and char literals, keeping offsets.
 
     The body scan must not trip on a `;` or `{` that lives in prose or data
     rather than in code, so those spans become spaces. Angle brackets are not
@@ -98,6 +104,16 @@ def _strip_noise(source: str) -> str:
                 i = j + 1
             else:
                 i += 1
+        elif ch in "rbc" and (raw := RAW_OPEN.match(source, i)):
+            # A raw string has no escapes. It ends at the first quote that is
+            # followed by as many hashes as its opener.
+            close = '"' + raw.group(1)
+            end = source.find(close, raw.end())
+            end = n if end < 0 else end + len(close)
+            for k in range(i, end):
+                if source[k] != "\n":
+                    out[k] = " "
+            i = end
         else:
             i += 1
     return "".join(out)
