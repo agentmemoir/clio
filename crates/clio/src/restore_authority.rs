@@ -222,7 +222,7 @@ impl From<AmError> for ClassifyRefusal {
 /// - the key member names the hashed id of every slot, and the bank and subject
 ///   that the name of a slot made for a pair holds;
 /// - a `subject_bank_keys` row that names neither the subject's shared slot nor
-///   a slot the archive's tag made for the pair is [`MemberFacts::Unknown`];
+///   a slot of its own bank and subject is [`MemberFacts::Unknown`];
 /// - any other member is [`MemberFacts::Unknown`] and is never skipped.
 ///
 /// A reference is [`MemberFacts::LiveKey`] when the archive's own key store

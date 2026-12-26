@@ -12,8 +12,8 @@
 //! - `KeySlots::facts`, `KeySlots::slot_facts`, and
 //!   `KeySlots::plain_content_facts`
 //! - The `subject_bank_keys` rows the archive may trust: only a row whose slot
-//!   is its subject's shared slot, or the name the archive's tag makes for the
-//!   pair, ties that slot to the pair
+//!   is its subject's shared slot, or a name that holds its bank and subject
+//!   under any tag, ties that slot to the pair
 //!
 //! ## Does not own
 //! - Reading the archive (`restore_authority_sqlite` and
@@ -32,7 +32,7 @@ use clio_compliance::MemberFacts;
 use clio_store::{
     CopyOwner, ERASED_SYNC_PAYLOAD, REFUSED_SYNC_PAYLOAD, dead_letter_subjects, sha256_hex,
 };
-use clio_types::{subject_bank_key_slot, subject_bank_slot_pair};
+use clio_types::subject_bank_slot_pair;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The distinct values of `N` columns of one table. A value is `None` when it
@@ -65,10 +65,10 @@ impl KeySlots {
     /// `subject_bank_keys` rows are `rows`: bank id, subject id, slot. `tag` is
     /// the bank-slot tag of the archive's key store.
     ///
-    /// A row may name the subject's shared slot, or the name its key store's
-    /// tag makes for the bank and subject: those are the names a write
-    /// records. Every other row names a slot whose owner the archive cannot
-    /// prove, so it is refused through [`Self::untrusted_facts`] instead of
+    /// A row may name the subject's shared slot, or a slot whose name holds its
+    /// bank and subject under any tag: those are the names a write records,
+    /// through this key store or another one of the database. Every other row
+    /// names a slot of someone else, or of no one, so it is refused through [`Self::untrusted_facts`] instead of
     /// tying the slot to the pair: a changed archive could otherwise make a
     /// live key of one subject count as the key of another, or point a bank's
     /// items at a slot that is not live. An archive with no key member carries
@@ -235,11 +235,12 @@ fn slot_owners(salt: &[u8], tag: Option<&str>, name: &str) -> Vec<Reference> {
 }
 
 /// Whether a `subject_bank_keys` row may name `slot` for its bank and subject:
-/// the subject's shared slot, or the name the key store whose tag is `tag`
-/// makes for the pair. Those are the names a write records, so every other
-/// name is one the archive's own format never wrote.
+/// the subject's shared slot, or a name that holds the pair. The tag in the name
+/// does not decide, because a database reached through two key stores, or through
+/// a replaced one, keeps rows with the tag of the store that made them. `tag` is
+/// the tag of the archive's key store, as in [`slot_owners`].
 fn names_own_slot(tag: Option<&str>, bank: &str, subject: &str, slot: &str) -> bool {
-    slot == subject || tag.is_some_and(|tag| slot == subject_bank_key_slot(tag, bank, subject))
+    slot == subject || subject_bank_slot_pair(tag, slot) == Some((bank, subject))
 }
 
 /// Whether a stored sync payload is more than the marker of a blanked one.

@@ -24,8 +24,8 @@ use super::restore_authority_slots_tests::{
 };
 use clio_compliance::AuthorityRefusal;
 
-/// A `subject_bank_keys` row may name only the subject's shared slot or the
-/// name the archive's tag makes for the pair. A row that names the live shared
+/// A `subject_bank_keys` row may name only the subject's shared slot or a slot
+/// of its own bank and subject. A row that names the live shared
 /// slot of another subject no longer hides that key: the denial of the shared
 /// slot refuses the archive, and with a denial of another bank the row itself
 /// refuses as an unknown member.
@@ -81,7 +81,59 @@ fn a_row_may_name_its_subjects_shared_slot() {
     assert_verdicts(contents, &[(OF_A, refused), (OF_B, Ok(()))]);
 }
 
-/// The verdict on a live slot of bank `a` that no row names: it follows the
+/// The slot of bank `a` and the subject in a key store with another tag.
+const SLOT_UNDER_OTHER_TAG: &str = "__clio_subject_bank_key_v1:another-tag:1:a:s";
+
+/// A database reached through two key stores, or through a replaced one, keeps
+/// rows with the tag of the store that made them. Such a row names the slot of
+/// its own bank and subject, so the archive follows the denials of that pair
+/// while the slot holds a key, and restores when it is destroyed or absent.
+#[test]
+fn a_row_may_name_the_slot_of_its_pair_under_any_tag() {
+    for tag in [Some("tag-1"), None] {
+        let destroyed = Contents {
+            items: &["a"],
+            raw_rows: &[("a", SUBJECT, SLOT_UNDER_OTHER_TAG)],
+            foreign: &[("a", false)],
+            tag,
+            ..Contents::default()
+        };
+        let absent = Contents {
+            foreign: &[],
+            ..destroyed
+        };
+        assert_follows_its_pair(Contents {
+            foreign: &[("a", true)],
+            ..destroyed
+        });
+        assert_verdicts(destroyed, &[(OF_A, Ok(())), (OF_B, Ok(()))]);
+        assert_verdicts(absent, &[(OF_A, Ok(())), (OF_B, Ok(()))]);
+    }
+}
+
+/// A row that names the slot of another subject, or of the same subject in
+/// another bank, is refused under any tag too.
+#[test]
+fn a_row_that_names_the_slot_of_another_pair_under_any_tag_is_refused() {
+    const OTHER_SUBJECT: &[(&str, &str, &str)] = &[("a", "x", SLOT_UNDER_OTHER_TAG)];
+    const OTHER_BANK: &[(&str, &str, &str)] = &[("c", SUBJECT, SLOT_UNDER_OTHER_TAG)];
+    for raw_rows in [OTHER_SUBJECT, OTHER_BANK] {
+        let contents = Contents {
+            raw_rows,
+            foreign: &[("a", true)],
+            ..Contents::default()
+        };
+        assert_verdicts(
+            contents,
+            &[
+                (OF_A, Err(AuthorityRefusal::DeniedSubject)),
+                (OF_B, Err(AuthorityRefusal::UnknownMember)),
+            ],
+        );
+    }
+}
+
+/// The verdict on a live slot of bank `a` with the subject: it follows the
 /// denials of its bank and subject.
 fn assert_follows_its_pair(contents: Contents) {
     let refused = Err(AuthorityRefusal::DeniedSubject);

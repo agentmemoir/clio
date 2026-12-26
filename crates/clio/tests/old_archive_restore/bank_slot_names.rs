@@ -9,6 +9,7 @@
 //!
 //! ## Owns
 //! - The scenario of a slot of a bank and subject that no row names
+//! - The scenario of a row with the tag of another key store
 //! - The scenario of an upgraded store with a subject id shaped like such a slot
 //! - The scenario of a sync copy with no recorded owner after the erasure of one
 //!   bank
@@ -117,6 +118,40 @@ fn sqlite_slot_without_a_row_follows_the_denial_of_its_bank() {
 #[test]
 fn postgres_slot_without_a_row_follows_the_denial_of_its_bank() {
     on_postgres(a_slot_without_a_row_follows_the_denial_of_its_bank);
+}
+
+/// A database reached through two key stores keeps rows with the tag of the store
+/// that made them. A backup with the other store restores while the slot of such a
+/// row is absent, follows the denial of its bank while the slot is live, and
+/// restores once it is destroyed.
+fn a_row_with_the_tag_of_another_key_store_follows_the_denial_of_its_bank(pg: Option<&str>) {
+    let mut case = Case::new("slot-names-other-store", pg);
+    let other_keys = case.scratch.join("other.kms.json");
+    let own_keys = std::mem::replace(&mut case.source.kms, other_keys);
+    case.source.write(A, SUBJECT);
+    let slot = case.source.make_slot(A, SUBJECT);
+    case.source.kms = own_keys;
+    case.assert_restore("absent", &case.archive(), true);
+
+    LocalDevKms::open_persistent(&case.source.kms)
+        .expect("open the key store")
+        .ensure_dek(&slot)
+        .expect("create the key");
+    let live = case.archive();
+    case.assert_restore("live", &live, true);
+    case.source.erase(&case.journal, A, SUBJECT);
+    case.assert_restore("refused", &live, false);
+    case.assert_restore("destroyed", &case.archive(), true);
+}
+
+#[test]
+fn sqlite_row_with_the_tag_of_another_key_store_follows_the_denial_of_its_bank() {
+    a_row_with_the_tag_of_another_key_store_follows_the_denial_of_its_bank(None);
+}
+
+#[test]
+fn postgres_row_with_the_tag_of_another_key_store_follows_the_denial_of_its_bank() {
+    on_postgres(a_row_with_the_tag_of_another_key_store_follows_the_denial_of_its_bank);
 }
 
 /// Release 0.3.2 took a subject id shaped like the slot of a bank and subject,

@@ -26,10 +26,10 @@ use super::super::restore_authority_test_support::{
 use clio_compliance::MemberFacts;
 
 /// A `subject_bank_keys` row of an archive with a key member that names a slot
-/// neither the subject's shared slot nor the name the archive's tag makes for
-/// the pair is an unknown member: no write of the archive's own format records
-/// such a row. An archive without a key member carries no tag and no usable
-/// key the row could divert, so its rows are read as before.
+/// neither the subject's shared slot nor a slot of its own bank and subject is
+/// an unknown member: no write of the archive's own format records
+/// such a row. An archive without a key member carries no usable key
+/// the row could divert, so its rows are read as before.
 #[test]
 fn a_row_that_names_no_slot_of_its_pair_is_an_unknown_member() {
     for (keyed, unknown) in [(true, 1), (false, 0)] {

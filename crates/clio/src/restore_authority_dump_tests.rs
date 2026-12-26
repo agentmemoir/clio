@@ -247,7 +247,7 @@ fn a_postgres_dead_letter_table_without_its_envelope_column_is_refused() {
 }
 
 /// A `subject_bank_keys` row that names a slot neither the subject's shared
-/// slot nor the name the archive's tag makes for the pair is an unknown
+/// slot nor a slot of its own bank and subject is an unknown
 /// member: no write of the archive's own format records such a row, and a
 /// changed dump could otherwise divert a live key.
 #[test]
