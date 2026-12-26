@@ -195,6 +195,7 @@ impl Fixture {
     /// store performs deterministic on any machine and any date.
     pub fn set_item_updated_at(&self, item_id: &str, stamp: &str) {
         let conn = rusqlite::Connection::open(&self.db).expect("open the store to write");
+        clio::store::mark_sqlite(&conn).expect("mark the connection");
         let changed = conn
             .execute(
                 "update items set updated_at = ?1 where id = ?2",

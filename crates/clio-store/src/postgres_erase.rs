@@ -57,7 +57,7 @@ use crate::postgres_erase::tombstone::insert_tombstone;
 use crate::postgres_erase::triple_purge::purge_sync_copies;
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::postgres_subject_slot::slot_in_use_postgres;
-use crate::sealed_copies::blank_postgres;
+use crate::sealed_copies::{blank_postgres, clear_other_keys_postgres};
 use clio_types::{AmError, ErrorCode};
 use postgres::GenericClient;
 
@@ -142,6 +142,7 @@ fn purge_subject(
     let mut sync = SyncErasure::new(spec.subject_id);
     sync.banks = key.copy_banks(&mut tx, spec.bank_id, spec.subject_id)?;
     let mut purge = purge_bank(&mut tx, spec.bank_id, &all_rows, &mut sync)?;
+    clear_other_keys_postgres(&mut tx, &key.slot, spec.bank_id, spec.subject_id)?;
     let mut fan_out: Vec<String> = subject_banks
         .iter()
         .chain(&belief_banks)
@@ -153,6 +154,7 @@ fn purge_subject(
     for bank in &fan_out {
         let rows = select_items(&mut tx, bank, spec.subject_id)?;
         purge.absorb(purge_bank(&mut tx, bank, &rows, &mut sync)?);
+        clear_other_keys_postgres(&mut tx, &key.slot, bank, spec.subject_id)?;
         all_rows.extend(rows);
     }
     // The sync journal and the dead-letter quarantine hold their own

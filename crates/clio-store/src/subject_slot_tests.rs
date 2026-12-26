@@ -27,6 +27,7 @@ use super::subject_slot_fixtures::{
     LATER, NO_REFS, Outcome, SlotStore, all_writes, envelope_slots, envelopes, give_own_key, seed,
     semantic, shared_refs, shred_own_key, shred_shared_key,
 };
+use crate::bank_slot::subject_bank_slot;
 use crate::batch_test_support_tests::store;
 use crate::distilled_unit::distilled_unit_reconcile_tests::record;
 use crate::distilled_unit::distilled_unit_tests::hub_item;
@@ -133,6 +134,19 @@ pub(crate) fn a_write_refused_for_an_erased_pair_makes_no_key(store: &impl SlotS
     let refused = store.create_memory_item(&semantic(&bank, &subject, "late"), "agent");
     assert_eq!(refused.unwrap_err().code, ErrorCode::ErasedSubject);
     assert!(!store.keys().dek_held(&slot).unwrap(), "a key was made");
+}
+
+/// The shared row is marked and the key store holds no slot for the subject,
+/// as after a change of key store.
+pub(crate) fn a_write_refused_by_the_shared_row_makes_no_key(store: &impl SlotStore) {
+    let (bank, subject) = (unique("b-unkeyed"), unique("s-unkeyed"));
+    shred_shared_key(store, &subject);
+    let refused = store.create_memory_item(&semantic(&bank, &subject, "late"), "agent");
+    assert_eq!(refused.unwrap_err().code, ErrorCode::ErasedSubject);
+    let own = subject_bank_slot(store.keys(), &bank, &subject).unwrap();
+    for slot in [&subject, &own] {
+        assert!(!store.keys().dek_held(slot).unwrap(), "a key was made");
+    }
 }
 
 /// An interrupted erasure: the shared row is marked and its key is live.
@@ -246,6 +260,11 @@ fn an_erased_own_key_refuses_every_write_of_that_bank_only() {
 #[test]
 fn a_write_refused_for_an_erased_pair_leaves_no_key() {
     a_write_refused_for_an_erased_pair_makes_no_key(&store());
+}
+
+#[test]
+fn a_write_refused_for_a_marked_shared_row_leaves_no_key() {
+    a_write_refused_by_the_shared_row_makes_no_key(&store());
 }
 
 #[test]
