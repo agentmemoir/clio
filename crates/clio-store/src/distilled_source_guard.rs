@@ -10,7 +10,8 @@
 //! ## Owns
 //! - The erased-source check of a unit commit and a unit revision, on both
 //!   backends
-//! - The subject locks the Postgres write takes for that check
+//! - The subject locks and the row locks the Postgres write takes for that
+//!   check
 //!
 //! ## Does not own
 //! - The write itself (`sqlite_distilled_unit`, `postgres_distilled_unit`)
@@ -86,7 +87,8 @@ pub(crate) fn refuse_erased_sources_sqlite(
 
 /// [`refuse_erased_sources_sqlite`] on Postgres. It first takes the write lock
 /// of `unit_subject` and of every subject it checks, so an erasure of one of
-/// them waits for the commit and then purges the unit.
+/// them waits for the commit and then purges the unit. An erasure of any other
+/// subject that is purging one of the items is waited for.
 ///
 /// # Errors
 /// [`ErrorCode::ErasedSubject`] for an erased or purged item, or storage
@@ -117,18 +119,34 @@ pub(crate) fn refuse_erased_sources_postgres(
             return Err(erased_source_err());
         }
     }
-    let purged: bool = tx
-        .query_one(
-            "SELECT EXISTS (SELECT 1 FROM items WHERE bank_id = $1 AND id = ANY($2)
-             AND COALESCE(content_ciphertext, '') = '')",
-            &[&record.bank_id, &ids],
-        )
-        .am("distilled source content pg")?
-        .get(0);
-    if purged {
-        return Err(erased_source_err());
+    for id in &ids {
+        if source_is_purged_postgres(tx, &record.bank_id, id)? {
+            return Err(erased_source_err());
+        }
     }
     Ok(())
+}
+
+/// Whether the content of one stored item is purged. A source can be a unit
+/// that an erasure of another subject purges under its row lock alone, so the
+/// read takes the row lock to wait for that erasure. The savepoint gives the
+/// lock back: an erasure locks its rows in no fixed order, so a write that kept
+/// one row while it waits for the next could deadlock with it.
+fn source_is_purged_postgres(
+    tx: &mut postgres::Transaction<'_>,
+    bank_id: &str,
+    item_id: &str,
+) -> Result<bool, AmError> {
+    let mut probe = tx.transaction().am("distilled source savepoint pg")?;
+    let row = probe
+        .query_opt(
+            "SELECT COALESCE(content_ciphertext, '') = '' FROM items
+             WHERE bank_id = $1 AND id = $2 FOR SHARE",
+            &[&bank_id, &item_id],
+        )
+        .am("distilled source content pg")?;
+    probe.rollback().am("distilled source lock release pg")?;
+    Ok(row.is_some_and(|row| row.get(0)))
 }
 
 #[cfg(test)]

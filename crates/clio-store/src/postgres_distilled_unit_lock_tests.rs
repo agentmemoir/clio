@@ -12,6 +12,8 @@
 //!   update, the compare-and-set and the discard cascade
 //! - The two-session cases of the writes that store text read before an
 //!   erasure: a commit, a revision, an item update and a correction
+//! - The two-session cases of a unit whose source is itself a unit that an
+//!   erasure of another subject is purging
 //!
 //! ## Does not own
 //! - What a re-projection writes (`postgres_distilled_unit_tests`)
@@ -45,7 +47,7 @@ use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{
 use crate::store::Store;
 use crate::subject_slot::subject_slot_fixtures::{LATER, semantic};
 use crate::test_unique::unique;
-use clio_types::{AmError, MemoryItem};
+use clio_types::{AmError, ErrorCode, MemoryItem};
 
 /// A call that re-projects the current item of a unit.
 #[derive(Clone, Copy, Debug)]
@@ -289,5 +291,90 @@ fn a_stale_write_during_an_erasure_is_refused() {
         assert_eq!(content.ok().flatten(), None, "{write:?}");
         let err = result.expect_err("the stale write is refused");
         assert!(is_unreadable_content(&err), "{write:?}: {err}");
+    }
+}
+
+/// Store a unit whose only sources are `sources`, under a subject of its own;
+/// `Revise` stores its first revision before `during` runs its second.
+fn write_from(
+    store: &PostgresStore,
+    bank: &str,
+    sources: &[String],
+    write: StaleWrite,
+    during: impl FnOnce(&(dyn Fn() -> Result<(), AmError> + Sync)) -> Result<(), AmError>,
+) -> (String, Result<(), AmError>) {
+    let unit_id = format!("hub-distill:{bank}:second");
+    let cited: Vec<&str> = sources.iter().map(String::as_str).collect();
+    let mut item = hub_item(bank, &unit_id, &unique("s-second"), "second", &cited);
+    let mut unit = record(bank, &unit_id, "second", sources);
+    if matches!(write, StaleWrite::Revise) {
+        store.commit_distilled_unit(&item, &unit, "agent").unwrap();
+        unit.revision = 2;
+        unit.distilled_at = LATER.to_owned();
+        item.id = format!("{unit_id}:v2");
+        let result = during(&|| store.revise_distilled_unit(&unit, &item, "agent"));
+        return (item.id, result);
+    }
+    let result = during(&|| store.commit_distilled_unit(&item, &unit, "agent"));
+    (item.id, result)
+}
+
+fn assert_not_stored(
+    store: &PostgresStore,
+    bank: &str,
+    (id, result): (String, Result<(), AmError>),
+    case: &str,
+) {
+    let stored = store.get_memory_item(bank, &id).unwrap();
+    assert!(stored.is_none(), "{case}: the erased text is stored");
+    let err = result.expect_err("the write is refused");
+    assert_eq!(err.code, ErrorCode::ErasedSubject, "{case}: {err}");
+}
+
+/// The source is a unit of a live subject. An erasure of another subject purges
+/// it under its row lock alone, so no subject lock makes the write wait.
+#[test]
+fn a_unit_built_from_a_unit_being_purged_is_refused() {
+    for write in [StaleWrite::Commit, StaleWrite::Revise] {
+        let (_guard, store) = pg_store();
+        let cited = cited_unit(&store);
+        let sources = [cited.unit_id.clone()];
+        let written = write_from(&store, &cited.bank, &sources, write, |call| {
+            during_an_erasure(&store, &cited, call)
+        });
+        assert_not_stored(&store, &cited.bank, written, &format!("{write:?}"));
+    }
+}
+
+/// An erasure purges the units it finds in no fixed order. A write that waits
+/// for one source holds no other, so the erasure can go on to that one.
+#[test]
+fn a_write_that_waits_for_one_source_holds_no_other() {
+    for (first, second) in [(0, 1), (1, 0)] {
+        let (_guard, store) = pg_store();
+        let (bank, subject) = (unique("b-two"), unique("s-two"));
+        let sources = ["a", "b"].map(|name| {
+            let item = semantic(&bank, &subject, name);
+            store.create_memory_item(&item, "agent").unwrap();
+            item.id
+        });
+        let mut other = connect();
+        let mut tx = other.transaction().unwrap();
+        let holder = session_of(&mut tx);
+        let purge = "UPDATE items SET content_ciphertext = NULL WHERE id = $1";
+        tx.execute(purge, &[&sources[first]]).unwrap();
+        let written = write_from(&store, &bank, &sources, StaleWrite::Commit, |call| {
+            std::thread::scope(|scope| {
+                let writer = scope.spawn(call);
+                let waited = is_waited_for(holder, || writer.is_finished());
+                let purged = tx.execute(purge, &[&sources[second]]);
+                tx.commit().unwrap();
+                let result = writer.join().unwrap();
+                assert!(waited, "the write did not wait");
+                assert_eq!(purged.expect("the purge goes on"), 1);
+                result
+            })
+        });
+        assert_not_stored(&store, &bank, written, &format!("{first} then {second}"));
     }
 }
