@@ -103,9 +103,11 @@ impl Site {
 
     pub(crate) fn execute(&self, sql: &str) {
         match &self.database {
-            Database::Sqlite(path) => rusqlite::Connection::open(path)
-                .and_then(|connection| connection.execute_batch(sql))
-                .expect("run the statement"),
+            Database::Sqlite(path) => {
+                let connection = rusqlite::Connection::open(path).expect("open the store");
+                clio::store::mark_sqlite(&connection).expect("mark the connection");
+                connection.execute_batch(sql).expect("run the statement");
+            }
             Database::Postgres(schema) => schema.execute(sql).expect("run the statement"),
         }
     }

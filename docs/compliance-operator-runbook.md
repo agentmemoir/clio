@@ -135,7 +135,7 @@ clio compliance inventory --copy "$CLIO_EXPORT_ROOT/s1-bundle.json"
 A bank seals the content of a subject with one key slot: a slot of that bank and subject alone, or the shared slot of the subject id, which several banks can use. The evidence for this section is the code and the shipped tests, not a local run.
 
 - The first write of a subject in a bank chooses the key slot of that bank. A bank keeps the shared key when it has no key row of its own for the subject and already holds an item or a belief of the subject, or a sync copy (the stored copy of a sync change) that the server sealed under the shared key, and that key is live. Any other bank gets a slot of that bank and subject.
-- Clio makes no key and refuses the write when the shared key or the key of the bank and subject is destroyed, or closed by an erasure. Before it makes a key for a bank and subject, it also refuses when the erasure journal denies the subject, for the shared key or for this bank, or cannot be read.
+- Clio makes no key and refuses the write when the shared key or the key of the bank and subject is destroyed, or closed by an erasure. Before it makes a key for a bank and subject, it also refuses when the erasure journal denies the subject, for the shared key or for this bank, or cannot be read. That refusal names the erasure journal as its source, because the journal belongs to the deployment and not to one store: every store that uses the same journal file refuses the subject.
 - Data stored before this release keeps the shared key of the subject until it is erased or one of these two cases moves it. In each case Clio seals the data that the bank holds under the shared key again, with the key of that bank and subject:
   - A denial from a sync peer that keeps the shared key live covers a bank that uses that key. The bank moves to a key of its own.
   - A sync copy that the server sealed under the shared key is stored after the bank got a key of its own.
@@ -146,6 +146,8 @@ What an erasure in one bank covers depends on the slot that the bank uses:
 - A slot of the bank and subject: the erasure destroys that key and purges that bank. Other banks keep their data and can still write the subject.
 - The shared slot: the erasure destroys the shared key and covers every bank that uses it. Banks with a slot of their own keep their data.
 
+An erasure of a bank also clears the item content of the subject in that bank that is sealed under another key than the one it destroys. An earlier release can leave such content: it knows the shared key only, so it seals under that key also in a bank that has a key of its own.
+
 These two rules apply to a credential whose banks do not cover every bank that holds the subject. When a bank outside the credential uses a key that the erasure must destroy, the credential gets one fixed refusal.
 
 To erase a subject in every bank, run the erasure from the local CLI, or with a credential whose banks cover every bank that holds the subject. Use [Step 6](#step-6-run-a-confirmed-erasure-retry) or a direct `clio erase`. Such an erasure destroys every key of the subject, also when it names one bank.
@@ -153,6 +155,18 @@ To erase a subject in every bank, run the erasure from the local CLI, or with a 
 A `not_found` answer (`no rows for subject ... in bank`) erased nothing and recorded no denial. It covers only the bank that the erasure ran in, and it is the same for a subject that no bank holds and for a subject that another bank holds. After it, repeat the erasure from each bank that syncs the subject, with a new request id for each bank. Another bank can hold only a sync copy of the subject, and an erasure in this bank does not reach that copy.
 
 A dead letter is a sync change that the store could not apply. Some have no known owner: a triple change whose sender named no subject, or a change that the server sealed as a whole. An erasure of the shared slot blanks all of them in every bank that has no slot of its own for the subject, also in a bank that never held the subject. An erasure of a slot of one bank blanks them in that bank only.
+
+### Upgrading from release 0.3.2
+
+Stop every process of an earlier release that uses the store before you start this release on it: each `clio mcp` server, each `clio sync serve`, and every scheduled command. The upgrade itself needs no other step.
+
+This release marks the database when it opens it, and the key store before it writes to it. After that, release 0.3.2 cannot write subject content to the store and cannot erase in it, so an earlier release cannot use the store again and a downgrade is not possible. An archive that release 0.3.2 made still restores with this release, and sync with a 0.3.2 peer is unchanged.
+
+- A 0.3.2 process that starts on the marked key store refuses every command with `unsupported key store format version 3 (this Clio reads 2)`.
+- A 0.3.2 process that reaches the database another way, such as a server that was still running or one with a key store of its own, gets `a newer Clio release wrote this store; upgrade this Clio to use it` for a write of subject content and for an erasure. No erasure of it answers with success. The refused erasure can leave a denial of the subject in the erasure journal, so run the erasure again with this release.
+- The refusal covers every new and every changed row of the tables with subject content: a restored bundle, a corrected belief context and an item changed in place are refused like a new item. It does not depend on what the row holds. It also covers audit rows, so a command of the old process that only records what it did can fail too.
+- Four things stay open to a 0.3.2 process that reaches the database, so stop it first: it can delete rows; it can write to the search index of the items, which `clio ops reindex` rebuilds; it can write to the tables of settings, bank names, requests, local events, peer actions, and copy and export records, which hold no subject content; and its `clio backup restore` replaces the whole store, on SQLite with the marks.
+- What a 0.3.2 process wrote before this release opened the database stays as it is.
 
 ## Step 6: Run a confirmed erasure retry
 
@@ -166,7 +180,7 @@ Without `--confirm` the tool refuses with `subject_request_retry requires confir
 
 [The key and the erased marker of a bank and subject](#the-key-and-the-erased-marker-of-a-bank-and-subject) says which keys an erasure destroys. A request opened by the local CLI, or by a credential whose banks cover every bank that holds the subject, covers all of those banks, and the retry destroys every key of the subject, one after the other. When one key fails, the request stays in processing; run the same retry again, and it continues with the keys that are left. The answer of the MCP tools lists the banks as `erased_banks`. The retry refuses with `the banks sharing the subject key changed after confirmation` only when a bank starts or stops holding the subject after the request opened; start a new request id to cover the new bank set. As the shipped tests show, a bank that starts to hold the subject while the retry runs also stops it: the refusal is `another bank started to hold the subject, so the erasure does not cover every bank`, and a new request id is needed there too. A request id opened before this release keeps the bank set it recorded then, so it still refuses for a multi-bank subject; start a new request id.
 
-When a retry stops after it destroyed a key, the answer keeps the request in processing and gives the error as `unfinished_reason`. Remove that cause, then run the same retry again.
+When an erasure or a retry stops before every key is destroyed, it is reported as a failure: `clio erase` and `clio compliance request-retry` exit with code 1, and the MCP tools answer `ok: false` with the code `internal`. The answer keeps the request in processing and gives the error as `unfinished_reason`, beside the banks whose key is already destroyed. Remove that cause, then run the same request again. A request that covers a whole bank erases one subject: a retry of it for another subject erases nothing and is reported as a failure too, and that subject needs a new request id. A shared key that never existed in the key store is not counted as a destroyed key.
 
 An erasure that covers every bank also closes the shared key, so a bank that never held the subject cannot start to hold it later: its first write is refused as `erased_subject`. This also applies to a bank that the credential of the erasure does not reach. While another bank still holds the subject, the shared key stays open and that first write is accepted, so a caller that can write to a third bank can learn from the later write whether the erasure covered every bank. The answer to the erasure does not tell it. The shared key is closed on purpose, because an open one would take the erased subject back.
 

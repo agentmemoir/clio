@@ -250,6 +250,65 @@ jobs:
         if: failure()
         run: dmesg --ctime 2>/dev/null | grep -i -E 'out of memory|killed process' | tail -5 || true
 
+  # The tests that run the published binary of release 0.3.2 on a store this
+  # build wrote. They are ignored everywhere else, because they need that
+  # binary. The archive is checked against the digest the release published. A
+  # failure fails this run; the coverage issue does not carry it.
+  older-release:
+    name: release 0.3.2 on a store of this build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg16
+        env:
+          POSTGRES_USER: clio
+          POSTGRES_PASSWORD: clio
+          POSTGRES_DB: clio
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U clio -d clio"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.request_is_pr == 'true' && format('refs/pull/{0}/head', inputs.request_number) || inputs.ref || github.sha }}
+
+      # The same pin the other jobs use.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: 1.100.1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Fetch the clio binary of release 0.3.2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ASSET: clio-x86_64-unknown-linux-musl.tar.gz
+          SHA256: ebcf712be1033e00e53cd6fe6d49d937adfc82b96938c72c4bec59e9139d25f1
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/clio-0.3.2"
+          mkdir -p "$dir"
+          gh release download v0.3.2 --repo "$REPO" --dir "$dir" --pattern "$ASSET"
+          echo "$SHA256  $dir/$ASSET" | sha256sum --check -
+          tar -C "$dir" -xzf "$dir/$ASSET"
+          bin="$dir/clio-x86_64-unknown-linux-musl/clio"
+          "$bin" --version
+          echo "CLIO_V032_BIN=$bin" >> "$GITHUB_ENV"
+
+      - name: Release 0.3.2 on a store of this build
+        run: cargo test --locked -p clio --test bank_key_slots -- --ignored older_release
+
   # One open issue, labelled coverage-full, holds the result of a scheduled run.
   # A request reports on the page that carried the command: a check on the pull
   # request head, or a comment when no progress is visible there.

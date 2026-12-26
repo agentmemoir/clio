@@ -303,11 +303,16 @@ pub(crate) fn run_erasure_steps(
 /// The outcome a retry reports when the committed purge names another subject.
 ///
 /// The action stays pending with no outcome written, and the run used no step,
-/// so the counts stay zero and only the processing status separates it from a
-/// completion.
+/// so the counts stay zero. The processing status and the reason separate it from
+/// a completion.
 fn pending_outcome(args: &EraseArgs<'_>) -> EraseOutcome {
     EraseOutcome {
         status: STATUS_PROCESSING.into(),
+        unfinished_reason: Some(
+            "this request already erased another subject, and nothing was erased for this one; \
+             use a new request id for it"
+                .into(),
+        ),
         ..completed_outcome(args, 0)
     }
 }

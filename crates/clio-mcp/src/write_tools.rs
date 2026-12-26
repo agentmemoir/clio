@@ -126,7 +126,10 @@ fn route(state: &McpState, name: &str, args: &Value, scope: crate::tools_page::T
         }
         other => crate::additive_tools::dispatch_inner(state, other, args, scope),
     };
-    nudge_if_ok(state, tool_result(result))
+    nudge_if_ok(
+        state,
+        crate::subject_request_tools::unfinished_as_failure(tool_result(result)),
+    )
 }
 
 /// Nudge the index sweeper when a mutating tool call was accepted.
