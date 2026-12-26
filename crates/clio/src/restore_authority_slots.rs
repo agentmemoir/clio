@@ -10,6 +10,9 @@
 //! ## Owns
 //! - `KeySlots`: the usable slots and the slot each bank and subject uses
 //! - `KeySlots::facts` and `KeySlots::plain_content_facts`
+//! - The `subject_bank_keys` rows the archive may trust: only a row whose slot
+//!   is its subject's shared slot, or the name the archive's tag makes for the
+//!   pair, ties that slot to the pair
 //!
 //! ## Does not own
 //! - Reading the archive (`restore_authority_sqlite` and
@@ -28,6 +31,7 @@ use clio_compliance::MemberFacts;
 use clio_store::{
     CopyOwner, ERASED_SYNC_PAYLOAD, REFUSED_SYNC_PAYLOAD, dead_letter_subjects, sha256_hex,
 };
+use clio_types::subject_bank_key_slot;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The distinct values of `N` columns of one table. A value is `None` when it
@@ -46,21 +50,55 @@ pub(super) struct KeySlots {
     live: Option<BTreeSet<String>>,
     /// The slot of its own that a bank has for a subject hash.
     own: BTreeMap<(String, String), String>,
+    /// How many `subject_bank_keys` rows of an archive with a key member name
+    /// a slot no write of the archive's own format records: the archive
+    /// proves nothing about them and refuses.
+    untrusted: usize,
 }
 
 impl KeySlots {
     /// The slots of an archive whose usable slots are `live` and whose
-    /// `subject_bank_keys` rows are `rows`: bank id, subject id, slot.
-    pub(super) fn new(salt: &[u8], live: Option<BTreeSet<String>>, rows: Rows<3>) -> Self {
-        let own = rows
-            .into_iter()
-            .filter_map(|[bank, subject, slot]| Some((bank?, subject?, slot?)))
-            .filter(|(_, subject, slot)| subject != slot)
-            .map(|(bank, subject, slot)| {
-                ((bank, sha256_hex(salt, &subject)), sha256_hex(salt, &slot))
-            })
-            .collect();
-        Self { live, own }
+    /// `subject_bank_keys` rows are `rows`: bank id, subject id, slot. `tag` is
+    /// the bank-slot tag of the archive's key store.
+    ///
+    /// A row may name the subject's shared slot, or the name its key store's
+    /// tag makes for the bank and subject: those are the names a write
+    /// records. Every other row names a slot whose owner the archive cannot
+    /// prove, so it is refused through [`Self::untrusted_facts`] instead of
+    /// tying the slot to the pair: a changed archive could otherwise make a
+    /// live key of one subject count as the key of another, or point a bank's
+    /// items at a slot that is not live. An archive with no key member carries
+    /// no tag and no usable key, so its rows are read as before: the facts
+    /// they yield name the bank and subject whatever slot they name.
+    pub(super) fn new(
+        salt: &[u8],
+        live: Option<BTreeSet<String>>,
+        tag: Option<&str>,
+        rows: Rows<3>,
+    ) -> Self {
+        let mut own = BTreeMap::new();
+        let mut untrusted = 0;
+        for [bank, subject, slot] in rows {
+            let (Some(bank), Some(subject), Some(slot)) = (bank, subject, slot) else {
+                continue;
+            };
+            if live.is_some() && !names_own_slot(tag, &bank, &subject, &slot) {
+                untrusted += 1;
+            } else if subject != slot {
+                own.insert((bank, sha256_hex(salt, &subject)), sha256_hex(salt, &slot));
+            }
+        }
+        Self {
+            live,
+            own,
+            untrusted,
+        }
+    }
+
+    /// One [`MemberFacts::Unknown`] per `subject_bank_keys` row that names no
+    /// slot of its bank and subject.
+    pub(super) fn untrusted_facts(&self) -> Vec<MemberFacts> {
+        vec![MemberFacts::Unknown; self.untrusted]
     }
 
     /// The banks and subjects that have `slot` as a slot of their own.
@@ -179,6 +217,14 @@ impl KeySlots {
     }
 }
 
+/// Whether a `subject_bank_keys` row may name `slot` for its bank and subject:
+/// the subject's shared slot, or the name the key store whose tag is `tag`
+/// makes for the pair. Those are the names a write records, so every other
+/// name is one the archive's own format never wrote.
+fn names_own_slot(tag: Option<&str>, bank: &str, subject: &str, slot: &str) -> bool {
+    slot == subject || tag.is_some_and(|tag| slot == subject_bank_key_slot(tag, bank, subject))
+}
+
 /// Whether a stored sync payload is more than the marker of a blanked one.
 pub(super) fn holds_content(payload: &str) -> bool {
     !["", ERASED_SYNC_PAYLOAD, REFUSED_SYNC_PAYLOAD].contains(&payload)
@@ -195,3 +241,7 @@ pub(super) fn unowned_bank([bank, owner, kind]: [Option<String>; 3]) -> Option<S
 #[cfg(test)]
 #[path = "restore_authority_slots_tests.rs"]
 mod restore_authority_slots_tests;
+
+#[cfg(test)]
+#[path = "restore_authority_slots_refusal_tests.rs"]
+mod restore_authority_slots_refusal_tests;

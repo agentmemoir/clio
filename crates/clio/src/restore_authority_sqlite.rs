@@ -10,6 +10,8 @@
 //! ## Owns
 //! - `sqlite_slot_rows`, `classify_sqlite_payload`, `classify_key_store`, and
 //!   `live_key_hashes`
+//! - The bank-slot tag a key store records, and whether a payload carries the
+//!   `subject_bank_keys` table
 //! - The read-only SQLite reader `sqlite_rows`, `column_present`, and
 //!   `column_exists`
 //!
@@ -33,7 +35,7 @@ use super::{
 use clio_backup::ExtractedMember;
 use clio_compliance::MemberFacts;
 use clio_store::{STORE_BUSY_TIMEOUT, sha256_hex};
-use clio_types::{AmError, ErrorCode, names_subject_bank_slot};
+use clio_types::{AmError, ErrorCode, names_any_subject_bank_slot, names_subject_bank_slot};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -171,28 +173,52 @@ pub(super) fn live_key_hashes(
     ))
 }
 
+/// The bank-slot tag of the archive's key store, or `None` when the archive
+/// carries no key member or its key store records none. The tag names the
+/// slots of a bank and subject that the key store itself made.
+pub(super) fn key_store_tag(
+    key: Option<&ExtractedMember>,
+) -> Result<Option<String>, ClassifyRefusal> {
+    let Some(key) = key else {
+        return Ok(None);
+    };
+    Ok(
+        sqlite_rows(key.file.path(), "meta", ["value"], "key = 'bank_slot_tag'")?
+            .into_iter()
+            .flatten()
+            .flatten()
+            .next(),
+    )
+}
+
+/// Whether the payload carries the `subject_bank_keys` table, the marker of a
+/// store whose writes refuse every id with the shape of a pair slot name.
+pub(super) fn sqlite_has_slot_table(payload: &Path) -> Result<bool, ClassifyRefusal> {
+    column_present(payload, SUBJECT_BANK_KEYS_TABLE, SLOT_COLUMN)
+}
+
 /// Classify the archive's key member: the facts of every key slot.
 ///
 /// A slot that a `subject_bank_keys` row names belongs to the bank and subject
 /// of that row. A slot whose name this key store made for a bank and subject,
 /// with no row, cannot be tied to a denial, so it is [`MemberFacts::Unknown`].
-/// The name must carry the store's own random tag: a released store may hold a
-/// subject whose id only looks like such a name. Every other slot is the shared
-/// slot of the subject it is named by.
+/// The name must carry the store's own random tag, because a released store
+/// may hold a subject whose id only looks like such a name; a store whose
+/// writes refuse every id of that shape cannot have recorded one as a subject
+/// either, so a name of that shape under any tag is refused the same way when
+/// the archive carries the `subject_bank_keys` table. Every other slot is the
+/// shared slot of the subject it is named by.
 pub(super) fn classify_key_store(
     salt: &[u8],
     key: Option<&ExtractedMember>,
+    tag: Option<&str>,
+    has_slot_table: bool,
     slots: &KeySlots,
 ) -> Result<Vec<MemberFacts>, ClassifyRefusal> {
     let Some(key) = key else {
         return Ok(vec![MemberFacts::None]);
     };
     let path = key.file.path();
-    let tag = sqlite_rows(path, "meta", ["value"], "key = 'bank_slot_tag'")?
-        .into_iter()
-        .flatten()
-        .flatten()
-        .next();
     let owners = slots.owners();
     let mut references = BTreeSet::new();
     let mut unknown = Vec::new();
@@ -204,9 +230,10 @@ pub(super) fn classify_key_store(
         let slot = sha256_hex(salt, &id);
         if let Some(pairs) = owners.get(slot.as_str()) {
             references.extend(pairs.iter().cloned());
-        } else if tag
-            .as_ref()
-            .is_some_and(|tag| names_subject_bank_slot(tag, &id))
+        } else if (has_slot_table && names_any_subject_bank_slot(&id))
+            || tag
+                .as_ref()
+                .is_some_and(|tag| names_subject_bank_slot(tag, &id))
         {
             unknown.push(MemberFacts::Unknown);
         } else {
@@ -326,6 +353,10 @@ fn column_exists(
 #[cfg(test)]
 #[path = "restore_authority_sqlite_tests.rs"]
 mod restore_authority_sqlite_tests;
+
+#[cfg(test)]
+#[path = "restore_authority_sqlite_slot_name_tests.rs"]
+mod restore_authority_sqlite_slot_name_tests;
 
 /// The refusal for a SQLite read failure, naming the table it was reading.
 fn sqlite_error(path: &Path, table: &str, error: &rusqlite::Error) -> ClassifyRefusal {

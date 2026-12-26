@@ -7,7 +7,8 @@
 //! and for turning the subject columns of its dump tables into membership facts.
 //!
 //! ## Owns
-//! - `read_dump_meta`, `table_named`, `dump_slot_rows`, and `classify_dump_table`
+//! - `read_dump_meta`, `table_named`, `has_slot_table`, `dump_slot_rows`, and
+//!   `classify_dump_table`
 //!
 //! ## Does not own
 //! - The archive's classification as a whole (`restore_authority` owns that)
@@ -51,6 +52,13 @@ pub(super) fn table_named<'a>(
     member: &str,
 ) -> Option<&'a clio_backup::dump_meta::DumpTable> {
     meta.tables.iter().find(|table| table.member == member)
+}
+
+/// Whether the dump carries the `subject_bank_keys` table.
+pub(super) fn has_slot_table(meta: &clio_backup::dump_meta::DumpMeta) -> bool {
+    meta.tables
+        .iter()
+        .any(|table| table.table == SUBJECT_BANK_KEYS_TABLE)
 }
 
 /// The `subject_bank_keys` rows of a dump: bank id, subject id, slot. A dump of

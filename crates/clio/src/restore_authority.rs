@@ -60,7 +60,8 @@ mod restore_authority_slots;
 use restore_authority_dump::{classify_dump_table, dump_slot_rows, read_dump_meta, table_named};
 use restore_authority_slots::KeySlots;
 use restore_authority_sqlite::{
-    classify_key_store, classify_sqlite_payload, live_key_hashes, sqlite_slot_rows,
+    classify_key_store, classify_sqlite_payload, key_store_tag, live_key_hashes,
+    sqlite_has_slot_table, sqlite_slot_rows,
 };
 
 /// The payload table holding one-way subject hashes.
@@ -221,8 +222,9 @@ impl From<AmError> for ClassifyRefusal {
 ///   the subject columns of the three subject tables;
 /// - the key member names the bank and subject of every slot a
 ///   `subject_bank_keys` row names, and the hashed subject id of every shared
-///   slot; a slot made for a bank and subject without a row is
-///   [`MemberFacts::Unknown`];
+///   slot; a row that names neither the subject's shared slot nor a slot the
+///   archive's tag made for the pair, and a slot made for a bank and subject
+///   without a row, are [`MemberFacts::Unknown`];
 /// - any other member is [`MemberFacts::Unknown`] and is never skipped.
 ///
 /// A reference is [`MemberFacts::LiveKey`] when the archive's own key store
@@ -277,11 +279,16 @@ pub fn classify_archive(
     // A reference to a slot that still holds a usable key is not content-free:
     // restoring the archive would make it readable.
     let live = live_key_hashes(salt, extracted.key.as_ref())?;
+    let tag = key_store_tag(extracted.key.as_ref())?;
+    let has_slot_table = match &meta {
+        None => sqlite_has_slot_table(extracted.payload.file.path())?,
+        Some(meta) => restore_authority_dump::has_slot_table(meta),
+    };
     let slot_rows = match &meta {
         None => sqlite_slot_rows(extracted.payload.file.path())?,
         Some(meta) => dump_slot_rows(meta, &extracted)?,
     };
-    let slots = KeySlots::new(salt, live, slot_rows);
+    let slots = KeySlots::new(salt, live, tag.as_deref(), slot_rows);
 
     // The manifest records only a size for the key member, so the digest is
     // captured here and re-proved against the plan's own extraction before
@@ -315,13 +322,22 @@ pub fn classify_archive(
         } else if manifest.keys.carries_key_member()
             && manifest.keys.member.as_deref() == Some(name.as_str())
         {
-            members.extend(classify_key_store(salt, extracted.key.as_ref(), &slots)?);
+            members.extend(classify_key_store(
+                salt,
+                extracted.key.as_ref(),
+                tag.as_deref(),
+                has_slot_table,
+                &slots,
+            )?);
         } else if let Some(table) = meta.as_ref().and_then(|meta| table_named(meta, &name)) {
             members.extend(classify_dump_table(salt, table, &extracted, &slots)?);
         } else {
             members.push(MemberFacts::Unknown);
         }
     }
+    // A `subject_bank_keys` row that names no slot of its pair refuses the
+    // archive: no write of its own format recorded it.
+    members.extend(slots.untrusted_facts());
     Ok(ClassifiedArchive {
         claim,
         members,

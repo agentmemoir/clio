@@ -80,6 +80,19 @@ pub fn names_subject_bank_slot(tag: &str, id: &str) -> bool {
     starts_with_ignore_case(id, &head) && is_pair(&id[head.len()..])
 }
 
+/// True when `id` has the shape of a slot name of a bank and subject in any
+/// key store, its prefix in any letter case.
+///
+/// Unlike [`names_subject_bank_slot`] it takes no tag, so it matches a name
+/// under any store's tag. The archive classifier uses it to refuse a key-store
+/// slot of a store whose writes refuse every id of this shape: such a store
+/// cannot have recorded the name as a subject, so only a slot of a bank and
+/// subject carries it.
+#[must_use]
+pub fn names_any_subject_bank_slot(id: &str) -> bool {
+    is_pair_slot_name(id)
+}
+
 /// True when `id` starts with `head` in any letter case, so no subject id
 /// differs from a slot name by letter case alone.
 fn starts_with_ignore_case(id: &str, head: &str) -> bool {

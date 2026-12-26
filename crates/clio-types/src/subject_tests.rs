@@ -8,7 +8,8 @@
 //! ## Owns
 //! - Coverage for `validate_subject_id`, `validate_erasure_subject_id`,
 //!   `validate_key_slot`, `bank_key_slot`, `names_bank_slot`,
-//!   `subject_bank_key_slot`, and `names_subject_bank_slot`
+//!   `subject_bank_key_slot`, `names_subject_bank_slot`, and
+//!   `names_any_subject_bank_slot`
 //!
 //! ## Does not own
 //! - The records that call it (their own tests)
@@ -19,8 +20,8 @@
 
 use super::{
     BANK_KEY_SLOT_PREFIX, BLIND_INDEX_KEY_SUBJECT, SUBJECT_BANK_KEY_SLOT_PREFIX, bank_key_slot,
-    names_bank_slot, names_subject_bank_slot, subject_bank_key_slot, validate_erasure_subject_id,
-    validate_key_slot, validate_subject_id,
+    names_any_subject_bank_slot, names_bank_slot, names_subject_bank_slot, subject_bank_key_slot,
+    validate_erasure_subject_id, validate_key_slot, validate_subject_id,
 };
 use crate::ErrorCode;
 
@@ -158,6 +159,28 @@ fn only_a_slot_with_the_store_tag_names_its_pair_slot() {
         "alice".to_owned(),
     ] {
         assert!(!names_subject_bank_slot("t1", &other), "{other:?}");
+    }
+}
+
+/// A slot name under any store's tag has the pair shape, whatever tag it
+/// carries, while a subject id that only starts with the prefix stays outside
+/// it: the archive classifier refuses only the full shape.
+#[test]
+fn any_subject_bank_slot_name_has_the_pair_shape() {
+    let own = subject_bank_key_slot("t1", "bank-a", "alice");
+    assert!(names_any_subject_bank_slot(&own));
+    assert!(names_any_subject_bank_slot(&own.to_uppercase()));
+    // The tag is not the store's: the shape is what the classifier checks.
+    assert!(names_any_subject_bank_slot(&subject_bank_key_slot(
+        "t2", "bank-a", "alice"
+    )));
+    for other in [
+        bank_key_slot("t1", "bank-a"),
+        SUBJECT_BANK_KEY_SLOT_PREFIX.to_owned() + "bank-a",
+        SUBJECT_BANK_KEY_SLOT_PREFIX.to_owned() + "t1:1:bank: ",
+        "alice".to_owned(),
+    ] {
+        assert!(!names_any_subject_bank_slot(&other), "{other:?}");
     }
 }
 

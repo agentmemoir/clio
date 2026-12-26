@@ -23,7 +23,7 @@
 
 use super::super::classify_archive;
 use super::super::restore_authority_test_support::{
-    Scratch, build_postgres_archive, deployment_salt, empty_key_store, journal_denying,
+    Scratch, build_postgres_archive, deployment_salt, empty_key_store, journal_denying, sqlite_file,
 };
 use clio_compliance::MemberFacts;
 
@@ -244,6 +244,51 @@ fn a_postgres_dead_letter_table_without_its_envelope_column_is_refused() {
     );
 
     assert!(classify_archive(&salt, &built.path, &built.manifest).is_err());
+}
+
+/// A `subject_bank_keys` row that names a slot neither the subject's shared
+/// slot nor the name the archive's tag makes for the pair is an unknown
+/// member: no write of the archive's own format records such a row, and a
+/// changed dump could otherwise divert a live key.
+#[test]
+fn a_postgres_row_that_names_no_slot_of_its_pair_is_an_unknown_member() {
+    let scratch = Scratch::new("postgres-row-untrusted");
+    let salt = deployment_salt(&scratch);
+    let slot = clio_types::subject_bank_key_slot("tag-1", "a", "s");
+    let rows = format!("a\ts\t{slot}\nb\tt\tjunk\n");
+    let key = scratch.join("keys.kms.db");
+    sqlite_file(
+        &key,
+        &[
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)",
+            "INSERT INTO meta VALUES ('bank_slot_tag', 'tag-1')",
+            "CREATE TABLE slots (subject_id TEXT PRIMARY KEY, version INTEGER, key_b64 TEXT)",
+            &format!("INSERT INTO slots VALUES ('{slot}', 1, 'AAAA')"),
+        ],
+    );
+    let built = build_postgres_archive(
+        &scratch,
+        &[(
+            "subject_bank_keys",
+            &["bank_id", "subject_id", "slot"],
+            rows.as_bytes(),
+        )],
+        Some(&key),
+        &salt,
+    );
+
+    let classified = classify_archive(&salt, &built.path, &built.manifest).expect("classify");
+
+    assert_eq!(
+        classified
+            .members
+            .iter()
+            .filter(|member| matches!(member, MemberFacts::Unknown))
+            .count(),
+        1,
+        "the junk row is refused and the pair row is not: {:?}",
+        classified.members
+    );
 }
 
 /// The owner column names the subject of a sealed sync copy in either table. A

@@ -1,0 +1,1 @@
+The guarded-restore authority check no longer trusts what an archive claims about its key slots on its own: a subject-bank-key row that names a slot no write of the archive's format records, a bank-and-subject slot whose name carries no key-store tag or another store's tag, and a sync copy with no recorded owner that a bank's denial reaches are each refused instead of admitted.
