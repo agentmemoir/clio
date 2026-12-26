@@ -161,7 +161,7 @@ Stop every process of an earlier release that uses the store before you start th
 This release marks the database when it opens it, and the key store before it writes to it. After that, release 0.3.2 cannot write subject content to the store and cannot erase in it, so an earlier release cannot use the store again and a downgrade is not possible. An archive that release 0.3.2 made still restores with this release, and sync with a 0.3.2 peer is unchanged.
 
 - A 0.3.2 process that starts on the marked key store refuses every command with `unsupported key store format version 3 (this Clio reads 2)`.
-- A 0.3.2 process that reaches the database another way, such as a server that was still running or one with a key store of its own, gets `a newer Clio release wrote this store; upgrade this Clio to use it` for a write of new subject content and for an erasure. No erasure of it answers with success.
+- A 0.3.2 process that reaches the database another way, such as a server that was still running or one with a key store of its own, gets `a newer Clio release wrote this store; upgrade this Clio to use it` for a write of new subject content and for an erasure. No erasure of it answers with success. The refused erasure can leave a denial of the subject in the erasure journal, so run the erasure again with this release.
 - One gap is left: a 0.3.2 server that is still running can change an item in place that it could already read. The database cannot tell that write from one of this release. An erasure by this release clears such content, as described above, but stop the old process first.
 
 ## Step 6: Run a confirmed erasure retry

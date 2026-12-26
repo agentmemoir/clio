@@ -164,7 +164,8 @@ fn a_started_release_refuses_the_store(backend: Backend) {
 
 /// A server of the release that was running before this build wrote a key of the
 /// bank answers a write and an erasure of the subject with an error, and the
-/// content of the subject still reads.
+/// content of the subject still reads. An erasure by this build then finishes,
+/// although the refused one left its denial in the erasure journal.
 fn a_running_release_server_gets_errors(backend: Backend) {
     let (site, release) = store_of_the_release(backend, "older-running");
     let server = site.server_of(&release, Own::Nothing, A);
@@ -183,6 +184,8 @@ fn a_running_release_server_gets_errors(backend: Backend) {
         assert!(answer["code"].is_string(), "{answer}");
     }
     assert!(site.reads(A));
+    site.erase_as_owner(A);
+    assert!(!site.reads(A));
 }
 
 #[test]
