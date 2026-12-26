@@ -32,7 +32,8 @@ use clio_types::{AmError, Bank, ErrorCode, OpContext};
 /// Erase the subject for a request that covers `banks`.
 ///
 /// Each slot gets its own denial, marker, key destruction and ledger rows, and the
-/// store is asked about every slot before the first denial. A slot
+/// store is asked about every slot before the first denial, so an erasure that is
+/// refused or finds nothing leaves the journal as it was. A slot
 /// this request already finished is not erased again. A failure stops the run:
 /// the finished slots stay finished, and the outcome is `PROCESSING` when there
 /// is one, or when a key is lost already, so the caller retries. The
@@ -84,17 +85,32 @@ pub(crate) fn erase_covered(
             "a key slot of one bank cannot be erased without the name of the bank",
         ));
     }
-    // A denial cannot be taken back, so what the store would refuse now is refused
-    // before the first one. The store checks again when it erases.
+    // A denial cannot be taken back, so what the store would refuse or not find now
+    // is answered before the first one. The store checks again when it erases.
     let shared = plan.close_shared.then_some((args.subject_id, Some(banks)));
     let slots = plan
         .slots
         .iter()
         .map(|held| (held.slot.as_str(), confirmed));
-    for (slot, banks) in shared.into_iter().chain(slots) {
-        if let Err(err) = args.store.check_erasure(args.subject_id, slot, banks) {
-            return unfinished(args, None, key_lost(args, &plan), err);
-        }
+    let request_bank = args.ctx.bank.as_str();
+    let checked = shared
+        .into_iter()
+        .chain(slots)
+        .try_for_each(|(slot, banks)| args.store.check_erasure(args.subject_id, slot, banks))
+        .and_then(|()| {
+            // An erasure of every slot marks the shared one, so it always has one
+            // to erase.
+            let found = |held: &SubjectBankSlot| {
+                args.store
+                    .check_found(&held.bank_id, args.subject_id, request_bank)
+            };
+            plan.slots
+                .iter()
+                .filter(|_| !plan.close_shared)
+                .try_for_each(found)
+        });
+    if let Err(err) = checked {
+        return unfinished(args, None, key_lost(args, &plan), err);
     }
     let mut shared_lost = plan.shared_destroyed;
     if plan.close_shared {
@@ -111,7 +127,6 @@ pub(crate) fn erase_covered(
             return unfinished(args, None, shared_lost, err);
         }
     }
-    let request_bank = args.ctx.bank.as_str();
     let mut total: Option<EraseOutcome> = None;
     for held in &plan.slots {
         let ctx = bank_ctx(args, held);

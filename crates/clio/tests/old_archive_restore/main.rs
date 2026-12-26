@@ -26,6 +26,7 @@
 //! primitives it measures.
 
 mod bank_slots;
+mod bank_slots_released;
 mod guard_cli;
 mod guard_cli_erase_route;
 mod guard_cli_erasure;

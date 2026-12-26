@@ -67,6 +67,20 @@ pub fn tombstone_salt_at(journal_path: &Path) -> Result<Vec<u8>, AmError> {
     resolve_salt(std::env::var(SALT_ENV).ok().as_deref(), journal_path)
 }
 
+/// The deployment tombstone salt for the journal at `journal_path`, or `None`
+/// when the deployment has none yet. Unlike [`tombstone_salt_at`] it writes
+/// nothing, so a command that only reads can call it.
+///
+/// # Errors
+/// The override is set but blank or shorter than thirty-two bytes, or an
+/// existing sidecar is refused or holds anything but thirty-two bytes.
+pub fn existing_tombstone_salt_at(journal_path: &Path) -> Result<Option<Vec<u8>>, AmError> {
+    match std::env::var(SALT_ENV).ok() {
+        Some(value) => configured_salt(&value).map(Some),
+        None => read_salt(&salt_path(journal_path)),
+    }
+}
+
 /// A non-reversible fingerprint of the deployment salt `journal_path` resolves.
 ///
 /// # Errors

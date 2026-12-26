@@ -11,6 +11,7 @@
 //!   is the `backup verify` registry record's)
 //! - Both views stating the archive's backend, snapshot method, consistency,
 //!   and store schema alongside the per-member verdict
+//! - Failing the verdict when the restore guard refuses what the archive carries
 //! - Id resolution, including the closest-id hint for an unknown id
 //! - The refusals for flags and backends this build cannot honor
 //!
@@ -18,6 +19,7 @@
 //! - Reading members and comparing digests (see `clio-backup`'s `verify`)
 //! - The store's integrity check (see `clio-store`; it is called, not
 //!   reimplemented)
+//! - The restore guard's answer (see `backup_verify_restore_guard`)
 //! - Directory resolution (see `backup_cli`)
 //!
 //! ## Boundary
@@ -28,6 +30,7 @@
 //! Keep this module focused on the `verify` command.
 
 use crate::backup_cli::resolve_backup_dir;
+use crate::backup_verify_restore_guard::{self, RestoreGuardCheck};
 use crate::cli_args::{self, FlagSpec, ParsedArgs};
 use crate::cli_error::{CliError, EXIT_OK, EXIT_OPERATIONAL};
 use crate::cli_help_usage;
@@ -84,8 +87,21 @@ pub(crate) fn run(
     let archive = backup.path.join(clio_backup::archive_file_name(&id));
     match verify(&archive) {
         Ok(report) => {
-            emit(io, mode, &payload(&report), &render(&report));
-            if report.ok {
+            // A restore checks the digests first, so the guard's answer means
+            // nothing for an archive that already failed them.
+            let guard = if report.ok {
+                backup_verify_restore_guard::check(io.env, &archive)
+            } else {
+                RestoreGuardCheck::NotChecked("the archive failed its own checks".to_owned())
+            };
+            let ok = report.ok && !guard.is_refused();
+            emit(
+                io,
+                mode,
+                &payload(&report, &guard, ok),
+                &render(&report, &guard, ok),
+            );
+            if ok {
                 ExitCode::from(EXIT_OK)
             } else {
                 ExitCode::from(EXIT_OPERATIONAL)
@@ -208,9 +224,13 @@ fn resolve_id(parsed: &ParsedArgs, rows: &[SnapshotRow]) -> Result<String, CliEr
 /// archive's own manifest, so a report always states which store it read and
 /// how that store was copied — a pass with no method is a pass nobody can
 /// weigh.
-fn payload(report: &VerifyReport) -> Value {
+fn payload(report: &VerifyReport, guard: &RestoreGuardCheck, ok: bool) -> Value {
+    let mut failed = report.failed();
+    if guard.is_refused() {
+        failed.push("restore guard");
+    }
     json!({
-        "ok": report.ok,
+        "ok": ok,
         "snapshot_id": report.id,
         "path": report.path.display().to_string(),
         "created_at": report.created_at,
@@ -220,19 +240,20 @@ fn payload(report: &VerifyReport) -> Value {
         "schema": report.store_schema,
         "counts_complete": report.counts_complete,
         "unlisted_members": report.unlisted,
-        "failed": report.failed(),
+        "failed": failed,
         "members": report.members,
+        "restore_guard": guard.payload(),
     })
 }
 
 /// The human verdict: the id and the path, a line naming the backend, the
 /// method, and the schema (when the backend has one), then one line per member
-/// check.
+/// check, then the restore guard's answer.
 ///
 /// The archive's own facts come first, so a text-mode pass says what the JSON
 /// does rather than leaving the operator to open the archive to learn which
 /// store was read and how it was copied.
-fn render(report: &VerifyReport) -> String {
+fn render(report: &VerifyReport, guard: &RestoreGuardCheck, ok: bool) -> String {
     let schema = report
         .store_schema
         .as_deref()
@@ -242,7 +263,7 @@ fn render(report: &VerifyReport) -> String {
             "verify {} ({}) {}",
             report.id,
             report.path.display(),
-            if report.ok { "ok" } else { "FAILED" }
+            if ok { "ok" } else { "FAILED" }
         ),
         format!(
             "  {} snapshot · method {} · {}{schema}",
@@ -257,6 +278,7 @@ fn render(report: &VerifyReport) -> String {
             check.detail
         ));
     }
+    lines.push(guard.render());
     lines.join("\n")
 }
 
