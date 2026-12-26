@@ -113,10 +113,11 @@ pub fn member_name(ordinal: usize, table: &str) -> Result<String, AmError> {
     Ok(name)
 }
 
-/// Tables added since a release, one group for each release that added them.
-/// An archive of an older release carries no table of a group, and a restore
-/// of it leaves those tables empty: the source store had no rows in them. An
-/// archive that carries only some tables of a group matches no release.
+/// Tables added since a release, one group for each release that added them,
+/// oldest first. An archive from before a group carries no table of it or of a
+/// later group, and a restore of it leaves those tables empty: the source store
+/// had no rows in them. Any other archive that lacks one of these tables matches
+/// no release.
 const TABLES_ADDED_SINCE_A_RELEASE: &[&[&str]] = &[
     // v0.2.0: local events, subject requests and copies, exports, peer denials
     // and the reserved erasure slots.
@@ -137,11 +138,14 @@ const TABLES_ADDED_SINCE_A_RELEASE: &[&[&str]] = &[
 ];
 
 /// Whether `table` is newer than the archive: the archive carries no table
-/// that was added together with it.
+/// that was added together with it or later.
 fn added_after_the_archive(table: &str, archive: &[&str]) -> bool {
-    TABLES_ADDED_SINCE_A_RELEASE
-        .iter()
-        .any(|group| group.contains(&table) && !group.iter().any(|added| archive.contains(added)))
+    let groups = TABLES_ADDED_SINCE_A_RELEASE;
+    let Some(first) = groups.iter().position(|group| group.contains(&table)) else {
+        return false;
+    };
+    let since = groups[first..].concat();
+    !since.iter().any(|added| archive.contains(added))
 }
 
 /// Compare the archive's table set with the target's discovered set.
