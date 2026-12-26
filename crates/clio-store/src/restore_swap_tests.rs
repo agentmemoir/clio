@@ -58,6 +58,7 @@ pub(crate) fn populated_store(path: &Path, rows: u32) {
     let store = SqliteStore::open(path, kms).expect("open a file-backed store");
     drop(store);
     let conn = Connection::open(path).expect("open the store file");
+    crate::mark_sqlite(&conn).expect("mark the connection");
     for index in 0..rows {
         conn.execute(
             "INSERT INTO items (id, bank_id, kind, epistemic_kind, content_ciphertext,

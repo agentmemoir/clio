@@ -72,7 +72,16 @@ fn refuse_denied(denial: &DenialCheck, bank_id: &str, subject_id: &str) -> Resul
     for bank in [None, Some(bank_id)] {
         match denial(subject_id, bank) {
             DenialVerdict::Clear => {}
-            DenialVerdict::Denied => return Err(shredded_subject_err(subject_id)),
+            DenialVerdict::Denied => {
+                return Err(AmError::new(
+                    ErrorCode::ErasedSubject,
+                    format!(
+                        "the erasure journal of this deployment records an erasure of subject \
+                         `{subject_id}`, so no key is created for it; every store that uses \
+                         this journal refuses the subject"
+                    ),
+                ));
+            }
             DenialVerdict::AuthorityUnavailable => {
                 return Err(AmError::new(
                     ErrorCode::ConfigCorrupt,

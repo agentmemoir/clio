@@ -51,7 +51,8 @@ pub(crate) fn require_sealing_key_store(
 }
 
 /// Destroy the key in `slot` and prove it is gone. `key_destroyed` tells the
-/// caller of the loss, also when this returns an error.
+/// caller of the loss, also when this returns an error. A slot the key store
+/// never held loses no key: closing it only records that it stays empty.
 ///
 /// A KMS may refuse an already destroyed key, so a destroy error is tolerated
 /// only when the slot was marked shredded by an earlier attempt or by the erasure
@@ -66,9 +67,11 @@ pub(crate) fn destroy_slot(
     already_shredded: bool,
     key_destroyed: &mut bool,
 ) -> Result<(), AmError> {
+    // An unreadable key store counts as a held key, so no loss goes unreported.
+    let held = kms.dek_held(slot).unwrap_or(true);
     let destroyed = kms.destroy_dek(slot);
     let key_gone = matches!(kms.dek_destroyed(slot), Ok(true));
-    *key_destroyed = key_gone;
+    *key_destroyed = key_gone && held;
     match destroyed {
         Err(err) if !(already_shredded && key_gone) => Err(err),
         Ok(()) if !key_gone => Err(AmError::new(
@@ -104,5 +107,14 @@ mod tests {
             assert!(key_destroyed);
         }
         assert!(kms.dek_destroyed("slot").unwrap());
+    }
+
+    #[test]
+    fn closing_a_slot_that_never_held_a_key_loses_no_key() {
+        let kms = LocalDevKms::new();
+        let mut key_destroyed = true;
+        destroy_slot(&kms, "slot", false, &mut key_destroyed).unwrap();
+        assert!(!key_destroyed, "no key was held, so none is lost");
+        assert!(kms.dek_destroyed("slot").unwrap(), "the slot stays closed");
     }
 }

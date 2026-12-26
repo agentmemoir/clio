@@ -28,11 +28,15 @@ use crate::mcp_http_token_file_support::{Server, bearer, call, post};
 use crate::sync_wire_support::peer::{ServedPeer, shared_key_file};
 use crate::sync_wire_support::{NodeDir, TOKEN, clio, json_stdout, write_credential_store_for};
 use clio::store::shared_slot_test_support::{RELEASED_SCHEMA, on_shared_slot};
-use clio::store::{ScopedSchema, connect_postgres, lock_pg_test};
+use clio::store::{ScopedSchema, connect_postgres, lock_pg_test, mark_sqlite};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+
+#[path = "site_older.rs"]
+mod older;
+pub use older::Own;
 
 pub const A: &str = "bank-a";
 pub const B: &str = "bank-b";
@@ -102,9 +106,11 @@ impl Site {
 
     pub fn execute(&self, sql: &str) {
         match &self.database {
-            Database::Sqlite(path) => rusqlite::Connection::open(path)
-                .and_then(|connection| connection.execute_batch(sql))
-                .expect("run the statement"),
+            Database::Sqlite(path) => {
+                let connection = rusqlite::Connection::open(path).expect("open the store");
+                mark_sqlite(&connection).expect("mark the connection");
+                connection.execute_batch(sql).expect("run the statement");
+            }
             Database::Postgres(schema) => schema.execute(sql).expect("run the statement"),
         }
     }
@@ -155,6 +161,13 @@ impl Site {
             envelope["subject_id"].as_str().expect("a slot").to_owned()
         })
         .collect()
+    }
+
+    /// Run a statement on the key store.
+    pub fn execute_on_keys(&self, sql: &str) {
+        rusqlite::Connection::open(self.dir.db("clio.kms.json"))
+            .and_then(|keys| keys.execute_batch(sql))
+            .expect("run the statement on the key store");
     }
 
     /// The number of key slots in the key store.
