@@ -34,7 +34,6 @@
 
 use crate::erase::EraseArgs;
 use crate::erasure_reconcile::{ErasureRetryEnv, reconcile_request_actions};
-use crate::erasure_step_probe::{committed_effects, erased_banks};
 use crate::local_review::{LocalReviewPage, LocalReviewQuery, authorize, review_local_events};
 use crate::subject_peer::{derived_peer_states, record_disposition, snapshot_peers};
 use crate::subject_request::{
@@ -43,7 +42,7 @@ use crate::subject_request::{
     VerificationResult,
 };
 use crate::subject_request_events::{ClosureBlock, accept_closure};
-use crate::subject_request_report::report_of;
+use crate::subject_request_report::{read_retry, report_of, report_retry};
 use crate::subject_request_scope_gate::{require_open_bank, require_scope_bank};
 use crate::subject_request_store_wiring::{
     closure_inputs, copy_row_closure_facts, erase_from_durable_store, peer_row_closure_facts,
@@ -232,6 +231,7 @@ pub fn close(
 ///
 /// `effects_before`/`effects_after` are committed erasure tombstones of
 /// `live_banks` read around the retry; `action_id` names the action while it was pending.
+/// A failure after a key is destroyed is a report with an `unfinished_reason`.
 pub fn retry_erasure(
     env: &SubjectRequestEnv<'_>,
     ctx: &OpContext,
@@ -240,11 +240,8 @@ pub fn retry_erasure(
     live_banks: &[String],
 ) -> Result<RetryReport, AmError> {
     authorize(ctx.actor)?;
-    scoped(env, ctx, request_id, "subject_request_retry")?;
-    let action = crate::erasure_retry::erasure_action_id(request_id);
-    let pending = env.events.pending_actions()?;
-    let action_id = pending.into_iter().find(|id| *id == action);
-    let effects_before = committed_effects(args.store, live_banks, request_id)?;
+    let record = scoped(env, ctx, request_id, "subject_request_retry")?;
+    let before = read_retry(env, &record, args, live_banks)?;
     let outcome = erase_from_durable_store(
         env.durable,
         env.events,
@@ -253,14 +250,9 @@ pub fn retry_erasure(
         args,
         live_banks,
     )?;
-    Ok(RetryReport {
-        report: report_of(env, &load_record(env, request_id)?)?,
-        action_id,
-        effects_before,
-        effects_after: committed_effects(args.store, live_banks, request_id)?,
-        erased_banks: erased_banks(args.store, live_banks, args.subject_id)?,
-        unfinished_reason: outcome.unfinished_reason,
-    })
+    let after =
+        load_record(env, request_id).and_then(|record| read_retry(env, &record, args, live_banks));
+    report_retry(before, outcome, after)
 }
 
 /// Reconcile the pending actions a restart left for this request, then report it.
@@ -426,6 +418,10 @@ mod subject_request_service_tests;
 #[cfg(test)]
 #[path = "subject_request_service_pg_tests.rs"]
 mod subject_request_service_pg_tests;
+
+#[cfg(test)]
+#[path = "subject_request_service_lost_session_pg_tests.rs"]
+mod subject_request_service_lost_session_pg_tests;
 
 #[cfg(test)]
 #[path = "subject_request_service_facade_tests.rs"]

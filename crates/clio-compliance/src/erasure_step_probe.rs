@@ -83,13 +83,14 @@ impl ErasureSteps {
         self.key_destruction_done() && self.sql_work_done()
     }
 
+    /// A key was destroyed, in any slot.
+    pub(crate) fn key_lost(&self) -> bool {
+        self.shared_destroyed || self.states.iter().any(|state| state.key_destruction_done)
+    }
+
     /// A key was destroyed or a purge committed, in any slot.
     pub(crate) fn effect_seen(&self) -> bool {
-        self.shared_destroyed
-            || self
-                .states
-                .iter()
-                .any(|state| state.key_destruction_done || state.sql_work_done)
+        self.key_lost() || self.states.iter().any(|state| state.sql_work_done)
     }
 
     /// The committed purge of a slot names another subject.

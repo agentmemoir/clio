@@ -23,7 +23,6 @@
 //! private schema it owns. Never compiled into production builds.
 
 use super::{CliIo, run_with_state};
-use crate::cli_error::EXIT_OPERATIONAL;
 use crate::cli_read_test_support::{json_of, tokens};
 use clio_mcp::runtime::{McpOpenOptions, McpState};
 use clio_store::{
@@ -215,14 +214,6 @@ fn status_of(state: &Arc<McpState>, request: &str) -> serde_json::Value {
     json_of(&out)
 }
 
-/// Assert a refused verb: exit 1 and the refused envelope's own code.
-fn assert_refusal(code: ExitCode, err: &str, expected_code: &str) {
-    assert_eq!(code, ExitCode::from(EXIT_OPERATIONAL), "{err}");
-    let envelope = json_of(err);
-    assert_eq!(envelope["ok"], json!(false), "{envelope}");
-    assert_eq!(envelope["code"], json!(expected_code), "{envelope}");
-}
-
 /// Store one item for `subject` in `bank`, so an erasure has work to do.
 fn store_item(state: &McpState, id: &str, subject: &str, bank: &str) {
     let out = crate::cli_read_test_support::call(
@@ -257,7 +248,7 @@ fn fail_start_and_retry(state: &Arc<McpState>, request: &str, item: &str) -> Vec
         state,
     );
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
-    let (code, _out, err) = run_json(
+    let (code, out, err) = run_json(
         "request-retry",
         &[
             "--request-id",
@@ -270,7 +261,10 @@ fn fail_start_and_retry(state: &Arc<McpState>, request: &str, item: &str) -> Vec
         ],
         state,
     );
-    assert_refusal(code, &err, "internal");
+    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
+    let stopped = json_of(&out);
+    assert!(stopped["unfinished_reason"].is_string(), "{stopped}");
+    assert_eq!(stopped["erased_banks"], json!([BANK]), "{stopped}");
     state.events.pending_actions().expect("pending")
 }
 

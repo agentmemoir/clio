@@ -376,7 +376,7 @@ fn postgres_an_outcome_failure_reconciles_across_a_restart_without_another_erase
     let sink = EraseVecSink::default();
     let args = attempt.args(&fixture.store, &ctx, &sink);
     let events = FaultEvents::outcome_fails_over(&fixture.store);
-    erase_confirmed_request(
+    let run = erase_confirmed_request(
         &fixture.store,
         &events,
         &fixture.store,
@@ -384,7 +384,9 @@ fn postgres_an_outcome_failure_reconciles_across_a_restart_without_another_erase
         &args,
         &live,
     )
-    .expect_err("the failed outcome write is reported");
+    .expect("a failed outcome write after the effect is no error");
+    assert_eq!(run.status, "PROCESSING");
+    assert!(run.unfinished_reason.is_some());
     let action_id = erasure_action_id(&attempt.request_id);
     assert_eq!(
         fixture.store.pending_actions().expect("pending"),

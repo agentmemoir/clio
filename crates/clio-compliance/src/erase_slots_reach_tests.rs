@@ -215,6 +215,58 @@ fn a_stop_after_the_shared_key<S: Backend>(case: &Case<S>) {
     assert_eq!(case.tombstones("bank-a"), 1);
 }
 
+/// After the first slot is erased the store cannot read the steps of the second,
+/// and then a retry cannot use the journal. Both answer unfinished work with the
+/// reason, not an error, and the retry that can do both finishes.
+fn a_failed_read_after_the_first_slot<S: Backend>(case: &Case<S>) {
+    let banks = ["bank-a", "bank-b"];
+    let [slot_a, slot_b] = case.own_slots(banks);
+    for bank in banks {
+        case.write(bank).unwrap();
+    }
+    case.confirm(&banks);
+    let first = AfterFirstSlot {
+        seen: EraseVecSink::default(),
+        step: &|| {
+            case.store
+                .sql("ALTER TABLE compliance_tombstones RENAME TO unreadable");
+        },
+    };
+    let stopped = case.erase(&banks, &first).unwrap();
+    case.store
+        .sql("ALTER TABLE unreadable RENAME TO compliance_tombstones");
+    assert_eq!(stopped.status, "PROCESSING");
+    assert!(stopped.unfinished_reason.is_some());
+    assert_eq!(stopped.erased_banks, ["bank-a"]);
+    assert!(kms().dek_destroyed(&slot_a).unwrap());
+    assert!(!kms().dek_destroyed(&slot_b).unwrap());
+
+    let ctx = OpContext::new(Bank::new("bank-a"), Actor::Harness);
+    let sink = EraseVecSink::default();
+    let below_a_file = case.journal().join("journal.json");
+    let args = case.args(&below_a_file, &ctx, &sink);
+    let store = &case.store;
+    let blocked =
+        erase_confirmed_request(store, store, store, REQUEST, &args, &names(&banks)).unwrap();
+    assert_eq!(blocked.status, "PROCESSING");
+    assert!(blocked.unfinished_reason.is_some());
+    assert_eq!(erased(&sink), Vec::<String>::new());
+
+    let retried = case.erase(&banks, &sink).unwrap();
+    assert_eq!(retried.status, "COMPLETED");
+    assert_eq!(erased(&sink), ["bank-b"]);
+}
+
+#[test]
+fn a_failed_read_after_the_first_slot_is_unfinished_work() {
+    on_sqlite(a_failed_read_after_the_first_slot);
+}
+
+#[test]
+fn postgres_a_failed_read_after_the_first_slot_is_unfinished_work() {
+    on_postgres(a_failed_read_after_the_first_slot);
+}
+
 #[test]
 fn a_holder_that_was_not_confirmed_refuses_the_run() {
     on_sqlite(a_holder_that_was_not_confirmed);

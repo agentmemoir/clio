@@ -38,7 +38,7 @@ use crate::subject_request_service_fixtures::{
 };
 use crate::test_unique::unique;
 use clio_store::{ComplianceStore, DekProvider, LocalDevKms, LocalEventStore, SqliteStore, Store};
-use clio_types::{Actor, ErrorCode};
+use clio_types::Actor;
 use std::sync::Arc;
 
 /// A failed outcome write leaves one pending action id visible; a retry over
@@ -76,9 +76,10 @@ fn retry_names_the_pending_action_and_repeats_no_protected_effect() {
             copies: &*store,
             audit: &*store,
         };
-        let err = retry_erasure(&env, &ctx, &request_id, &args, &["bank-a".to_owned()])
-            .expect_err("the failed outcome write is reported");
-        assert_eq!(err.code, ErrorCode::Internal, "{err:?}");
+        let run = retry_erasure(&env, &ctx, &request_id, &args, &["bank-a".to_owned()])
+            .expect("a failed outcome write after the effect is no error");
+        assert!(run.unfinished_reason.is_some(), "{run:?}");
+        assert_eq!(run.erased_banks, ["bank-a"]);
         assert_eq!(
             store.pending_actions().expect("pending"),
             vec![erasure_action_id(&request_id)],

@@ -25,7 +25,7 @@
 
 use crate::erase::{EraseArgs, EraseOutcome, authorize, erase_slot, propagate, validate};
 use crate::erasure_retry::{STATUS_COMPLETED, STATUS_PROCESSING};
-use crate::erasure_step_probe::probe_slot;
+use crate::erasure_step_probe::{ErasureStepStatus, probe_slot};
 use clio_store::{DeniedSlot, ErasurePlan, SubjectBankSlot, sha256_hex};
 use clio_types::{AmError, Bank, ErrorCode, OpContext};
 
@@ -112,7 +112,7 @@ pub(crate) fn erase_covered(
     if let Err(err) = checked {
         return unfinished(args, None, key_lost(args, &plan), err);
     }
-    let mut shared_lost = plan.shared_destroyed;
+    let mut lost = plan.shared_destroyed;
     if plan.close_shared {
         crate::erasure_journal::record_denial(
             args.journal_path,
@@ -122,9 +122,9 @@ pub(crate) fn erase_covered(
         )?;
         let closed =
             args.store
-                .close_shared_slot(args.subject_id, banks, args.timestamp, &mut shared_lost);
+                .close_shared_slot(args.subject_id, banks, args.timestamp, &mut lost);
         if let Err(err) = closed {
-            return unfinished(args, None, shared_lost, err);
+            return unfinished(args, None, lost, err);
         }
     }
     let mut total: Option<EraseOutcome> = None;
@@ -132,20 +132,29 @@ pub(crate) fn erase_covered(
         let ctx = bank_ctx(args, held);
         let args = EraseArgs { ctx: &ctx, ..*args };
         let on_slot = banks_on(args.subject_id, held, &plan.slots, banks);
-        let finished = plan.slots.len() > 1 && probe_slot(&args)?.finished();
-        let erased = if finished {
-            refresh_slot(&args, &on_slot)
+        let finished = if plan.slots.len() > 1 {
+            probe_slot(&args).map(ErasureStepStatus::finished)
         } else {
-            let denied = DeniedSlot {
-                slot: &held.slot,
-                request_bank,
-            };
-            erase_slot(&args, denied, &on_slot, confirmed)
+            Ok(false)
+        };
+        let erased = match finished {
+            Ok(true) => {
+                lost = true;
+                refresh_slot(&args, &on_slot)
+            }
+            Ok(false) => {
+                let denied = DeniedSlot {
+                    slot: &held.slot,
+                    request_bank,
+                };
+                erase_slot(&args, denied, &on_slot, confirmed)
+            }
+            Err(err) => Err(err),
         };
         let outcome = match (erased, total.take()) {
             (Ok(outcome), None) => outcome,
             (Ok(outcome), Some(done)) => fold(&done, outcome),
-            (Err(err), done) => return unfinished(&args, done, shared_lost, err),
+            (Err(err), done) => return unfinished(&args, done, lost, err),
         };
         if outcome.status != STATUS_COMPLETED {
             return Ok(outcome);
@@ -271,6 +280,7 @@ pub(crate) fn completed_outcome(
         derived_items_purged: 0,
         persona_context_rows_purged: 0,
         unfinished_reason: None,
+        erased_banks: Vec::new(),
     }
 }
 
@@ -287,6 +297,7 @@ fn fold(done: &EraseOutcome, next: EraseOutcome) -> EraseOutcome {
         derived_items_purged: done.derived_items_purged + next.derived_items_purged,
         persona_context_rows_purged: done.persona_context_rows_purged
             + next.persona_context_rows_purged,
+        erased_banks: [done.erased_banks.as_slice(), &next.erased_banks].concat(),
         ..next
     }
 }
