@@ -9,9 +9,8 @@
 //!
 //! ## Owns
 //! - `sqlite_slot_rows`, `classify_sqlite_payload`, `classify_key_store`, and
-//!   `live_key_hashes`
-//! - The bank-slot tag a key store records, and whether a payload carries the
-//!   `subject_bank_keys` table
+//!   `live_slot_names`
+//! - The bank-slot tag a key store records
 //! - The read-only SQLite reader `sqlite_rows`, `column_present`, and
 //!   `column_exists`
 //!
@@ -35,7 +34,7 @@ use super::{
 use clio_backup::ExtractedMember;
 use clio_compliance::MemberFacts;
 use clio_store::{STORE_BUSY_TIMEOUT, sha256_hex};
-use clio_types::{AmError, ErrorCode, names_any_subject_bank_slot, names_subject_bank_slot};
+use clio_types::{AmError, ErrorCode};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -139,16 +138,14 @@ fn subject_tables(path: &Path) -> Result<Vec<String>, ClassifyRefusal> {
         .map_err(|error| sqlite_error(path, "sqlite_master", &error))
 }
 
-/// The key slots of the archive's key store that still carry a usable key, by
-/// the salted hash of their name, or `None` when the archive carries no key
-/// member.
+/// The names of the key slots of the archive's key store that still carry a
+/// usable key, or `None` when the archive carries no key member.
 ///
 /// A slot whose key column is unreadable is treated as live, so an archive that
 /// cannot be shown to have destroyed the key fails closed. A key member that
 /// does not carry the slot table this build reads cannot be classified at all,
 /// so it refuses rather than yielding an empty live set.
-pub(super) fn live_key_hashes(
-    salt: &[u8],
+pub(super) fn live_slot_names(
     key: Option<&ExtractedMember>,
 ) -> Result<Option<BTreeSet<String>>, ClassifyRefusal> {
     let Some(key) = key else {
@@ -164,13 +161,7 @@ pub(super) fn live_key_hashes(
         ""
     };
     let ids = sqlite_rows(path, KEY_SLOTS_TABLE, [SUBJECT_ID_COLUMN], usable)?;
-    Ok(Some(
-        ids.into_iter()
-            .flatten()
-            .flatten()
-            .map(|id| sha256_hex(salt, &id))
-            .collect(),
-    ))
+    Ok(Some(ids.into_iter().flatten().flatten().collect()))
 }
 
 /// The bank-slot tag of the archive's key store, or `None` when the archive
@@ -191,58 +182,29 @@ pub(super) fn key_store_tag(
     )
 }
 
-/// Whether the payload carries the `subject_bank_keys` table, the marker of a
-/// store whose writes refuse every id with the shape of a pair slot name.
-pub(super) fn sqlite_has_slot_table(payload: &Path) -> Result<bool, ClassifyRefusal> {
-    column_present(payload, SUBJECT_BANK_KEYS_TABLE, SLOT_COLUMN)
-}
-
-/// Classify the archive's key member: the facts of every key slot.
-///
-/// A slot that a `subject_bank_keys` row names belongs to the bank and subject
-/// of that row. A slot whose name this key store made for a bank and subject,
-/// with no row, cannot be tied to a denial, so it is [`MemberFacts::Unknown`].
-/// The name must carry the store's own random tag, because a released store
-/// may hold a subject whose id only looks like such a name; a store whose
-/// writes refuse every id of that shape cannot have recorded one as a subject
-/// either, so a name of that shape under any tag is refused the same way when
-/// the archive carries the `subject_bank_keys` table. Every other slot is the
-/// shared slot of the subject it is named by.
+/// Classify the archive's key member: the facts of every key slot, read from the
+/// name of the slot alone ([`KeySlots::slot_facts`]).
 pub(super) fn classify_key_store(
     salt: &[u8],
     key: Option<&ExtractedMember>,
     tag: Option<&str>,
-    has_slot_table: bool,
     slots: &KeySlots,
 ) -> Result<Vec<MemberFacts>, ClassifyRefusal> {
     let Some(key) = key else {
         return Ok(vec![MemberFacts::None]);
     };
-    let path = key.file.path();
-    let owners = slots.owners();
-    let mut references = BTreeSet::new();
-    let mut unknown = Vec::new();
-    for id in sqlite_rows(path, KEY_SLOTS_TABLE, [SUBJECT_ID_COLUMN], "")?
-        .into_iter()
+    let names = sqlite_rows(key.file.path(), KEY_SLOTS_TABLE, [SUBJECT_ID_COLUMN], "")?;
+    let facts: Vec<MemberFacts> = names
+        .iter()
         .flatten()
         .flatten()
-    {
-        let slot = sha256_hex(salt, &id);
-        if let Some(pairs) = owners.get(slot.as_str()) {
-            references.extend(pairs.iter().cloned());
-        } else if (has_slot_table && names_any_subject_bank_slot(&id))
-            || tag
-                .as_ref()
-                .is_some_and(|tag| names_subject_bank_slot(tag, &id))
-        {
-            unknown.push(MemberFacts::Unknown);
-        } else {
-            references.insert((None, slot));
-        }
-    }
-    let mut facts = slots.facts(references);
-    facts.extend(unknown);
-    Ok(facts)
+        .flat_map(|name| slots.slot_facts(salt, tag, name))
+        .collect();
+    Ok(if facts.is_empty() {
+        vec![MemberFacts::None]
+    } else {
+        facts
+    })
 }
 
 /// The distinct values of `columns` in the rows of `table` matching

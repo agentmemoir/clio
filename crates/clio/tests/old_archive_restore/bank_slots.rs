@@ -8,12 +8,14 @@
 //! slot of one bank, and over a store of the released format, on both backends.
 //!
 //! ## Owns
-//! - The scenarios of a denied, an allowed, and an unknown slot of a bank
+//! - `Site`, one store and its key store, and the directories of one scenario
+//! - The scenarios of a denied and an allowed slot of a bank
 //! - The round trip of a store with slots of both kinds
 //! - The released-format scenario
 //!
 //! ## Does not own
 //! - The shared CLI fixtures (see `guard_fixtures`)
+//! - The slots an archive names in no row (see `bank_slot_names`)
 //! - The archive assembly (see `support` and `support_pg`)
 //!
 //! ## Boundary
@@ -45,28 +47,28 @@ use clio_compliance::{
 };
 use std::path::{Path, PathBuf};
 
-const A: &str = "bank-a";
-const B: &str = "bank-b";
-const SUBJECT: &str = "subject-shared-by-banks";
+pub const A: &str = "bank-a";
+pub const B: &str = "bank-b";
+pub const SUBJECT: &str = "subject-shared-by-banks";
 
 trait AnyStore: Store + ComplianceStore {}
 impl AnyStore for SqliteStore {}
 impl AnyStore for PostgresStore {}
 
-enum Database {
+pub enum Database {
     Sqlite(PathBuf),
     Postgres(ScopedSchema),
 }
 
 /// One store and its key store.
-struct Site {
+pub struct Site {
     database: Database,
-    kms: PathBuf,
+    pub kms: PathBuf,
 }
 
 impl Site {
     /// A new empty store under `scratch`, on Postgres when `pg` names a server.
-    fn new(scratch: &Scratch, name: &str, pg: Option<&str>) -> Self {
+    pub fn new(scratch: &Scratch, name: &str, pg: Option<&str>) -> Self {
         let dir = scratch.join(name);
         std::fs::create_dir_all(&dir).expect("create the store directory");
         let site = Self {
@@ -80,7 +82,7 @@ impl Site {
         site
     }
 
-    fn target(&self) -> &str {
+    pub fn target(&self) -> &str {
         match &self.database {
             Database::Sqlite(path) => path.to_str().expect("the path is UTF-8"),
             Database::Postgres(schema) => schema.url(),
@@ -94,7 +96,7 @@ impl Site {
         }
     }
 
-    fn execute(&self, sql: &str) {
+    pub fn execute(&self, sql: &str) {
         match &self.database {
             Database::Sqlite(path) => rusqlite::Connection::open(path)
                 .and_then(|connection| connection.execute_batch(sql))
@@ -104,7 +106,7 @@ impl Site {
     }
 
     /// Write one item whose id is `<bank>-<subject>`.
-    fn write(&self, bank: &str, subject: &str) {
+    pub fn write(&self, bank: &str, subject: &str) {
         let mut new = item(&format!("{bank}-{subject}"), subject, "a sealed gist");
         bank.clone_into(&mut new.bank_id);
         self.open()
@@ -112,12 +114,12 @@ impl Site {
             .expect("write the item");
     }
 
-    fn read(&self, bank: &str, subject: &str) -> Readback {
+    pub fn read(&self, bank: &str, subject: &str) -> Readback {
         readback_in(self.open().as_ref(), bank, &format!("{bank}-{subject}"))
     }
 
     /// Create the key slot of `bank` for `subject`, without a row that names it.
-    fn make_slot(&self, bank: &str, subject: &str) -> String {
+    pub fn make_slot(&self, bank: &str, subject: &str) -> String {
         let kms = LocalDevKms::open_persistent(&self.kms).expect("open the key store");
         let slot = subject_bank_slot(&kms, bank, subject).expect("name the slot");
         kms.ensure_dek(&slot).expect("create the key");
@@ -133,7 +135,7 @@ impl Site {
         ));
     }
 
-    fn erase(&self, journal: &Path, bank: &str, subject: &str) {
+    pub fn erase(&self, journal: &Path, bank: &str, subject: &str) {
         let store = self.open();
         let outcome = erase_request(&EraseArgs {
             store: store.as_ref(),
@@ -155,7 +157,7 @@ impl Site {
 
     /// Archive the store under the authority `journal` holds, with the custody
     /// row a restore of it needs.
-    fn archive(&self, backups: &Path, journal: &Path) -> Archive {
+    pub fn archive(&self, backups: &Path, journal: &Path) -> Archive {
         let authority = Some(current_authority(journal));
         let archive = match &self.database {
             Database::Sqlite(path) => {
@@ -175,7 +177,7 @@ impl Site {
 }
 
 /// Run `scenario` on Postgres, when a server is there or required.
-fn on_postgres(scenario: fn(Option<&str>)) {
+pub fn on_postgres(scenario: fn(Option<&str>)) {
     let base = pg_url();
     if require_postgres(postgres_reachable(&base)) {
         let _guard = lock_pg_test();
@@ -184,7 +186,7 @@ fn on_postgres(scenario: fn(Option<&str>)) {
 }
 
 /// The directories and the current empty journal of one scenario.
-fn deployment(tag: &str) -> (Scratch, PathBuf, PathBuf) {
+pub fn deployment(tag: &str) -> (Scratch, PathBuf, PathBuf) {
     let scratch = Scratch::new(tag);
     let backups = backup_dir(&scratch);
     let journal = journal_file(&scratch, "journal/erasure-journal.json");
@@ -233,37 +235,6 @@ fn sqlite_live_slot_of_a_bank_follows_the_denial_of_that_bank() {
 #[test]
 fn postgres_live_slot_of_a_bank_follows_the_denial_of_that_bank() {
     on_postgres(a_live_slot_of_a_bank_follows_the_denial_of_that_bank);
-}
-
-/// A slot made for a bank and subject that no row names is an unknown member.
-fn a_slot_of_a_bank_without_a_row_is_refused(pg: Option<&str>) {
-    let (scratch, backups, journal) = deployment("bank-slots-no-row");
-    let source = Site::new(&scratch, "source", pg);
-    source.make_slot(A, SUBJECT);
-    source.write(B, "control");
-    let archive = source.archive(&backups, &journal);
-    let target = Site::new(&scratch, "target", pg);
-
-    let output = run_restore(
-        &journal,
-        &target.kms,
-        &backups,
-        target.target(),
-        &[&archive.id],
-    );
-
-    assert_refused(&output, "cannot be classified");
-    assert_eq!(target.read(B, "control"), Readback::Absent);
-}
-
-#[test]
-fn sqlite_slot_of_a_bank_without_a_row_is_refused() {
-    a_slot_of_a_bank_without_a_row_is_refused(None);
-}
-
-#[test]
-fn postgres_slot_of_a_bank_without_a_row_is_refused() {
-    on_postgres(a_slot_of_a_bank_without_a_row_is_refused);
 }
 
 /// An archive of the released format, which has no table for the slots of a bank

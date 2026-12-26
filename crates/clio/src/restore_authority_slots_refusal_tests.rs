@@ -20,7 +20,7 @@
 //! Keep this module focused on what an archive claims about its key slots.
 
 use super::restore_authority_slots_tests::{
-    Contents, OF_A, OF_B, SHARED_IN_A, SUBJECT, assert_verdicts,
+    Contents, OF_A, OF_B, SHARED_IN_A, SHARED_IN_B, SUBJECT, assert_verdicts,
 };
 use clio_compliance::AuthorityRefusal;
 
@@ -81,32 +81,82 @@ fn a_row_may_name_its_subjects_shared_slot() {
     assert_verdicts(contents, &[(OF_A, refused), (OF_B, Ok(()))]);
 }
 
-/// A pair slot with no row is unknown while its name carries the store's own
-/// tag, and also when the key store records no tag at all: a store whose
-/// writes refuse every id of that shape cannot have recorded the name as a
-/// subject, so no denial can reach it through a subject id.
-#[test]
-fn a_pair_slot_without_a_row_is_unknown_also_without_the_store_tag() {
-    let contents = Contents {
-        items: &["a"],
-        own: &[("a", true)],
-        tag: None,
-        ..Contents::default()
-    };
-    assert_verdicts(contents, &[(OF_A, Err(AuthorityRefusal::UnknownMember))]);
+/// The verdict on a live slot of bank `a` that no row names: it follows the
+/// denials of its bank and subject.
+fn assert_follows_its_pair(contents: Contents) {
+    let refused = Err(AuthorityRefusal::DeniedSubject);
+    assert_verdicts(
+        contents,
+        &[
+            (OF_A, refused),
+            (SHARED_IN_A, refused),
+            (OF_B, Ok(())),
+            (SHARED_IN_B, Ok(())),
+        ],
+    );
 }
 
-/// The name of a pair slot carries the random tag of its key store. In an
-/// archive whose writes refuse every id of that shape, a pair slot named under
-/// another store's tag is refused rather than read as an ordinary subject.
+/// The name of a slot of a bank and subject tells whose key it is, also when the
+/// payload has no `subject_bank_keys` table, or one without its slot column, and
+/// the key store records no tag or another one.
 #[test]
-fn a_pair_slot_of_another_store_tag_is_refused_when_the_archive_names_slot_pairs() {
-    let contents = Contents {
-        items: &["a"],
-        foreign: &[("a", true)],
+fn a_live_pair_slot_without_a_slot_table_follows_the_denials_of_its_pair() {
+    for slot_table in [None, Some(&["bank_id", "subject_id"][..])] {
+        let bare = Contents {
+            slot_table,
+            ..Contents::default()
+        };
+        assert_follows_its_pair(Contents {
+            own: &[("a", true)],
+            tag: None,
+            ..bare
+        });
+        assert_follows_its_pair(Contents {
+            foreign: &[("a", true)],
+            ..bare
+        });
+    }
+}
+
+/// With the table, a slot that no row names follows its pair the same way,
+/// whatever tag its name carries.
+#[test]
+fn a_live_pair_slot_without_a_row_follows_the_denials_of_its_pair() {
+    let own = Contents {
+        own: &[("a", true)],
         ..Contents::default()
     };
-    assert_verdicts(contents, &[(OF_A, Err(AuthorityRefusal::UnknownMember))]);
+    assert_follows_its_pair(own);
+    assert_follows_its_pair(Contents { tag: None, ..own });
+    assert_follows_its_pair(Contents {
+        foreign: &[("a", true)],
+        ..Contents::default()
+    });
+}
+
+/// A destroyed slot of a bank and subject is content-free with or without a row,
+/// so a denial of its pair does not refuse the archive.
+#[test]
+fn a_destroyed_pair_slot_without_a_row_is_content_free() {
+    let contents = Contents {
+        own: &[("a", false)],
+        foreign: &[("a", false)],
+        ..Contents::default()
+    };
+    assert_verdicts(contents, &[(OF_A, Ok(())), (OF_B, Ok(()))]);
+}
+
+/// The key of a pair slot that no row names is a usable key of its subject, so an
+/// unowned copy of a denied bank refuses the archive that holds it.
+#[test]
+fn an_unowned_copy_of_a_denied_bank_is_refused_by_a_pair_slot_without_a_row() {
+    let contents = Contents {
+        own: &[("b", true)],
+        journal: Some("a"),
+        ..Contents::default()
+    };
+    let refused = Err(AuthorityRefusal::DeniedSubject);
+    assert_verdicts(contents, &[(OF_A, refused), ((Some("c"), &["c"]), Ok(()))]);
 }
 
 /// A sync copy that records no owner can be content of any subject of its

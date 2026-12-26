@@ -9,7 +9,8 @@
 //!
 //! ## Owns
 //! - `KeySlots`: the usable slots and the slot each bank and subject uses
-//! - `KeySlots::facts` and `KeySlots::plain_content_facts`
+//! - `KeySlots::facts`, `KeySlots::slot_facts`, and
+//!   `KeySlots::plain_content_facts`
 //! - The `subject_bank_keys` rows the archive may trust: only a row whose slot
 //!   is its subject's shared slot, or the name the archive's tag makes for the
 //!   pair, ties that slot to the pair
@@ -31,7 +32,7 @@ use clio_compliance::MemberFacts;
 use clio_store::{
     CopyOwner, ERASED_SYNC_PAYLOAD, REFUSED_SYNC_PAYLOAD, dead_letter_subjects, sha256_hex,
 };
-use clio_types::subject_bank_key_slot;
+use clio_types::{subject_bank_key_slot, subject_bank_slot_pair};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The distinct values of `N` columns of one table. A value is `None` when it
@@ -48,6 +49,9 @@ pub(super) struct KeySlots {
     /// The slots that hold a usable key, or `None` when the archive carries no
     /// key member and so proves nothing about a key.
     live: Option<BTreeSet<String>>,
+    /// The subjects a usable slot can hold the key of, or `None` when the
+    /// archive carries no key member.
+    readable: Option<BTreeSet<String>>,
     /// The slot of its own that a bank has for a subject hash.
     own: BTreeMap<(String, String), String>,
     /// How many `subject_bank_keys` rows of an archive with a key member name
@@ -57,7 +61,7 @@ pub(super) struct KeySlots {
 }
 
 impl KeySlots {
-    /// The slots of an archive whose usable slots are `live` and whose
+    /// The slots of an archive whose usable slots are named `live` and whose
     /// `subject_bank_keys` rows are `rows`: bank id, subject id, slot. `tag` is
     /// the bank-slot tag of the archive's key store.
     ///
@@ -72,7 +76,7 @@ impl KeySlots {
     /// they yield name the bank and subject whatever slot they name.
     pub(super) fn new(
         salt: &[u8],
-        live: Option<BTreeSet<String>>,
+        live: Option<&BTreeSet<String>>,
         tag: Option<&str>,
         rows: Rows<3>,
     ) -> Self {
@@ -88,8 +92,13 @@ impl KeySlots {
                 own.insert((bank, sha256_hex(salt, &subject)), sha256_hex(salt, &slot));
             }
         }
+        let hashes = |name: &String| {
+            let owners = slot_owners(salt, tag, name);
+            owners.into_iter().map(|(_, subject_hash)| subject_hash)
+        };
         Self {
-            live,
+            live: live.map(|names| names.iter().map(|name| sha256_hex(salt, name)).collect()),
+            readable: live.map(|names| names.iter().flat_map(hashes).collect()),
             own,
             untrusted,
         }
@@ -101,16 +110,26 @@ impl KeySlots {
         vec![MemberFacts::Unknown; self.untrusted]
     }
 
-    /// The banks and subjects that have `slot` as a slot of their own.
-    pub(super) fn owners(&self) -> BTreeMap<&str, Vec<Reference>> {
-        let mut owners: BTreeMap<&str, Vec<Reference>> = BTreeMap::new();
-        for ((bank, subject_hash), slot) in &self.own {
-            owners
-                .entry(slot)
-                .or_default()
-                .push((Some(bank.clone()), subject_hash.clone()));
+    /// One fact per owner the name of a slot of the key store gives
+    /// ([`slot_owners`]), each a live key while the slot holds a usable key.
+    pub(super) fn slot_facts(
+        &self,
+        salt: &[u8],
+        tag: Option<&str>,
+        name: &str,
+    ) -> Vec<MemberFacts> {
+        let slot = sha256_hex(salt, name);
+        let owners = slot_owners(salt, tag, name).into_iter();
+        owners.map(|owner| self.fact(&slot, owner)).collect()
+    }
+
+    /// The fact of `reference`, whose content depends on `slot`.
+    fn fact(&self, slot: &str, (bank, subject_hash): Reference) -> MemberFacts {
+        match self.live.as_ref().map(|live| live.contains(slot)) {
+            None => MemberFacts::UnprovenKey { subject_hash, bank },
+            Some(true) => MemberFacts::LiveKey { subject_hash, bank },
+            Some(false) => MemberFacts::Reference { subject_hash },
         }
-        owners
     }
 
     /// The slot `reference` depends on: the slot of its own the bank has, else
@@ -142,18 +161,7 @@ impl KeySlots {
         }
         self.denial_scopes(references)
             .into_iter()
-            .map(|reference| {
-                let usable = self
-                    .live
-                    .as_ref()
-                    .map(|live| live.contains(self.slot(&reference)));
-                let (bank, subject_hash) = reference;
-                match usable {
-                    None => MemberFacts::UnprovenKey { subject_hash, bank },
-                    Some(true) => MemberFacts::LiveKey { subject_hash, bank },
-                    Some(false) => MemberFacts::Reference { subject_hash },
-                }
-            })
+            .map(|reference| self.fact(self.slot(&reference), reference.clone()))
             .collect()
     }
 
@@ -200,21 +208,30 @@ impl KeySlots {
     /// One [`MemberFacts::UnownedCopy`] per bank that keeps a sync copy with
     /// content and no recorded owner.
     pub(super) fn unowned_facts(&self, banks: BTreeSet<String>) -> Vec<MemberFacts> {
-        let subjects: Option<BTreeSet<String>> = self.live.as_ref().map(|live| {
-            let own = self.own.iter().filter(|(_, slot)| live.contains(*slot));
-            own.map(|((_, subject_hash), _)| subject_hash)
-                .chain(live)
-                .cloned()
-                .collect()
-        });
         banks
             .into_iter()
             .map(|bank| MemberFacts::UnownedCopy {
                 bank,
-                subjects: subjects.clone(),
+                subjects: self.readable.clone(),
             })
             .collect()
     }
+}
+
+/// Everyone whose key the slot `name` of a key store can hold: the subject whose
+/// id is the name, and, for the name of a slot of a bank and subject, that pair.
+///
+/// The name alone decides, not the table, a row, or the tag `tag` the key store
+/// records, because an archive can lack each of them. A store that release 0.3.2
+/// wrote can hold a subject whose id has the shape of such a name, and nothing
+/// in the archive proves which of the two it is, so both are checked against the
+/// denials.
+fn slot_owners(salt: &[u8], tag: Option<&str>, name: &str) -> Vec<Reference> {
+    let pair = subject_bank_slot_pair(tag, name)
+        .map(|(bank, subject)| (Some(bank.to_owned()), sha256_hex(salt, subject)));
+    std::iter::once((None, sha256_hex(salt, name)))
+        .chain(pair)
+        .collect()
 }
 
 /// Whether a `subject_bank_keys` row may name `slot` for its bank and subject:

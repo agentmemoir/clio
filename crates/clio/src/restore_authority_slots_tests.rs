@@ -67,6 +67,9 @@ pub(super) struct Contents {
     /// The bank with one sync journal row that holds content and records no
     /// owner.
     pub(super) journal: Option<&'static str>,
+    /// The columns of the `subject_bank_keys` table, or `None` for an archive
+    /// without the table.
+    pub(super) slot_table: Option<&'static [&'static str]>,
 }
 
 impl Default for Contents {
@@ -82,6 +85,7 @@ impl Default for Contents {
             tag: Some(TAG),
             foreign: &[],
             journal: None,
+            slot_table: Some(&["bank_id", "subject_id", "slot"]),
         }
     }
 }
@@ -109,16 +113,6 @@ impl Contents {
             .items
             .iter()
             .map(|bank| row(&[Some(bank), Some(SUBJECT)]));
-        let rows = self
-            .rows
-            .iter()
-            .map(|bank| row(&[Some(bank), Some(SUBJECT), Some(&own_slot(bank))]))
-            .chain(
-                self.raw_rows
-                    .iter()
-                    .map(|(bank, subject, slot)| row(&[Some(bank), Some(subject), Some(slot)])),
-            )
-            .collect::<Vec<_>>();
         let letters = self.letter.iter().map(|(kept, written_for)| {
             row(&[
                 Some(kept),
@@ -131,16 +125,11 @@ impl Contents {
             .journal
             .iter()
             .map(|bank| row(&[Some(bank), None, Some("item"), Some("sealed")]));
-        vec![
+        let mut tables = vec![
             (
                 "items",
                 &["bank_id", "subject_id"][..],
                 items.collect::<Vec<_>>(),
-            ),
-            (
-                "subject_bank_keys",
-                &["bank_id", "subject_id", "slot"][..],
-                rows,
             ),
             (
                 "sync_dead_letter",
@@ -152,7 +141,24 @@ impl Contents {
                 &["bank_id", "copy_owner", "entity_kind", "content_sealed"][..],
                 journal.collect::<Vec<_>>(),
             ),
-        ]
+        ];
+        if let Some(columns) = self.slot_table {
+            let own = self
+                .rows
+                .iter()
+                .map(|bank| row(&[Some(bank), Some(SUBJECT), Some(&own_slot(bank))]));
+            let raw = self
+                .raw_rows
+                .iter()
+                .map(|(bank, subject, slot)| row(&[Some(bank), Some(subject), Some(slot)]));
+            let rows = own.chain(raw).map(|mut row: Row| {
+                row.truncate(columns.len());
+                row
+            });
+            // A dump is ordered by table name.
+            tables.insert(1, ("subject_bank_keys", columns, rows.collect()));
+        }
+        tables
     }
 
     /// The archived key store, or `None` for a keyless archive.
@@ -281,7 +287,7 @@ fn verdict(
 pub(super) const OF_A: Denial = (Some("a"), &["a"]);
 pub(super) const OF_B: Denial = (Some("b"), &["b"]);
 pub(super) const SHARED_IN_A: Denial = (None, &["a"]);
-const SHARED_IN_B: Denial = (None, &["b"]);
+pub(super) const SHARED_IN_B: Denial = (None, &["b"]);
 
 /// Assert the verdict on `contents` for each denial, over both archive kinds.
 pub(super) fn assert_verdicts(contents: Contents, cases: &[(Denial, Verdict)]) {
@@ -348,20 +354,6 @@ fn a_destroyed_slot_of_a_bank_is_content_free_next_to_live_ones() {
     assert_verdicts(contents, &[(OF_A, Ok(())), (OF_B, refused)]);
 }
 
-/// A slot made for a bank and subject cannot be tied to a denial without its
-/// row, also when its key is destroyed.
-#[test]
-fn a_slot_of_a_bank_without_a_row_is_an_unknown_member() {
-    for live in [&[("a", true)], &[("a", false)]] {
-        let contents = Contents {
-            items: &["a"],
-            own: live,
-            ..Contents::default()
-        };
-        assert_verdicts(contents, &[(OF_B, Err(AuthorityRefusal::UnknownMember))]);
-    }
-}
-
 /// Without a key member the slot of a bank proves nothing, so the denial of that
 /// bank refuses and the denial of another one does not.
 #[test]
@@ -406,28 +398,4 @@ fn a_dead_letter_is_refused_for_a_denial_of_either_of_its_banks() {
             ((None, &["c"]), Ok(())),
         ],
     );
-}
-
-/// The name of a slot carries the random tag of its key store, so a subject id
-/// of a released store that only looks like such a name stays an ordinary one.
-#[test]
-fn a_subject_id_that_looks_like_the_slot_of_another_store_is_an_ordinary_subject() {
-    let scratch = Scratch::new("slots-foreign-tag");
-    let salt = deployment_salt(&scratch);
-    let id = subject_bank_key_slot("another-tag", "a", SUBJECT);
-    let key = scratch.join("keys.kms.db");
-    sqlite_file(
-        &key,
-        &[
-            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)",
-            &format!("INSERT INTO meta VALUES ('bank_slot_tag', '{TAG}')"),
-            "CREATE TABLE slots (subject_id TEXT PRIMARY KEY, version INTEGER, key_b64 TEXT)",
-            &format!("INSERT INTO slots VALUES ('{id}', 1, 'AAAA')"),
-        ],
-    );
-    let payload = scratch.join("store.db");
-    sqlite_file(&payload, &["CREATE TABLE items (id TEXT)"]);
-    let built = build_sqlite_archive(&scratch, &payload, Some(&key), Some(authority(&salt)), None);
-
-    assert_eq!(verdict(&salt, &built.path, &built.manifest, OF_A), Ok(()));
 }
