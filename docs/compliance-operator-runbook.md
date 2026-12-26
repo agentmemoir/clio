@@ -154,6 +154,8 @@ A `not_found` answer (`no rows for subject ... in bank`) erased nothing and reco
 
 A dead letter is a sync change that the store could not apply. Some have no known owner: a triple change whose sender named no subject, or a change that the server sealed as a whole. An erasure of the shared slot blanks all of them in every bank that has no slot of its own for the subject, also in a bank that never held the subject. An erasure of a slot of one bank blanks them in that bank only.
 
+A triple close from an earlier release does not name the subject. Such a close may match no triple on the node. Once the database records an erasure, that erasure may have removed the triple, so the node keeps no content of the close, in the sync journal or among the dead letters, in every bank. A new one is stored empty. A sync server start or a pull empties the ones already stored. This also applies to a close of a triple the node never had, so a peer does not get that close from this node. A close from a sender on this release names the subject and is not affected.
+
 ## Step 6: Run a confirmed erasure retry
 
 Retry a confirmed erasure through its durable request id:

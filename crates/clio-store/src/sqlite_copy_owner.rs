@@ -21,7 +21,9 @@
 //!
 //! Keep this module focused on the SQLite copy-owner statements.
 
-use crate::copy_owner::{BLANK_JOURNAL, CopyOwnerStore, CopyTable, OwnedCopy, READ_ROW};
+use crate::copy_owner::{
+    BLANK_JOURNAL, CopyOwnerStore, CopyTable, OwnedCopy, READ_ROW, RECORDS_ERASURE,
+};
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
 use crate::sqlite_sync_rows::{read_dlq_row, read_journal_row};
@@ -133,6 +135,31 @@ impl CopyOwnerStore for SqliteStore {
                 .am("copy owner write")?;
             }
             tx.commit().am("copy owner commit")
+        })
+    }
+
+    fn records_erasure(&self) -> Result<bool, AmError> {
+        self.with_conn(|conn| {
+            conn.query_row(RECORDS_ERASURE, [], |row| row.get(0))
+                .am("erasure record read")
+        })
+    }
+
+    fn blank_unowned_copy(
+        &self,
+        table: CopyTable,
+        bank_id: &str,
+        sync_mutation_id: &str,
+    ) -> Result<(), AmError> {
+        let sql = format!(
+            "{} WHERE bank_id = ?1 AND sync_mutation_id = ?2 AND {}",
+            table.blank(),
+            table.unowned().1
+        );
+        self.with_conn(|conn| {
+            conn.execute(&sql, params![bank_id, sync_mutation_id])
+                .am("unowned copy blank")
+                .map(|_| ())
         })
     }
 

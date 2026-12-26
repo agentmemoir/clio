@@ -10,7 +10,8 @@
 //! ## Owns
 //! - [`CopyOwner`] and its column encoding (`copy_owner` on `sync_mutations`
 //!   and `sync_dead_letter`)
-//! - [`CopyOwnerStore`], the lookups and the recording of an owner
+//! - [`CopyOwnerStore`], the lookups, the recording of an owner, and the
+//!   blanking of a copy that can get none
 //! - The statements that blank one stored copy, shared by every purge
 //!
 //! ## Does not own
@@ -107,6 +108,14 @@ pub(crate) const BLANK_JOURNAL: &str = r#"UPDATE sync_mutations
       entity_id = CASE WHEN entity_kind IN ('assoc_edge', 'persona', 'task', 'failure')
         THEN '' ELSE entity_id END "#;
 
+/// Whether the store records an erasure of any subject, in any bank: a
+/// tombstone, or a key row marked shredded, which an erasure commits with its
+/// purge and before its tombstones.
+pub(crate) const RECORDS_ERASURE: &str = "SELECT
+    EXISTS (SELECT 1 FROM compliance_tombstones)
+    OR EXISTS (SELECT 1 FROM subject_keys WHERE shredded_at IS NOT NULL)
+    OR EXISTS (SELECT 1 FROM subject_bank_keys WHERE shredded_at IS NOT NULL)";
+
 /// The one journal row a reader found, for [`BLANK_JOURNAL`], while it still holds
 /// the content the reader saw.
 pub(crate) const READ_ROW: &str =
@@ -195,6 +204,23 @@ pub trait CopyOwnerStore {
     /// # Errors
     /// Storage failures.
     fn record_copy_owners(&self, table: CopyTable, copies: &[OwnedCopy]) -> Result<(), AmError>;
+
+    /// Whether the store records an erasure of any subject, in any bank.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn records_erasure(&self) -> Result<bool, AmError>;
+
+    /// Blank one copy while it still holds content and names no owner.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn blank_unowned_copy(
+        &self,
+        table: CopyTable,
+        bank_id: &str,
+        sync_mutation_id: &str,
+    ) -> Result<(), AmError>;
 
     /// Blank a journal row that no longer opens because its key is destroyed,
     /// while the row still holds the content `row` was read with. An erasure

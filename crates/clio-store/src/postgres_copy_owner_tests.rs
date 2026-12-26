@@ -49,6 +49,13 @@ fn pg_an_erasure_keeps_a_plain_triple_that_names_another_subject() {
 }
 
 #[test]
+fn pg_only_an_unowned_copy_is_blanked_on_request() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    unclear::only_an_unowned_copy_is_blanked_on_request(&schema.open());
+}
+
+#[test]
 fn pg_a_relayed_copy_alone_is_erased() {
     let _guard = crate::lock_pg_test();
     let schema = ScopedSchema::new(&base_url());

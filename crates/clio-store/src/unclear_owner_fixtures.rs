@@ -9,6 +9,8 @@
 //! ## Owns
 //! - Copies with an owner that does not parse
 //! - Plain triple dead letters without a recorded owner
+//! - A copy that can get no owner: when the store records an erasure, and that
+//!   only such a copy is blanked on request
 //!
 //! ## Does not own
 //! - Copies whose owner is recorded or missing (`copy_owner_fixtures`)
@@ -20,6 +22,7 @@
 //! Test-only. Never compiled into production builds.
 
 use crate::compliance_store::ComplianceStore;
+use crate::copy_owner::CopyTable;
 use crate::copy_owner_fixtures::{dead_letter, journal, journal_blanked, letter_blanked, owned_by};
 use crate::erase_test_support::{memory_item, on_shared_slot, spec, unique};
 use crate::subject_slot::subject_slot_fixtures::SlotStore;
@@ -65,6 +68,38 @@ pub(crate) fn an_erasure_takes_copies_with_an_unreadable_owner(
     for bank in [&bank, &untouched] {
         assert!(!journal_blanked(store, bank, "other"), "{bank}");
         assert!(!letter_blanked(store, bank, "other"), "{bank}");
+    }
+}
+
+/// The store records an erasure from the mark its purge commits with, before a
+/// tombstone exists. A blank of an unowned copy takes no copy with an owner.
+pub(crate) fn only_an_unowned_copy_is_blanked_on_request(
+    store: &(impl SlotStore + ComplianceStore),
+) {
+    let bank = unique("unowned");
+    assert!(!store.records_erasure().expect("fresh store"));
+    store.sql(&format!(
+        "INSERT INTO subject_keys
+           (subject_id, dek_ref, status, shredded_at, created_at, updated_at)
+         VALUES ('{bank}', 'shredded', 'shredded', 'now', 'now', 'now')"
+    ));
+    assert!(store.records_erasure().expect("marked"));
+
+    for (id, owner) in [("open", None), ("owned", Some(owned_by("s")))] {
+        store
+            .journal_append(&journal(&bank, id, "triple", owner.clone()))
+            .expect("journal");
+        store
+            .dead_letter_open(&dead_letter(&bank, id, "triple", owner))
+            .expect("dead letter");
+        for table in [CopyTable::Journal, CopyTable::DeadLetter] {
+            let mutation = format!("{bank}-{id}");
+            store
+                .blank_unowned_copy(table, &bank, &mutation)
+                .expect("blank");
+        }
+        assert_eq!(journal_blanked(store, &bank, id), id == "open", "{id}");
+        assert_eq!(letter_blanked(store, &bank, id), id == "open", "{id}");
     }
 }
 

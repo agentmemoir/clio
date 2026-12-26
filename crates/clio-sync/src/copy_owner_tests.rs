@@ -31,8 +31,8 @@ use crate::protocol::{
     ENTITY_KIND_PERSONA, ENTITY_KIND_TASK, ENTITY_KIND_TRIPLE,
 };
 use clio_store::{
-    CopyOwner, CopyOwnerStore, DeadLetterStatus, DekProvider, SqliteStore, SyncDeadLetterRow,
-    SyncJournalRow, SyncStore,
+    CopyOwner, CopyOwnerStore, DeadLetterStatus, DekProvider, SqliteStore, Store,
+    SyncDeadLetterRow, SyncJournalRow, SyncStore,
 };
 use serde_json::json;
 
@@ -112,8 +112,8 @@ fn a_triple_without_a_subject_is_no_ones_or_of_unknown_owner() {
 }
 
 /// A journal row as a build before the owner column stored it.
-fn earlier_row(
-    store: &SqliteStore,
+pub(super) fn earlier_row(
+    store: &(impl Store + SyncStore),
     kms: &dyn DekProvider,
     subject: &Subject,
     change: &str,
@@ -128,7 +128,7 @@ fn earlier_row(
 }
 
 /// A dead letter as a build before the owner column stored it.
-fn earlier_letter(bank: &str, id: &str, envelope_json: String) -> SyncDeadLetterRow {
+pub(super) fn earlier_letter(bank: &str, id: &str, envelope_json: String) -> SyncDeadLetterRow {
     SyncDeadLetterRow {
         sync_mutation_id: id.into(),
         bank_id: bank.into(),

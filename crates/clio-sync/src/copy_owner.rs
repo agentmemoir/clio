@@ -11,6 +11,7 @@
 //! - `copy_owner`: the owner of one opened change, per entity kind
 //! - `record_copy_owners`: opening the stored copies that name no owner and
 //!   recording it
+//! - Which opened change no one can attribute any more, so it keeps no content
 //! - `record_owners_before_erasure`: the same with every key this node holds,
 //!   read only when a copy needs one
 //!
@@ -39,6 +40,32 @@ use serde_json::Value;
 
 /// How many stored copies one pass reads and records in one transaction.
 const OWNER_BATCH: usize = 200;
+
+/// Whether a copy of `change`, for which this node found `owner`, must keep no
+/// content because no one can attribute it any more. A node that cannot open the
+/// change does not decide that.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn unattributable_change(
+    sync: &dyn SyncStore,
+    change: &SyncMutation,
+    owner: Option<&CopyOwner>,
+) -> Result<bool, AmError> {
+    Ok(matches!(change.content, SyncContent::Plain(_))
+        && unattributable(sync, &change.entity_kind, owner)?)
+}
+
+/// The rule of [`unattributable_change`] for a change this node has opened: a
+/// triple close whose sender named no subject and that found no owner, in a store
+/// that records an erasure. The erasure may be what removed the triple.
+fn unattributable(
+    sync: &dyn SyncStore,
+    kind: &str,
+    owner: Option<&CopyOwner>,
+) -> Result<bool, AmError> {
+    Ok(owner.is_none() && kind == ENTITY_KIND_TRIPLE && sync.records_erasure()?)
+}
 
 /// Who one change belongs to when `bank_id` keeps the copy, or `None` when this
 /// node cannot tell: the payload is sealed, its kind has no owner, or it is a triple change whose
@@ -172,8 +199,9 @@ fn sealed_copy_without_owner(sync: &dyn SyncStore) -> Result<bool, AmError> {
 }
 
 /// Record the owner of every stored copy that names none and that `keys` or
-/// `kms` opens. A copy whose subject was erased meanwhile is blanked. A copy
-/// neither opens is left as it is, for a node that can.
+/// `kms` opens. A copy whose subject was erased meanwhile is blanked, and so is
+/// one that no one can attribute any more. A copy neither opens is left as it is,
+/// for a node that can.
 ///
 /// The journal goes first: a dead letter that holds a whole server-sealed row
 /// takes the owner its journal row has.
@@ -201,6 +229,13 @@ pub(crate) fn record_copy_owners(
                     &row.entity_id,
                     &content,
                 )?;
+                if unattributable(sync, &row.entity_kind, owner.as_ref())? {
+                    sync.blank_unowned_copy(
+                        CopyTable::Journal,
+                        &row.bank_id,
+                        &row.sync_mutation_id,
+                    )?;
+                }
                 found.extend(owned(&row.bank_id, &row.sync_mutation_id, owner));
             }
         }
@@ -215,7 +250,17 @@ pub(crate) fn record_copy_owners(
         for row in &rows {
             let owner = if let Ok(m) = serde_json::from_str::<SyncMutation>(&row.envelope_json) {
                 match opened_content(&m, keys) {
-                    Some(content) => change_owner(sync, &row.bank_id, &m, &content)?,
+                    Some(content) => {
+                        let owner = change_owner(sync, &row.bank_id, &m, &content)?;
+                        if unattributable(sync, &m.entity_kind, owner.as_ref())? {
+                            sync.blank_unowned_copy(
+                                CopyTable::DeadLetter,
+                                &row.bank_id,
+                                &row.sync_mutation_id,
+                            )?;
+                        }
+                        owner
+                    }
                     None => None,
                 }
             } else {

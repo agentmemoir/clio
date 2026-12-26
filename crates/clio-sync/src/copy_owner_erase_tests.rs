@@ -22,12 +22,13 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::{journal_content, opened_content};
+use super::copy_owner_tests::{earlier_letter, earlier_row};
+use super::{journal_content, opened_content, record_copy_owners};
 use crate::apply::ApplyOutcome;
 use crate::apply::apply_freshness::test_engine;
 use crate::apply_fixtures::{edge, fixture, item, run_apply};
 use crate::client::client_tests::paired_key;
-use crate::copy_owner_fixtures::{CHANGES, STAMP, Subject, store_copy};
+use crate::copy_owner_fixtures::{CHANGES, EARLIER_TRIPLE, STAMP, Subject, store_copy, wire};
 use crate::credential_fixtures::secret;
 use crate::protocol::{
     ENTITY_KIND_ASSOC, ENTITY_KIND_TRIPLE, SyncContent, decode_watermark, encode_cursor,
@@ -123,6 +124,66 @@ fn on_postgres(check: impl FnOnce(&PostgresStore, &dyn DekProvider)) {
     let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
     let store = PostgresStore::open(schema.url(), Arc::clone(&kms)).expect("postgres");
     check(&store, kms.as_ref());
+}
+
+/// Once an erasure has removed a triple, a close of it whose sender named no
+/// subject cannot be attributed to anyone, so no copy of it stays readable: not
+/// one an earlier build left behind, and not one that arrives afterwards. Before
+/// any erasure such a close is kept as it is.
+fn an_erasure_leaves_no_readable_close_it_cannot_attribute(
+    store: &(impl Store + SyncStore + ComplianceStore),
+    kms: &dyn DekProvider,
+) {
+    let early = Subject::seed(store);
+    let mut unmatched = early.change(EARLIER_TRIPLE);
+    unmatched.bank = early.name("a bank without the triple");
+    store_copy(store, kms, CopyTable::Journal, unmatched.clone(), false);
+    let kept = readable(store, kms, CopyTable::Journal, &unmatched.bank);
+    assert!(kept[0].contains(&early.marker), "no erasure yet: {kept:?}");
+
+    let mut left = Vec::new();
+    let mut check = |subject: &Subject, table: CopyTable, case: String| {
+        let copies = readable(store, kms, table, &subject.bank);
+        assert_eq!(copies.len(), 1, "{case}: the row itself stays");
+        if copies[0].contains(&subject.marker) {
+            left.push(case);
+        }
+    };
+    for sealed in [true, false] {
+        let behind = Subject::seed(store);
+        let close = behind.change(EARLIER_TRIPLE);
+        let row = earlier_row(store, kms, &behind, EARLIER_TRIPLE, sealed);
+        let envelope = serde_json::to_string(&wire(&close, sealed)).expect("envelope");
+        let letter = earlier_letter(&behind.bank, &close.sync_mutation_id, envelope);
+        // Stored after the erasure, as copies its build did not reach are.
+        behind.erase(store);
+        store.journal_append(&row).expect("journal");
+        store.dead_letter_open(&letter).expect("dead letter");
+        record_copy_owners(store, &[&paired_key()], Some(kms)).expect("backfill");
+        for table in [CopyTable::Journal, CopyTable::DeadLetter] {
+            check(
+                &behind,
+                table,
+                format!("left behind, {table:?}, sealed: {sealed}"),
+            );
+            let late = Subject::seed(store);
+            late.erase(store);
+            store_copy(store, kms, table, late.change(EARLIER_TRIPLE), sealed);
+            check(&late, table, format!("late, {table:?}, sealed: {sealed}"));
+        }
+    }
+    assert!(left.is_empty(), "closes left readable: {left:#?}");
+}
+
+#[test]
+fn an_erasure_leaves_no_readable_close_it_cannot_attribute_on_sqlite() {
+    let (store, kms) = fixture();
+    an_erasure_leaves_no_readable_close_it_cannot_attribute(store.as_ref(), kms.as_ref());
+}
+
+#[test]
+fn an_erasure_leaves_no_readable_close_it_cannot_attribute_on_postgres() {
+    on_postgres(|store, kms| an_erasure_leaves_no_readable_close_it_cannot_attribute(store, kms));
 }
 
 /// A plain link's id holds its relationship. One link that was applied,
