@@ -24,7 +24,7 @@
 //!
 //! Keep this module focused on what an archive names in no row.
 
-use crate::bank_slots::{A, B, SUBJECT, Site, deployment, on_postgres};
+use crate::bank_slots::{A, B, SUBJECT, Site, assert_verify, deployment, on_postgres};
 use crate::guard_fixtures::{assert_refused, run_restore, subject_hash};
 use crate::support::{Archive, Readback, Scratch};
 use clio::store::shared_slot_test_support::{RELEASED_SCHEMA, as_released, on_shared_slot};
@@ -96,9 +96,16 @@ fn a_slot_without_a_row_follows_the_denial_of_its_bank(pg: Option<&str>) {
     case.source.make_slot(A, SUBJECT);
     let archive = case.archive();
 
+    let verify = |refusal| {
+        let (backups, journal) = (&case.backups, &case.journal);
+        assert_verify(&case.source, backups, journal, &archive, refusal);
+    };
+
     case.deny(SUBJECT, B);
+    verify(None);
     case.assert_restore("allowed", &archive, true);
     case.deny(SUBJECT, A);
+    verify(Some("usable key material for a currently denied subject"));
     case.assert_restore("refused", &archive, false);
 }
 

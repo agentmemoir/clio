@@ -29,6 +29,7 @@
 //! is refused, because a readable sidecar lets a local reader confirm a guessed
 //! subject exactly as a published salt would.
 
+use clio_config::secret_key_file::publish_new;
 use clio_store::sha256_hex;
 use clio_types::{AmError, ErrorCode};
 use std::ffi::OsString;
@@ -37,7 +38,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::erasure_journal_file::{MAX_JOURNAL_BYTES, owner_only, same_file};
-use crate::export_custody::export_custody_files::{fsync_dir, io_error, open_owner_only};
+use crate::export_custody::export_custody_files::{fsync_dir, io_error};
 
 /// The environment override an operator sets to supply the salt directly.
 const SALT_ENV: &str = "CLIO_COMPLIANCE_SALT";
@@ -65,6 +66,20 @@ const SALT_FINGERPRINT_DOMAIN: &str = "clio-compliance-salt-fingerprint-v1";
 /// created, or flushed.
 pub fn tombstone_salt_at(journal_path: &Path) -> Result<Vec<u8>, AmError> {
     resolve_salt(std::env::var(SALT_ENV).ok().as_deref(), journal_path)
+}
+
+/// The deployment tombstone salt for the journal at `journal_path`, or `None`
+/// when the deployment has none yet. Unlike [`tombstone_salt_at`] it writes
+/// nothing, so a command that only reads can call it.
+///
+/// # Errors
+/// The override is set but blank or shorter than thirty-two bytes, or an
+/// existing sidecar is refused or holds anything but thirty-two bytes.
+pub fn existing_tombstone_salt_at(journal_path: &Path) -> Result<Option<Vec<u8>>, AmError> {
+    match std::env::var(SALT_ENV).ok() {
+        Some(value) => configured_salt(&value).map(Some),
+        None => read_salt(&salt_path(journal_path)),
+    }
 }
 
 /// A non-reversible fingerprint of the deployment salt `journal_path` resolves.
@@ -265,35 +280,26 @@ fn exact_salt(bytes: &[u8], path: &Path) -> Result<Vec<u8>, AmError> {
     Ok(salt.to_vec())
 }
 
-/// Generate the salt and persist it owner-only.
+/// Generate the salt and publish it owner-only.
 ///
-/// `create_new` is one `O_CREAT|O_EXCL`, so a planted link or a racing
-/// provisioner cannot be written through: the loser of the race re-reads the
-/// winner's file under the same length rule.
+/// [`publish_new`] gives the sidecar its name only once the whole salt is
+/// synced, and never replaces what is already there, a planted link included:
+/// the loser of a first-use race reads the winner's file under the same rules.
 fn create_salt(path: &Path) -> Result<Vec<u8>, AmError> {
     let dir = salt_dir(path);
     fs::create_dir_all(dir).map_err(|err| io_error("create", dir, &err))?;
-    let mut file = match open_owner_only(path) {
-        Ok(file) => file,
-        Err(err) if err.kind() == ErrorKind::AlreadyExists => {
-            return read_salt(path)?.ok_or_else(|| {
-                AmError::new(
-                    ErrorCode::Internal,
-                    format!(
-                        "the deployment salt file {} was provisioned concurrently and cannot be \
-                         read back",
-                        path.display()
-                    ),
-                )
-            });
-        }
-        Err(err) => return Err(io_error("create", path, &err)),
-    };
-    restrict_to_owner(&file, path)?;
     let salt: [u8; SALT_LEN] = rand::random();
-    file.write_all(&salt)
-        .and_then(|()| file.sync_all())
-        .map_err(|err| io_error("write", path, &err))?;
+    let published = publish_new(
+        path,
+        |file| {
+            restrict_to_owner(file)?;
+            file.write_all(&salt)
+        },
+        |path, action, err| io_error(action, path, err),
+    );
+    if let Err(err) = published {
+        return read_salt(path)?.ok_or(err);
+    }
     fsync_dir(dir)?;
     Ok(salt.to_vec())
 }
@@ -316,18 +322,21 @@ fn salt_dir(path: &Path) -> &Path {
 /// Force the salt file to exactly `0600`: the mode the open asked for is masked
 /// by the process umask, so it is applied again to the opened file.
 #[cfg(unix)]
-fn restrict_to_owner(file: &fs::File, path: &Path) -> Result<(), AmError> {
+fn restrict_to_owner(file: &fs::File) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     file.set_permissions(fs::Permissions::from_mode(0o600))
-        .map_err(|err| io_error("restrict", path, &err))
 }
 
 /// Non-Unix platforms have no mode bits to set, so the owner-only rule is a
 /// no-op there, exactly as it is for the erasure journal.
 #[cfg(not(unix))]
-fn restrict_to_owner(_file: &fs::File, _path: &Path) -> Result<(), AmError> {
+fn restrict_to_owner(_file: &fs::File) -> std::io::Result<()> {
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "salt_publish_tests.rs"]
+mod salt_publish_tests;
 
 #[cfg(test)]
 #[path = "salt_swap_tests.rs"]

@@ -14,11 +14,14 @@
 
 use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
+use crate::belief_subject::belief_subject_slot_tests::generated;
 use crate::compliance_store::ComplianceStore;
 use crate::dek::{CiphertextEnvelope, DekProvider, LocalDevKms};
 use crate::erase_test_support::spec;
+use crate::journal_seal::BATCH;
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
+use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{connect, open_behind};
 use crate::test_unique::unique;
 use clio_types::proposition_key;
 use std::sync::Arc;
@@ -110,4 +113,69 @@ fn postgres_a_belief_stored_without_a_subject_moves_to_a_keyed_subject_at_open()
         .unwrap();
     assert!(kms.dek_destroyed(&subject).unwrap());
     assert!(!matches!(store.get_belief(&bank, &belief.id), Ok(Some(_))));
+}
+
+/// Every subject lock takes room in a table of fixed size, so the move takes a
+/// transaction for each group of beliefs.
+#[test]
+fn postgres_open_moves_generated_beliefs_in_groups() {
+    let _guard = crate::lock_pg_test();
+    let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
+    let bank = unique("pg-bank-gen-groups");
+    // Two locks for each: more than a server with `max_locks_per_transaction =
+    // 10` and `max_connections = 20` has room for, and a last group not full.
+    let beliefs: Vec<_> = (0..=6 * BATCH).map(|_| generated(&bank)).collect();
+    let store = open(&kms);
+    for belief in &beliefs {
+        store.create_belief(belief, "agent").unwrap();
+    }
+    drop(store);
+    // A group locks in byte order, and a text subject sorts after a keyed one.
+    let last = beliefs.iter().map(|b| &b.subject_id).max().unwrap();
+
+    let (_store, locks) = open_behind(last, &kms);
+    assert!(locks <= i64::try_from(2 * BATCH).unwrap(), "{locks} locks");
+    let left: i64 = connect()
+        .query_one(
+            "SELECT COUNT(*) FROM beliefs \
+             WHERE bank_id = $1 AND subject_id <> 'belief:' || id",
+            &[&bank],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(left, 0, "every belief moved");
+}
+
+/// The subjects erased before the move are locked too, in groups of their own.
+#[test]
+fn postgres_open_drops_erased_generated_subjects_in_groups() {
+    let _guard = crate::lock_pg_test();
+    let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
+    drop(open(&kms));
+    let prefix = unique("belief:erased");
+    let subjects: Vec<String> = (0..12 * BATCH).map(|n| format!("{prefix}-{n}")).collect();
+    for subject in &subjects {
+        kms.destroy_dek(subject).unwrap();
+    }
+    let mut client = connect();
+    client
+        .execute(
+            "INSERT INTO subject_keys \
+             (subject_id, dek_ref, status, shredded_at, created_at) \
+             SELECT s, '', 'shredded', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z' \
+             FROM unnest($1::text[]) AS s",
+            &[&subjects],
+        )
+        .unwrap();
+
+    let (_store, locks) = open_behind(subjects.iter().max().unwrap(), &kms);
+    assert!(locks <= i64::try_from(BATCH).unwrap(), "{locks} locks");
+    let left: i64 = client
+        .query_one(
+            "SELECT COUNT(*) FROM subject_keys WHERE subject_id = ANY($1)",
+            &[&subjects],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(left, 0, "every erased row dropped");
 }
