@@ -35,6 +35,7 @@
 use crate::compliance_store::{
     ComplianceStore, ComplianceTombstoneView, SubjectEraseOutcome, SubjectEraseSpec, validate_spec,
 };
+use crate::distilled_source_guard::lock_unit_writes;
 use crate::erase_hash::sha256_hex;
 use crate::erase_key::destroy_slot;
 use crate::erase_ledger::{audit_id, old_audit_id};
@@ -149,6 +150,12 @@ impl ComplianceStore for PostgresStore {
                     format!("no rows for subject `{}` in bank", spec.subject_id),
                 ));
             }
+
+            // Before any item row is locked: a unit that is being written is waited
+            // for, so the purge below finds it.
+            let banks = subject_banks.iter().chain(&belief_banks);
+            let banks = banks.map(String::as_str).chain([spec.bank_id]).collect();
+            lock_unit_writes(&mut tx, &banks)?;
 
             // The slot covers more than one bank when it is the shared one: fan
             // the derived-structure purge out to every other bank that holds the

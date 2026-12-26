@@ -355,38 +355,37 @@ fn purge_memtree(
     Ok(purged)
 }
 
-/// Derived hub-distilled items that reference an erased item via the
-/// `HUB_DISTILL_EDGE_RELATIONSHIP` edge. Every referrer is purged: Clio keeps no
-/// retention path for an affirmatively anonymized derivative.
+/// The hub-distilled items built from an erased item: each unit that names one by
+/// its `HUB_DISTILL_EDGE_RELATIONSHIP` edge, each unit built from such a unit, and
+/// so on. An edge runs from the unit to the item it quotes, so an item that an
+/// erased unit quotes is not one of them. Every unit found is purged: Clio keeps
+/// no retention path for an affirmatively anonymized derivative.
 fn distilled_referrers(
     tx: &rusqlite::Transaction<'_>,
     bank_id: &str,
     item_ids: &[String],
 ) -> Result<Vec<String>, AmError> {
-    let mut out: Vec<String> = Vec::new();
     let mut stmt = tx
         .prepare(
-            "SELECT source_id, target_id FROM assoc_edges
-             WHERE bank_id = ?1 AND relationship = ?3
-               AND (source_id = ?2 OR target_id = ?2)",
+            "WITH RECURSIVE found (id) AS (
+                SELECT value FROM json_each(?2)
+                UNION
+                SELECT edge.source_id FROM assoc_edges AS edge
+                JOIN found ON edge.target_id = found.id
+                WHERE edge.bank_id = ?1 AND edge.relationship = ?3
+             )
+             SELECT id FROM found WHERE id NOT IN (SELECT value FROM json_each(?2))
+             ORDER BY id",
         )
         .am("erase derived prepare")?;
-    for item_id in item_ids {
-        let rows = stmt
-            .query_map(
-                params![bank_id, item_id, HUB_DISTILL_EDGE_RELATIONSHIP],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-            )
-            .am("erase derived query")?;
-        for row in rows {
-            let (source, target) = row.am("erase derived row")?;
-            let other = if &source == item_id { target } else { source };
-            if !item_ids.contains(&other) && !out.contains(&other) {
-                out.push(other);
-            }
-        }
-    }
-    Ok(out)
+    let erased = serde_json::json!(item_ids).to_string();
+    let rows = stmt
+        .query_map(
+            params![bank_id, erased, HUB_DISTILL_EDGE_RELATIONSHIP],
+            |r| r.get(0),
+        )
+        .am("erase derived query")?;
+    rows.collect::<Result<_, _>>().am("erase derived row")
 }
 
 /// Purge a derived item's index rows, its SPO triple rows, and its sealed content.

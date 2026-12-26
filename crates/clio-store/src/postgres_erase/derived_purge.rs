@@ -83,6 +83,12 @@ pub(crate) fn purge_bank(
         purge_item_records(tx, bank_id, item_id, sync)?;
     }
     for row in items {
+        // The item row is locked before its index row, as in an item update.
+        tx.execute(
+            "UPDATE items SET content_tsv = NULL WHERE id = $1 AND bank_id = $2",
+            &[&row.item_id, &bank_id],
+        )
+        .am("erase tsv")?;
         out.vectors += tx
             .execute(
                 "DELETE FROM item_embeddings WHERE item_id = $1 AND bank_id = $2",
@@ -96,11 +102,6 @@ pub(crate) fn purge_bank(
             &[&row.item_id, &bank_id],
         )
         .am("erase outbox")?;
-        tx.execute(
-            "UPDATE items SET content_tsv = NULL WHERE id = $1 AND bank_id = $2",
-            &[&row.item_id, &bank_id],
-        )
-        .am("erase tsv")?;
         let edges = delete_item_edges(tx, bank_id, &row.item_id)?;
         out.edges += edges.len();
         sync.add(bank_id, KIND_ASSOC, edges);
@@ -260,34 +261,30 @@ fn purge_memtree(
     Ok(purged)
 }
 
-/// Derived hub-distilled items that reference an erased item via the
-/// `HUB_DISTILL_EDGE_RELATIONSHIP` edge. Every referrer is purged: Clio keeps no
-/// retention path for an affirmatively anonymized derivative.
+/// The hub-distilled items built from an erased item: each unit that names one by
+/// its `HUB_DISTILL_EDGE_RELATIONSHIP` edge, each unit built from such a unit, and
+/// so on. An edge runs from the unit to the item it quotes, so an item that an
+/// erased unit quotes is not one of them. Every unit found is purged: Clio keeps
+/// no retention path for an affirmatively anonymized derivative.
 fn distilled_referrers(
     tx: &mut postgres::Transaction<'_>,
     bank_id: &str,
     item_ids: &[String],
 ) -> Result<Vec<String>, AmError> {
-    let mut out: Vec<String> = Vec::new();
-    for item_id in item_ids {
-        let rows = tx
-            .query(
-                "SELECT source_id, target_id FROM assoc_edges
-                 WHERE bank_id = $1 AND relationship = $3
-                   AND (source_id = $2 OR target_id = $2)",
-                &[&bank_id, &item_id, &HUB_DISTILL_EDGE_RELATIONSHIP],
-            )
-            .am("erase derived query")?;
-        for row in &rows {
-            let source: String = row.get(0);
-            let target: String = row.get(1);
-            let other = if &source == item_id { target } else { source };
-            if !item_ids.contains(&other) && !out.contains(&other) {
-                out.push(other);
-            }
-        }
-    }
-    Ok(out)
+    let rows = tx
+        .query(
+            "WITH RECURSIVE found (id) AS (
+                SELECT unnest($2::text[])
+                UNION
+                SELECT edge.source_id FROM assoc_edges AS edge
+                JOIN found ON edge.target_id = found.id
+                WHERE edge.bank_id = $1 AND edge.relationship = $3
+             )
+             SELECT id FROM found WHERE id <> ALL($2) ORDER BY id",
+            &[&bank_id, &item_ids, &HUB_DISTILL_EDGE_RELATIONSHIP],
+        )
+        .am("erase derived query")?;
+    Ok(rows.iter().map(|row| row.get(0)).collect())
 }
 
 /// Purge a derived item's index rows, its SPO triple rows, and its sealed content.
@@ -296,6 +293,13 @@ fn purge_derived_item(
     bank_id: &str,
     item_id: &str,
 ) -> Result<(usize, Vec<String>, usize, PurgedTriples), AmError> {
+    // The item row is locked before its index row, as in an item update.
+    tx.execute(
+        "UPDATE items SET content_tsv = NULL, content_ciphertext = NULL
+         WHERE id = $1 AND bank_id = $2",
+        &[&item_id, &bank_id],
+    )
+    .am("erase derived content")?;
     let vectors: usize = tx
         .execute(
             "DELETE FROM item_embeddings WHERE item_id = $1 AND bank_id = $2",
@@ -309,19 +313,9 @@ fn purge_derived_item(
         &[&item_id, &bank_id],
     )
     .am("erase derived outbox")?;
-    tx.execute(
-        "UPDATE items SET content_tsv = NULL WHERE id = $1 AND bank_id = $2",
-        &[&item_id, &bank_id],
-    )
-    .am("erase derived tsv")?;
     let edges = delete_item_edges(tx, bank_id, item_id)?;
     let memtree = purge_memtree(tx, bank_id, item_id)?;
     let triples = purge_item_triples(tx, bank_id, item_id)?;
-    tx.execute(
-        "UPDATE items SET content_ciphertext = NULL WHERE id = $1 AND bank_id = $2",
-        &[&item_id, &bank_id],
-    )
-    .am("erase derived content")?;
     Ok((vectors, edges, memtree, triples))
 }
 

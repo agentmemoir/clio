@@ -4,12 +4,14 @@
 //! # Responsibility
 //!
 //! This module tests that a distilled-unit write built from an erased item
-//! stores nothing, on both backends.
+//! stores nothing, and that a stored one is found by a later erasure, on both
+//! backends.
 //!
 //! ## Owns
 //! - The refused commit and the refused revision after an erasure of a source
 //! - The refused commit from a source that is itself purged
 //! - The accepted write whose source has no stored row
+//! - The edges a unit write stores, and the units an erasure finds by them
 //!
 //! ## Does not own
 //! - An erasure that runs at the same time (`postgres_distilled_unit_lock_tests`)
@@ -27,6 +29,7 @@ use crate::distilled_unit::DistilledUnitRecord;
 use crate::distilled_unit::distilled_unit_reconcile_tests::record;
 use crate::distilled_unit::distilled_unit_tests::hub_item;
 use crate::erase_test_support::{local_kms, purged_derivative, seed_hub, spec};
+use crate::ops_store::OpsStore;
 use crate::postgres::PostgresStore;
 use crate::sqlite::SqliteStore;
 use crate::store::Store;
@@ -75,7 +78,7 @@ fn check_erased_sources(store: &(impl Store + ComplianceStore)) {
     next.id = next_record.current_revision_item_id();
     let wrote = store.revise_distilled_unit(&next_record, &next, "agent");
     assert_refused(store, &next, wrote);
-    let prior = store.get_memory_item(&bank, &stored.id).unwrap().unwrap();
+    let prior = &store.audit_trail(&bank, &stored.id).unwrap().revisions[0];
     assert_eq!(prior.tx_until, None, "the refused revision closes nothing");
 }
 
@@ -85,6 +88,105 @@ fn check_purged_source(store: &(impl Store + ComplianceStore)) {
     let (item, record) = unit_of(store, &bank, &source.id);
     let wrote = store.commit_distilled_unit(&item, &record, "agent");
     assert_refused(store, &item, wrote);
+}
+
+/// The items the stored edges of `unit` name, with the weight of each.
+fn cited(store: &dyn Store, bank: &str, unit: &str) -> Vec<(String, f64)> {
+    let edges = store.list_assoc_edges(bank, Some(unit)).unwrap();
+    let mut cited: Vec<_> = edges
+        .into_iter()
+        .filter(|edge| edge.source_id == unit)
+        .map(|edge| (edge.target_id, edge.weight))
+        .collect();
+    cited.sort_by(|a, b| a.0.cmp(&b.0));
+    cited
+}
+
+fn check_stored_edges(store: &(impl Store + OpsStore)) {
+    let bank = unique("b-unit-edges");
+    let source = seed_hub(store, &bank, &unique("s-source"));
+    let (item, mut record) = unit_of(store, &bank, &source);
+    let mut expected = vec![(record.hub_id.clone(), 1.0), (source, 0.5)];
+    expected.sort_by(|a, b| a.0.cmp(&b.0));
+    store
+        .commit_distilled_unit(&item, &record, "agent")
+        .unwrap();
+    assert_eq!(cited(store, &bank, &item.id), expected);
+
+    record.revision = 2;
+    record.distilled_at = LATER.to_owned();
+    let mut next = item.clone();
+    next.id = record.current_revision_item_id();
+    store
+        .revise_distilled_unit(&record, &next, "agent")
+        .unwrap();
+    assert_eq!(cited(store, &bank, &next.id), expected);
+    assert_eq!(store.drop_orphan_assoc_edges(&bank).unwrap(), 0);
+
+    // The unit this revision replaces was never stored, so the write fails
+    // after its sources were accepted.
+    let mut lost = record;
+    lost.item_id = format!("{}-lost", item.id);
+    next.id = lost.current_revision_item_id();
+    store
+        .revise_distilled_unit(&lost, &next, "agent")
+        .unwrap_err();
+    assert_eq!(cited(store, &bank, &next.id), [], "a failed write");
+}
+
+/// Three units in a chain: the first quotes `source`, each other one quotes the
+/// unit before it, and all quote `kept`.
+fn chain(store: &dyn Store, bank: &str, source: &str, kept: &str) -> Vec<MemoryItem> {
+    let mut quoted = source.to_owned();
+    let mut units = Vec::new();
+    for _ in 0..3 {
+        let (item, mut record) = unit_of(store, bank, &quoted);
+        record.source_ids.push(kept.to_owned());
+        store
+            .commit_distilled_unit(&item, &record, "agent")
+            .unwrap();
+        quoted.clone_from(&item.id);
+        units.push(item);
+    }
+    units
+}
+
+fn is_readable(store: &dyn Store, bank: &str, id: &str) -> bool {
+    store.get_memory_item(bank, id).is_ok_and(|i| i.is_some())
+}
+
+fn check_chain(store: &(impl Store + ComplianceStore)) {
+    let bank = unique("b-unit-chain");
+    let subject = unique("s-source");
+    let source = seed_hub(store, &bank, &subject);
+    let kept = seed_hub(store, &bank, &unique("s-kept"));
+    let units = chain(store, &bank, &source, &kept);
+    let outcome = store
+        .erase_subject(&spec(&bank, &subject, &unique("req")))
+        .unwrap();
+    for (level, unit) in units.iter().enumerate() {
+        assert!(!is_readable(store, &bank, &unit.id), "unit {level}");
+    }
+    assert_eq!(outcome.derived_items_purged, units.len());
+    assert!(is_readable(store, &bank, &kept), "the other source");
+}
+
+fn check_erased_unit(store: &(impl Store + ComplianceStore)) {
+    let bank = unique("b-unit-erased");
+    let source = seed_hub(store, &bank, &unique("s-source"));
+    let kept = seed_hub(store, &bank, &unique("s-kept"));
+    let units = chain(store, &bank, &source, &kept);
+    store
+        .erase_subject(&spec(&bank, &units[1].subject_id, &unique("req")))
+        .unwrap();
+    let readable = |id: &str| is_readable(store, &bank, id);
+    assert!(
+        !readable(&units[2].id),
+        "the unit that quotes the erased one"
+    );
+    for id in [&units[0].id, &source, &kept] {
+        assert!(readable(id), "an item the erased unit quotes: {id}");
+    }
 }
 
 fn check_missing_source(store: &dyn Store) {
@@ -133,4 +235,37 @@ fn sqlite_unit_write_with_a_source_that_has_no_row_is_kept() {
 fn postgres_unit_write_with_a_source_that_has_no_row_is_kept() {
     let (_guard, store) = pg_store();
     check_missing_source(&store);
+}
+
+#[test]
+fn sqlite_unit_write_stores_the_edges_of_its_sources() {
+    check_stored_edges(&SqliteStore::open_in_memory(local_kms()).unwrap());
+}
+
+#[test]
+fn postgres_unit_write_stores_the_edges_of_its_sources() {
+    let (_guard, store) = pg_store();
+    check_stored_edges(&store);
+}
+
+#[test]
+fn sqlite_erasure_purges_the_units_built_from_a_unit() {
+    check_chain(&SqliteStore::open_in_memory(local_kms()).unwrap());
+}
+
+#[test]
+fn postgres_erasure_purges_the_units_built_from_a_unit() {
+    let (_guard, store) = pg_store();
+    check_chain(&store);
+}
+
+#[test]
+fn sqlite_erasure_of_a_unit_keeps_the_items_it_quotes() {
+    check_erased_unit(&SqliteStore::open_in_memory(local_kms()).unwrap());
+}
+
+#[test]
+fn postgres_erasure_of_a_unit_keeps_the_items_it_quotes() {
+    let (_guard, store) = pg_store();
+    check_erased_unit(&store);
 }

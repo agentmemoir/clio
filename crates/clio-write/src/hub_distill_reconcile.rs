@@ -275,9 +275,9 @@ impl HubDistillEngine {
             texts: claim_sources.iter().map(neighbor_text).collect(),
         };
         let mut write = |admitted: &MemoryItem| {
-            self.cross_reference(updated, ctx)?;
             self.store
-                .revise_distilled_unit(updated, admitted, ctx.actor.as_str())
+                .revise_distilled_unit(updated, admitted, ctx.actor.as_str())?;
+            self.audit_cross_reference(updated, ctx)
         };
         let decision = gated_create(
             &GateRequest {

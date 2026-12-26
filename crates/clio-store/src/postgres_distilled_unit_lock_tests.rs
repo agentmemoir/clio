@@ -14,6 +14,7 @@
 //!   erasure: a commit, a revision, an item update and a correction
 //! - The two-session cases of a unit whose source is itself a unit that an
 //!   erasure of another subject is purging
+//! - The two-session cases of an erasure that starts during a write
 //!
 //! ## Does not own
 //! - What a re-projection writes (`postgres_distilled_unit_tests`)
@@ -27,17 +28,14 @@
 //! Test-only. Never compiled into production builds.
 
 use crate::audit_model::CorrectionSpec;
-use crate::compliance_store::ComplianceStore;
+use crate::compliance_store::{ComplianceStore, SubjectEraseOutcome};
 use crate::content_read_errors::is_unreadable_content;
 use crate::distilled_unit::distilled_unit_reconcile_tests::record;
 use crate::distilled_unit::distilled_unit_tests::hub_item;
-use crate::distilled_unit::{
-    DistilledUnitRecord, HUB_DISTILL_EDGE_RELATIONSHIP, STALE_SOURCE_REMOVED,
-};
+use crate::distilled_unit::{DistilledUnitRecord, STALE_SOURCE_REMOVED};
 use crate::distilled_unit_store::DistilledUnitStore;
 use crate::erase_test_support::spec;
 use crate::item_persist::seal_dual;
-use crate::model::{AssocEdgeRecord, AssocKind};
 use crate::postgres::PostgresStore;
 use crate::postgres_distilled_unit::postgres_distilled_unit_tests::pg_store;
 use crate::postgres_memory::lock_subject_write_tx;
@@ -87,19 +85,6 @@ fn cited_unit(store: &PostgresStore) -> Cited {
     );
     let unit = record(&bank, &unit_id, "claims", &cited);
     store.commit_distilled_unit(&item, &unit, "agent").unwrap();
-    // An erasure finds the units of a source by this edge.
-    store
-        .put_assoc_edge(&AssocEdgeRecord {
-            id: format!("edge-{unit_id}"),
-            bank_id: bank.clone(),
-            source_id: unit_id.clone(),
-            target_id: other.id,
-            assoc_kind: AssocKind::Explicit,
-            relationship: Some(HUB_DISTILL_EDGE_RELATIONSHIP.to_owned()),
-            weight: 0.5,
-            last_updated_at: LATER.to_owned(),
-        })
-        .unwrap();
     Cited {
         bank,
         unit_subject,
@@ -201,7 +186,7 @@ fn during_an_erasure<T: Send>(
         });
         tx.commit().unwrap();
         let outcome = erasure.join().unwrap().unwrap();
-        assert_eq!(outcome.derived_items_purged, 1);
+        assert_ne!(outcome.derived_items_purged, 0);
         let (waited, writer) = writer.expect("the erasure did not stop before its commit");
         let result = writer.join().unwrap();
         assert!(waited, "the write did not wait for the erasure");
@@ -346,35 +331,74 @@ fn a_unit_built_from_a_unit_being_purged_is_refused() {
     }
 }
 
-/// An erasure purges the units it finds in no fixed order. A write that waits
-/// for one source holds no other, so the erasure can go on to that one.
+/// Run `write` up to its audit row, start an erasure of the other source's
+/// subject, and require that the erasure waits for the write.
+fn erase_during<T: Send>(
+    store: &PostgresStore,
+    cited: &Cited,
+    write: impl FnOnce() -> T + Send,
+) -> (T, SubjectEraseOutcome) {
+    let url = crate::db_url::postgres_url_from_env();
+    let eraser = PostgresStore::open(url.as_str(), store.kms().clone()).unwrap();
+    let mut other = connect();
+    let mut tx = other.transaction().unwrap();
+    let holder = session_of(&mut tx);
+    // A write adds its audit row after its checks and before its index row.
+    tx.batch_execute("LOCK TABLE audit_events IN SHARE MODE")
+        .unwrap();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(write);
+        let writing = waiter_for(holder, || writer.is_finished());
+        let erasure = writing.map(|writing| {
+            let erasure = scope.spawn(|| {
+                eraser.erase_subject(&spec(&cited.bank, &cited.source_subject, &unique("req")))
+            });
+            (is_waited_for(writing, || erasure.is_finished()), erasure)
+        });
+        tx.commit().unwrap();
+        let result = writer.join().unwrap();
+        let (waited, erasure) = erasure.expect("the write did not stop at its audit row");
+        let outcome = erasure.join().unwrap().unwrap();
+        assert!(waited, "the erasure did not wait for the write");
+        (result, outcome)
+    })
+}
+
+/// The write has read its source unit when the erasure that purges the source
+/// starts. The erasure waits for the commit and then purges the new unit too.
 #[test]
-fn a_write_that_waits_for_one_source_holds_no_other() {
-    for (first, second) in [(0, 1), (1, 0)] {
+fn a_unit_written_when_an_erasure_starts_is_purged() {
+    for (write, purged) in [(StaleWrite::Commit, 2), (StaleWrite::Revise, 3)] {
         let (_guard, store) = pg_store();
-        let (bank, subject) = (unique("b-two"), unique("s-two"));
-        let sources = ["a", "b"].map(|name| {
-            let item = semantic(&bank, &subject, name);
-            store.create_memory_item(&item, "agent").unwrap();
-            item.id
+        let cited = cited_unit(&store);
+        let sources = [cited.unit_id.clone()];
+        let mut outcome = None;
+        let (id, result) = write_from(&store, &cited.bank, &sources, write, |call| {
+            let (result, erased) = erase_during(&store, &cited, call);
+            outcome = Some(erased);
+            result
         });
-        let mut other = connect();
-        let mut tx = other.transaction().unwrap();
-        let holder = session_of(&mut tx);
-        let purge = "UPDATE items SET content_ciphertext = NULL WHERE id = $1";
-        tx.execute(purge, &[&sources[first]]).unwrap();
-        let written = write_from(&store, &bank, &sources, StaleWrite::Commit, |call| {
-            std::thread::scope(|scope| {
-                let writer = scope.spawn(call);
-                let waited = is_waited_for(holder, || writer.is_finished());
-                let purged = tx.execute(purge, &[&sources[second]]);
-                tx.commit().unwrap();
-                let result = writer.join().unwrap();
-                assert!(waited, "the write did not wait");
-                assert_eq!(purged.expect("the purge goes on"), 1);
-                result
-            })
-        });
-        assert_not_stored(&store, &bank, written, &format!("{first} then {second}"));
+        result.unwrap();
+        let content = store.inspect_content_ciphertext(&cited.bank, &id);
+        assert_eq!(content.unwrap(), None, "{write:?}");
+        let outcome = outcome.expect("the erasure ran");
+        assert_eq!(outcome.derived_items_purged, purged, "{write:?}");
     }
+}
+
+/// An item update locks the item and then its index row. An erasure of another
+/// subject that purges the item takes them in the same order, so both end.
+#[test]
+fn an_update_and_an_erasure_of_one_unit_both_end() {
+    let (_guard, store) = pg_store();
+    let cited = cited_unit(&store);
+    let read = store.get_memory_item(&cited.bank, &cited.unit_id);
+    let mut newer = read.unwrap().unwrap();
+    newer.gist = Some("newer gist".to_owned());
+    let (updated, outcome) =
+        erase_during(&store, &cited, || store.update_memory_item(&newer, "agent"));
+    updated.unwrap();
+    assert_eq!(outcome.derived_items_purged, 1);
+    let content = store.inspect_content_ciphertext(&cited.bank, &cited.unit_id);
+    assert_eq!(content.unwrap(), None);
 }

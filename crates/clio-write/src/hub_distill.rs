@@ -362,9 +362,9 @@ impl HubDistillEngine {
     ) -> Result<clio_admission::decision::Decision, AmError> {
         let admission = AdmissionPolicy::with_retention(&self.env, retention.clone());
         let mut write = |admitted: &MemoryItem| {
-            self.cross_reference(record, ctx)?;
             self.store
-                .commit_distilled_unit(admitted, record, ctx.actor.as_str())
+                .commit_distilled_unit(admitted, record, ctx.actor.as_str())?;
+            self.audit_cross_reference(record, ctx)
         };
         gated_create(
             &GateRequest {

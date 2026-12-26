@@ -266,7 +266,7 @@ impl SqliteStore {
         require_actor(actor)?;
         self.with_conn(|conn| {
             let tx = begin_subject_write(conn, "distilled unit commit begin")?;
-            crate::distilled_source_guard::refuse_erased_sources_sqlite(&tx, record)?;
+            crate::distilled_source_guard::cite_sources_sqlite(&tx, record)?;
             let key = self.subject_key(&tx, &item.bank_id, &item.subject_id)?;
             let cipher = seal_dual(self.kms().as_ref(), &item.id, &key.slot, item)?;
             create_memory_item_tx(&tx, item, &cipher, &key.dek_ref, actor)?;
@@ -311,7 +311,7 @@ impl SqliteStore {
         let ts = record.distilled_at.clone();
         self.with_conn(|conn| {
             let tx = begin_subject_write(conn, "distilled revision begin")?;
-            crate::distilled_source_guard::refuse_erased_sources_sqlite(&tx, record)?;
+            crate::distilled_source_guard::cite_sources_sqlite(&tx, record)?;
             let key = self.subject_key(&tx, &new_item.bank_id, &new_item.subject_id)?;
             let cipher = seal_dual(self.kms().as_ref(), &new_item.id, &key.slot, new_item)?;
             let prior_id = revision_prior_id(record)?;

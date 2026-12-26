@@ -27,7 +27,7 @@
 
 use crate::distilled_evidence::{decode_evidence, encode_evidence};
 use crate::distilled_revision::{revision_prior_id, snapshot_projection, validate_revision};
-use crate::distilled_source_guard::refuse_erased_sources_postgres;
+use crate::distilled_source_guard::cite_sources_postgres;
 use crate::distilled_unit::{
     DistilledUnitRecord, decode_source_ids, encode_source_ids, record_version_from_i64,
     revision_from_i64,
@@ -314,7 +314,7 @@ impl PostgresStore {
         require_actor(actor)?;
         self.with_client(|client| {
             let mut tx = client.transaction().am("distilled unit commit begin pg")?;
-            refuse_erased_sources_postgres(&mut tx, record, &item.subject_id)?;
+            cite_sources_postgres(&mut tx, record, &item.subject_id)?;
             let key = self.subject_key(&mut tx, &item.bank_id, &item.subject_id)?;
             let cipher = seal_dual(self.kms().as_ref(), &item.id, &key.slot, item)?;
             create_memory_item_tx(&mut tx, item, &cipher, &key.dek_ref, actor)?;
@@ -359,7 +359,7 @@ impl PostgresStore {
         let ts = record.distilled_at.clone();
         self.with_client(|client| {
             let mut tx = client.transaction().am("distilled revision begin pg")?;
-            refuse_erased_sources_postgres(&mut tx, record, &new_item.subject_id)?;
+            cite_sources_postgres(&mut tx, record, &new_item.subject_id)?;
             let key = self.subject_key(&mut tx, &new_item.bank_id, &new_item.subject_id)?;
             let cipher = seal_dual(self.kms().as_ref(), &new_item.id, &key.slot, new_item)?;
             let prior_id = revision_prior_id(record)?;

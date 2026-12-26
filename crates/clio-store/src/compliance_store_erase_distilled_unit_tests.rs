@@ -27,16 +27,15 @@
 use crate::compliance_store::ComplianceStore;
 use crate::distilled_evidence::evidence_from_items;
 use crate::distilled_unit::DistilledUnitRecord;
-use crate::erase_test_support::{link_hub, local_kms, memory_item, spec, unique};
+use crate::erase_test_support::{local_kms, memory_item, spec, unique};
 use crate::postgres::PostgresStore;
 use crate::sqlite::SqliteStore;
 use crate::store::Store;
 use std::collections::BTreeSet;
 
 /// A real distilled unit: a semantic item with the `hub_distilled` marker whose
-/// snapshot claims `item_a`, its id-keyed derivation record, and the explicit
-/// `hub_distill` edge from the distilled item to `item_a` (the shape
-/// `link_hub` writes).
+/// snapshot claims `item_a`, and its id-keyed derivation record. The commit also
+/// stores the edge to `item_a` that the erasure follows.
 fn seed_distilled_unit(
     store: &dyn Store,
     bank: &str,
@@ -63,7 +62,6 @@ fn seed_distilled_unit(
     store
         .commit_distilled_unit(&item, &record, "tester")
         .unwrap();
-    link_hub(store, bank, &distilled, item_a);
     (distilled, hub_subject, record)
 }
 
@@ -114,8 +112,7 @@ fn sqlite_erase_purges_a_distilled_unit_and_retains_its_record() {
 
 /// A revised distilled unit: the unit's current revision is a second item row
 /// (`{unit}:v2`) with its own cross-reference edge, both claiming `item_a`,
-/// and the record advanced to revision 2. The engine writes the revision's
-/// cross-reference edge; here `link_hub` stands in for it.
+/// and the record advanced to revision 2.
 fn seed_revised_distilled_unit(
     store: &dyn Store,
     bank: &str,
@@ -136,7 +133,6 @@ fn seed_revised_distilled_unit(
     store
         .revise_distilled_unit(&second_record, &item, "tester")
         .unwrap();
-    link_hub(store, bank, &rev2, item_a);
     (distilled, rev2, hub_subject, second_record)
 }
 
@@ -221,7 +217,6 @@ fn seed_unit_with_evidence(store: &dyn Store, bank: &str, item_a: &str) -> (Stri
     store
         .commit_distilled_unit(&item, &record, "tester")
         .unwrap();
-    link_hub(store, bank, &distilled, item_a);
     (distilled, hub_subject)
 }
 
