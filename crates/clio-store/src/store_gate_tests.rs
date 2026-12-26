@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - The refusal of an insert and of an update on every gated table
+//! - The `SQLite` triggers of an open: all of them or none
 //! - The list of the tables without the gate
 //!
 //! ## Does not own
@@ -80,6 +81,31 @@ fn sqlite_takes_no_row_from_a_connection_without_the_mark() {
     assert_eq!(open, WITHOUT_GATE);
     drop((store, conn));
     let _ = std::fs::remove_file(&dir);
+}
+
+#[test]
+fn sqlite_gets_every_trigger_or_none() {
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    let all: Vec<&str> = tables().collect();
+    let (last, others) = all.split_last().unwrap();
+    for table in others {
+        conn.execute_batch(&format!("CREATE TABLE {table} (bank_id TEXT)"))
+            .unwrap();
+    }
+    let triggers = |conn: &rusqlite::Connection| -> usize {
+        let sql = "SELECT count(*) FROM sqlite_master WHERE type = 'trigger'";
+        conn.query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+
+    let missing = crate::sqlite::install_triggers(&mut conn).unwrap_err();
+    assert!(missing.message.contains(last), "{missing:?}");
+    assert_eq!(triggers(&conn), 0);
+
+    conn.execute_batch(&format!("CREATE TABLE {last} (id TEXT)"))
+        .unwrap();
+    crate::sqlite::install_triggers(&mut conn).unwrap();
+    let banks = crate::bank_registration::BANK_SCOPED_TABLES.len();
+    assert_eq!(triggers(&conn), banks + 2 * all.len());
 }
 
 #[test]
