@@ -232,9 +232,10 @@ const UPDATE_POSTGRES: &str = "UPDATE sync_mutations SET content_sealed = $1 \
 const READ_SQLITE: &str = "WHERE bank_id = ?1 AND sync_mutation_id = ?2 AND content_sealed = ?3";
 const READ_POSTGRES: &str = "WHERE bank_id = $1 AND sync_mutation_id = $2 AND content_sealed = $3";
 
-/// Rows one Postgres transaction of the pass takes. Each row locks at most two
-/// subjects, and the server keeps every held lock in one table of fixed size.
-const BATCH: usize = 50;
+/// Rows one Postgres transaction of an open-time pass takes. Each row locks at
+/// most two subjects, and the server keeps every held lock in one table of
+/// fixed size.
+pub(crate) const BATCH: usize = 50;
 
 /// Seal every journal row still under an earlier build's slot again under
 /// its payload's slot, and blank the rows of erased subjects, inside the

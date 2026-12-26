@@ -30,10 +30,12 @@
 //! still sealed under its slot; otherwise it stays marked and the next open
 //! tries again. The key row is deleted and the slot removed in one
 //! transaction, so a crash between them leaves the row for the next open.
+//! Postgres takes one transaction for each group of rows, because its lock
+//! table has a fixed size.
 
 use crate::belief_subject::{MOVED, unnamed};
 use crate::dek::{CiphertextEnvelope, DekProvider};
-use crate::journal_seal::BELIEF_HEAD;
+use crate::journal_seal::{BATCH, BELIEF_HEAD};
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
 use std::collections::HashSet;
@@ -122,8 +124,9 @@ pub(crate) fn sweep_sqlite(
     Ok(removed)
 }
 
-/// The Postgres twin of [`sweep_sqlite`], in one transaction. Each subject is
-/// locked the way an erasure or a write locks it before its row is checked.
+/// The Postgres twin of [`sweep_sqlite`], in one transaction for every
+/// [`BATCH`] marked rows. Each subject is locked the way an erasure or a write
+/// locks it before its row is checked.
 ///
 /// # Errors
 /// Storage failures, or a key store that cannot be written.
@@ -131,8 +134,7 @@ pub(crate) fn sweep_postgres(
     client: &mut postgres::Client,
     kms: &dyn DekProvider,
 ) -> Result<usize, AmError> {
-    let mut tx = client.transaction().am("belief name sweep begin")?;
-    let found: Vec<String> = tx
+    let found: Vec<String> = client
         .query(&candidates(), &[])
         .am("belief name sweep scan")?
         .iter()
@@ -142,24 +144,28 @@ pub(crate) fn sweep_postgres(
         return Ok(0);
     }
     let sealed = sealed_slots(
-        tx.query(&journal_scan(), &[])
+        client
+            .query(&journal_scan(), &[])
             .am("belief name journal scan")?
             .iter()
             .map(|r| r.get::<_, String>(0)),
     );
     let mut removed = 0;
-    for subject in found.iter().filter(|s| !sealed.contains(*s)) {
-        crate::postgres_memory::lock_subject_write_tx(&mut tx, subject)?;
-        if tx
-            .execute(&delete("$1"), &[subject])
-            .am("belief name sweep delete")?
-            == 1
-        {
-            kms.forget_dek(subject)?;
-            removed += 1;
+    for group in found.chunks(BATCH) {
+        let mut tx = client.transaction().am("belief name sweep begin")?;
+        for subject in group.iter().filter(|s| !sealed.contains(*s)) {
+            crate::postgres_memory::lock_subject_write_tx(&mut tx, subject)?;
+            if tx
+                .execute(&delete("$1"), &[subject])
+                .am("belief name sweep delete")?
+                == 1
+            {
+                kms.forget_dek(subject)?;
+                removed += 1;
+            }
         }
+        tx.commit().am("belief name sweep commit")?;
     }
-    tx.commit().am("belief name sweep commit")?;
     Ok(removed)
 }
 

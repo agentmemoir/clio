@@ -55,6 +55,7 @@ mod backup_restore_schema;
 mod backup_restore_space;
 mod backup_restore_sqlite;
 mod backup_verify_cli;
+mod backup_verify_restore_guard;
 
 /// The shared `backup` command test fixtures (harness, scratch dir, store).
 #[cfg(test)]
