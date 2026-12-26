@@ -11,8 +11,8 @@
 //! - `on_postgres`, which runs a scenario that opens the database again
 //! - One run of each scenario of `subject_slot_tests` and
 //!   `subject_slot_guard_tests`
-//! - The checks of an erased subject that only PostgreSQL has: the resolver
-//!   refuses the pair, and a write refused by the shared row makes no key
+//! - The check of an erased subject that only PostgreSQL has: the resolver
+//!   refuses the pair
 //!
 //! ## Does not own
 //! - The scenarios and their assertions (those modules)
@@ -29,9 +29,7 @@ use crate::dek::{DekProvider, LocalDevKms};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::postgres_distilled_unit::postgres_distilled_unit_tests::pg_store;
-use crate::subject_slot::subject_slot_fixtures::{
-    SlotStore, give_own_key, semantic, shred_own_key, shred_shared_key,
-};
+use crate::subject_slot::subject_slot_fixtures::{SlotStore, give_own_key, shred_own_key};
 use crate::subject_slot::subject_slot_guard_tests as guards;
 use crate::subject_slot::subject_slot_tests as slots;
 use crate::test_unique::unique;
@@ -112,19 +110,9 @@ fn a_write_refused_for_an_erased_pair_leaves_no_key() {
     run(slots::a_write_refused_for_an_erased_pair_makes_no_key);
 }
 
-/// The shared row is marked and the key store holds no slot for the subject,
-/// as after a change of key store.
-fn a_write_refused_by_the_shared_row_makes_no_key(store: &impl SlotStore) {
-    let (bank, subject) = (unique("b-unkeyed"), unique("s-unkeyed"));
-    shred_shared_key(store, &subject);
-    let refused = store.create_memory_item(&semantic(&bank, &subject, "late"), "agent");
-    assert_eq!(refused.unwrap_err().code, ErrorCode::ErasedSubject);
-    assert!(!store.keys().dek_held(&subject).unwrap(), "a key was made");
-}
-
 #[test]
 fn a_write_refused_for_a_marked_shared_row_leaves_no_key() {
-    run(a_write_refused_by_the_shared_row_makes_no_key);
+    run(slots::a_write_refused_by_the_shared_row_makes_no_key);
 }
 
 #[test]
