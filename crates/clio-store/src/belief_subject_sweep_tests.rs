@@ -352,8 +352,8 @@ fn postgres_open_sweeps_marked_rows_in_groups() {
     let mut client = connect();
     client
         .execute(
-            "INSERT INTO subject_keys (subject_id, dek_ref, created_at, store_format) \
-             SELECT s, $2, '2026-01-01T00:00:00Z', 2 FROM unnest($1::text[]) AS s",
+            "INSERT INTO subject_keys (subject_id, dek_ref, created_at) \
+             SELECT s, $2, '2026-01-01T00:00:00Z' FROM unnest($1::text[]) AS s",
             &[&subjects, &MOVED],
         )
         .unwrap();

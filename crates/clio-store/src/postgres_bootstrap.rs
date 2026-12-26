@@ -84,6 +84,7 @@ pub(crate) fn bootstrap_schema(client: &mut Client) -> Result<(EmbeddingSpace, b
     client.batch_execute(&migrate).am("migrate postgres")?;
     crate::refused_push::blank_released_refusals_pg(client)?;
     crate::bank_registration::install_postgres_triggers(client)?;
+    crate::store_gate::install_postgres(client)?;
     // The vector table is created for the recorded space, so an existing
     // database keeps its width and a fresh one gets the documented default
     // recorded (and can then adopt the configured space with nothing to purge).

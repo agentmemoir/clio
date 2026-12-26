@@ -38,8 +38,8 @@ fn a_key_in_another_store<S: Backend>(case: &Case<S>) {
         (
             &case.subject,
             format!(
-                "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, store_format)
-                 VALUES ('{}', 'elsewhere', 'active', 't0', 2)",
+                "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at)
+                 VALUES ('{}', 'elsewhere', 'active', 't0')",
                 case.subject
             ),
         ),

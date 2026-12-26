@@ -1,0 +1,114 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for proving which tables take no row from a
+//! connection without the mark of this release, on both backends.
+//!
+//! ## Owns
+//! - The refusal of an insert and of an update on every gated table
+//! - The list of the tables without the gate
+//!
+//! ## Does not own
+//! - The binary of an older release on a store (`bank_key_slots`)
+//!
+//! ## Boundary
+//!
+//! Tests here break when a new table is neither gated nor listed.
+//!
+//! Test-only. Never compiled into production builds.
+
+use super::{REFUSAL, mark_sqlite, tables};
+use crate::pg_scoped_schema::ScopedSchema;
+
+/// The tables an older release can still write. They hold settings, bank names,
+/// and the records of requests, events and copies, and no subject content.
+const WITHOUT_GATE: [&str; 12] = [
+    "archive_experiments",
+    "banks",
+    "copy_inventory",
+    "durable_requests",
+    "erasure_adapters",
+    "export_destinations",
+    "local_erasure_journal",
+    "local_events",
+    "peer_actions",
+    "restore_guards",
+    "schema_settings",
+    "subject_family_links",
+];
+
+#[test]
+fn sqlite_takes_no_row_from_a_connection_without_the_mark() {
+    let dir = std::env::temp_dir().join(format!(
+        "clio-store-gate-{}",
+        crate::test_unique::unique("sqlite")
+    ));
+    let kms = crate::erase_test_support::local_kms();
+    let store = crate::sqlite::SqliteStore::open(&dir, kms).unwrap();
+    let conn = rusqlite::Connection::open(&dir).unwrap();
+    for table in tables() {
+        let column: String = conn
+            .query_row(
+                "SELECT name FROM pragma_table_info(?1) LIMIT 1",
+                [table],
+                |row| row.get(0),
+            )
+            .unwrap();
+        for sql in [
+            format!("INSERT INTO {table} DEFAULT VALUES"),
+            format!("UPDATE {table} SET {column} = {column}"),
+        ] {
+            let refused = conn.prepare(&sql).unwrap_err().to_string();
+            assert!(refused.contains(REFUSAL), "{sql}: {refused}");
+        }
+    }
+    let key = "INSERT INTO subject_keys (subject_id, dek_ref, created_at) VALUES ('s', 'r', 't')";
+    mark_sqlite(&conn).unwrap();
+    conn.execute_batch(key).unwrap();
+
+    let mut open: Vec<String> = store
+        .with_conn(|conn| crate::sqlite_snapshot::user_tables(conn))
+        .unwrap()
+        .into_iter()
+        // The search indexes are virtual tables, which take no trigger.
+        .filter(|table| !table.starts_with("items_fts") && !table.starts_with("item_embeddings"))
+        .filter(|table| !tables().any(|gated| gated == table))
+        .collect();
+    open.sort();
+    assert_eq!(open, WITHOUT_GATE);
+    drop((store, conn));
+    let _ = std::fs::remove_file(&dir);
+}
+
+#[test]
+fn postgres_takes_no_row_from_a_connection_without_the_mark() {
+    let Some(url) = crate::pg_skip::pg_url_or_skip("the store gate test") else {
+        return;
+    };
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&url);
+    drop(schema.open());
+    for table in tables() {
+        let insert = format!("INSERT INTO {table} DEFAULT VALUES");
+        let refused = schema
+            .execute(&format!("RESET clio.store_format; {insert}"))
+            .unwrap_err();
+        assert!(refused.message.contains(REFUSAL), "{table}: {refused:?}");
+        let events = schema
+            .query_value(&format!(
+                "SELECT count(*)::text FROM information_schema.triggers
+                 WHERE trigger_schema = current_schema()
+                   AND trigger_name = 'clio_store_gate_{table}'
+                   AND event_manipulation IN ('INSERT', 'UPDATE')"
+            ))
+            .unwrap();
+        assert_eq!(events.as_deref(), Some("2"), "{table}");
+    }
+    schema
+        .execute(
+            "INSERT INTO subject_keys (subject_id, dek_ref, created_at) VALUES ('s', 'r', 't')",
+        )
+        .unwrap();
+}

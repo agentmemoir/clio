@@ -146,6 +146,7 @@ impl SqliteStore {
             .am("sqlite busy timeout")?;
         conn.execute_batch("PRAGMA synchronous = FULL;")
             .am("sqlite synchronous")?;
+        crate::store_gate::mark_sqlite(&conn)?;
         // Validate the MemTree table shape BEFORE core DDL stamps schema_version:
         // a refused reshape must never leave version metadata ahead of the real schema.
         crate::memtree_schema::ensure_memtree_shape_sqlite(&conn)?;
@@ -159,7 +160,6 @@ impl SqliteStore {
         crate::schema_converge::converge_context_columns_sqlite(&conn)?;
         crate::schema_converge::converge_distilled_state_sqlite(&conn)?;
         crate::schema_converge::converge_copy_owner_sqlite(&conn)?;
-        crate::schema_converge::converge_store_format_sqlite(&conn)?;
         // Duplicate-open-triple guard must run BEFORE the unique index build:
         // a legacy duplicate fails CREATE UNIQUE INDEX with a raw driver error.
         crate::triple_invariant::ensure_no_duplicate_open_triples_sqlite(&conn)?;
@@ -177,6 +177,7 @@ impl SqliteStore {
         crate::schema_reshape::bump_schema_version_sqlite(&conn)?;
         apply_static_vectors(&conn)?;
         crate::bank_registration::install_sqlite_triggers(&conn)?;
+        crate::store_gate::install_sqlite(&conn)?;
         verify_vec_version(&conn)?;
         // The vector table is created for the recorded space, so an existing
         // database keeps its width and a fresh one gets the documented default

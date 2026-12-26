@@ -242,8 +242,8 @@ pub(crate) fn record_subject_key_sqlite(
         .am("subject_bank_keys update")?
     } else {
         tx.execute(
-            "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at, store_format)
-             VALUES (?1, ?2, 'active', ?3, ?3, 2)
+            "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at)
+             VALUES (?1, ?2, 'active', ?3, ?3)
              ON CONFLICT(subject_id) DO UPDATE SET
                dek_ref = excluded.dek_ref,
                status = 'active',

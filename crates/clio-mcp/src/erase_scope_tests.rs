@@ -9,6 +9,7 @@
 //! ## Owns
 //! - A bound caller, its own slot, and the banks outside its grant
 //! - An unbound caller, every slot, and the banks the answer lists
+//! - The answer of an erasure that stopped or that erased nothing
 //!
 //! ## Does not own
 //! - The refusals of banks on one shared slot
@@ -267,6 +268,38 @@ fn a_stopped_erasure_gives_its_reason(case: &Case) {
     assert!(stopped["message"].as_str().unwrap().contains(reason));
 }
 
+/// The request covers a bank and names no subject. Its erasure of one subject is
+/// done, so a retry for another subject erases nothing and says that it did not.
+fn a_retry_for_another_subject_is_unfinished(case: &Case) {
+    let [first, second] = [case.subject("first"), case.subject("second")];
+    let request = case.subject("bank-request");
+    case.own_slots(&first, &[MINE]);
+    let started = call(
+        &case.state,
+        "subject_request_start",
+        json!({"bank": MINE, "kind": "erasure", "request_id": request}),
+    );
+    assert_eq!(started["ok"], json!(true), "{started}");
+    let retry = |subject: &str| {
+        call(
+            &case.state,
+            "subject_request_retry",
+            json!({"bank": MINE, "request_id": request, "subject_id": subject,
+                   "legal_basis": "GDPR_ART_17", "confirm": true}),
+        )
+    };
+    let erased = retry(&first);
+    assert_eq!(erased["ok"], json!(true), "{erased}");
+    assert!(!case.readable(MINE, &first));
+
+    case.own_slots(&second, &[MINE]);
+    let other = retry(&second);
+    assert!(case.readable(MINE, &second));
+    assert_eq!(other["ok"], json!(false), "{other}");
+    let reason = other["unfinished_reason"].as_str().unwrap();
+    assert!(reason.contains("another subject"), "{other}");
+}
+
 /// Run one scenario over a new state on `backend`.
 fn run(
     backend: &str,
@@ -302,7 +335,7 @@ fn unique(name: &str) -> String {
     format!("{name}-{}-{nanos}", std::process::id())
 }
 
-const SCENARIOS: [fn(&Case); 7] = [
+const SCENARIOS: [fn(&Case); 8] = [
     a_shared_slot_outside_the_grant_is_kept,
     a_bound_caller_erases_its_own_slot,
     another_bank_is_not_told,
@@ -310,6 +343,7 @@ const SCENARIOS: [fn(&Case); 7] = [
     a_copy_outside_the_grant_stays,
     a_later_write_tells_whether_the_shared_slot_closed,
     a_stopped_erasure_gives_its_reason,
+    a_retry_for_another_subject_is_unfinished,
 ];
 
 #[test]

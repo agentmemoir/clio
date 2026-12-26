@@ -161,8 +161,8 @@ fn postgres_open_drops_erased_generated_subjects_in_groups() {
     client
         .execute(
             "INSERT INTO subject_keys \
-             (subject_id, dek_ref, status, shredded_at, created_at, store_format) \
-             SELECT s, '', 'shredded', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 2 \
+             (subject_id, dek_ref, status, shredded_at, created_at) \
+             SELECT s, '', 'shredded', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z' \
              FROM unnest($1::text[]) AS s",
             &[&subjects],
         )

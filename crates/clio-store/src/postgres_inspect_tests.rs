@@ -398,6 +398,7 @@ fn damage_sqlite_source_type(path: &std::path::Path, belief_id: &str) {
         .expect("close the schema write");
     drop(relabeled);
     let damaged = rusqlite::Connection::open(path).expect("reopen raw sqlite");
+    crate::mark_sqlite(&damaged).expect("mark the connection");
     let updated = damaged
         .execute(
             "UPDATE items SET source_type = 'hallucinated' WHERE id = ?1",

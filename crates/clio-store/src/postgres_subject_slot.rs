@@ -154,8 +154,8 @@ pub(crate) fn record_subject_key_postgres(
         .am("subject_bank_keys update")?
     } else {
         tx.execute(
-            "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at, store_format)
-             VALUES ($1, $2, 'active', $3, $3, 2)
+            "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at)
+             VALUES ($1, $2, 'active', $3, $3)
              ON CONFLICT (subject_id) DO UPDATE SET
                dek_ref = EXCLUDED.dek_ref,
                status = 'active',
@@ -283,8 +283,8 @@ impl PostgresStore {
             if own_rows == 0 {
                 tx.execute(
                     "INSERT INTO subject_keys
-                       (subject_id, dek_ref, status, shredded_at, created_at, updated_at, store_format)
-                     VALUES ($1, $2, $3, $4, $5, $5, 2)
+                       (subject_id, dek_ref, status, shredded_at, created_at, updated_at)
+                     VALUES ($1, $2, $3, $4, $5, $5)
                      ON CONFLICT (subject_id) DO UPDATE SET
                        dek_ref = EXCLUDED.dek_ref,
                        status = EXCLUDED.status,
