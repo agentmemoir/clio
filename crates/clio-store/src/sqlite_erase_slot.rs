@@ -32,10 +32,11 @@ use crate::compliance_store::{BankScopeStore, SubjectBankSlot, banks_under, with
 use crate::dek::DekProvider;
 use crate::erase_key::{destroy_slot, require_sealing_key_store};
 use crate::erase_sync_copies::CopyBanks;
-use crate::erasure_plan::{ErasurePlan, plan, require_covered, shared_in_use};
+use crate::erasure_plan::{ErasurePlan, not_found, plan, require_covered, shared_in_use};
 use crate::migrate::IntoAmError;
 use crate::sealed_copies::{blank_sqlite, sealed_copy_banks_sqlite};
 use crate::sqlite::SqliteStore;
+use crate::sqlite_erase_purge::bank_has_persona_context;
 use crate::sqlite_erase_triples::owned_copy_banks;
 use crate::subject_slot::{begin_subject_write, slot_in_use_sqlite};
 use clio_types::AmError;
@@ -113,6 +114,40 @@ impl ErasureSlot {
             require_covered(banks, &held)?;
         }
         require_sealing_key_store(kms, &self.slot, self.key_exists && !self.already_shredded)
+    }
+
+    /// Refuse an erasure as `bank_id` that would find nothing. `with_persona`
+    /// tells whether it takes the persona context of the bank.
+    ///
+    /// Persona context is bank-scoped and names no subject, so its rows alone are
+    /// erasable content. So is a dead-letter envelope whose plaintext the subject
+    /// owns: the purge blanks it and the shred marker refuses later writes. So are
+    /// a key in the slot and a copy sealed under it, in any bank. Nothing else
+    /// outside the bank decides: a subject that another bank holds under a slot of
+    /// its own is answered like an unknown one.
+    ///
+    /// # Errors
+    /// [`clio_types::ErrorCode::NotFound`], or key-store or storage failures.
+    pub(crate) fn require_found(
+        &self,
+        tx: &Transaction<'_>,
+        kms: &dyn DekProvider,
+        bank_id: &str,
+        subject_id: &str,
+        with_persona: bool,
+    ) -> Result<(), AmError> {
+        let own_copies = CopyBanks::Only(bank_id.to_owned());
+        let holders = self.banks(tx, &["items", "beliefs"], subject_id)?;
+        if self.key_exists
+            || holders.iter().any(|bank| bank == bank_id)
+            || (with_persona && bank_has_persona_context(tx, bank_id)?)
+            || kms.dek_held(&self.slot)?
+            || !owned_copy_banks(tx, &own_copies, subject_id)?.is_empty()
+            || !sealed_copy_banks_sqlite(tx, &self.slot)?.is_empty()
+        {
+            return Ok(());
+        }
+        Err(not_found(subject_id))
     }
 
     /// The banks that hold rows of the subject in one of `tables` and use this

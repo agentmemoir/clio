@@ -110,6 +110,11 @@ fn a_subject_of_another_bank_is_answered_like_an_unknown_one() {
 }
 
 #[test]
+fn a_check_before_a_denial_has_the_answer_of_the_erasure() {
+    run(slots::check_before_a_denial);
+}
+
+#[test]
 fn an_own_slot_of_another_key_store_is_refused() {
     run(slots::slot_of_another_key_store);
 }

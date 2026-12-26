@@ -279,6 +279,23 @@ pub trait ComplianceStore: Send + Sync {
         Ok(())
     }
 
+    /// Refuse an erasure as `bank_id` that would find nothing now, and change
+    /// nothing. A caller asks before it records a denial; the erasure checks again
+    /// in its own transaction. Persona context counts when `bank_id` is
+    /// `request_bank`. A store that does not override it refuses nothing here.
+    ///
+    /// # Errors
+    /// [`ErrorCode::NotFound`] as in [`Self::erase_subject`], or a key-store or
+    /// storage failure.
+    fn check_found(
+        &self,
+        _bank_id: &str,
+        _subject_id: &str,
+        _request_bank: &str,
+    ) -> Result<(), AmError> {
+        Ok(())
+    }
+
     /// The first step of an erasure of every slot: mark the shared slot shredded,
     /// also when it has no row, so that no bank starts to use it while the other
     /// slots are erased, and blank every sync copy sealed under it. The key in it

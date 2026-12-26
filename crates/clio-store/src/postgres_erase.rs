@@ -38,7 +38,7 @@ use crate::compliance_store::{
 use crate::erase_hash::sha256_hex;
 use crate::erase_key::destroy_slot;
 use crate::erase_ledger::{audit_id, old_audit_id};
-use crate::erase_sync_copies::{CopyBanks, SyncErasure};
+use crate::erase_sync_copies::SyncErasure;
 use crate::erasure_plan::{ErasurePlan, names_request_bank, persona_banks, require_denied_slot};
 use crate::migrate::IntoAmError;
 use crate::model::ItemIdentity;
@@ -46,16 +46,15 @@ use crate::postgres::PostgresStore;
 use crate::postgres_erase::derived_purge::{purge_bank, select_items};
 use crate::postgres_erase::note_purge::purge_notes;
 use crate::postgres_erase::persona_purge::{
-    bank_has_persona_context, lock_persona_erase, purge_persona_context,
-    write_persona_erase_tombstone,
+    lock_persona_erase, purge_persona_context, write_persona_erase_tombstone,
 };
 use crate::postgres_erase::slot::{ErasureSlot, banks_on_slot, close_shared};
 use crate::postgres_erase::tombstone::insert_tombstone;
-use crate::postgres_erase::triple_purge::{owned_copy_banks, purge_sync_copies};
+use crate::postgres_erase::triple_purge::purge_sync_copies;
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::postgres_subject_slot::slot_in_use_postgres;
-use crate::sealed_copies::{blank_postgres, sealed_copy_banks_postgres};
-use clio_types::{AmError, ErrorCode};
+use crate::sealed_copies::blank_postgres;
+use clio_types::AmError;
 
 mod derived_purge;
 mod note_purge;
@@ -119,36 +118,16 @@ impl ComplianceStore for PostgresStore {
             let key = ErasureSlot::lock(&mut tx, spec.bank_id, spec.subject_id)?;
             require_denied_slot(spec.slot, &key.slot)?;
             key.require_erasable(&mut tx, self.kms.as_ref(), spec.subject_id, spec.banks)?;
+            key.require_found(
+                &mut tx,
+                self.kms.as_ref(),
+                spec.bank_id,
+                spec.subject_id,
+                names_request_bank(spec),
+            )?;
             let items = select_items(&mut tx, spec.bank_id, spec.subject_id)?;
             let subject_banks = banks_on_slot(&mut tx, &key.slot, &["items"], spec.subject_id)?;
             let belief_banks = banks_on_slot(&mut tx, &key.slot, &["beliefs"], spec.subject_id)?;
-            let holds_beliefs = belief_banks.iter().any(|bank| bank == spec.bank_id);
-            // Persona context is bank-scoped and carries no subject
-            // attribution: when the subject has neither items nor a key, its
-            // bank's persona context rows are still erasable content (fail
-            // closed) so the verified erasure can purge them.
-            let persona_context =
-                names_request_bank(spec) && bank_has_persona_context(&mut tx, spec.bank_id)?;
-            // A dead-letter envelope whose plaintext the subject owns is erasable
-            // content even with no other row of the subject here: the purge below
-            // blanks it and the shred marker refuses later writes. So are a key
-            // in the slot and a copy sealed under it, in any bank. Nothing else
-            // outside the requesting bank decides: a subject that another bank
-            // holds under a slot of its own is answered like an unknown one.
-            let own_copies = CopyBanks::Only(spec.bank_id.to_owned());
-            if items.is_empty()
-                && !holds_beliefs
-                && !key.key_exists
-                && !persona_context
-                && !self.kms.dek_held(&key.slot)?
-                && owned_copy_banks(&mut tx, &own_copies, spec.subject_id)?.is_empty()
-                && sealed_copy_banks_postgres(&mut tx, &key.slot)?.is_empty()
-            {
-                return Err(AmError::new(
-                    ErrorCode::NotFound,
-                    format!("no rows for subject `{}` in bank", spec.subject_id),
-                ));
-            }
 
             // The slot covers more than one bank when it is the shared one: fan
             // the derived-structure purge out to every other bank that holds the
@@ -313,6 +292,25 @@ impl ComplianceStore for PostgresStore {
         self.with_client(|client| {
             ErasureSlot::named(client, subject_id, slot.to_owned())?
                 .require_erasable(client, kms, subject_id, banks)
+        })
+    }
+
+    fn check_found(
+        &self,
+        bank_id: &str,
+        subject_id: &str,
+        request_bank: &str,
+    ) -> Result<(), AmError> {
+        let (kms, with_persona) = (self.kms.as_ref(), request_bank == bank_id);
+        self.with_client(|client| {
+            let mut tx = client.transaction().am("erase check begin")?;
+            ErasureSlot::lock(&mut tx, bank_id, subject_id)?.require_found(
+                &mut tx,
+                kms,
+                bank_id,
+                subject_id,
+                with_persona,
+            )
         })
     }
 

@@ -135,6 +135,15 @@ fn uncovered() -> AmError {
     )
 }
 
+/// The answer to an erasure that would find nothing. It is the same for an
+/// unknown subject and for a subject that only another bank holds.
+pub(crate) fn not_found(subject_id: &str) -> AmError {
+    AmError::new(
+        ErrorCode::NotFound,
+        format!("no rows for subject `{subject_id}` in bank"),
+    )
+}
+
 /// Whether `spec` erases a slot as the bank its request names. A persona context
 /// names no subject, so an erasure takes that of the bank it was asked for even
 /// when nothing there names the subject, but not that of another bank.
