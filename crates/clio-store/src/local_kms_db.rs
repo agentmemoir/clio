@@ -43,6 +43,7 @@
 
 use crate::kms_migrate::{unwrap_key_b64, wrap_key_b64};
 use crate::local_kms_migrate::{create_parent_dir, install_empty_store, tighten_permissions};
+use crate::local_kms_schema::raise_format_version;
 pub(crate) use crate::local_kms_schema::{
     check_format_version, init_schema, insert_slot_if_absent, seed_format_version,
 };
@@ -277,7 +278,9 @@ impl KmsDb {
                 if conn.is_none() {
                     *conn = Some(open_or_create(path)?);
                 }
-                Ok(conn.as_ref().expect("key store connection opened"))
+                let conn = conn.as_ref().expect("key store connection opened");
+                raise_format_version(conn)?;
+                Ok(conn)
             }
         }
     }
@@ -400,3 +403,7 @@ mod local_kms_db_remove_tests;
 #[cfg(test)]
 #[path = "local_kms_db_bank_tag_tests.rs"]
 mod local_kms_db_bank_tag_tests;
+
+#[cfg(test)]
+#[path = "local_kms_db_format_tests.rs"]
+mod local_kms_db_format_tests;

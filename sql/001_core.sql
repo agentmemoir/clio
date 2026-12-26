@@ -643,7 +643,11 @@ CREATE TABLE IF NOT EXISTS subject_keys
   status                                                                                       text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'shredded')),
   shredded_at                                                                                  text,
   created_at                                                                                   text NOT NULL,
-  updated_at                                                                                   text
+  updated_at                                                                                   text,
+  -- The store format of the release that inserts the row. A trigger of the
+  -- dialect files refuses an insert that leaves it NULL, which is how a release
+  -- from before the per-bank keys writes.
+  store_format                                                                                 integer
 );
 
 -- One bank's own key and erased marker for one subject.

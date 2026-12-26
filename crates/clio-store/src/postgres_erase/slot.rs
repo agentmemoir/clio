@@ -188,8 +188,8 @@ impl ErasureSlot {
         if self.slot == subject_id {
             tx.execute(
                 "INSERT INTO subject_keys
-                   (subject_id, dek_ref, status, shredded_at, created_at, updated_at)
-                 VALUES ($1, 'shredded', 'shredded', $2, $2, $2)
+                   (subject_id, dek_ref, status, shredded_at, created_at, updated_at, store_format)
+                 VALUES ($1, 'shredded', 'shredded', $2, $2, $2, 2)
                  ON CONFLICT (subject_id) DO UPDATE SET
                    dek_ref = 'shredded', status = 'shredded',
                    shredded_at = EXCLUDED.shredded_at, updated_at = EXCLUDED.updated_at",

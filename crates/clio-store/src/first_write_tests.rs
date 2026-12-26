@@ -338,6 +338,24 @@ fn a_denied_subject_gets_no_slot<S: FirstWrites>(open: &dyn Fn() -> S) {
     }
 }
 
+/// A refusal that comes from the erasure journal says so.
+#[test]
+fn a_journal_denial_names_the_journal() {
+    use crate::Store as _;
+    on_sqlite(|open| {
+        let mut store = open();
+        let Names { subject, banks } = Names::new();
+        store.deny_with(Arc::new(|_, _| DenialVerdict::Denied));
+        let new = semantic(&banks[0], &subject, "item");
+        let refused = store.create_memory_item(&new, "agent").unwrap_err();
+        assert_eq!(refused.code, ErrorCode::ErasedSubject);
+        let named = refused
+            .message
+            .contains("the erasure journal of this deployment");
+        assert!(named, "{refused}");
+    });
+}
+
 macro_rules! on_both {
     ($($scenario:ident => $sqlite:ident, $postgres:ident;)*) => {$(
         #[test]

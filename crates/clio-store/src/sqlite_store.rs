@@ -190,8 +190,8 @@ impl Store for SqliteStore {
             if own_rows == 0 {
                 tx.execute(
                     "INSERT INTO subject_keys
-                       (subject_id, dek_ref, status, shredded_at, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+                       (subject_id, dek_ref, status, shredded_at, created_at, updated_at, store_format)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?5, 2)
                      ON CONFLICT(subject_id) DO UPDATE SET
                        dek_ref = excluded.dek_ref,
                        status = excluded.status,
