@@ -48,6 +48,23 @@ const BANK_OPERATIONS: [&str; 5] = [
     "hub_distill_enqueue",
 ];
 
+/// Takes the id out of the conflicts of a bank (`$1`) that name a task or failure the
+/// bank does not store. The id is text a caller chose, and the record can be one
+/// an erasure destroyed.
+pub(crate) const BLANK_LOST_CONFLICTS: &str = "UPDATE sync_conflicts
+    SET entity_id = '[erased]', winner_mutation_id = 'local:[erased]'
+    WHERE bank_id = $1 AND (
+      (entity_kind = 'task' AND NOT EXISTS (SELECT 1 FROM task_records AS t
+        WHERE t.bank_id = sync_conflicts.bank_id AND t.task_id = sync_conflicts.entity_id))
+      OR (entity_kind = 'failure' AND NOT EXISTS (SELECT 1 FROM failure_records AS f
+        WHERE f.bank_id = sync_conflicts.bank_id AND f.id = sync_conflicts.entity_id)))";
+
+/// Takes the key out of every persona conflict of a bank (`$1`). Persona rows name
+/// no subject, so the purge of a bank's persona copies takes all of them.
+pub(crate) const BLANK_PERSONA_CONFLICTS: &str = "UPDATE sync_conflicts
+    SET entity_id = '[erased]', winner_mutation_id = 'local:[erased]'
+    WHERE bank_id = $1 AND entity_kind = 'persona'";
+
 /// Operations on a subject request all start with this. Their rows name the
 /// request, and their reason is a fixed word.
 const REQUEST_OPERATIONS: &str = "subject_request_";

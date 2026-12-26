@@ -120,7 +120,7 @@ fn open_row(
     let owner = if refused_push {
         None
     } else {
-        copy_owner(engine.sync, m)?
+        copy_owner(engine.sync, bank_id, m)?
     };
     let banks = [bank_id, m.bank.as_str()];
     let envelope = kept_envelope(

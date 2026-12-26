@@ -33,6 +33,7 @@
 use crate::compliance_store::{BankPurge, EraseRow, PurgedTriples};
 use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, PERSONA_JOURNAL};
 use crate::distilled_unit::HUB_DISTILL_EDGE_RELATIONSHIP;
+use crate::erase_notes::BLANK_PERSONA_CONFLICTS;
 use crate::erase_sync_copies::{KIND_ASSOC, KIND_BELIEF, KIND_ITEM, KIND_TRIPLE, SyncErasure};
 use crate::migrate::IntoAmError;
 use crate::sqlite_erase_records::{delete_item_edges, purge_beliefs, purge_item_records};
@@ -212,6 +213,9 @@ pub(crate) fn purge_sync_persona_copies(
                 .am("erase sync dead letter blank")?;
         }
     }
+    // Not counted: a conflict holds the key alone, no context.
+    tx.execute(BLANK_PERSONA_CONFLICTS, params![bank_id])
+        .am("erase persona conflicts")?;
     Ok(purged)
 }
 

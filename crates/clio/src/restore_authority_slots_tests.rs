@@ -24,7 +24,9 @@ use super::super::restore_authority_test_support::{
     Scratch, authority, build_postgres_archive, build_sqlite_archive, deployment_salt,
     journal_denying, sqlite_file,
 };
-use clio_compliance::{AuthorityRefusal, DenialRecord, JournalState, check_archive_authority};
+use clio_compliance::{
+    AuthorityRefusal, DenialRecord, JournalState, MemberFacts, check_archive_authority,
+};
 use clio_types::subject_bank_key_slot;
 
 /// The tag of the archived key store.
@@ -343,4 +345,76 @@ fn a_subject_id_that_looks_like_the_slot_of_another_store_is_an_ordinary_subject
     let built = build_sqlite_archive(&scratch, &payload, Some(&key), Some(authority(&salt)), None);
 
     assert_eq!(verdict(&salt, &built.path, &built.manifest, OF_A), Ok(()));
+}
+
+/// A copy that names items and no subject does not tell whose it is, so it counts
+/// as one without an owner. One that is no one's does not.
+#[test]
+fn a_sync_copy_that_names_items_alone_has_no_known_owner() {
+    let columns = ["bank_id", "entity_kind", "content_sealed", "copy_owner"];
+    let letter_columns = ["bank_id", "envelope_json", "copy_owner"];
+    for (owner, unknown) in [
+        (r#"{"subjects":[],"items":["i-1"]}"#, true),
+        (r#"{"subjects":[],"items":[]}"#, false),
+        (r#"{"subjects":["another"],"items":["i-1"]}"#, false),
+    ] {
+        let scratch = Scratch::new("slots-items-alone");
+        let salt = deployment_salt(&scratch);
+        let journal = ["journal-bank", "assoc_edge", "sealed", owner];
+        let letter = ["letter-bank", "sealed", owner];
+        let payload = scratch.join("store.db");
+        sqlite_file(
+            &payload,
+            &[
+                &format!("CREATE TABLE sync_mutations ({})", columns.join(", ")),
+                &format!(
+                    "INSERT INTO sync_mutations VALUES ('{}')",
+                    journal.join("', '")
+                ),
+                &format!(
+                    "CREATE TABLE sync_dead_letter ({})",
+                    letter_columns.join(", ")
+                ),
+                &format!(
+                    "INSERT INTO sync_dead_letter VALUES ('{}')",
+                    letter.join("', '")
+                ),
+            ],
+        );
+        let sqlite = build_sqlite_archive(&scratch, &payload, None, Some(authority(&salt)), None);
+        let dump = Scratch::new("slots-items-alone-dump");
+        let postgres = build_postgres_archive(
+            &dump,
+            &[
+                (
+                    "sync_dead_letter",
+                    &letter_columns,
+                    (letter.join("\t") + "\n").as_bytes(),
+                ),
+                (
+                    "sync_mutations",
+                    &columns,
+                    (journal.join("\t") + "\n").as_bytes(),
+                ),
+            ],
+            None,
+            &salt,
+        );
+        for built in [sqlite, postgres] {
+            let members = classify_archive(&salt, &built.path, &built.manifest)
+                .expect("classify")
+                .members;
+            for bank in ["journal-bank", "letter-bank"] {
+                let fact = MemberFacts::UnownedCopy {
+                    bank: bank.into(),
+                    subjects: None,
+                };
+                assert_eq!(
+                    members.contains(&fact),
+                    unknown,
+                    "{owner} {bank}: {members:?}"
+                );
+            }
+        }
+    }
 }

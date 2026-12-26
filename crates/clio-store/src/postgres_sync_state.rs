@@ -254,6 +254,10 @@ pub(crate) fn dead_letter_open_pg(
     let now = crate::migrate::now_iso8601();
     store.with_client(|client| {
         let mut tx = client.transaction().am("sync dlq begin")?;
+        // An erasure locks its subject before it blanks the row a reopen updates,
+        // so the subject comes first here too.
+        let copy = crate::late_copy::LateCopy::letter(row);
+        crate::late_copy::owner_erased_postgres(&mut tx, &copy, None)?;
         tx.execute(
             &format!(
                 "INSERT INTO sync_dead_letter (sync_mutation_id, bank_id, reason_code, \
@@ -284,7 +288,6 @@ pub(crate) fn dead_letter_open_pg(
             ],
         )
         .am("sync dlq open")?;
-        let copy = crate::late_copy::LateCopy::letter(row);
         crate::late_copy::recheck_postgres(&mut tx, store.kms().as_ref(), &copy)?;
         tx.commit().am("sync dlq commit")
     })

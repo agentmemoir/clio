@@ -69,7 +69,7 @@ pub fn journal_row(
             .as_ref()
             .map(serde_json::Value::to_string),
         created_at: now_utc(),
-        copy_owner: crate::copy_owner::copy_owner(engine.sync, opened)?,
+        copy_owner: crate::copy_owner::copy_owner(engine.sync, &opened.bank, opened)?,
     })
 }
 

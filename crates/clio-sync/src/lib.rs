@@ -88,6 +88,8 @@ pub mod server;
 mod server_conn;
 mod tls;
 
+/// The pass an erasure runs first, for the caller that holds the sync keys.
+pub use crate::copy_owner::record_owners_before_erasure;
 /// The published plaintext-mode wire labels a caller outside the crate reads to
 /// recompute the unkeyed content digest and idempotency key.
 pub use crate::keyed_roles::{published_digest_salt, published_mutation_id_salt};

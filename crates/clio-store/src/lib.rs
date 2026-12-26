@@ -362,6 +362,8 @@ pub use clio_types::{
 pub use zeroize::Zeroizing;
 
 #[cfg(test)]
+mod conflict_id_fixtures;
+#[cfg(test)]
 mod copy_owner_fixtures;
 #[cfg(test)]
 mod erase_notes_fixtures;
@@ -391,6 +393,8 @@ mod tls_trust;
 
 #[cfg(test)]
 mod test_unique;
+#[cfg(test)]
+mod unclear_owner_fixtures;
 
 /// Serialize tests that share `CLIO_DATABASE_URL` / Compose Postgres across
 /// crates: every shared-Postgres test takes this guard first. A helper that

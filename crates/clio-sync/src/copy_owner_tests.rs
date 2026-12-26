@@ -20,7 +20,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::{OWNER_BATCH, copy_owner, record_copy_owners};
+use super::{OWNER_BATCH, copy_owner, record_copy_owners, record_owners_before_erasure};
 use crate::apply::apply_freshness::test_engine;
 use crate::apply_fixtures::{fixture, upsert};
 use crate::client::client_tests::{cfg, paired_key};
@@ -60,15 +60,38 @@ fn each_kind_of_change_names_its_owner() {
     for change in CHANGES {
         let opened = subject.change(change);
         assert_eq!(
-            copy_owner(store.as_ref(), &opened).expect("owner"),
+            copy_owner(store.as_ref(), &subject.bank, &opened).expect("owner"),
             expected(&subject, change),
             "{change}"
         );
         assert_eq!(
-            copy_owner(store.as_ref(), &wire(&opened, true)).expect("owner"),
+            copy_owner(store.as_ref(), &subject.bank, &wire(&opened, true)).expect("owner"),
             None,
             "{change}: a sealed change names no one"
         );
+    }
+}
+
+/// A change refused for its bank is kept by another one. Its owner is found
+/// whichever of the two holds the records it names.
+#[test]
+fn a_change_another_bank_keeps_names_its_owner() {
+    let (store, _kms) = fixture();
+    let subject = Subject::seed(store.as_ref());
+    for change in CHANGES {
+        let kept_elsewhere = subject.change(change);
+        let mut named_elsewhere = kept_elsewhere.clone();
+        named_elsewhere.bank = "another-bank".into();
+        for (row_bank, m) in [
+            ("another-bank", &kept_elsewhere),
+            (subject.bank.as_str(), &named_elsewhere),
+        ] {
+            assert_eq!(
+                copy_owner(store.as_ref(), row_bank, m).expect("owner"),
+                expected(&subject, change),
+                "{change} kept by {row_bank}"
+            );
+        }
     }
 }
 
@@ -79,7 +102,7 @@ fn a_triple_without_a_subject_is_no_ones_or_of_unknown_owner() {
     let mut close = subject.change(ENTITY_KIND_TRIPLE);
     let mut owner = |content| {
         close.content = crate::protocol::SyncContent::Plain(content);
-        copy_owner(store.as_ref(), &close).expect("owner")
+        copy_owner(store.as_ref(), &subject.bank, &close).expect("owner")
     };
     let triple = |object: &str| json!({"subject": "svc", "predicate": "uses", "object": object});
     let mut no_ones = triple(&subject.marker);
@@ -214,6 +237,39 @@ fn a_backfill_blanks_the_copies_of_a_subject_erased_before_it() {
         // The edge's items are gone with the subject, so nothing local names it.
         if change != ENTITY_KIND_ASSOC && change != ENTITY_KIND_PERSONA {
             assert_eq!(blank(change), [true; 2], "{change}");
+        }
+    }
+}
+
+/// The pass before an erasure reads the sync keys only for a copy that needs
+/// one, tries every key, and fails when they cannot be read.
+#[test]
+fn the_pass_before_an_erasure_reads_the_sync_keys_only_when_a_copy_needs_one() {
+    let (store, kms) = fixture();
+    let locked = || {
+        Err(clio_types::AmError::new(
+            clio_types::ErrorCode::ConfigCorrupt,
+            "the key store is locked",
+        ))
+    };
+    let plain = store_earlier_copies(&store, kms.as_ref(), false);
+    record_owners_before_erasure(store.as_ref(), kms.as_ref(), locked).expect("no key needed");
+    let [journal, _] = stored(&store, &plain, ENTITY_KIND_TASK);
+    assert_eq!(journal.0, expected(&plain, ENTITY_KIND_TASK));
+
+    let sealed = store_earlier_copies(&store, kms.as_ref(), true);
+    record_owners_before_erasure(store.as_ref(), kms.as_ref(), locked)
+        .expect_err("a copy is left that needs a key");
+    let newest = crate::crypto::SyncCipherKey::from_secret(&crate::credential_fixtures::secret(
+        "newest-key",
+    ));
+    record_owners_before_erasure(store.as_ref(), kms.as_ref(), || {
+        Ok(vec![newest, paired_key()])
+    })
+    .expect("record");
+    for change in CHANGES {
+        for (owner, _) in stored(&store, &sealed, change) {
+            assert_eq!(owner, expected(&sealed, change), "{change}");
         }
     }
 }

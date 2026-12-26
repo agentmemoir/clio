@@ -96,12 +96,14 @@ impl BankCtx<'_> {
     ///
     /// Only that one refusal is contained; a storage or seal failure still fails
     /// the push. It is reported once through `record_refusal`, so the kind holds
-    /// with an operator-visible record rather than the row disappearing. A row
+    /// with an operator-visible record rather than the row disappearing. The
+    /// record names the kind alone: no erasure reaches it, and an edge id or a
+    /// persona key is text a caller chose. A row
     /// whose key an erasure destroyed has nothing left to send: it is passed over
     /// and does not hold its kind.
     fn pack(
         &self,
-        entity_id: &str,
+        kind: &str,
         mutations: &mut Vec<SyncMutation>,
         skipped: &mut bool,
         result: Result<Option<SyncMutation>, AmError>,
@@ -125,7 +127,7 @@ impl BankCtx<'_> {
             record_refusal(
                 cfg.sync.as_ref(),
                 self.bank,
-                entity_id,
+                &format!("(an unsent {kind} row)"),
                 stamp,
                 &now_utc(),
                 MALFORMED,
@@ -172,7 +174,7 @@ pub(crate) fn push_bank(
         };
         fold_item_position(&mut reach, &row.entity_id, &item_row_stamps(row, &item));
         let packed = item_mutation(cfg, &item, row.op.as_str()).map(Some);
-        ctx.pack(&row.entity_id, &mut mutations, &mut skipped, packed)?;
+        ctx.pack("item", &mut mutations, &mut skipped, packed)?;
     }
     record_kind_batch("item", &rows, base, &mutations, skipped, &mut batches);
     // A page that is not full has seen every row the predicate selects, so the
@@ -195,7 +197,7 @@ pub(crate) fn push_bank(
             continue;
         };
         let packed = assoc_mutation(cfg, bank, &edge).map(Some);
-        ctx.pack(&row.entity_id, &mut mutations, &mut skipped, packed)?;
+        ctx.pack("assoc_edge", &mut mutations, &mut skipped, packed)?;
     }
     record_kind_batch("assoc_edge", &rows, base, &mutations, skipped, &mut batches);
 
@@ -206,7 +208,7 @@ pub(crate) fn push_bank(
     let mut skipped = false;
     for row in &rows {
         let packed = triple_mutation(cfg, bank, &row.entity_id);
-        ctx.pack(&row.entity_id, &mut mutations, &mut skipped, packed)?;
+        ctx.pack("triple", &mut mutations, &mut skipped, packed)?;
     }
     record_kind_batch("triple", &rows, base, &mutations, skipped, &mut batches);
 
@@ -285,7 +287,7 @@ fn package_record_kinds(
     let mut skipped = false;
     for (stamp, entry) in &rows {
         let packed = persona_stable_mutation(cfg, bank, stamp.as_str(), entry).map(Some);
-        ctx.pack(&entry.key, mutations, &mut skipped, packed)?;
+        ctx.pack("persona_stable", mutations, &mut skipped, packed)?;
     }
     batches.push(KindBatch {
         kind: "persona_stable",
@@ -301,7 +303,7 @@ fn package_record_kinds(
     let mut skipped = false;
     for (stamp, pref) in &rows {
         let packed = persona_pref_mutation(cfg, bank, stamp.as_str(), pref).map(Some);
-        ctx.pack(&pref.key, mutations, &mut skipped, packed)?;
+        ctx.pack("persona_preference", mutations, &mut skipped, packed)?;
     }
     batches.push(KindBatch {
         kind: "persona_preference",
@@ -317,7 +319,7 @@ fn package_record_kinds(
     let mut skipped = false;
     for (stamp, belief) in &rows {
         let packed = belief_mutation(cfg, bank, stamp.as_str(), belief).map(Some);
-        ctx.pack(&belief.id, mutations, &mut skipped, packed)?;
+        ctx.pack("belief", mutations, &mut skipped, packed)?;
     }
     batches.push(KindBatch {
         kind: "belief",
@@ -335,7 +337,7 @@ fn package_record_kinds(
         let packed = carrier(cfg, bank, &task.item_id, |item| {
             task_mutation(cfg, bank, stamp.as_str(), task, item)
         });
-        ctx.pack(&task.id, mutations, &mut skipped, packed)?;
+        ctx.pack("task", mutations, &mut skipped, packed)?;
     }
     batches.push(KindBatch {
         // The tiebreak entity id is the version record id (`task.id`), not the
@@ -356,7 +358,7 @@ fn package_record_kinds(
         let packed = carrier(cfg, bank, &failure.item_id, |item| {
             failure_mutation(cfg, bank, stamp.as_str(), failure, item)
         });
-        ctx.pack(&failure.id, mutations, &mut skipped, packed)?;
+        ctx.pack("failure", mutations, &mut skipped, packed)?;
     }
     batches.push(KindBatch {
         kind: "failure",

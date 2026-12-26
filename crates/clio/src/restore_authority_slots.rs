@@ -138,7 +138,7 @@ impl KeySlots {
             let written_for = serde_json::from_str::<serde_json::Value>(&envelope)
                 .ok()
                 .and_then(|change| Some(change.get("bank")?.as_str()?.to_owned()));
-            let owned = CopyOwner::decode(owner.as_deref());
+            let owned = known_owner(owner.as_deref());
             let mut subjects = dead_letter_subjects(&envelope);
             if owned.is_none() && subjects.is_empty() && holds_content(&envelope) {
                 unowned.extend(bank.iter().chain(&written_for).cloned());
@@ -160,7 +160,7 @@ impl KeySlots {
     }
 
     /// One [`MemberFacts::UnownedCopy`] per bank that keeps a sync copy with
-    /// content and no recorded owner.
+    /// content and no known owner.
     pub(super) fn unowned_facts(&self, banks: BTreeSet<String>) -> Vec<MemberFacts> {
         let subjects: Option<BTreeSet<String>> = self.live.as_ref().map(|live| {
             let own = self.own.iter().filter(|(_, slot)| live.contains(*slot));
@@ -184,12 +184,19 @@ pub(super) fn holds_content(payload: &str) -> bool {
     !["", ERASED_SYNC_PAYLOAD, REFUSED_SYNC_PAYLOAD].contains(&payload)
 }
 
-/// The bank of one journal row that holds content, when the row records no
+/// The owner one row records, or `None` when it does not tell whose the copy is:
+/// it records none, or it names items alone, whose subject the node that stored
+/// the copy did not know.
+fn known_owner(column: Option<&str>) -> Option<CopyOwner> {
+    CopyOwner::decode(column).filter(|owner| !owner.subjects.is_empty() || owner.items.is_empty())
+}
+
+/// The bank of one journal row that holds content, when [`known_owner`] gives no
 /// owner. The columns are the bank id, the owner, and the kind of the change; a
 /// persona or tombstone change has no subject to record.
 pub(super) fn unowned_bank([bank, owner, kind]: [Option<String>; 3]) -> Option<String> {
     let ownerless = ["persona", "tombstone_meta"].contains(&kind.as_deref()?);
-    bank.filter(|_| !ownerless && CopyOwner::decode(owner.as_deref()).is_none())
+    bank.filter(|_| !ownerless && known_owner(owner.as_deref()).is_none())
 }
 
 #[cfg(test)]

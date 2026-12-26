@@ -28,6 +28,7 @@
 //! Keep this module focused on the Postgres persona-context erasure SQL.
 
 use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, PERSONA_JOURNAL};
+use crate::erase_notes::BLANK_PERSONA_CONFLICTS;
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
 
@@ -193,6 +194,9 @@ pub(crate) fn purge_sync_persona_copies(
             .try_into()
             .unwrap_or(0usize);
     }
+    // Not counted: a conflict holds the key alone, no context.
+    tx.execute(BLANK_PERSONA_CONFLICTS, &[&bank_id])
+        .am("erase persona conflicts")?;
     Ok(purged)
 }
 

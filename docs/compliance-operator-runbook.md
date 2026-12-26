@@ -329,7 +329,7 @@ A refusal is not a defect: do not strip markers, reset the journal, or fabricate
 
 The passing control: a second store that shares the same current journal and holds no denied-subject references restores cleanly with `clio backup restore --yes` and exits 0. The restore takes a pre-restore snapshot, replaces the key store, and keeps unrelated subjects readable; a survivor item was still present after the restore when checked with `clio inspect`.
 
-Caveat: supported Clio restore refuses old or missing authority, but an operator-held old archive may still be readable outside supported Clio restore. Keep every archive under recorded custody like any other copy.
+Caveat: supported Clio restore refuses old or missing authority, but an operator-held old archive may still be readable outside supported Clio restore. Keep every archive under recorded custody like any other copy. An archive taken before an erasure can also hold old sync push positions, which name the id of the last pushed record, and the id of a link or of a persona entry can hold text a caller wrote; no erasure rewrites an archive, so delete the archives that must not keep such an id.
 
 ## Peers
 

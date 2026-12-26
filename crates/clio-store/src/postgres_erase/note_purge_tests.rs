@@ -115,6 +115,13 @@ fn postgres_erasure_leaves_no_note_about_the_subjects_records_in_any_table() {
 }
 
 #[test]
+fn postgres_erasure_takes_the_ids_of_lost_records_out_of_the_conflicts() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    crate::conflict_id_fixtures::an_erasure_takes_the_ids_of_lost_records(&schema.open());
+}
+
+#[test]
 fn postgres_repeated_erasure_clears_the_notes_an_earlier_one_left() {
     let _guard = crate::lock_pg_test();
     let schema = ScopedSchema::new(&base_url());

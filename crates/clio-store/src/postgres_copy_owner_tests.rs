@@ -24,6 +24,7 @@ use crate::embedding_space::embedding_space_pg_space_tests::base_url;
 use crate::erase_test_support::{spec, unique};
 use crate::pg_scoped_schema::ScopedSchema;
 use crate::sync_store::SyncStore;
+use crate::unclear_owner_fixtures as unclear;
 use clio_types::ErrorCode;
 
 #[test]
@@ -31,6 +32,20 @@ fn pg_an_erasure_takes_owned_and_unknown_copies() {
     let _guard = crate::lock_pg_test();
     let schema = ScopedSchema::new(&base_url());
     rules::an_erasure_takes_owned_and_unknown_copies(&schema.open());
+}
+
+#[test]
+fn pg_an_erasure_takes_copies_with_an_unreadable_owner() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    unclear::an_erasure_takes_copies_with_an_unreadable_owner(&schema.open());
+}
+
+#[test]
+fn pg_an_erasure_keeps_a_plain_triple_that_names_another_subject() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    unclear::an_erasure_keeps_a_plain_triple_that_names_another_subject(&schema.open());
 }
 
 #[test]

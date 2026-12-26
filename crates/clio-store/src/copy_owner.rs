@@ -52,6 +52,12 @@ impl CopyOwner {
     pub fn decode(column: Option<&str>) -> Option<Self> {
         column.and_then(|raw| serde_json::from_str(raw).ok())
     }
+
+    /// Whether a copy records an owner that does not parse. No later pass
+    /// records another one for it, so an erasure takes it as a copy of anyone.
+    pub(crate) fn unreadable(column: Option<&str>) -> bool {
+        column.is_some() && Self::decode(column).is_none()
+    }
 }
 
 /// Which table a stored copy sits in.

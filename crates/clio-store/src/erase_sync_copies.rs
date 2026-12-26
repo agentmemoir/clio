@@ -162,10 +162,17 @@ pub(crate) fn owner_unknown(envelope_json: &str) -> bool {
     if [ERASED_SYNC_PAYLOAD, crate::REFUSED_SYNC_PAYLOAD].contains(&envelope_json) {
         return false;
     }
-    serde_json::from_str::<Value>(envelope_json)
-        .ok()
-        .and_then(|envelope| Some(envelope.get("entity_kind")?.as_str()? == KIND_TRIPLE))
-        .unwrap_or(true)
+    let Ok(envelope) = serde_json::from_str::<Value>(envelope_json) else {
+        return true;
+    };
+    match envelope.get("entity_kind").and_then(Value::as_str) {
+        // The field is there, so the sender said whose triple it is, or that
+        // it is no one's.
+        Some(KIND_TRIPLE) => {
+            plain_data(&envelope).is_none_or(|data| data.get("subject_id").is_none())
+        }
+        kind => kind.is_none(),
+    }
 }
 
 /// The rows of one bank a journal purge takes with the subject's own copies:
