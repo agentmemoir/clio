@@ -68,6 +68,36 @@ pub(crate) fn an_erasure_takes_copies_with_an_unreadable_owner(
     }
 }
 
+/// A copy whose owner does not parse is erasable content also when it is the
+/// only trace of the subject in its bank: the erasure reaches the bank, runs
+/// instead of answering as for an unknown subject, and takes the quarantined
+/// copy. The journal row of the pair stays, as one of unknown owner does in a
+/// bank where the erasure destroyed no record and blanked no copy it could name.
+pub(crate) fn an_unreadable_owner_alone_is_erasable(store: &(impl SlotStore + ComplianceStore)) {
+    let bank = unique("unreadable-sole");
+    let subject = unique("subject");
+    let owner = Some(owned_by("another-subject"));
+    store
+        .journal_append(&journal(&bank, "unreadable", "task", owner.clone()))
+        .expect("journal");
+    store
+        .dead_letter_open(&dead_letter(&bank, "unreadable", "task", owner))
+        .expect("dead letter");
+    for table in ["sync_mutations", "sync_dead_letter"] {
+        store.sql(&format!(
+            "UPDATE {table} SET copy_owner = '{{\"subjects\":1}}'
+             WHERE sync_mutation_id = '{bank}-unreadable'"
+        ));
+    }
+
+    store
+        .erase_subject(&spec(&bank, &subject, &unique("request")))
+        .expect("a copy with an unreadable owner is erasable content");
+
+    assert!(letter_blanked(store, &bank, "unreadable"));
+    assert!(!journal_blanked(store, &bank, "unreadable"));
+}
+
 /// A plain triple dead letter whose sender named another subject, or no one, is
 /// no copy of the erased subject. One without the field can be.
 pub(crate) fn an_erasure_keeps_a_plain_triple_that_names_another_subject(

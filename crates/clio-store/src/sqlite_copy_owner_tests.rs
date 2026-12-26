@@ -42,6 +42,11 @@ fn an_erasure_takes_copies_with_an_unreadable_owner() {
 }
 
 #[test]
+fn an_unreadable_owner_alone_is_erasable() {
+    unclear::an_unreadable_owner_alone_is_erasable(&store());
+}
+
+#[test]
 fn an_erasure_keeps_a_plain_triple_that_names_another_subject() {
     unclear::an_erasure_keeps_a_plain_triple_that_names_another_subject(&store());
 }
