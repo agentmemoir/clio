@@ -154,18 +154,22 @@ impl SyncErasure {
     }
 }
 
-/// Whether a dead letter with no recorded owner may hold content of any
-/// subject: a triple change whose sender did not name one, or an envelope this
-/// server sealed whole. Every erasure that covers its bank blanks it, because it
-/// is never served and nothing can say whose it is.
-pub(crate) fn owner_unknown(envelope_json: &str) -> bool {
+/// Whether a dead letter that records `owner` may hold content of any subject: a
+/// graph link with no known subject, or, when no owner is recorded, a triple
+/// change whose sender did not name one or an envelope this server sealed whole.
+/// Every erasure that covers its bank blanks it, because it is never served and
+/// nothing can say whose it is.
+pub(crate) fn owner_unknown(owner: Option<&CopyOwner>, envelope_json: &str) -> bool {
     if [ERASED_SYNC_PAYLOAD, crate::REFUSED_SYNC_PAYLOAD].contains(&envelope_json) {
         return false;
     }
     let Ok(envelope) = serde_json::from_str::<Value>(envelope_json) else {
-        return true;
+        return owner.is_none();
     };
     match envelope.get("entity_kind").and_then(Value::as_str) {
+        // A link names items, and an item not stored here gives no subject.
+        Some(KIND_ASSOC) => owner.is_none_or(|owner| owner.subjects.is_empty()),
+        _ if owner.is_some() => false,
         // The field is there, so the sender said whose triple it is, or that
         // it is no one's.
         Some(KIND_TRIPLE) => {

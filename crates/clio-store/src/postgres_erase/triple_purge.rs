@@ -181,10 +181,7 @@ pub(crate) fn purge_sync_copies(
             || owner
                 .as_ref()
                 .is_some_and(|owner| owned_by(&bank_id, owner));
-        if named
-            || CopyOwner::unreadable(row.get(3))
-            || (owner.is_none() && owner_unknown(&envelope))
-        {
+        if named || CopyOwner::unreadable(row.get(3)) || owner_unknown(owner.as_ref(), &envelope) {
             purged += tx
                 .execute(
                     &format!("{BLANK_DEAD_LETTER} WHERE sync_mutation_id = $1"),

@@ -154,7 +154,7 @@ To erase a subject in every bank, run the erasure from the local CLI, or with a 
 
 A `not_found` answer (`no rows for subject ... in bank`) erased nothing and recorded no denial. It covers only the bank that the erasure ran in, and it is the same for a subject that no bank holds and for a subject that another bank holds. After it, repeat the erasure from each bank that syncs the subject, with a new request id for each bank. Another bank can hold only a sync copy of the subject, and an erasure in this bank does not reach that copy.
 
-A dead letter is a sync change that the store could not apply. Some have no known owner: a triple change whose sender named no subject, or a change that the server sealed as a whole. An erasure of the shared slot blanks all of them in every bank that has no slot of its own for the subject, also in a bank that never held the subject. An erasure of a slot of one bank blanks them in that bank only.
+A dead letter is a sync change that the store could not apply. Some have no known owner: a triple change whose sender named no subject, a graph link for which the store knows no subject of the linked items, or a change that the server sealed as a whole. An erasure of the shared slot blanks all of them in every bank that has no slot of its own for the subject, also in a bank that never held the subject. An erasure of a slot of one bank blanks them in that bank only. This can blank a dead letter that belongs to another subject. Clio keeps this behaviour, because such a dead letter can also hold content of the erased subject and nothing in the store can tell.
 
 ### Upgrading from release 0.3.2
 

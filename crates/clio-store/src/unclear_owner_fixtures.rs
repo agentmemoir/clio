@@ -9,6 +9,7 @@
 //! ## Owns
 //! - Copies with an owner that does not parse
 //! - Plain triple dead letters without a recorded owner
+//! - Dead letters of a graph link with no known subject
 //!
 //! ## Does not own
 //! - Copies whose owner is recorded or missing (`copy_owner_fixtures`)
@@ -20,6 +21,7 @@
 //! Test-only. Never compiled into production builds.
 
 use crate::compliance_store::ComplianceStore;
+use crate::copy_owner::CopyOwner;
 use crate::copy_owner_fixtures::{dead_letter, journal, journal_blanked, letter_blanked, owned_by};
 use crate::erase_test_support::{memory_item, on_shared_slot, spec, unique};
 use crate::subject_slot::subject_slot_fixtures::SlotStore;
@@ -134,5 +136,47 @@ pub(crate) fn an_erasure_keeps_a_plain_triple_that_names_another_subject(
 
     for (id, _, goes) in cases {
         assert_eq!(letter_blanked(store, &bank, id), goes, "{id}");
+    }
+}
+
+/// A link names items, never a subject. A refused one can belong to anyone
+/// while no subject of its items is known, so every erasure that covers its
+/// bank takes it. One with a known subject goes with that subject alone.
+pub(crate) fn a_refused_link_with_no_known_subject_is_blanked_by_any_covering_erasure(
+    store: &(impl SlotStore + ComplianceStore),
+) {
+    let [bank, covered, apart] = ["link-a", "link-b", "link-own-slot"].map(unique);
+    let subject = unique("subject");
+    store.sql(&on_shared_slot(&[&bank], &subject));
+    for bank in [&bank, &apart] {
+        store
+            .create_memory_item(&memory_item(bank, &unique("item"), &subject), "tester")
+            .expect("item");
+    }
+    let items_alone = CopyOwner {
+        subjects: Vec::new(),
+        items: vec![unique("never-stored")],
+    };
+    let cases = [
+        ("unrecorded", None, true),
+        ("items-alone", Some(items_alone), true),
+        ("other", Some(owned_by("another-subject")), false),
+    ];
+    for bank in [&bank, &covered, &apart] {
+        for (id, owner, _) in &cases {
+            store
+                .dead_letter_open(&dead_letter(bank, id, "assoc_edge", owner.clone()))
+                .expect("dead letter");
+        }
+    }
+
+    store
+        .erase_subject(&spec(&bank, &subject, &unique("request")))
+        .expect("erase");
+
+    for (id, _, goes) in &cases {
+        assert_eq!(letter_blanked(store, &bank, id), *goes, "{bank} {id}");
+        assert_eq!(letter_blanked(store, &covered, id), *goes, "{covered} {id}");
+        assert!(!letter_blanked(store, &apart, id), "{apart} {id}");
     }
 }
