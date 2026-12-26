@@ -289,7 +289,7 @@ fn a_member_that_is_a_link_is_refused() {
     );
     let linked = members.join("linked.db");
     std::os::unix::fs::symlink(&payload, &linked).expect("plant the link");
-    let slots = KeySlots::new(&salt, Some(BTreeSet::new()), BTreeSet::new());
+    let slots = KeySlots::new(&salt, Some(&BTreeSet::new()), None, BTreeSet::new());
 
     assert!(
         super::classify_sqlite_payload(&salt, &payload, &slots).is_ok(),
@@ -315,7 +315,7 @@ fn a_missing_member_is_refused_and_not_created() {
     let members = std::fs::canonicalize(&members).expect("resolve the member directory");
     let missing = members.join("missing.db");
 
-    let slots = KeySlots::new(&salt, Some(BTreeSet::new()), BTreeSet::new());
+    let slots = KeySlots::new(&salt, Some(&BTreeSet::new()), None, BTreeSet::new());
     let read = super::classify_sqlite_payload(&salt, &missing, &slots);
 
     assert!(read.is_err(), "a missing member must not read as empty");

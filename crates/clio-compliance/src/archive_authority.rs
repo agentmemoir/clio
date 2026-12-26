@@ -83,10 +83,12 @@ pub enum MemberFacts {
         bank: Option<String>,
     },
     /// The member carries a sync copy that holds content and records no owner,
-    /// so it can be content of any subject of its bank. An erasure blanks such
-    /// copies in the banks it covers, so only a denial recorded after the archive
-    /// was taken refuses one, and only for a subject the archive can make
-    /// readable.
+    /// so it can be content of any subject of its bank. A denial that reaches
+    /// the bank refuses one the archive can make readable, whatever the
+    /// denial's generation: an erasure blanks such copies in the banks it
+    /// covers, but a copy it never reached stays. Without a key member nothing
+    /// becomes readable, and only a denial recorded after the archive was
+    /// taken refuses one.
     UnownedCopy {
         /// The bank of the copy.
         bank: String,
@@ -261,7 +263,18 @@ pub fn check_archive_authority(
                     .iter()
                     .filter(|record| record.covers(Some(bank)));
                 match subjects {
-                    Some(usable) if newer.any(|record| usable.contains(&record.subject_hash)) => {
+                    // A copy with no recorded owner can be content of any
+                    // subject of its bank. A denial that reaches the bank
+                    // refuses one the archive can make readable, whatever its
+                    // generation: an erasure blanks such copies in the banks it
+                    // covers, but a copy it never reached stays, and restoring
+                    // the archive's usable key of the denied subject would make
+                    // that copy readable again.
+                    Some(usable)
+                        if current.denials.iter().any(|record| {
+                            record.covers(Some(bank)) && usable.contains(&record.subject_hash)
+                        }) =>
+                    {
                         return Err(AuthorityRefusal::DeniedSubject);
                     }
                     None if newer.next().is_some() => {

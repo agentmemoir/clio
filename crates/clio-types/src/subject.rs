@@ -10,7 +10,8 @@
 //! - `validate_subject_id` and the reserved key-slot ids it refuses
 //! - `validate_erasure_subject_id`, the wider rule an erasure follows
 //! - `bank_key_slot`, the key-slot name of a bank's own key
-//! - `subject_bank_key_slot`, the key-slot name of a bank's key for a subject
+//! - `subject_bank_key_slot`, the key-slot name of a bank's key for a subject,
+//!   and `subject_bank_slot_pair`, the bank and subject such a name holds
 //!
 //! ## Does not own
 //! - Which records carry a subject id (`item`, `history`, `belief`)
@@ -76,8 +77,30 @@ pub fn subject_bank_key_slot(tag: &str, bank_id: &str, subject_id: &str) -> Stri
 /// so an erasure that refuses them leaves no writable id behind.
 #[must_use]
 pub fn names_subject_bank_slot(tag: &str, id: &str) -> bool {
+    pair_after_tag(tag, id).is_some()
+}
+
+/// The bank id and the subject id that `id` holds when it has the shape of a
+/// slot name of a bank and subject, its prefix in any letter case.
+///
+/// The name can carry the tag of any key store. `tag` is the tag of the store
+/// that holds the slot, when it records one: it is read first, so a name that
+/// this store makes gives its pair whatever characters the tag holds.
+#[must_use]
+pub fn subject_bank_slot_pair<'a>(tag: Option<&str>, id: &'a str) -> Option<(&'a str, &'a str)> {
+    tag.and_then(|tag| pair_after_tag(tag, id)).or_else(|| {
+        starts_with_ignore_case(id, SUBJECT_BANK_KEY_SLOT_PREFIX)
+            .then(|| pair_in_slot_body(&id[SUBJECT_BANK_KEY_SLOT_PREFIX.len()..]))
+            .flatten()
+    })
+}
+
+/// The pair in a slot name that carries `tag`, its prefix in any letter case.
+fn pair_after_tag<'a>(tag: &str, id: &'a str) -> Option<(&'a str, &'a str)> {
     let head = format!("{SUBJECT_BANK_KEY_SLOT_PREFIX}{tag}:");
-    starts_with_ignore_case(id, &head) && is_pair(&id[head.len()..])
+    starts_with_ignore_case(id, &head)
+        .then(|| pair(&id[head.len()..]))
+        .flatten()
 }
 
 /// True when `id` starts with `head` in any letter case, so no subject id
@@ -87,33 +110,30 @@ fn starts_with_ignore_case(id: &str, head: &str) -> bool {
         .is_some_and(|start| start.eq_ignore_ascii_case(head))
 }
 
-/// True when `rest`, the part of a name after the tag, is what
-/// [`subject_bank_key_slot`] writes there: the byte length of the bank id as
-/// that function prints it, the bank id, and the subject id. The bank id may be
-/// blank, because a write takes a bank id of spaces. The subject id may not,
-/// because no write takes one.
-fn is_pair(rest: &str) -> bool {
-    let subject_id = rest.split_once(':').and_then(|(digits, rest)| {
-        let length: usize = digits.parse().ok()?;
-        let (_, rest) = rest.split_at_checked(length)?;
-        rest.strip_prefix(':')
-            .filter(|_| length.to_string() == digits)
-    });
-    subject_id.is_some_and(|id| !id.trim().is_empty())
+/// The bank id and the subject id in `rest`, the part of a name after the tag,
+/// when it is what [`subject_bank_key_slot`] writes there: the byte length of the
+/// bank id as that function prints it, the bank id, and the subject id. The bank
+/// id may be blank, because a write takes a bank id of spaces. The subject id may
+/// not, because no write takes one.
+fn pair(rest: &str) -> Option<(&str, &str)> {
+    let (digits, rest) = rest.split_once(':')?;
+    let length: usize = digits.parse().ok()?;
+    let (bank_id, rest) = rest.split_at_checked(length)?;
+    let subject_id = rest.strip_prefix(':')?;
+    (length.to_string() == digits && !subject_id.trim().is_empty()).then_some((bank_id, subject_id))
 }
 
-/// True when `rest`, the part of a name after [`SUBJECT_BANK_KEY_SLOT_PREFIX`],
-/// is a tag that is not blank and a pair.
-fn is_pair_slot_body(rest: &str) -> bool {
-    rest.split_once(':')
-        .is_some_and(|(tag, pair)| !tag.trim().is_empty() && is_pair(pair))
+/// The pair in `rest`, the part of a name after [`SUBJECT_BANK_KEY_SLOT_PREFIX`],
+/// when a tag that is not blank precedes it.
+fn pair_in_slot_body(rest: &str) -> Option<(&str, &str)> {
+    let (tag, rest) = rest.split_once(':')?;
+    pair(rest).filter(|_| !tag.trim().is_empty())
 }
 
 /// True when `id` has the shape of a slot name of a bank and subject in any
 /// key store, its prefix in any letter case.
 fn is_pair_slot_name(id: &str) -> bool {
-    starts_with_ignore_case(id, SUBJECT_BANK_KEY_SLOT_PREFIX)
-        && is_pair_slot_body(&id[SUBJECT_BANK_KEY_SLOT_PREFIX.len()..])
+    subject_bank_slot_pair(None, id).is_some()
 }
 
 /// Refuse a key-slot name that is neither a valid subject id, nor a bank slot,
@@ -129,7 +149,8 @@ fn is_pair_slot_name(id: &str) -> bool {
 pub fn validate_key_slot(slot: &str) -> Result<(), AmError> {
     if slot
         .strip_prefix(SUBJECT_BANK_KEY_SLOT_PREFIX)
-        .is_some_and(is_pair_slot_body)
+        .and_then(pair_in_slot_body)
+        .is_some()
     {
         return Ok(());
     }
