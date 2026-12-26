@@ -39,6 +39,19 @@ CREATE INDEX IF NOT EXISTS items_corrects_item_id_inx
 ON items (corrects_item_id);
 
 -- ---------------------------------------------------------------------------
+-- Store format gate. Every write of subject content and every erasure inserts
+-- into subject_keys first. A release from before the per-bank keys names no
+-- store_format there, reads only the shared key, and would seal or erase under
+-- the wrong one, so its insert is refused.
+-- ---------------------------------------------------------------------------
+CREATE TRIGGER IF NOT EXISTS subject_keys_store_format
+BEFORE INSERT ON subject_keys
+WHEN NEW.store_format IS NULL
+BEGIN
+  SELECT RAISE(ABORT, 'a newer Clio release wrote this store; upgrade this Clio to use it');
+END;
+
+-- ---------------------------------------------------------------------------
 -- audit_events immutability: append-only telemetry.
 -- UPDATE and DELETE must fail at the database level. The one accepted UPDATE is
 -- the rewrite a verified compliance erasure makes: the free-text detail keys

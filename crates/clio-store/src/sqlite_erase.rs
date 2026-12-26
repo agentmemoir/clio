@@ -102,7 +102,7 @@ use crate::erase_key::destroy_slot;
 use crate::erase_sync_copies::{CopyBanks, SyncErasure};
 use crate::erasure_plan::{ErasurePlan, names_request_bank, persona_banks, require_denied_slot};
 use crate::model::ItemIdentity;
-use crate::sealed_copies::{blank_sqlite, sealed_copy_banks_sqlite};
+use crate::sealed_copies::{blank_sqlite, clear_other_keys_sqlite, sealed_copy_banks_sqlite};
 use crate::sqlite_erase_fan_out::fan_out_banks;
 use crate::sqlite_erase_notes::purge_notes;
 use crate::sqlite_erase_purge::{
@@ -279,9 +279,11 @@ fn erase_subject_tx(
     sync.banks = key.copy_banks(&tx, spec.bank_id, spec.subject_id)?;
     let mut all_rows = items;
     let mut purge = purge_bank(&tx, spec.bank_id, &all_rows, &mut sync)?;
+    clear_other_keys_sqlite(&tx, &key.slot, spec.bank_id, spec.subject_id)?;
     for bank in fan_out_banks(spec.bank_id, &subject_banks, &belief_banks) {
         let rows = select_items(&tx, &bank, spec.subject_id)?;
         purge.absorb(purge_bank(&tx, &bank, &rows, &mut sync)?);
+        clear_other_keys_sqlite(&tx, &key.slot, &bank, spec.subject_id)?;
         all_rows.extend(rows);
     }
     // The sync journal and the dead-letter quarantine hold their own copies of

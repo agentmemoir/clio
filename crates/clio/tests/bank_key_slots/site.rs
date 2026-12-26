@@ -31,7 +31,7 @@ use clio::store::shared_slot_test_support::{RELEASED_SCHEMA, on_shared_slot};
 use clio::store::{ScopedSchema, connect_postgres, lock_pg_test};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 pub const A: &str = "bank-a";
@@ -43,6 +43,17 @@ pub const SUBJECT: &str = "person-1";
 pub enum Backend {
     Sqlite,
     Postgres,
+}
+
+/// What a process of another `clio` binary has for itself. The store is the one
+/// of the site in every case.
+#[derive(Clone, Copy, Debug)]
+pub enum Own {
+    Nothing,
+    /// The data directory and the erasure journal.
+    Data,
+    /// Those and the key store.
+    DataAndKeys,
 }
 
 /// Run `scenario` on Postgres, when a server is there or required.
@@ -101,11 +112,18 @@ impl Site {
     }
 
     pub fn execute(&self, sql: &str) {
+        self.try_execute(sql).expect("run the statement");
+    }
+
+    /// Run a statement the store may refuse, and return the refusal.
+    pub fn try_execute(&self, sql: &str) -> Result<(), String> {
         match &self.database {
             Database::Sqlite(path) => rusqlite::Connection::open(path)
                 .and_then(|connection| connection.execute_batch(sql))
-                .expect("run the statement"),
-            Database::Postgres(schema) => schema.execute(sql).expect("run the statement"),
+                .map_err(|refusal| refusal.to_string()),
+            Database::Postgres(schema) => {
+                schema.execute(sql).map_err(|refusal| refusal.to_string())
+            }
         }
     }
 
@@ -157,6 +175,13 @@ impl Site {
         .collect()
     }
 
+    /// Run a statement on the key store.
+    pub fn execute_on_keys(&self, sql: &str) {
+        rusqlite::Connection::open(self.dir.db("clio.kms.json"))
+            .and_then(|keys| keys.execute_batch(sql))
+            .expect("run the statement on the key store");
+    }
+
     /// The number of key slots in the key store.
     pub fn key_count(&self) -> i64 {
         rusqlite::Connection::open(self.dir.db("clio.kms.json"))
@@ -175,6 +200,63 @@ impl Site {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         command
+    }
+
+    /// Another `clio` binary with the environment of this deployment, apart from
+    /// what `own` gives it for itself.
+    fn binary(&self, binary: &Path, own: Own) -> Command {
+        let ours = self.command(&[]);
+        let mut command = Command::new(binary);
+        command
+            .env_clear()
+            .envs(
+                ours.get_envs()
+                    .filter_map(|(key, value)| Some((key, value?))),
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let apart = self.dir.db("own");
+        std::fs::create_dir_all(&apart).expect("the directory of the other process");
+        if matches!(own, Own::Data | Own::DataAndKeys) {
+            command.env("CLIO_DATA_DIR", &apart).env(
+                "CLIO_ERASURE_JOURNAL_FILE",
+                apart.join("erasure-journal.json"),
+            );
+        }
+        if matches!(own, Own::DataAndKeys) {
+            command.env("CLIO_KMS_FILE", apart.join("clio.kms.json"));
+        }
+        command
+    }
+
+    /// Run `args` with another `clio` binary on the store of this deployment.
+    pub fn run_of(&self, binary: &Path, own: Own, args: &[&str]) -> Output {
+        self.binary(binary, own)
+            .args(args)
+            .args(["--db", self.target(), "--output", "json"])
+            .output()
+            .expect("run the other clio")
+    }
+
+    /// The MCP server of another `clio` binary on the store of this deployment,
+    /// with a credential that reaches `bank`. Port zero means it did not start.
+    pub fn server_of(&self, binary: &Path, own: Own, bank: &str) -> Server {
+        let credentials = write_credential_store_for(&self.dir, &[bank]);
+        let mut server = self.binary(binary, own);
+        server
+            .args([
+                "mcp",
+                "http",
+                "--db",
+                self.target(),
+                "--bind",
+                "127.0.0.1:0",
+            ])
+            .arg("--token-file")
+            .arg(credentials)
+            .args(["--tools", "all"]);
+        Server::spawn(server)
     }
 
     pub fn run(&self, args: &[&str]) -> Output {

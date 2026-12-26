@@ -262,6 +262,9 @@ fn a_stopped_erasure_gives_its_reason(case: &Case) {
     );
     let reason = stopped["unfinished_reason"].as_str().unwrap();
     assert!(reason.contains("this key store holds no key"), "{stopped}");
+    assert_eq!(stopped["ok"], json!(false), "{stopped}");
+    assert_eq!(stopped["code"], json!("internal"), "{stopped}");
+    assert!(stopped["message"].as_str().unwrap().contains(reason));
 }
 
 /// Run one scenario over a new state on `backend`.

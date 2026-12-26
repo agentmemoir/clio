@@ -188,6 +188,49 @@ pub(crate) fn a_copy_or_a_key_is_content<S: EraseStore>(open: Open<'_, S>) {
     }
 }
 
+/// `own` has a key of its own and holds one item sealed under the shared key,
+/// as a release from before the per-bank keys writes it. The erasure of `own`
+/// destroys the key of `own` alone, so it clears that item; the other bank keeps
+/// the shared key and its content.
+pub(crate) fn an_own_slot_erasure_clears_content_under_another_key<S: EraseStore>(
+    open: Open<'_, S>,
+) {
+    let store = open(local_kms());
+    let subject = unique("subject");
+    store.sql(&on_shared_slot(&["other"], &subject));
+    let kept = semantic("other", &subject, "item");
+    store.create_memory_item(&kept, "agent").unwrap();
+    let own_slot = give_own_key(&store, "own", &subject);
+    let name = |slot: &str| {
+        store.sql(&format!(
+            "UPDATE subject_bank_keys SET slot = '{slot}'
+             WHERE bank_id = 'own' AND subject_id = '{subject}'"
+        ));
+    };
+    name(&subject);
+    let late = semantic("own", &subject, "late");
+    store.create_memory_item(&late, "agent").unwrap();
+    name(&own_slot);
+    let item = semantic("own", &subject, "item");
+    store.create_memory_item(&item, "agent").unwrap();
+    let sealed = "SELECT content_ciphertext FROM items
+         WHERE bank_id = $1 AND content_ciphertext IS NOT NULL ORDER BY id";
+    let under = |bank: &str, slot: &str| {
+        let head = envelope_head(slot);
+        let stored = store.strings(sealed, bank);
+        stored.iter().filter(|raw| raw.starts_with(&head)).count()
+    };
+    assert_eq!((under("own", &own_slot), under("own", &subject)), (1, 1));
+
+    store
+        .erase_subject(&spec("own", &subject, "request"))
+        .unwrap();
+
+    assert_eq!(under("own", &subject), 0, "content under the shared key");
+    assert!(!store.keys().dek_destroyed(&subject).unwrap());
+    assert_eq!(under("other", &subject), 1, "the other bank keeps its item");
+}
+
 fn in_memory(kms: std::sync::Arc<dyn crate::DekProvider>) -> SqliteStore {
     SqliteStore::open_in_memory(kms).unwrap()
 }
@@ -200,6 +243,11 @@ fn a_shared_erasure_blanks_shared_copies_in_a_bank_with_its_own_slot() {
 #[test]
 fn an_erasure_of_one_bank_keeps_copies_under_the_shared_slot() {
     an_own_slot_erasure_keeps_shared_copies(&in_memory);
+}
+
+#[test]
+fn an_erasure_of_one_bank_clears_its_content_under_another_key() {
+    an_own_slot_erasure_clears_content_under_another_key(&in_memory);
 }
 
 #[test]

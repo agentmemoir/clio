@@ -160,6 +160,50 @@ pub(crate) fn blank_postgres(
     Ok(journal + quarantined)
 }
 
+/// A direct item of the subject `$3` in the bank `$2` whose content is sealed
+/// under another slot than the one whose envelope head is `$1`. SQLite numbers
+/// the parameters in the order of their first use, so that order is 1, 2, 3.
+const CLEAR_OTHER_KEYS: &str = "UPDATE items SET content_ciphertext = NULL
+     WHERE substr(content_ciphertext, 1, length(CAST($1 AS TEXT))) <> $1
+       AND bank_id = $2 AND subject_id = $3";
+
+/// Clear the content of every item of `subject_id` in `bank_id` that is not
+/// sealed under `slot`, inside the caller's transaction. The erasure of `slot`
+/// destroys one key, so content a release from before the per-bank keys sealed
+/// under another key would stay readable in a bank the erasure reports erased.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn clear_other_keys_sqlite(
+    tx: &rusqlite::Transaction<'_>,
+    slot: &str,
+    bank_id: &str,
+    subject_id: &str,
+) -> Result<usize, AmError> {
+    tx.execute(
+        CLEAR_OTHER_KEYS,
+        rusqlite::params![envelope_head(slot), bank_id, subject_id],
+    )
+    .am("erase content under another key")
+}
+
+/// The Postgres twin of [`clear_other_keys_sqlite`].
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn clear_other_keys_postgres(
+    tx: &mut postgres::Transaction<'_>,
+    slot: &str,
+    bank_id: &str,
+    subject_id: &str,
+) -> Result<u64, AmError> {
+    tx.execute(
+        CLEAR_OTHER_KEYS,
+        &[&envelope_head(slot), &bank_id, &subject_id],
+    )
+    .am("erase content under another key")
+}
+
 #[cfg(test)]
 #[path = "sealed_copies_tests.rs"]
 pub(crate) mod sealed_copies_tests;

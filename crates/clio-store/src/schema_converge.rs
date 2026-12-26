@@ -87,6 +87,12 @@ pub(crate) fn converge_copy_owner_sqlite(conn: &rusqlite::Connection) -> Result<
     converge_column_sqlite(conn, "sync_dead_letter", "copy_owner", "text")
 }
 
+/// Add the store-format column of the key rows to a database that predates it.
+/// An existing row reads NULL; only an insert has to name the format.
+pub(crate) fn converge_store_format_sqlite(conn: &rusqlite::Connection) -> Result<(), AmError> {
+    converge_column_sqlite(conn, "subject_keys", "store_format", "integer")
+}
+
 /// Guarded single-column convergence: no-op when the table is absent (fresh
 /// database; portable DDL declares the column itself) or the column exists.
 /// `ddl` is the full added-column definition (type, default, constraints).

@@ -8,8 +8,9 @@
 //! constant, and the gate that refuses a store this Clio cannot read.
 //!
 //! ## Owns
-//! - `FORMAT_V2`, the one stored format
+//! - `FORMAT_V2` and `FORMAT_V3`, the stored formats this Clio reads
 //! - `init_schema`, `seed_format_version`, `read_format_version`, `check_format_version`
+//! - `raise_format_version`, the step from the released format to the current one
 //! - `insert_slot_if_absent`, the one write that creates a slot row
 //!
 //! ## Does not own
@@ -30,8 +31,13 @@ use crate::migrate::IntoAmError;
 use clio_types::{AmError, ErrorCode};
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// The current format: `key_b64` holds base64 sealed under the Clio key.
+/// The released format: `key_b64` holds base64 sealed under the Clio key.
 pub(crate) const FORMAT_V2: &str = "2";
+
+/// The current format. Its tables and values are those of [`FORMAT_V2`]; a slot
+/// may be the key of one bank for one subject. A release that knows only the
+/// shared key of a subject reads [`FORMAT_V2`] alone, so it refuses this store.
+pub(crate) const FORMAT_V3: &str = "3";
 
 /// Create the schema and set connection pragmas.
 ///
@@ -67,9 +73,24 @@ pub(crate) fn init_schema(conn: &Connection) -> Result<(), AmError> {
 pub(crate) fn seed_format_version(conn: &Connection) -> Result<(), AmError> {
     conn.execute(
         "INSERT OR IGNORE INTO meta (key, value) VALUES ('format_version', ?1)",
-        [FORMAT_V2],
+        [FORMAT_V3],
     )
     .am("seed key store format version")?;
+    Ok(())
+}
+
+/// Move a store of the released format to the current one. Call it before a
+/// write, so a store this Clio has written is never read by a release that knows
+/// only the shared key of a subject.
+///
+/// # Errors
+/// The version cannot be written.
+pub(crate) fn raise_format_version(conn: &Connection) -> Result<(), AmError> {
+    conn.execute(
+        "UPDATE meta SET value = ?1 WHERE key = 'format_version' AND value = ?2",
+        [FORMAT_V3, FORMAT_V2],
+    )
+    .am("raise key store format version")?;
     Ok(())
 }
 
@@ -89,19 +110,22 @@ pub(crate) fn read_format_version(conn: &Connection) -> Result<Option<String>, A
 
 /// Fail closed when the store was written by a format this Clio cannot read.
 ///
-/// Only the current format is accepted. A v1 store holds plain base64 values
-/// under a version this Clio no longer reads, so it is refused rather than read
-/// with the wrong assumptions about its values.
+/// The released and the current format are accepted. A v1 store holds plain
+/// base64 values under a version this Clio no longer reads, so it is refused
+/// rather than read with the wrong assumptions about its values.
 ///
 /// # Errors
 /// The version is one this Clio does not read, the store has none, or the
 /// version cannot be read.
 pub(crate) fn check_format_version(conn: &Connection) -> Result<(), AmError> {
     match read_format_version(conn)?.as_deref() {
-        Some(FORMAT_V2) => Ok(()),
+        Some(FORMAT_V2 | FORMAT_V3) => Ok(()),
         Some(other) => Err(AmError::new(
             ErrorCode::Internal,
-            format!("unsupported key store format version {other} (this Clio reads {FORMAT_V2})"),
+            format!(
+                "unsupported key store format version {other} \
+                 (this Clio reads {FORMAT_V2} and {FORMAT_V3})"
+            ),
         )),
         None => Err(AmError::new(
             ErrorCode::Internal,

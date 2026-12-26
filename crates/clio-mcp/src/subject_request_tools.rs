@@ -168,6 +168,28 @@ pub(crate) fn retry_value(retry: &svc::RetryReport) -> Value {
     value
 }
 
+/// Re-shape the envelope of an erasure that stopped as `ok:false`. Its report
+/// fields stay, so the destroyed keys and the request state remain visible. A
+/// caller that checks `ok`, or the exit code of the CLI, never reads an
+/// unfinished erasure as done.
+pub(crate) fn unfinished_as_failure(mut envelope: Value) -> Value {
+    let reason = envelope
+        .get("unfinished_reason")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if let (Some(reason), Value::Object(fields)) = (reason, &mut envelope) {
+        fields.insert("ok".to_owned(), Value::Bool(false));
+        fields.insert("code".to_owned(), json!(ErrorCode::Internal));
+        fields.insert(
+            "message".to_owned(),
+            json!(format!(
+                "the erasure is not finished ({reason}); run the same request again"
+            )),
+        );
+    }
+    envelope
+}
+
 /// `subject_request_copy`: record one copy disposition and report the request.
 fn copy(state: &McpState, args: &Value) -> Result<Value, AmError> {
     let ctx = state.resolve_ctx(args)?;
