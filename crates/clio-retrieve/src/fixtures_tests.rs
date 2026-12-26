@@ -76,7 +76,7 @@ impl clio_store::DekProvider for FaultyKms {
         row_id: &str,
         envelope: &clio_store::CiphertextEnvelope,
     ) -> Result<Vec<u8>, AmError> {
-        if envelope.subject_id == self.subject_id {
+        if envelope.subject_id.ends_with(&self.subject_id) {
             return Err(AmError::new(self.code, "fixture fault"));
         }
         self.inner.decrypt(field, row_id, envelope)
@@ -101,7 +101,7 @@ impl clio_store::DekProvider for FaultyKms {
     }
 }
 
-/// Rows for `subject_id` seal normally but fail to open with `code`.
+/// Rows in any key slot of `subject_id` seal normally but fail to open with `code`.
 pub(crate) fn store_faulty_for(
     subject_id: &str,
     code: ErrorCode,

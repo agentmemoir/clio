@@ -32,7 +32,7 @@ use crate::types::{
 use clio_config::ranking::IntentGateThresholds;
 use clio_config::ranking::RankingEnv;
 use clio_config::ranking::RetrievalWeights;
-use clio_store::Store;
+use clio_store::{Store, subject_bank_slot};
 use clio_types::TimeAxis;
 use std::sync::Arc;
 
@@ -100,7 +100,8 @@ fn unreadable_candidate_is_skipped_with_a_warning() {
     shredded.subject_id = "subj-b".into();
     fx::put_lexical(&store, &readable, "alpha");
     fx::put_lexical(&store, &shredded, "alpha");
-    kms.destroy_dek("subj-b").expect("destroy DEK");
+    let slot = subject_bank_slot(kms.as_ref(), "bank", "subj-b").expect("slot");
+    kms.destroy_dek(&slot).expect("destroy DEK");
 
     let retriever = fx::retriever(&store);
     let out = retriever
