@@ -131,8 +131,10 @@ pub(crate) fn drop_erased_sqlite(
 ///
 /// # Errors
 /// Storage failures.
-pub(crate) fn erased_postgres(tx: &mut postgres::Transaction<'_>) -> Result<Vec<String>, AmError> {
-    let rows = tx.query(SCAN_ERASED, &[]).am("erased subject scan")?;
+pub(crate) fn erased_postgres(
+    client: &mut impl postgres::GenericClient,
+) -> Result<Vec<String>, AmError> {
+    let rows = client.query(SCAN_ERASED, &[]).am("erased subject scan")?;
     Ok(rows.iter().map(|row| row.get(0)).collect())
 }
 

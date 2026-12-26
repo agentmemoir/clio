@@ -15,11 +15,14 @@
 
 use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
+use crate::belief_subject::MOVED;
 use crate::belief_subject::belief_subject_slot_tests::released_belief;
 use crate::dek::{DekProvider, LocalDevKms};
+use crate::journal_seal::BATCH;
 use crate::journal_seal::journal_seal_tests::{open_row, sealed_row, slot_of};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
+use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{connect, open_behind};
 use crate::postgres_subject_slot::postgres_subject_slot_tests::on_postgres;
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::subject_slot_fixtures::{
@@ -334,4 +337,43 @@ fn the_sweep_leaves_a_journal_row_under_the_slot_of_a_pair_readable() {
 #[test]
 fn postgres_the_sweep_leaves_a_journal_row_under_the_slot_of_a_pair_readable() {
     on_postgres(|open| a_row_under_the_slot_of_a_pair_outlives_the_sweep(open));
+}
+
+/// Every subject lock takes room in a table of fixed size, so the sweep takes a
+/// transaction for each group of marked rows.
+#[test]
+fn postgres_open_sweeps_marked_rows_in_groups() {
+    let _guard = crate::lock_pg_test();
+    let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
+    let url = crate::db_url::postgres_url_from_env();
+    drop(PostgresStore::open(url.as_str(), Arc::clone(&kms)).unwrap());
+    let prefix = unique("belief:marked");
+    let subjects: Vec<String> = (0..12 * BATCH).map(|n| format!("{prefix}-{n}")).collect();
+    let mut client = connect();
+    client
+        .execute(
+            "INSERT INTO subject_keys (subject_id, dek_ref, created_at) \
+             SELECT s, $2, '2026-01-01T00:00:00Z' FROM unnest($1::text[]) AS s",
+            &[&subjects, &MOVED],
+        )
+        .unwrap();
+    // The sweep locks the rows one at a time, in the order its scan gives.
+    let last: String = client
+        .query(&super::candidates(), &[])
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .rfind(|subject: &String| subjects.contains(subject))
+        .unwrap();
+
+    let (_store, locks) = open_behind(&last, &kms);
+    assert!(locks <= i64::try_from(BATCH).unwrap(), "{locks} locks");
+    let left: i64 = client
+        .query_one(
+            "SELECT COUNT(*) FROM subject_keys WHERE subject_id = ANY($1)",
+            &[&subjects],
+        )
+        .unwrap()
+        .get(0);
+    assert_eq!(left, 0, "every marked row swept");
 }

@@ -28,12 +28,13 @@
 //!
 //! Keep this module focused on moving generated belief subjects.
 //!
-//! The pass runs inside one transaction, and
-//! updates a belief only while it still holds the values it read, so a crash
-//! leaves every belief under one of its two subjects and the next open
-//! finishes the work. It destroys no live key. A belief whose proposition does
-//! not open, or whose subject is not `belief:` followed by its own
-//! proposition, is left as it is. The old subject's key row is marked moved;
+//! The pass runs inside one transaction on SQLite, and in one for each group of
+//! rows on Postgres, whose lock table has a fixed size. It updates a belief only
+//! while it still holds the values it read, so a crash leaves every belief under
+//! one of its two subjects and the next open finishes the work. It destroys no
+//! live key. A belief whose proposition does not open, or whose subject is not
+//! `belief:` followed by its own proposition, is left as it is. The old
+//! subject's key row is marked moved;
 //! once the open has committed, `belief_subject_sweep` removes the row and the
 //! key-store slot of the same name, because both hold the proposition text.
 //! The belief rows of a generated subject that was erased before the move are
@@ -45,6 +46,7 @@ use crate::bank_slot::subject_key_destroyed;
 use crate::belief_store::{seal_belief_context, seal_proposition};
 use crate::belief_subject_erased::{drop_erased_postgres, drop_erased_sqlite, erased_postgres};
 use crate::dek::{CiphertextEnvelope, DekProvider};
+use crate::journal_seal::BATCH;
 use crate::migrate::{IntoAmError, now_iso};
 use crate::postgres_subject_slot::{
     live_subject_slot_postgres, lock_subject_writes_tx, record_subject_key_postgres,
@@ -309,8 +311,10 @@ pub(crate) fn move_generated_subjects_sqlite(
     Ok(moved)
 }
 
-/// The Postgres twin of [`move_generated_subjects_sqlite`], in one
-/// transaction.
+/// The Postgres twin of [`move_generated_subjects_sqlite`], in one transaction
+/// for every [`BATCH`] beliefs and then for every [`BATCH`] erased subjects.
+/// Each belief stands alone, so a pass that stops between two transactions is
+/// finished by the next open.
 ///
 /// # Errors
 /// Storage failures, or a key store that cannot be read or written.
@@ -318,27 +322,50 @@ pub(crate) fn move_generated_subjects_postgres(
     client: &mut postgres::Client,
     kms: &dyn DekProvider,
 ) -> Result<usize, AmError> {
-    let mut tx = client.transaction().am("belief subject begin")?;
-    let mut found = Vec::new();
-    for r in tx.query(SCAN, &[]).am("belief subject scan")? {
-        let row = Row {
+    let mut rows = client
+        .query(SCAN, &[])
+        .am("belief subject scan")?
+        .into_iter()
+        .map(|r| Row {
             id: r.get(0),
             bank_id: r.get(1),
             subject_id: r.get(2),
             proposition_cipher: r.get(3),
             context_cipher: r.get(4),
-        };
-        found.extend(row.open(kms)?);
+        })
+        .peekable();
+    let mut moved = 0;
+    while rows.peek().is_some() {
+        let mut batch = Vec::new();
+        for row in rows.by_ref().take(BATCH) {
+            batch.extend(row.open(kms)?);
+        }
+        moved += move_batch(client, kms, &batch)?;
     }
-    let erased = erased_postgres(&mut tx)?;
+    // After the moves: an erased subject's key row goes once no belief names it.
+    for subjects in erased_postgres(client)?.chunks(BATCH) {
+        let mut tx = client.transaction().am("erased subject begin")?;
+        lock_subject_writes_tx(&mut tx, subjects.iter().map(String::as_str).collect())?;
+        drop_erased_postgres(&mut tx, kms, subjects)?;
+        tx.commit().am("erased subject commit")?;
+    }
+    usize::try_from(moved).map_err(|e| AmError::new(ErrorCode::Internal, e.to_string()))
+}
+
+/// One transaction of [`move_generated_subjects_postgres`].
+fn move_batch(
+    client: &mut postgres::Client,
+    kms: &dyn DekProvider,
+    batch: &[Generated],
+) -> Result<u64, AmError> {
+    let mut tx = client.transaction().am("belief subject begin")?;
     // The erasure's lock order: every subject lock comes before a row lock.
-    let subjects = found
+    let subjects = batch
         .iter()
-        .flat_map(|from| [&from.row.subject_id, &from.subject_id])
-        .chain(&erased);
+        .flat_map(|from| [&from.row.subject_id, &from.subject_id]);
     lock_subject_writes_tx(&mut tx, subjects.map(String::as_str).collect())?;
     let mut moved = 0;
-    for from in &found {
+    for from in batch {
         let (row, subject) = (&from.row, &from.subject_id);
         let slot = |subject: &str| live_subject_slot_postgres(&mut tx, &row.bank_id, subject);
         let Some(to) = from.seal(kms, slot)? else {
@@ -362,9 +389,8 @@ pub(crate) fn move_generated_subjects_postgres(
         tx.execute(&mark("$1", false), &[&row.subject_id])
             .am("belief subject mark")?;
     }
-    drop_erased_postgres(&mut tx, kms, &erased)?;
     tx.commit().am("belief subject commit")?;
-    usize::try_from(moved).map_err(|e| AmError::new(ErrorCode::Internal, e.to_string()))
+    Ok(moved)
 }
 
 #[cfg(test)]
