@@ -14,7 +14,8 @@
 //!   erasure: a commit, a revision, an item update and a correction
 //! - The two-session cases of a unit whose source is itself a unit that an
 //!   erasure of another subject is purging
-//! - The two-session cases of an erasure that starts during a write
+//! - The two-session cases of an erasure that starts during a write, or that
+//!   Postgres aborts because of one
 //!
 //! ## Does not own
 //! - What a re-projection writes (`postgres_distilled_unit_tests`)
@@ -401,4 +402,38 @@ fn an_update_and_an_erasure_of_one_unit_both_end() {
     assert_eq!(outcome.derived_items_purged, 1);
     let content = store.inspect_content_ciphertext(&cited.bank, &cited.unit_id);
     assert_eq!(content.unwrap(), None);
+}
+
+/// A writer locks two items in the other order than the erasure that purges
+/// them. Postgres aborts the erasure, which then starts again and ends.
+#[test]
+fn an_erasure_that_loses_a_deadlock_completes() {
+    let (_guard, store) = pg_store();
+    let cited = cited_unit(&store);
+    let sources = [cited.unit_id.clone()];
+    let (second, wrote) = write_from(&store, &cited.bank, &sources, StaleWrite::Commit, |call| {
+        call()
+    });
+    wrote.unwrap();
+    let mut other = connect();
+    // The session that looks for the deadlock first is the one aborted.
+    other.batch_execute("SET deadlock_timeout = '1h'").unwrap();
+    let mut tx = other.transaction().unwrap();
+    let holder = session_of(&mut tx);
+    let touch = "UPDATE items SET updated_at = updated_at WHERE id = $1";
+    tx.execute(touch, &[&second]).unwrap();
+    let outcome = std::thread::scope(|scope| {
+        let erasure = scope.spawn(|| {
+            store.erase_subject(&spec(&cited.bank, &cited.source_subject, &unique("req")))
+        });
+        assert!(is_waited_for(holder, || erasure.is_finished()));
+        tx.execute(touch, &[&cited.unit_id]).unwrap();
+        tx.commit().unwrap();
+        erasure.join().unwrap().unwrap()
+    });
+    assert_eq!(outcome.derived_items_purged, 2);
+    for id in [&cited.unit_id, &second] {
+        let content = store.inspect_content_ciphertext(&cited.bank, id);
+        assert_eq!(content.unwrap(), None, "{id}");
+    }
 }

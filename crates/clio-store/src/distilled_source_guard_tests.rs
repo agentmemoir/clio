@@ -11,7 +11,8 @@
 //! - The refused commit and the refused revision after an erasure of a source
 //! - The refused commit from a source that is itself purged
 //! - The accepted write whose source has no stored row
-//! - The edges a unit write stores, and the units an erasure finds by them
+//! - The edges a unit write stores, and the units an erasure finds by them or
+//!   by the unit records
 //!
 //! ## Does not own
 //! - An erasure that runs at the same time (`postgres_distilled_unit_lock_tests`)
@@ -25,6 +26,7 @@
 //! Test-only. Never compiled into production builds.
 
 use crate::compliance_store::ComplianceStore;
+use crate::distilled_evidence::EvidenceEntry;
 use crate::distilled_unit::DistilledUnitRecord;
 use crate::distilled_unit::distilled_unit_reconcile_tests::record;
 use crate::distilled_unit::distilled_unit_tests::hub_item;
@@ -189,6 +191,75 @@ fn check_erased_unit(store: &(impl Store + ComplianceStore)) {
     }
 }
 
+/// Delete every edge of the bank. Clio 0.3.2 stored the edges of a unit after
+/// the unit, one by one, so a stopped run left a unit without them.
+fn drop_edges(store: &dyn Store, bank: &str) {
+    for edge in store.list_assoc_edges(bank, None).unwrap() {
+        store.delete_assoc_edge(bank, &edge.id).unwrap();
+    }
+}
+
+fn check_missing_edges(store: &(impl Store + ComplianceStore)) {
+    let bank = unique("b-unit-edgeless");
+    let subject = unique("s-source");
+    let source = seed_hub(store, &bank, &subject);
+    let kept = seed_hub(store, &bank, &unique("s-kept"));
+    let units = chain(store, &bank, &source, &kept);
+    let (other, other_record) = unit_of(store, &bank, &kept);
+    store
+        .commit_distilled_unit(&other, &other_record, "agent")
+        .unwrap();
+    drop_edges(store, &bank);
+    let outcome = store
+        .erase_subject(&spec(&bank, &subject, &unique("req")))
+        .unwrap();
+    for (level, unit) in units.iter().enumerate() {
+        assert!(!is_readable(store, &bank, &unit.id), "unit {level}");
+    }
+    assert_eq!(outcome.derived_items_purged, units.len());
+    for id in [&kept, &other.id] {
+        assert!(is_readable(store, &bank, id), "not built from it: {id}");
+    }
+}
+
+/// A source the current claim set no longer names: a discard removed it, or a
+/// revision replaced the one that quoted it.
+fn check_former_source(store: &(impl Store + ComplianceStore)) {
+    for discarded in [true, false] {
+        let bank = unique("b-unit-former");
+        let subject = unique("s-source");
+        let source = seed_hub(store, &bank, &subject);
+        let (item, mut record) = unit_of(store, &bank, &source);
+        let entry = EvidenceEntry::new(source.clone(), None::<String>).unwrap();
+        record.record_evidence(vec![entry], LATER);
+        store
+            .commit_distilled_unit(&item, &record, "agent")
+            .unwrap();
+        if discarded {
+            store
+                .discard_item(&bank, &source, "wrong", LATER, "agent")
+                .unwrap();
+        } else {
+            record.source_ids.clear();
+            record.revision = 2;
+            record.distilled_at = LATER.to_owned();
+            let mut next = item.clone();
+            next.id = record.current_revision_item_id();
+            store
+                .revise_distilled_unit(&record, &next, "agent")
+                .unwrap();
+        }
+        drop_edges(store, &bank);
+        store
+            .erase_subject(&spec(&bank, &subject, &unique("req")))
+            .unwrap();
+        assert!(
+            !is_readable(store, &bank, &item.id),
+            "discarded: {discarded}"
+        );
+    }
+}
+
 fn check_missing_source(store: &dyn Store) {
     let bank = unique("b-source-missing");
     let (item, record) = unit_of(store, &bank, &unique("no-such-item"));
@@ -268,4 +339,26 @@ fn sqlite_erasure_of_a_unit_keeps_the_items_it_quotes() {
 fn postgres_erasure_of_a_unit_keeps_the_items_it_quotes() {
     let (_guard, store) = pg_store();
     check_erased_unit(&store);
+}
+
+#[test]
+fn sqlite_erasure_purges_units_whose_edges_are_missing() {
+    check_missing_edges(&SqliteStore::open_in_memory(local_kms()).unwrap());
+}
+
+#[test]
+fn postgres_erasure_purges_units_whose_edges_are_missing() {
+    let (_guard, store) = pg_store();
+    check_missing_edges(&store);
+}
+
+#[test]
+fn sqlite_erasure_purges_a_unit_that_no_longer_names_the_source() {
+    check_former_source(&SqliteStore::open_in_memory(local_kms()).unwrap());
+}
+
+#[test]
+fn postgres_erasure_purges_a_unit_that_no_longer_names_the_source() {
+    let (_guard, store) = pg_store();
+    check_former_source(&store);
 }

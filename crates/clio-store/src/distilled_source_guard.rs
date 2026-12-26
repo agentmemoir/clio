@@ -10,15 +10,15 @@
 //! ## Owns
 //! - The erased-source check of a unit commit and a unit revision, on both
 //!   backends
-//! - The edges those writes store, by which an erasure finds the unit
+//! - The edges those writes store
 //! - The lock that keeps a Postgres unit write and an erasure in one bank apart
 //!
 //! ## Does not own
 //! - The write itself (`sqlite_distilled_unit`, `postgres_distilled_unit`)
 //! - The erased marker of a bank and subject (`subject_slot`,
 //!   `postgres_subject_slot`)
-//! - The purge of the units an erasure finds (`sqlite_erase_purge`,
-//!   `postgres_erase`)
+//! - The units an erasure finds (`distilled_referrers`) and their purge
+//!   (`sqlite_erase_purge`, `postgres_erase`)
 //!
 //! ## Boundary
 //!
@@ -60,8 +60,7 @@ fn read_ids(record: &DistilledUnitRecord) -> Vec<String> {
     ids
 }
 
-/// The edges from the unit's current revision to its hub and its sources. An
-/// erasure finds the units built from an item by them.
+/// The edges from the unit's current revision to its hub and its sources.
 fn source_edges(record: &DistilledUnitRecord) -> Vec<AssocEdgeRecord> {
     let unit = record.current_revision_item_id();
     let stamp = now_iso();

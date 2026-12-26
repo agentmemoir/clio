@@ -10,6 +10,7 @@
 //! ## Owns
 //! - The Postgres direct-key-loss, repeat, duplicate, and concurrent erasure
 //!   scenarios
+//! - An erasure whose transactions Postgres aborts
 //! - The shared scoped-schema Postgres fixture and its skip discipline
 //!
 //! ## Does not own
@@ -378,4 +379,68 @@ fn postgres_concurrent_duplicate_erase_creates_one_key_and_one_ledger() {
             .code,
         ErrorCode::ErasedSubject
     );
+}
+
+/// Make Postgres abort the first `times` transactions that reach `event` with
+/// `code`. A sequence counts them, because a rollback does not reset it.
+fn abort_first(store: &PostgresStore, times: usize, event: &str, code: &str) {
+    store
+        .test_execute(&format!(
+            "CREATE SEQUENCE aborts;
+             CREATE FUNCTION abort_first() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+               IF nextval('aborts') <= {times} THEN
+                 RAISE EXCEPTION 'forced abort' USING ERRCODE = '{code}';
+               END IF;
+               RETURN NEW;
+             END $$;
+             CREATE TRIGGER abort_first BEFORE {event}
+             FOR EACH ROW EXECUTE FUNCTION abort_first()"
+        ))
+        .unwrap();
+}
+
+/// The purge and the ledger each run again after an abort, and the erasure
+/// reports one effect.
+#[test]
+fn postgres_erase_completes_after_postgres_aborts_a_transaction() {
+    for (event, code) in [
+        ("UPDATE ON subject_bank_keys", "40P01"),
+        ("UPDATE ON subject_bank_keys", "40001"),
+        ("INSERT ON compliance_tombstones", "40P01"),
+    ] {
+        let Some(env) = open_pg() else {
+            return;
+        };
+        let (bank, subject, request) = (unique("pg-abort"), unique("pg-s"), unique("pg-req"));
+        let (item, parent) = seed(&env.store, &bank, &subject);
+        abort_first(&env.store, 2, event, code);
+        let outcome = env
+            .store
+            .erase_subject(&spec(&bank, &subject, &request))
+            .unwrap_or_else(|err| panic!("{event} {code}: {err}"));
+        assert_eq!(outcome.tombstones_written, 2, "{event}");
+        assert_erased(
+            &env.store, &env.store, &bank, &subject, &request, &parent, &item,
+        );
+    }
+}
+
+/// An erasure whose purge never commits ends with the retryable error, and the
+/// key and the content are as before.
+#[test]
+fn postgres_erase_that_is_always_aborted_destroys_no_key() {
+    let Some(env) = open_pg() else {
+        return;
+    };
+    let (bank, subject) = (unique("pg-abort"), unique("pg-s"));
+    let (item, _) = seed(&env.store, &bank, &subject);
+    abort_first(&env.store, 1000, "UPDATE ON subject_bank_keys", "40P01");
+    let err = env
+        .store
+        .erase_subject(&spec(&bank, &subject, &unique("pg-req")))
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::StorageBusy, "{err}");
+    assert!(!env.store.subject_dek_destroyed(&bank, &subject).unwrap());
+    let kept = env.store.get_memory_item(&bank, &item).unwrap();
+    assert!(kept.is_some(), "the content is still readable");
 }

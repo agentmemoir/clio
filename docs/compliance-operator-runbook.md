@@ -168,6 +168,8 @@ Without `--confirm` the tool refuses with `subject_request_retry requires confir
 
 When a retry stops after it destroyed a key, the answer keeps the request in processing and gives the error as `unfinished_reason`. Remove that cause, then run the same retry again.
 
+On PostgreSQL, an erasure can conflict with a concurrent write. It then repeats the transaction that PostgreSQL stopped, up to five times in all. When each attempt fails, the erasure ends with `storage_busy`; run the same retry again.
+
 An erasure that covers every bank also closes the shared key, so a bank that never held the subject cannot start to hold it later: its first write is refused as `erased_subject`. This also applies to a bank that the credential of the erasure does not reach. While another bank still holds the subject, the shared key stays open and that first write is accepted, so a caller that can write to a third bank can learn from the later write whether the erasure covered every bank. The answer to the erasure does not tell it. The shared key is closed on purpose, because an open one would take the erased subject back.
 
 An old copy can keep a bank under the shared key although the bank has a key of its own. When a bank outside the request also holds the subject, a request for a bank on the shared key is then refused, because no single key covers it. A request that covers every bank that holds the subject finishes it.

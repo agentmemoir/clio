@@ -81,6 +81,7 @@ mod destination_custody_converge;
 mod distill_intent;
 mod distilled_evidence;
 mod distilled_freshness;
+mod distilled_referrers;
 mod distilled_revision;
 mod distilled_source_guard;
 mod distilled_unit;
