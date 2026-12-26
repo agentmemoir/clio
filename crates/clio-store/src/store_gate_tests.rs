@@ -138,3 +138,44 @@ fn postgres_takes_no_row_from_a_connection_without_the_mark() {
         )
         .unwrap();
 }
+
+#[test]
+fn postgres_gets_every_trigger_of_an_open_or_none() {
+    let Some(url) = crate::pg_skip::pg_url_or_skip("the store gate test") else {
+        return;
+    };
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&url);
+    let mut client = crate::pg_tls::connect(schema.url()).unwrap();
+    // The scoped path also holds `public`, whose tables would stand in for the
+    // one this test leaves out.
+    client
+        .batch_execute("SELECT set_config('search_path', current_schema(), false)")
+        .unwrap();
+    let all: Vec<&str> = tables().collect();
+    let (last, others) = all.split_last().unwrap();
+    for table in others {
+        client
+            .batch_execute(&format!("CREATE TABLE {table} (bank_id TEXT)"))
+            .unwrap();
+    }
+    let triggers = |client: &mut postgres::Client| -> usize {
+        let sql = "SELECT count(*)::bigint FROM information_schema.triggers
+                   WHERE trigger_schema = current_schema()
+                     AND (trigger_name LIKE 'clio_store_gate_%'
+                          OR trigger_name LIKE 'clio_register_bank_%')";
+        let count: i64 = client.query_one(sql, &[]).unwrap().get(0);
+        usize::try_from(count).unwrap()
+    };
+
+    let missing = crate::postgres_bootstrap::install_triggers(&mut client).unwrap_err();
+    assert!(missing.message.contains(last), "{missing:?}");
+    assert_eq!(triggers(&mut client), 0);
+
+    client
+        .batch_execute(&format!("CREATE TABLE {last} (bank_id TEXT)"))
+        .unwrap();
+    crate::postgres_bootstrap::install_triggers(&mut client).unwrap();
+    let banks = crate::bank_registration::BANK_SCOPED_TABLES.len();
+    assert_eq!(triggers(&mut client), banks + 2 * all.len());
+}
