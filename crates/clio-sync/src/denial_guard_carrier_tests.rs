@@ -11,6 +11,7 @@
 //! - The refusal of a credential that cannot reach a covered bank
 //! - The refusal of an authority that reports no salt fingerprint
 //! - What a pulled carrier needs before it is recorded: a peer the operator trusts
+//! - What a pulled carrier leaves for a subject this node never held
 //!
 //! ## Does not own
 //! - The sealed subject guard (`denial_guard_sealed_tests`)
@@ -23,6 +24,8 @@
 //!
 //! Keep this module focused on the record one carrier makes.
 
+use crate::apply::apply_freshness::test_engine;
+use crate::apply_fixtures::item;
 use crate::bank_marker_fixtures::{Node, OwnRow, on_postgres, on_sqlite};
 use crate::copy_owner_fixtures::STAMP;
 use crate::credential_fixtures::secret;
@@ -35,7 +38,12 @@ use crate::denial_guard::{
 use crate::protocol::{
     ENTITY_KIND_ITEM, REASON_UNAUTHORIZED_ACTOR, REASON_UNAUTHORIZED_BANK, SyncMutation,
 };
+use clio_store::{
+    DekProvider, DenialCheck, ErasureDenial, LocalDevKms, PostgresStore, ScopedSchema, SqliteStore,
+    Store, SyncStore, subject_bank_slot,
+};
 use clio_types::ErrorCode;
+use std::sync::Arc;
 
 const SUBJECT: &str = "subject-denied";
 
@@ -136,6 +144,69 @@ fn a_pulled_carrier_needs_a_trusted_peer(node: &Node<'_>) {
     assert!(!stops(true, &carrier));
     assert!(denial.generation() > 0);
     assert!(stops(true, &covered.change(ENTITY_KIND_ITEM)));
+}
+
+/// A trusted peer denies a subject this node never held. The denial is recorded,
+/// because the subject is erased elsewhere, and the store then makes no key for
+/// it: no backup of this node can carry a live key of a denied subject.
+fn a_pulled_carrier_of_an_unheld_subject<S: Store + SyncStore>(
+    open: impl FnOnce(Arc<dyn DekProvider>, DenialCheck) -> S,
+) {
+    let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
+    let denial = FakeDenial::new("unheld-fingerprint");
+    let journal = Arc::clone(&denial);
+    let check: DenialCheck = Arc::new(move |subject, bank| journal.verdict(subject, bank));
+    let store = open(Arc::clone(&kms), check);
+    let engine = test_engine(&store, &store, "node-1", Some(kms.as_ref()), STAMP);
+    let (_, m) = carrier();
+    let envelope = serde_json::to_string(&m).expect("envelope");
+    let write = |subject: &str| {
+        let new = item("bank-a", &format!("item-{subject}"), subject, STAMP, "gist");
+        store.create_memory_item(&new, "agent")
+    };
+
+    let peer = PullCarrierAuthority::new(true);
+    let stopped = apply_pulled_row(
+        &engine,
+        Some(denial.as_ref()),
+        &peer,
+        "bank-a",
+        &m,
+        &envelope,
+    )
+    .expect("pulled row");
+
+    assert!(!stopped);
+    assert!(denial.generation() > 0);
+    let refused = write(SUBJECT).expect_err("a denied subject gets no key");
+    assert_eq!(refused.code, ErrorCode::ErasedSubject);
+    let slot = subject_bank_slot(kms.as_ref(), "bank-a", SUBJECT).expect("slot");
+    for slot in [slot.as_str(), SUBJECT] {
+        assert!(!kms.dek_held(slot).expect("probe"), "{slot}");
+    }
+    write("another-subject").expect("another subject is not denied");
+}
+
+#[test]
+fn a_pulled_carrier_of_an_unheld_subject_leaves_no_live_key_on_sqlite() {
+    a_pulled_carrier_of_an_unheld_subject(|kms, check| {
+        let mut store = SqliteStore::open_in_memory(kms).expect("sqlite");
+        store.set_denial_check(Some(check));
+        store
+    });
+}
+
+#[test]
+fn a_pulled_carrier_of_an_unheld_subject_leaves_no_live_key_on_postgres() {
+    let _guard = clio_store::lock_pg_test();
+    let url =
+        std::env::var("CLIO_DATABASE_URL").expect("CLIO_DATABASE_URL names the test database");
+    let schema = ScopedSchema::new(&url);
+    a_pulled_carrier_of_an_unheld_subject(|kms, check| {
+        let mut store = PostgresStore::open(schema.url(), kms).expect("postgres");
+        store.set_denial_check(Some(check));
+        store
+    });
 }
 
 #[test]

@@ -4,11 +4,12 @@
 //! # Responsibility
 //!
 //! This module is responsible for proving what one erasure leaves alone, on both
-//! backends: the journal when the store refuses, and the persona context of other
-//! banks when it does not.
+//! backends: the journal when the store refuses or finds nothing, and the persona
+//! context of other banks when it does not.
 //!
 //! ## Owns
 //! - A key store without a key that a live row records, for each kind of slot
+//! - A subject the request bank does not hold, unknown or of another bank
 //! - The persona context of each bank of a request, by what the bank holds
 //!
 //! ## Does not own
@@ -17,8 +18,8 @@
 //!
 //! ## Boundary
 //!
-//! Tests here break when a refused erasure records a denial, or when an erasure
-//! takes content that belongs to other subjects.
+//! Tests here break when an erasure that destroys no key records a denial, or when
+//! one takes content that belongs to other subjects.
 //!
 //! Test-only. Never compiled into production builds.
 
@@ -64,6 +65,57 @@ fn a_key_in_another_store<S: Backend>(case: &Case<S>) {
     }
     assert_eq!(run().unwrap().status, "COMPLETED");
     assert_eq!(case.denied(), [None, Some("bank-a".to_owned())]);
+}
+
+/// An erasure that finds nothing in the request bank, for an unknown subject and
+/// for one that bank-b holds: under its own slot (`own`), or as a relayed copy
+/// alone. The journal keeps its bytes, the two answers do not differ, and bank-b
+/// still takes a write of the subject and erases it.
+fn nothing_found<S: Backend>(case: &Case<S>, own: bool) {
+    let ctx = OpContext::new(Bank::new("bank-a"), Actor::Harness);
+    let (journal, sink) = (case.journal(), EraseVecSink::default());
+    crate::erasure_journal::record_denial(&journal, "another-subject", None, &["bank-a".into()])
+        .unwrap();
+    let before = std::fs::read_to_string(&journal).unwrap();
+    if own {
+        case.own_slots(["bank-b"]);
+    }
+    let copy = serde_json::json!({
+        "entity_kind": "item", "entity_id": "relayed", "op": "upsert",
+        "content": {"mode": "plain", "data": {"subject_id": case.subject}},
+    });
+    case.store.sql(&format!(
+        "INSERT INTO sync_dead_letter
+           (sync_mutation_id, bank_id, reason_code, detail, envelope_json, first_seen)
+         VALUES ('relayed', 'bank-b', 'reject', 'd', '{copy}', 't0')"
+    ));
+
+    let held = erase_request(&case.args(&journal, &ctx, &sink)).unwrap_err();
+    let unknown = erase_request(&EraseArgs {
+        subject_id: "nobody",
+        ..case.args(&journal, &ctx, &sink)
+    })
+    .unwrap_err();
+
+    assert_eq!(held.code, ErrorCode::NotFound);
+    assert_eq!(unknown.code, held.code);
+    assert_eq!(
+        unknown.message,
+        held.message.replace(&case.subject, "nobody")
+    );
+    if !own {
+        // The confirmed request of a caller that reaches both banks.
+        case.confirm(&["bank-a", "bank-b"]);
+        let confirmed = case.erase(&["bank-a", "bank-b"], &sink).unwrap_err();
+        assert_eq!(confirmed, held);
+    }
+    assert_eq!(std::fs::read_to_string(&journal).unwrap(), before);
+
+    case.write("bank-b").unwrap();
+    let ctx = OpContext::new(Bank::new("bank-b"), Actor::Harness);
+    let erased = erase_request(&case.args(&journal, &ctx, &sink)).unwrap();
+    assert_eq!(erased.status, "COMPLETED");
+    assert_ne!(std::fs::read_to_string(&journal).unwrap(), before);
 }
 
 /// What a bank holds of the subject.
@@ -158,6 +210,20 @@ fn a_key_in_another_store_refuses_the_erasure_before_a_denial() {
 #[test]
 fn postgres_a_key_in_another_store_refuses_the_erasure_before_a_denial() {
     on_postgres(a_key_in_another_store);
+}
+
+#[test]
+fn an_erasure_that_finds_nothing_leaves_the_journal_unchanged() {
+    for own in [false, true] {
+        on_sqlite(|case| nothing_found(case, own));
+    }
+}
+
+#[test]
+fn postgres_an_erasure_that_finds_nothing_leaves_the_journal_unchanged() {
+    for own in [false, true] {
+        on_postgres(|case| nothing_found(case, own));
+    }
 }
 
 #[test]

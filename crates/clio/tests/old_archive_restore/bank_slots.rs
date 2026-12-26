@@ -10,6 +10,7 @@
 //! ## Owns
 //! - The scenarios of a denied, an allowed, and an unknown slot of a bank
 //! - The round trip of a store with slots of both kinds
+//! - A backup made after an erasure that destroyed no key
 //! - The released-format scenario
 //!
 //! ## Does not own
@@ -39,9 +40,9 @@ use clio::store::{
     ComplianceStore, DekProvider, LocalDevKms, PostgresStore, ScopedSchema, SqliteStore, Store,
     lock_pg_test, subject_bank_slot,
 };
-use clio::{Actor, Bank, OpContext};
+use clio::{Actor, AmError, Bank, ErrorCode, OpContext};
 use clio_compliance::{
-    EraseArgs, EraseVecSink, erase_request, initialize_new_empty, record_denial,
+    EraseArgs, EraseOutcome, EraseVecSink, erase_request, initialize_new_empty, record_denial,
 };
 use std::path::{Path, PathBuf};
 
@@ -88,9 +89,13 @@ impl Site {
     }
 
     fn open(&self) -> Box<dyn AnyStore> {
+        self.open_with(&self.kms)
+    }
+
+    fn open_with(&self, kms: &Path) -> Box<dyn AnyStore> {
         match &self.database {
-            Database::Sqlite(path) => Box::new(open_sqlite(path, &self.kms)),
-            Database::Postgres(schema) => Box::new(open_pg(schema.url(), &self.kms)),
+            Database::Sqlite(path) => Box::new(open_sqlite(path, kms)),
+            Database::Postgres(schema) => Box::new(open_pg(schema.url(), kms)),
         }
     }
 
@@ -134,8 +139,22 @@ impl Site {
     }
 
     fn erase(&self, journal: &Path, bank: &str, subject: &str) {
-        let store = self.open();
-        let outcome = erase_request(&EraseArgs {
+        let outcome = self
+            .try_erase(&self.kms, journal, bank, subject)
+            .expect("run the erasure");
+        assert_eq!(outcome.status, "COMPLETED");
+    }
+
+    /// Run one erasure through the key store at `kms`.
+    fn try_erase(
+        &self,
+        kms: &Path,
+        journal: &Path,
+        bank: &str,
+        subject: &str,
+    ) -> Result<EraseOutcome, AmError> {
+        let store = self.open_with(kms);
+        erase_request(&EraseArgs {
             store: store.as_ref(),
             journal_path: journal,
             maint: None,
@@ -149,8 +168,6 @@ impl Site {
             timestamp: "2026-09-17T11:00:00Z",
             sink: &EraseVecSink::default(),
         })
-        .expect("run the erasure");
-        assert_eq!(outcome.status, "COMPLETED");
     }
 
     /// Archive the store under the authority `journal` holds, with the custody
@@ -257,6 +274,55 @@ fn sqlite_live_slot_of_a_bank_follows_the_denial_of_that_bank() {
 #[test]
 fn postgres_live_slot_of_a_bank_follows_the_denial_of_that_bank() {
     on_postgres(a_live_slot_of_a_bank_follows_the_denial_of_that_bank);
+}
+
+/// An erasure that finds nothing in its bank, or that runs through a key store
+/// without the key, denies nothing: a backup of the still live subject restores.
+fn an_erasure_that_destroys_no_key_leaves_a_later_backup_restorable(pg: Option<&str>) {
+    let (scratch, backups, journal) = deployment("bank-slots-no-key-lost");
+    let source = Site::new(&scratch, "source", pg);
+    source.execute(&format!(
+        r#"INSERT INTO sync_dead_letter
+             (sync_mutation_id, bank_id, reason_code, detail, envelope_json, first_seen)
+           VALUES ('relayed', '{B}', 'reject', 'd', '{{"entity_kind":"item","entity_id":"e",
+             "op":"upsert","content":{{"mode":"plain","data":{{"subject_id":"{SUBJECT}"}}}}}}', 't0')"#
+    ));
+    let before = std::fs::read_to_string(&journal).expect("read the journal");
+    let refusal = |kms: &Path, bank| {
+        let refused = source.try_erase(kms, &journal, bank, SUBJECT);
+        refused.expect_err("no key is destroyed").code
+    };
+
+    assert_eq!(refusal(&source.kms, A), ErrorCode::NotFound);
+    source.write(B, SUBJECT);
+    let other_keys = scratch.join("other.kms.json");
+    assert_eq!(refusal(&other_keys, B), ErrorCode::Forbidden);
+    assert_eq!(
+        std::fs::read_to_string(&journal).expect("read the journal"),
+        before
+    );
+
+    let archive = source.archive(&backups, &journal);
+    let target = Site::new(&scratch, "target", pg);
+    let output = run_restore(
+        &journal,
+        &target.kms,
+        &backups,
+        target.target(),
+        &[&archive.id],
+    );
+    assert_eq!(output.code, Some(0), "{}", output.stderr);
+    assert_eq!(target.read(B, SUBJECT), Readback::Readable);
+}
+
+#[test]
+fn sqlite_erasure_that_destroys_no_key_leaves_a_later_backup_restorable() {
+    an_erasure_that_destroys_no_key_leaves_a_later_backup_restorable(None);
+}
+
+#[test]
+fn postgres_erasure_that_destroys_no_key_leaves_a_later_backup_restorable() {
+    on_postgres(an_erasure_that_destroys_no_key_leaves_a_later_backup_restorable);
 }
 
 /// A slot made for a bank and subject that no row names is an unknown member.
