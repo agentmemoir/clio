@@ -156,3 +156,21 @@ pub(crate) fn insert_slot_if_absent(
     .am("insert DEK slot")?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_released_and_the_current_format_are_read() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        assert!(check_format_version(&conn).is_err(), "no format version");
+        seed_format_version(&conn).unwrap();
+        for (version, reads) in [("1", false), ("2", true), ("3", true), ("4", false)] {
+            conn.execute("UPDATE meta SET value = ?1", [version])
+                .unwrap();
+            assert_eq!(check_format_version(&conn).is_ok(), reads, "{version}");
+        }
+    }
+}
