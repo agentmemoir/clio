@@ -9,6 +9,7 @@
 //! ## Owns
 //! - The two-session cases of the resolver and of the belief context correction
 //! - The second connection and wait probes other lock cases share
+//! - An open held behind a subject lock, with the advisory locks it holds there
 //!
 //! ## Does not own
 //! - The slot and marker scenarios (`postgres_subject_slot_tests`)
@@ -23,6 +24,8 @@
 use super::{subject_is_shredded_postgres_tx, subject_slot_postgres};
 use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
+use crate::dek::DekProvider;
+use crate::postgres::PostgresStore;
 use crate::postgres_distilled_unit::postgres_distilled_unit_tests::pg_store;
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::store::Store;
@@ -30,6 +33,7 @@ use crate::subject_slot::subject_slot_fixtures::{give_own_key, semantic};
 use crate::test_unique::unique;
 use clio_types::ErrorCode;
 use postgres::{Client, Transaction};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub(crate) fn connect() -> Client {
@@ -67,6 +71,32 @@ pub(crate) fn waiter_for(holder: i32, writer_ended: impl Fn() -> bool) -> Option
 /// writer under test ends.
 pub(crate) fn is_waited_for(holder: i32, writer_ended: impl Fn() -> bool) -> bool {
     waiter_for(holder, writer_ended).is_some()
+}
+
+/// Open a store while the write lock of `subject` is held elsewhere. Returns
+/// the store and the advisory locks the open held while it waited for that lock.
+pub(crate) fn open_behind(subject: &str, kms: &Arc<dyn DekProvider>) -> (PostgresStore, i64) {
+    let url = crate::db_url::postgres_url_from_env();
+    let mut other = connect();
+    let mut tx = other.transaction().unwrap();
+    let holder = session_of(&mut tx);
+    lock_subject_write_tx(&mut tx, subject).unwrap();
+    std::thread::scope(|scope| {
+        let open = scope.spawn(|| PostgresStore::open(url.as_str(), Arc::clone(kms)));
+        let locks = waiter_for(holder, || open.is_finished()).map(|pid| {
+            connect()
+                .query_one(
+                    "SELECT COUNT(*) FROM pg_locks \
+                     WHERE pid = $1 AND locktype = 'advisory' AND granted",
+                    &[&pid],
+                )
+                .unwrap()
+                .get::<_, i64>(0)
+        });
+        tx.rollback().unwrap();
+        let store = open.join().unwrap().expect("the open succeeds");
+        (store, locks.expect("the open waited for the held lock"))
+    })
 }
 
 /// Run `read` while `holding` is open, require that it waits for that session,
