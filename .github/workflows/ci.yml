@@ -11,9 +11,11 @@
 #         the full-workspace instrumented build needed, and the gate stops
 #         failing on coverage debt in files the change never went near.
 #   costs: a test that breaks in a crate the change does not reach will not be
-#          caught here. The closure is the crate plus every crate that depends on
-#          it, which is where a signature change shows up, but a defect that
-#          needs an unrelated crate's tests to surface is no longer CI's job.
+#          caught here. The closure is only the packages that hold a selected
+#          test: no package that depends on a changed crate is added, so a
+#          signature change is caught only where a selected test reaches it.
+#          The whole workspace is tested by `coverage-full.yml`, twice a day on
+#          the default branch and on request for a pull request.
 #
 # The gate itself is `scripts/scoped_runner.py`, and it is the only test run: a
 # plain `make test-fast` over the same selection would put the suite through the
