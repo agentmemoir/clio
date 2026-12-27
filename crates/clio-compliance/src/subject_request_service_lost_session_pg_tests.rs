@@ -50,6 +50,7 @@ fn start(fixture: &Fixture, store: &PostgresStore) {
 }
 
 fn retry(fixture: &Fixture, store: &PostgresStore) -> Result<RetryReport, AmError> {
+    static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
     let env = SubjectRequestEnv {
         durable: store,
         events: store,
@@ -67,7 +68,7 @@ fn retry(fixture: &Fixture, store: &PostgresStore) -> Result<RetryReport, AmErro
         &journal,
         REQUEST,
         &fixture.subject,
-        b"0123456789abcdef",
+        &SALT[..],
     );
     let banks = [fixture.bank.clone(), fixture.other_bank.clone()];
     retry_erasure(&env, &ctx, REQUEST, &args, &banks)

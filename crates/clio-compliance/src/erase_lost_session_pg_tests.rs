@@ -209,6 +209,7 @@ impl Fixture {
     }
 
     fn erase(&self, store: &PostgresStore, sink: &EraseVecSink) -> Result<EraseOutcome, AmError> {
+        static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
         erase_request(&EraseArgs {
             store,
             journal_path: &self.dir.path().join("erasure-journal.json"),
@@ -219,7 +220,7 @@ impl Fixture {
             request_id: "req-lost-session",
             reason_code: None,
             confirm: true,
-            salt: b"0123456789abcdef",
+            salt: &SALT[..],
             timestamp: "2026-09-17T11:00:00Z",
             sink,
         })

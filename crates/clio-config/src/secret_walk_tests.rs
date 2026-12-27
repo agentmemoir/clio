@@ -179,7 +179,7 @@ fn random_documents_mask_as_their_built_paths_say() {
 fn the_carried_trail_agrees_with_the_built_path() {
     const SEED: u64 = 0x5EED;
     let mut rng = StdRng::seed_from_u64(SEED);
-    let mut secret = 0;
+    let mut matched = 0;
     for round in 0..20_000 {
         let mut trail = Trail::default();
         let mut path = String::new();
@@ -202,10 +202,10 @@ fn the_carried_trail_agrees_with_the_built_path() {
                 want,
                 "seed {SEED:#x} round {round}: {path:?}"
             );
-            secret += usize::from(want);
+            matched += usize::from(want);
         }
     }
-    assert!(secret > 1000, "only {secret} paths were secret");
+    assert!(matched > 1000, "only {matched} paths were secret");
 }
 
 /// The trail remembers one token, which is enough for two-word markers only.

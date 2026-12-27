@@ -109,7 +109,7 @@ fn a_new_holder_before_a_retry<S: Backend>(case: &Case<S>) {
         maint: None,
         actor: Actor::Harness,
         legal_basis: "GDPR_ART_17",
-        salt: &SALT,
+        salt: &SALT[..],
         timestamp: "2026-01-01T00:00:00Z",
         sink: &sink,
     };

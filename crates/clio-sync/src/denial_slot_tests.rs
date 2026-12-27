@@ -26,7 +26,7 @@ use crate::apply::{ApplyOutcome, apply_mutation_guarded};
 use crate::bank_marker_fixtures::{Node, OwnRow, on_postgres, on_sqlite};
 use crate::client::client_tests::paired_key;
 use crate::copy_owner_fixtures::{STAMP, Subject, wire};
-use crate::credential_fixtures::secret;
+use crate::credential_fixtures::unique_name;
 use crate::denial_fixtures::FakeDenial;
 use crate::denial_guard::{sealed_verdict, subject_verdict};
 use crate::protocol::{ENTITY_KIND_ITEM, SyncMutation};
@@ -44,7 +44,7 @@ fn verdict(node: &Node<'_>, denial: &FakeDenial, bank: &Subject) -> DenialVerdic
 }
 
 fn a_denial_of_an_own_slot_reaches_its_bank_only(node: &Node<'_>) {
-    let subject = secret("subject");
+    let subject = unique_name("subject");
     let denied = node.bank(&subject, OwnRow::Live);
     let live = node.bank(&subject, OwnRow::Live);
     let shared = node.bank(&subject, OwnRow::None);
@@ -58,7 +58,7 @@ fn a_denial_of_an_own_slot_reaches_its_bank_only(node: &Node<'_>) {
 }
 
 fn a_denial_of_the_shared_slot_spares_a_bank_with_a_live_own_slot(node: &Node<'_>) {
-    let subject = secret("subject");
+    let subject = unique_name("subject");
     let live = node.bank(&subject, OwnRow::Live);
     let shared = node.bank(&subject, OwnRow::None);
     let erased = node.bank(&subject, OwnRow::Erased);
@@ -71,7 +71,7 @@ fn a_denial_of_the_shared_slot_spares_a_bank_with_a_live_own_slot(node: &Node<'_
 
 /// An authority that cannot be read clears no bank, whatever slot it uses.
 fn an_unreadable_authority_clears_no_bank(node: &Node<'_>) {
-    let subject = secret("subject");
+    let subject = unique_name("subject");
     let denial = FakeDenial::new("fp-1");
     denial.damage();
     for row in [OwnRow::None, OwnRow::Live, OwnRow::Erased] {
@@ -84,7 +84,7 @@ fn an_unreadable_authority_clears_no_bank(node: &Node<'_>) {
 /// A carrier names banks, not slots, so it reaches each bank it covers whether
 /// the bank has a slot of its own or not, and no other bank.
 fn a_carrier_reaches_the_slot_of_every_bank_it_covers(node: &Node<'_>) {
-    let subject = secret("subject");
+    let subject = unique_name("subject");
     let covered = [
         node.bank(&subject, OwnRow::Live),
         node.bank(&subject, OwnRow::None),
@@ -117,7 +117,7 @@ fn a_carrier_says_whether_the_shared_slot_is_live(node: &Node<'_>) {
     for (shared_slot_live, change_first) in
         [(true, true), (true, false), (false, true), (false, false)]
     {
-        let subject = secret("subject");
+        let subject = unique_name("subject");
         let covered = node.bank(&subject, OwnRow::Live);
         let other = node.bank(&subject, OwnRow::None);
         let denial = FakeDenial::new("fp-1");

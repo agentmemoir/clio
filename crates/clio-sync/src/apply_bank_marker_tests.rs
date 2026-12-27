@@ -25,7 +25,7 @@ use super::apply_dead_letter::ERASED_ENVELOPE;
 use super::{ApplyOutcome, quarantine};
 use crate::bank_marker_fixtures::{Node, OwnRow, on_postgres, on_sqlite};
 use crate::copy_owner_fixtures::Subject;
-use crate::credential_fixtures::secret;
+use crate::credential_fixtures::unique_name;
 use crate::protocol::{
     ENTITY_KIND_ASSOC, ENTITY_KIND_BELIEF, ENTITY_KIND_FAILURE, ENTITY_KIND_ITEM, ENTITY_KIND_TASK,
     ENTITY_KIND_TRIPLE, OP_ARCHIVE, OP_DISCARD, OP_INVALIDATE, REASON_ERASED_SUBJECT,
@@ -80,12 +80,12 @@ fn assert_applied(node: &Node<'_>, live: &Subject) {
 /// The first record of a subject in a bank comes from a peer, while another bank
 /// holds the subject under the shared slot. Each bank keeps to its slot.
 fn a_first_change_gets_the_slot_of_its_bank(node: &Node<'_>) {
-    let shared = node.bank(&secret("subject"), OwnRow::None);
+    let shared = node.bank(&unique_name("subject"), OwnRow::None);
     for kind in [ENTITY_KIND_ITEM, ENTITY_KIND_BELIEF] {
         let new = Subject {
-            bank: secret("bank"),
+            bank: unique_name("bank"),
             id: shared.id.clone(),
-            marker: secret("marker"),
+            marker: unique_name("marker"),
         };
         assert_eq!(node.apply(&new.change(kind)), ApplyOutcome::Applied);
         let slot = |bank: &str| node.sync.subject_seal_slot(bank, &shared.id).expect("slot");
@@ -95,7 +95,7 @@ fn a_first_change_gets_the_slot_of_its_bank(node: &Node<'_>) {
 }
 
 fn an_erased_own_row_refuses_the_changes_of_its_bank(node: &Node<'_>) {
-    let subject = secret("subject");
+    let subject = unique_name("subject");
     let erased = node.bank(&subject, OwnRow::Erased);
     let live = node.bank(&subject, OwnRow::Live);
     let shared = node.bank(&subject, OwnRow::None);
@@ -105,7 +105,7 @@ fn an_erased_own_row_refuses_the_changes_of_its_bank(node: &Node<'_>) {
 }
 
 fn an_erased_shared_row_refuses_the_banks_without_their_own(node: &Node<'_>) {
-    let subject = secret("subject");
+    let subject = unique_name("subject");
     let live = node.bank(&subject, OwnRow::Live);
     let shared = node.bank(&subject, OwnRow::None);
     node.erase_shared_row(&subject);
@@ -115,7 +115,7 @@ fn an_erased_shared_row_refuses_the_banks_without_their_own(node: &Node<'_>) {
 
 /// The change is refused for a reason of its own, before any erasure probe.
 fn a_change_refused_for_another_reason_keeps_no_erased_content(node: &Node<'_>) {
-    let subject = secret("subject");
+    let subject = unique_name("subject");
     let erased = node.bank(&subject, OwnRow::Erased);
     let live = node.bank(&subject, OwnRow::Live);
     for bank in [&erased, &live] {
@@ -132,7 +132,7 @@ fn a_change_refused_for_another_reason_keeps_no_erased_content(node: &Node<'_>) 
 /// A change for a bank its sender may not write is kept in another bank. An
 /// erasure in either one drops its content.
 fn a_change_kept_in_another_bank_meets_the_markers_of_both(node: &Node<'_>) {
-    let subject = secret("subject");
+    let subject = unique_name("subject");
     let erased = node.bank(&subject, OwnRow::Erased);
     let live = node.bank(&subject, OwnRow::Live);
     let other = node.bank(&subject, OwnRow::Live);
@@ -142,7 +142,7 @@ fn a_change_kept_in_another_bank_meets_the_markers_of_both(node: &Node<'_>) {
         (&live, &other, false),
     ] {
         let mut change = written_for.change(ENTITY_KIND_ITEM);
-        change.sync_mutation_id = secret("change");
+        change.sync_mutation_id = unique_name("change");
         let envelope = serde_json::to_string(&change).expect("envelope");
         let reason = REASON_UNAUTHORIZED_BANK;
         quarantine(
@@ -163,7 +163,7 @@ fn a_change_kept_in_another_bank_meets_the_markers_of_both(node: &Node<'_>) {
 /// A damaged delivery is kept as a dead letter, and the sender delivers the
 /// change again after the subject was erased in its bank.
 fn a_dead_letter_delivered_again_is_refused_after_the_erasure(node: &Node<'_>) {
-    let subject = secret("subject");
+    let subject = unique_name("subject");
     for erased in [true, false] {
         let bank = node.bank(&subject, OwnRow::Live);
         for mut damaged in changes(&bank) {
