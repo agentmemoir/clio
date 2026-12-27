@@ -160,11 +160,11 @@ If a hook is registered but cannot run, the run **fails** rather than passing. A
 
 1. Run `python3 scripts/changelog_fragments.py --build --version X.Y.Z`, which groups the fragments under their headings, writes one `## [X.Y.Z] - YYYY-MM-DD` section dated today below the empty `[Unreleased]`, and deletes the consumed fragments as part of the change. It also names any fragments that may belong under Security, Deprecated, or Removed, which you place by hand. Pass `--date` to set another date.
 2. Move any leftover `[Unreleased]` hand entries under the new heading when the release still carries entries written before fragments existed.
-3. Bump `version` in `[workspace.package]` in `Cargo.toml`. Every crate inherits it, so that one line covers all of them. Set `version` in `server.json` to the same value.
+3. Bump `version` in `[workspace.package]` in `Cargo.toml`. Every crate inherits it, so that one line covers all of them. Set `version` in `server.json` to the same value, and the version in the bundle URL under `packages`.
 4. Commit, open a pull request, and merge.
 5. Tag the merge commit `vX.Y.Z` and push the tag.
 
-The release workflow builds the three platform binaries, `clio-aarch64-apple-darwin`, `clio-x86_64-unknown-linux-musl`, and `clio-aarch64-unknown-linux-musl`, and publishes the matching changelog section as the release notes. It refuses to publish when the tag disagrees with the version in `Cargo.toml`, when a build fails, when any of the three archives is missing, or when the changelog has nothing under that version. A partial release, or one with no notes, is never published.
+The release workflow builds the three platform binaries, `clio-aarch64-apple-darwin`, `clio-x86_64-unknown-linux-musl`, and `clio-aarch64-unknown-linux-musl`, and publishes the matching changelog section as the release notes. It also attaches `clio.mcpb`, one MCPB bundle of the three binaries, and `server.json` with the hash of that bundle, which is the file to publish to the MCP Registry. It refuses to publish when the tag disagrees with the version in `Cargo.toml`, when a build fails, when any of the three archives is missing, or when the changelog has nothing under that version. A partial release, or one with no notes, is never published.
 
 Release notes are the hand-written section rather than a generated list of commit titles, for the reason that specification gives: a generated changelog is mostly noise, and a commit log is not a changelog.
 
