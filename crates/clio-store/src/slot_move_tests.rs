@@ -31,7 +31,7 @@ use crate::postgres_subject_slot::postgres_subject_slot_tests::on_postgres;
 use crate::sealed_copies::envelope_head;
 use crate::sealed_copies::sealed_copies_tests::{append, sealed};
 use crate::sqlite_erase_slot::sqlite_erase_slot_fixtures::{EraseStore, fill};
-use crate::subject_slot::subject_slot_fixtures::{SlotStore, on_sqlite};
+use crate::subject_slot::subject_slot_fixtures::on_sqlite;
 use crate::test_unique::unique;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -144,55 +144,59 @@ fn a_move_seals_every_value_of_one_bank_again<S: EraseStore + PairSlotStore>(ope
 
 /// The erasure, the move, and the restore check find sealed content through
 /// [`COLUMNS`]. The fixture runs every write that seals content for a subject, so
-/// no other column holds such a value, and no other column is named as one.
-#[test]
-fn every_column_sealed_for_a_subject_is_listed() {
+/// no other column of the store holds such a value, and no other column is named as
+/// one. `schema` reads each column of each table as `table.column`.
+fn every_column_sealed_for_a_subject_is_listed(store: &impl EraseStore, schema: &str) {
     let listed: BTreeSet<_> = COLUMNS
         .iter()
         .map(|column| format!("{}.{}", column.table, column.name))
         .collect();
-    on_sqlite(|open| {
-        let store = open();
-        let (bank, subject) = (unique("b"), unique("s"));
-        store.sql(&on_shared_slot(&[&bank], &subject));
-        fill(&store, &bank, &subject);
-        append(&store, &sealed(&store, &bank, &unique("m"), &subject));
-        let columns = |table: &str| {
-            store.strings(
-                "SELECT c.name FROM pragma_table_info($1) AS c ORDER BY c.cid",
-                table,
-            )
-        };
-        let tables = store.strings("SELECT name FROM sqlite_master WHERE type = $1", "table");
-        let sealed_value = format!("{}%", envelope_head(&subject));
-        let mut holding = BTreeSet::new();
-        let mut named = BTreeSet::new();
-        for table in &tables {
-            for column in columns(table) {
-                let found = store.strings(
-                    &format!(
-                        "SELECT CAST(\"{column}\" AS TEXT) FROM \"{table}\"
-                         WHERE CAST(\"{column}\" AS TEXT) LIKE $1 LIMIT 1"
-                    ),
-                    &sealed_value,
-                );
-                let name = format!("{table}.{column}");
-                // A persona value is sealed for its bank.
-                if ["cipher", "sealed", "envelope"]
-                    .iter()
-                    .any(|part| column.contains(part))
-                    && !table.starts_with("persona_")
-                {
-                    named.insert(name.clone());
-                }
-                if !found.is_empty() {
-                    holding.insert(name);
-                }
-            }
+    let (bank, subject) = (unique("b"), unique("s"));
+    store.sql(&on_shared_slot(&[&bank], &subject));
+    fill(store, &bank, &subject);
+    append(store, &sealed(store, &bank, &unique("m"), &subject));
+    let sealed_value = format!("{}%", envelope_head(&subject));
+    let mut holding = BTreeSet::new();
+    let mut named = BTreeSet::new();
+    for name in store.strings(schema, "table") {
+        let (table, column) = name.split_once('.').unwrap();
+        let found = store.strings(
+            &format!(
+                "SELECT CAST(\"{column}\" AS TEXT) FROM \"{table}\"
+                 WHERE CAST(\"{column}\" AS TEXT) LIKE $1 LIMIT 1"
+            ),
+            &sealed_value,
+        );
+        // A persona value is sealed for its bank.
+        if ["cipher", "sealed", "envelope"]
+            .iter()
+            .any(|part| column.contains(part))
+            && !table.starts_with("persona_")
+        {
+            named.insert(name.clone());
         }
-        assert_eq!(holding, listed, "the columns that hold a sealed value");
-        assert_eq!(named, listed, "the columns named as sealed");
-    });
+        if !found.is_empty() {
+            holding.insert(name);
+        }
+    }
+    assert_eq!(holding, listed, "the columns that hold a sealed value");
+    assert_eq!(named, listed, "the columns named as sealed");
+}
+
+#[test]
+fn sqlite_every_column_sealed_for_a_subject_is_listed() {
+    let schema = "SELECT m.name || '.' || c.name
+        FROM sqlite_master m, pragma_table_info(m.name) c WHERE m.type = $1";
+    on_sqlite(|open| every_column_sealed_for_a_subject_is_listed(&open(), schema));
+}
+
+#[test]
+fn postgres_every_column_sealed_for_a_subject_is_listed() {
+    let schema = "SELECT c.table_name || '.' || c.column_name
+        FROM information_schema.columns c
+        JOIN information_schema.tables t USING (table_schema, table_name)
+        WHERE c.table_schema = current_schema() AND t.table_type = 'BASE ' || upper($1)";
+    on_postgres(|open| every_column_sealed_for_a_subject_is_listed(&open(), schema));
 }
 
 #[test]

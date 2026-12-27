@@ -109,10 +109,10 @@ pub struct BankMemTree {
     pub(crate) nodes: HashMap<String, MemTreeNode>,
     /// item_id → leaf node id
     pub(crate) placement: HashMap<String, String>,
-    /// Node ids whose parent this most recent attach changed by splitting: the
-    /// children a split moved and the two halves a new root took. Awaiting a
-    /// durable write of their new `parent_id`; emptied at the start of every
-    /// attach, so it holds at most one attach's moves.
+    /// Node ids whose parent a split changed: the children it moved and the two
+    /// halves a new root took. Their new `parent_id` is not stored until the
+    /// maintenance hook takes this list. A write path can attach several leaves
+    /// before the hook runs, so attaches add up here.
     pub(crate) reparented: Vec<String>,
     /// Both halves of every split since the maintenance hook last took this set.
     /// Each lost its summary, and an ancestor chain does not name the half the new

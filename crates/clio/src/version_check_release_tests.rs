@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - One request and the tag its body states
+//! - A request that arrives after the listener accepts the connection
 //! - A redirect, a stall, a non-200 status, an oversized body, and malformed
 //!   metadata
 //!
@@ -29,6 +30,8 @@ use super::{MAX_RESPONSE_BYTES, latest_release};
 use crate::version_check::test_support::{
     Reply, Server, json_reply, oversized_reply, redirect_reply, status_reply,
 };
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 /// One request leaves the process, and its tag is read.
@@ -133,4 +136,25 @@ fn malformed_metadata_is_unavailable() {
         assert_eq!(released, None, "`{body}` states no version");
         assert_eq!(server.stop_and_count(), 1, "`{body}` takes one request");
     }
+}
+
+/// Regression for #1259: the stand-in endpoint reads a request that arrives
+/// after it accepts the connection. On macOS an accepted socket inherits the
+/// listener's nonblocking mode, so an early read saw no bytes and the reply
+/// went out before the request arrived.
+#[test]
+fn the_stand_in_endpoint_reads_a_request_that_arrives_after_accept() {
+    let server = Server::start(Reply::Bytes(json_reply("{\"tag_name\":\"v7.8.9\"}")));
+    let mut stream =
+        TcpStream::connect(server.url("").trim_start_matches("http://")).expect("connect");
+    // The request follows the accept. The stand-in gives no signal, so this
+    // delay is the trigger; its blocking read is what waits for the request.
+    std::thread::sleep(Duration::from_millis(200));
+    stream
+        .write_all(b"GET /latest HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")
+        .expect("write the request");
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).expect("read the reply");
+    assert!(reply.contains("\"tag_name\":\"v7.8.9\""), "{reply}");
+    assert_eq!(server.stop_and_count(), 1, "exactly one request is made");
 }

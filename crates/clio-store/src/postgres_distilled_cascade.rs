@@ -30,7 +30,7 @@ use crate::distilled_referrer_rows::{unit_records_postgres, units_claiming_postg
 use crate::distilled_referrers::removed_detail;
 use crate::migrate::IntoAmError;
 use crate::postgres_distilled_unit::{reproject_snapshot_tx, update_record_tx};
-use crate::postgres_memory::lock_subject_write_tx;
+use crate::postgres_subject_slot::lock_subject_set_tx;
 use clio_types::AmError;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -42,12 +42,23 @@ static CASCADE_AUDIT_SEQ: AtomicU64 = AtomicU64::new(0);
 /// Take the write lock of every subject the discard of `removed_id` reads: its
 /// own and that of each affected unit's current item. The discard calls this
 /// before it locks a row, because an erasure or an item write holds its subject
-/// lock while it waits for rows.
+/// lock while it waits for rows. A unit can be committed during the wait, so the
+/// set is read until the locks cover it.
 pub(crate) fn lock_cascade_subjects_tx(
     tx: &mut postgres::Transaction<'_>,
     bank_id: &str,
     removed_id: &str,
 ) -> Result<(), AmError> {
+    lock_subject_set_tx(tx, |tx| cascade_subjects(tx, bank_id, removed_id))
+}
+
+/// The subjects of `removed_id` and of the current item of each unit that cites
+/// it, as committed now.
+fn cascade_subjects(
+    tx: &mut postgres::Transaction<'_>,
+    bank_id: &str,
+    removed_id: &str,
+) -> Result<BTreeSet<String>, AmError> {
     let mut item_ids = vec![removed_id.to_owned()];
     // The cascade itself warns of a record that does not decode.
     let (records, _) = unit_records_postgres(tx, bank_id)?;
@@ -57,8 +68,7 @@ pub(crate) fn lock_cascade_subjects_tx(
             .filter(|record| record.claim_ids().contains(removed_id))
             .map(|record| record.current_revision_item_id()),
     );
-    // A set, so the locks are taken in the order every other caller uses.
-    let subjects: BTreeSet<String> = tx
+    Ok(tx
         .query(
             "SELECT subject_id FROM items
              WHERE bank_id = $1 AND id = ANY($2) AND subject_id IS NOT NULL",
@@ -67,11 +77,7 @@ pub(crate) fn lock_cascade_subjects_tx(
         .am("distilled cascade subjects pg")?
         .iter()
         .map(|row| row.get(0))
-        .collect();
-    for subject_id in &subjects {
-        lock_subject_write_tx(tx, subject_id)?;
-    }
-    Ok(())
+        .collect())
 }
 
 /// Operations-removal cascade, inside the discard transaction: every unit in

@@ -9,6 +9,7 @@
 //! ## Owns
 //! - Root and non-root splits, through both ways a leaf gets into the tree
 //! - A split whose leaf is gone before its signal arrives
+//! - The stored parent of every node a split moved
 //!
 //! ## Does not own
 //! - What a split moves (`memtree_attach_tests`)
@@ -119,8 +120,8 @@ impl Engine {
             let row = self.store.get_memtree_node(BANK, &node.id).unwrap();
             let row = row.unwrap_or_else(|| panic!("{} is stored {when}", node.id));
             assert_eq!(
-                (&row.summary_gist, row.dirty),
-                (&node.summary_gist, node.dirty),
+                (&row.parent_id, &row.summary_gist, row.dirty),
+                (&node.parent_id, &node.summary_gist, node.dirty),
                 "{} {when}",
                 node.id
             );
@@ -185,7 +186,7 @@ fn a_split_before_the_signal_gives_both_halves_a_summary_again() {
 #[test]
 fn a_split_before_an_earlier_signal_is_queued_too() {
     let engine = Engine::new();
-    for wave in [1..=5, 6..=7] {
+    for wave in [1..=5, 6..=7, 8..=LEAVES] {
         let when = format!("after leaves {wave:?}");
         let ids: Vec<_> = wave.map(|n| engine.place(n)).collect();
         for id in &ids {

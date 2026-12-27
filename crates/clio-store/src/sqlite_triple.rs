@@ -19,7 +19,10 @@
 use crate::item_persist::{
     kind_columns, map_item_insert, require_actor, seal_dual, source_type_sql,
 };
-use crate::migrate::{IntoAmError, close_stamp, now_iso, refuse_close_before_start};
+use crate::migrate::{
+    IntoAmError, close_stamp, closed_valid_until, has_readable_end, now_iso,
+    refuse_close_before_start,
+};
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::{begin_subject_write, record_subject_key_sqlite};
 use crate::triple_cipher::TripleSeal;
@@ -98,20 +101,21 @@ pub(crate) fn commit_triple_add_tx(
             .am("open triples query")?;
         for row in rows {
             let (id, tx_from, valid_from, valid_until) = row.am("open triple row")?;
-            if supersede && valid_until.is_none() {
+            if supersede && !has_readable_end(valid_until.as_deref()) {
                 refuse_close_before_start(&id, &valid_from, &edge.valid_from)?;
             }
-            prior_edges.push((id, tx_from));
+            let end = closed_valid_until(&valid_from, valid_until.as_deref(), &edge.valid_from);
+            prior_edges.push((id, tx_from, end.to_owned()));
         }
     }
     if supersede {
-        for (pid, prior_tx_from) in &prior_edges {
+        for (pid, prior_tx_from, end) in &prior_edges {
             tx.execute(
                 "UPDATE triples
-                 SET valid_until = COALESCE(valid_until, ?1), tx_until = ?2, updated_at = ?3
+                 SET valid_until = ?1, tx_until = ?2, updated_at = ?3
                  WHERE id = ?4 AND bank_id = ?5",
                 params![
-                    edge.valid_from,
+                    end,
                     close_stamp(prior_tx_from, &edge.tx_from),
                     ts,
                     pid,
@@ -126,7 +130,7 @@ pub(crate) fn commit_triple_add_tx(
             "open subject+predicate edge exists; set supersede=true or triple_end first",
         ));
     }
-    let prior_edge_ids: Vec<String> = prior_edges.into_iter().map(|(id, _)| id).collect();
+    let prior_edge_ids: Vec<String> = prior_edges.into_iter().map(|(id, ..)| id).collect();
     record_subject_key_sqlite(tx, &item.bank_id, &item.subject_id, seal.dek_ref, &ts)?;
     map_item_insert(
         tx.execute(

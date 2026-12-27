@@ -42,10 +42,12 @@ use crate::postgres_memory::{
     active_item_id_by_subject_tx, create_memory_item_tx, lock_subject_write_tx,
 };
 use crate::postgres_persona::{put_preference_state_tx_audited, put_stable_entry_tx_audited};
+use crate::postgres_subject_slot::lock_subject_set_tx;
 use crate::postgres_triple::commit_triple_add_tx;
 use crate::postgres_triple_read::invalidate_item_tx;
 use crate::subject_slot::SubjectKey;
 use clio_types::{AmError, ErrorCode, MemoryItem};
+use std::collections::BTreeSet;
 
 impl PostgresStore {
     /// Validate an admitted carrier item and seal it under the key slot of its
@@ -72,14 +74,12 @@ impl BatchStore for PostgresStore {
         }
         self.with_client(|client| {
             let mut tx = client.transaction().am("batch begin")?;
-            let stored_subjects = stored_subjects(&mut tx, writes)?;
-            let mut subject_ids = batch_subject_ids(writes);
-            subject_ids.extend(stored_subjects.iter().map(String::as_str));
-            subject_ids.sort_unstable();
-            subject_ids.dedup();
-            for subject_id in subject_ids {
-                lock_subject_write_tx(&mut tx, subject_id)?;
-            }
+            lock_subject_set_tx(&mut tx, |tx| {
+                let mut subjects: BTreeSet<String> =
+                    stored_subjects(tx, writes)?.into_iter().collect();
+                subjects.extend(batch_subject_ids(writes).into_iter().map(str::to_owned));
+                Ok(subjects)
+            })?;
             for write in writes {
                 apply_one(self, &mut tx, write)?;
             }

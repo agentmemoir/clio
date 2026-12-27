@@ -155,6 +155,9 @@ pub(crate) fn batch_server(
                     Err(e) => panic!("accept failed: {e}"),
                 }
             };
+            // An accepted socket inherits the listener's nonblocking mode on macOS,
+            // and a read timeout does nothing on a nonblocking socket.
+            stream.set_nonblocking(false).expect("blocking stream");
             stream
                 .set_read_timeout(Some(SERVER_TIMEOUT))
                 .expect("read timeout");

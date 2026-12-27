@@ -18,7 +18,10 @@
 //! Changes to SQLite triple read/end SQL should normally require changes here.
 
 use crate::item_persist::open_context;
-use crate::migrate::{IntoAmError, close_stamp, now_iso, refuse_close_before_start};
+use crate::migrate::{
+    IntoAmError, close_stamp, closed_valid_until, has_readable_end, now_iso,
+    refuse_close_before_start,
+};
 use crate::sqlite::SqliteStore;
 use crate::sqlite_triple_invalidate::invalidate_item_tx;
 use crate::triple_map::{filter_triples, map_triple_row, query_where_clause};
@@ -300,10 +303,11 @@ impl SqliteStore {
                 {
                     continue;
                 }
-                if open_until.is_none() {
+                if !has_readable_end(open_until.as_deref()) {
                     refuse_close_before_start(&id, &valid_from, valid_until)?;
                 }
-                closed.push((id, tx_from));
+                let end = closed_valid_until(&valid_from, open_until.as_deref(), valid_until);
+                closed.push((id, tx_from, end.to_owned()));
             }
             drop(stmt);
             if closed.is_empty() {
@@ -314,18 +318,18 @@ impl SqliteStore {
                     replacement_id: None,
                 });
             }
-            for (id, tx_from) in &closed {
+            for (id, tx_from, end) in &closed {
                 tx.execute(
                     "UPDATE triples
-                     SET valid_until = COALESCE(valid_until, ?1), tx_until = ?2, updated_at = ?3
+                     SET valid_until = ?1, tx_until = ?2, updated_at = ?3
                      WHERE id = ?4 AND bank_id = ?5",
-                    params![valid_until, close_stamp(tx_from, tx_until), ts, id, bank_id],
+                    params![end, close_stamp(tx_from, tx_until), ts, id, bank_id],
                 )
                 .am("triple_end close")?;
             }
             tx.commit().am("triple_end commit")?;
             Ok(TripleEndOutcome {
-                closed_ids: closed.into_iter().map(|(id, _)| id).collect(),
+                closed_ids: closed.into_iter().map(|(id, ..)| id).collect(),
                 already_ended: false,
                 replacement_id: None,
             })

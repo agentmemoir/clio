@@ -300,22 +300,24 @@ fn a_discarded_item_that_cannot_be_opened_is_settled_unless_the_backend_fails() 
             )
             .unwrap();
 
-        let outcome = clean(&args(
-            &s,
-            &ctx(bank),
-            &[target("itm-1")],
-            CleanAction::Flag,
-            false,
-        ));
+        for confirm in [false, true] {
+            let outcome = clean(&args(
+                &s,
+                &ctx(bank),
+                &[target("itm-1")],
+                CleanAction::Flag,
+                confirm,
+            ));
 
-        match outcome {
-            Ok(outcome) => {
-                assert!(settled, "{code:?}: {outcome:?}");
-                assert_eq!(outcome.skipped, vec!["itm-1".to_owned()]);
-            }
-            Err(refused) => {
-                assert!(!settled, "{code:?}: {refused}");
-                assert_eq!(refused.code, code);
+            match outcome {
+                Ok(outcome) => {
+                    assert!(settled, "{code:?}: {outcome:?}");
+                    assert_eq!(outcome.skipped, vec!["itm-1".to_owned()]);
+                }
+                Err(refused) => {
+                    assert!(!settled, "{code:?}: {refused}");
+                    assert_eq!(refused.code, code);
+                }
             }
         }
     }

@@ -42,10 +42,6 @@ impl BankMemTree {
             ));
         }
 
-        // Only the moves this attach makes are pending afterwards: whatever an
-        // earlier attach re-parented has been persisted or is stale.
-        self.reparented.clear();
-
         let leaf_id = self.next_id("leaf");
         let node = MemTreeNode {
             id: leaf_id.clone(),

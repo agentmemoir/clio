@@ -152,6 +152,10 @@ impl Server {
                     std::thread::sleep(Duration::from_millis(2));
                     continue;
                 };
+                // An accepted socket inherits the listener's nonblocking mode on macOS.
+                stream
+                    .set_nonblocking(false)
+                    .expect("the accepted stream can be blocking");
                 counted.fetch_add(1, Ordering::Relaxed);
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                 let mut request = [0_u8; 4096];

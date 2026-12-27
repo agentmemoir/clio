@@ -85,7 +85,7 @@ fn the_audit_completes_and_counts_the_rows_of_an_erased_subject() {
     let report = audit(&s);
     assert_eq!(report["scanned"], json!(1), "{report}");
     assert_eq!(report["unreadable"], json!(1), "{report}");
-    assert_eq!(report["incomplete"], json!(true), "a partial report");
+    assert_eq!(report["incomplete"], json!(false), "no content is left out");
     assert_eq!(report["candidates"][0]["item_id"], json!("itm-kept"));
     assert!(!report.to_string().contains("subj-itm-erased"), "{report}");
 }
@@ -124,7 +124,24 @@ fn the_audit_completes_over_a_derived_row_that_an_erasure_purged() {
         "only the hub is readable: {report}"
     );
     assert_eq!(report["unreadable"], json!(2), "source and unit: {report}");
+    // The purged unit reads like a damaged row: its own subject is not erased.
+    assert_eq!(report["incomplete"], json!(true), "{report}");
     assert!(!report.to_string().contains("subj-"), "{report}");
+}
+
+#[test]
+fn a_damaged_row_marks_the_report_incomplete_beside_an_erased_one() {
+    let s = faulty_store("itm-damaged", ErrorCode::UnreadableContent);
+    for id in ["itm-damaged", "itm-erased"] {
+        s.create_memory_item(&item(id, BANK, "scratch note"), "actor")
+            .unwrap();
+    }
+
+    erase(&s, "subj-itm-erased");
+
+    let report = audit(&s);
+    assert_eq!(report["unreadable"], json!(2), "{report}");
+    assert_eq!(report["incomplete"], json!(true), "{report}");
 }
 
 #[test]

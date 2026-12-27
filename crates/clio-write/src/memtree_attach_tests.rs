@@ -8,7 +8,7 @@
 //!
 //! ## Owns
 //! - The children a split re-parents, and the two halves a new root takes
-//! - That those moves belong to one attach and the next attach forgets them
+//! - That those moves stay pending across later attaches
 //! - That a split node drops the summary of the children it no longer holds
 //!
 //! ## Does not own
@@ -67,6 +67,8 @@ fn a_split_records_the_children_it_moved_under_the_new_sibling() {
     // level. The next two land on the right half and overflow only that node,
     // which is the split whose moves the persist path used to miss.
     let mut tree = tree_of(&["a", "b", "c", "d"]);
+    // The maintenance hook took the moves of the first split.
+    tree.reparented.clear();
     tree.attach_leaf(leaf("e", "50")).expect("attach e");
     tree.attach_leaf(leaf("f", "60")).expect("attach f");
 
@@ -98,26 +100,23 @@ fn a_split_records_the_children_it_moved_under_the_new_sibling() {
     );
 }
 
+/// A write path can attach several leaves before the hook stores any of them.
 #[test]
-fn the_next_attach_forgets_the_moves_of_the_previous_one() {
+fn a_later_attach_keeps_the_moves_of_an_earlier_one() {
     let mut tree = tree_of(&["a", "b", "c", "d"]);
     tree.attach_leaf(leaf("e", "50")).expect("attach e");
     tree.attach_leaf(leaf("f", "60")).expect("attach f");
+    let pending = tree.reparented.clone();
     assert!(
-        !tree.reparented.is_empty(),
+        !pending.is_empty(),
         "the overflowing attach left its moves pending"
     );
 
-    let (_, dirty) = tree.attach_leaf(leaf("g", "70")).expect("attach g");
+    tree.attach_leaf(leaf("g", "70")).expect("attach g");
 
-    assert!(
-        tree.reparented.is_empty(),
-        "the last attach split nothing, so no earlier move is reported again: {:?}",
-        tree.reparented
-    );
-    assert!(
-        !dirty.is_empty(),
-        "the attach still names the ancestors it dirtied: {dirty:?}"
+    assert_eq!(
+        tree.reparented, pending,
+        "the last attach split nothing, and no earlier move is lost"
     );
 }
 

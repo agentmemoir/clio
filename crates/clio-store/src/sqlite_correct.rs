@@ -26,7 +26,7 @@ use crate::audit_model::{CorrectionOutcome, CorrectionSpec};
 use crate::item_persist::{
     kind_columns, map_item_insert, refuse_purged_content, require_actor, seal_dual, source_type_sql,
 };
-use crate::migrate::{IntoAmError, close_stamp, refuse_close_before_start};
+use crate::migrate::{IntoAmError, close_stamp, closed_valid_until, refuse_close_before_start};
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::{begin_subject_write, record_subject_key_sqlite};
 use clio_types::{AmError, ErrorCode, MemoryItem};
@@ -74,10 +74,11 @@ impl SqliteStore {
                 String,
                 String,
                 Option<String>,
+                Option<String>,
             )> = tx
                 .query_row(
                     "SELECT discarded_at, tx_until, subject_id, tx_from, valid_from, \
-                     content_ciphertext FROM items WHERE id = ?1 AND bank_id = ?2",
+                     content_ciphertext, valid_until FROM items WHERE id = ?1 AND bank_id = ?2",
                     params![spec.prior_item_id, spec.bank_id],
                     |r| {
                         Ok((
@@ -87,13 +88,21 @@ impl SqliteStore {
                             r.get(3)?,
                             r.get(4)?,
                             r.get(5)?,
+                            r.get(6)?,
                         ))
                     },
                 )
                 .optional()
                 .am("correct prior lookup")?;
-            let Some((discarded, tx_until, prior_subject, prior_from, prior_valid_from, content)) =
-                prior
+            let Some((
+                discarded,
+                tx_until,
+                prior_subject,
+                prior_from,
+                prior_valid_from,
+                content,
+                end,
+            )) = prior
             else {
                 return Err(AmError::new(
                     ErrorCode::ItemNotFound,
@@ -122,18 +131,20 @@ impl SqliteStore {
             }
             refuse_purged_content(&spec.prior_item_id, content.as_deref())?;
             refuse_close_before_start(&spec.prior_item_id, &prior_valid_from, &spec.timestamp)?;
+            let end = closed_valid_until(&prior_valid_from, end.as_deref(), &spec.timestamp);
             let close = close_stamp(&prior_from, &spec.timestamp);
             let n = tx
                 .execute(
                     "UPDATE items
-                     SET valid_until = ?1, tx_until = ?2, superseded_by_id = ?3, updated_at = ?1
+                     SET valid_until = ?1, tx_until = ?2, superseded_by_id = ?3, updated_at = ?6
                      WHERE id = ?4 AND bank_id = ?5 AND tx_until IS NULL",
                     params![
-                        spec.timestamp,
+                        end,
                         close,
                         spec.new_item.id,
                         spec.prior_item_id,
-                        spec.bank_id
+                        spec.bank_id,
+                        spec.timestamp
                     ],
                 )
                 .am("correct prior close")?;

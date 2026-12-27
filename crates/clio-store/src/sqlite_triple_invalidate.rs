@@ -18,7 +18,8 @@
 //! Changes to the SQLite item invalidate SQL should normally require changes here.
 
 use crate::migrate::{
-    IntoAmError, canonical_stamp, close_stamp, now_iso, refuse_close_before_start,
+    IntoAmError, canonical_stamp, close_stamp, closed_valid_until, now_iso,
+    refuse_close_before_start,
 };
 use clio_types::{AmError, ErrorCode, TripleEndOutcome};
 use rusqlite::{OptionalExtension, params};
@@ -73,6 +74,7 @@ pub(crate) fn invalidate_item_tx(
         });
     }
     refuse_close_before_start(item_id, &row_valid_from, valid_until)?;
+    let end = closed_valid_until(&row_valid_from, vu.as_deref(), valid_until);
     let tx_until = canonical_stamp(tx_until).unwrap_or_else(|| tx_until.to_owned());
     let tx_close = close_stamp(&row_tx_from, &tx_until);
     let n = tx
@@ -80,7 +82,7 @@ pub(crate) fn invalidate_item_tx(
             "UPDATE items SET valid_until = ?1, tx_until = ?2, superseded_by_id = ?3,
                     updated_at = ?4
              WHERE id = ?5 AND bank_id = ?6",
-            params![valid_until, tx_close, replacement_id, ts, item_id, bank_id],
+            params![end, tx_close, replacement_id, ts, item_id, bank_id],
         )
         .am("invalidate item close")?;
     if n == 0 {

@@ -61,7 +61,7 @@
 use crate::detect::{NoiseSignals, detect_noise, masked_preview};
 use crate::scoring::{ScoreInput, score_noise};
 use clio_config::ranking::HygieneWeights;
-use clio_store::{InspectValidity, ItemInspectFilter, Store, is_unreadable_content};
+use clio_store::{InspectValidity, ItemInspectFilter, Store};
 use clio_types::{AmError, ErrorCode, ramp_factor};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -104,17 +104,19 @@ pub struct AuditReport {
     /// Active items read and scored.
     pub scanned: usize,
     /// Active rows skipped because their content is erased, purged by an
-    /// erasure, or unreadable. Absent from the payload when zero.
+    /// erasure, or unreadable. Absent from the payload when zero. Rows of an
+    /// erased subject are counted here without setting `incomplete`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unreadable: Option<NonZeroUsize>,
     /// Total candidates at or above `min_score` (before pagination).
     pub total_candidates: usize,
     /// Ranked candidates for the requested page.
     pub candidates: Vec<NoiseCandidate>,
-    /// True when the report does not cover every active item, so candidates
-    /// may be incomplete: the bank held more than the scan budget (the first
-    /// `max_scan` items in stable scan order are covered), or rows are
-    /// `unreadable`. Read-only either way — audit never mutates.
+    /// True when the report may miss candidates: the bank held more than the
+    /// scan budget (the first `max_scan` items in stable scan order are
+    /// covered), or a row is unreadable for a reason other than the erasure of
+    /// its subject. A derived item that an erasure purged reads like a damaged
+    /// row and counts here. Read-only either way — audit never mutates.
     pub incomplete: bool,
 }
 
@@ -210,9 +212,12 @@ pub fn hygiene_audit(args: &AuditArgs<'_>) -> Result<AuditReport, AmError> {
                     format!("scanned item `{}` vanished mid-audit", row.item_id),
                 )
             })?,
-            // A row whose content cannot be opened is counted, not scored. A
-            // missing key stays an error: its message leads to the fix.
-            Err(error) if is_unreadable_content(&error) && error.code != ErrorCode::Forbidden => {
+            // An erasure removed this content for good, so no candidate is lost.
+            Err(error) if error.code == ErrorCode::ErasedSubject => continue,
+            // Any other content that cannot be opened leaves a gap. A missing
+            // key stays an error below: its message leads to the fix.
+            Err(error) if error.code == ErrorCode::UnreadableContent => {
+                incomplete = true;
                 continue;
             }
             Err(error) => return Err(error),
@@ -277,7 +282,7 @@ pub fn hygiene_audit(args: &AuditArgs<'_>) -> Result<AuditReport, AmError> {
         unreadable,
         total_candidates: total,
         candidates: page,
-        incomplete: incomplete || unreadable.is_some(),
+        incomplete,
     })
 }
 

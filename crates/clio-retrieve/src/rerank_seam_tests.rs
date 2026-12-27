@@ -10,6 +10,7 @@
 //! - The interrupted-read retry test and the retry-cap test
 //! - The truncated-capture failure tests, by clean EOF and by read error
 //! - The end-to-end check that the fake service answers and returns its capture
+//! - A request that arrives after the fake service accepts the connection
 //!
 //! ## Does not own
 //! - The fake service and decoder themselves (`rerank_seam`)
@@ -188,6 +189,33 @@ fn batch_server_answers_and_returns_the_request_it_captured() {
     assert_eq!(reply, response);
     let captured = handle.join().expect("server thread");
     assert_eq!(texts(&captured[0]), Vec::<String>::new());
+}
+
+/// Regression for #1259: a request that arrives after the fake server accepts
+/// the connection is still read. On macOS an accepted socket inherits the
+/// listener's nonblocking mode, so an early read saw no bytes and failed.
+#[test]
+fn batch_server_reads_a_request_that_arrives_after_accept() {
+    let response = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}";
+    let (url, handle) = batch_server(vec![response.to_owned()]);
+    let body = r#"{"texts":["late"]}"#;
+    let request = format!(
+        "POST /rerank HTTP/1.1\r\ncontent-length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let mut stream =
+        std::net::TcpStream::connect(url.trim_start_matches("http://")).expect("connect");
+    // The bytes follow the accept, so the server's first read runs before any
+    // byte is available. The server gives no signal, so this delay is the
+    // trigger; the server's blocking read is what waits for the request.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    stream.write_all(request.as_bytes()).expect("write request");
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).expect("read response");
+
+    assert_eq!(reply, response);
+    let captured = handle.join().expect("server thread");
+    assert_eq!(texts(&captured[0]), vec!["late".to_owned()]);
 }
 
 #[test]

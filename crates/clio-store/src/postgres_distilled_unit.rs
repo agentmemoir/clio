@@ -33,10 +33,12 @@ use crate::distilled_unit::{
     revision_from_i64,
 };
 use crate::item_persist::{open_dual, require_actor, seal_dual, seal_dual_content};
-use crate::migrate::{IntoAmError, close_stamp, refuse_close_before_start};
+use crate::migrate::{IntoAmError, close_stamp, closed_valid_until, refuse_close_before_start};
 use crate::postgres::PostgresStore;
-use crate::postgres_memory::{create_memory_item_tx, lock_subject_write_tx};
-use crate::postgres_subject_slot::{subject_is_shredded_postgres_tx, subject_slot_postgres};
+use crate::postgres_memory::create_memory_item_tx;
+use crate::postgres_subject_slot::{
+    locked_row_tx, subject_is_shredded_postgres_tx, subject_slot_postgres,
+};
 use clio_types::{AmError, ErrorCode, MemoryItem};
 use postgres::Client;
 
@@ -204,25 +206,15 @@ fn load_current_item_tx(
     bank_id: &str,
     item_id: &str,
 ) -> Result<Option<(Option<String>, Option<String>, Option<String>)>, AmError> {
-    // The subject is read first only to name its lock.
-    let subject: Option<String> = tx
-        .query_opt(
-            "SELECT subject_id FROM items WHERE id = $1 AND bank_id = $2",
-            &[&item_id, &bank_id],
-        )
-        .am("distilled unit current item subject pg")?
-        .and_then(|r| r.get(0));
-    if let Some(subject) = subject {
-        lock_subject_write_tx(tx, &subject)?;
-    }
-    let row = tx
-        .query_opt(
-            "SELECT content_ciphertext, subject_id, tx_until FROM items
-             WHERE id = $1 AND bank_id = $2 FOR UPDATE",
-            &[&item_id, &bank_id],
-        )
-        .am("distilled unit current item load pg")?;
-    Ok(row.map(|r| (r.get(0), r.get(1), r.get(2))))
+    let row = locked_row_tx(
+        tx,
+        "items",
+        bank_id,
+        item_id,
+        "SELECT subject_id, content_ciphertext, tx_until FROM items
+         WHERE id = $1 AND bank_id = $2 FOR UPDATE",
+    )?;
+    Ok(row.map(|r| (r.get(1), r.get(0), r.get(2))))
 }
 
 /// Re-project the current revision item's snapshot from `record` and re-seal
@@ -345,22 +337,24 @@ impl PostgresStore {
             let key = self.subject_key(&mut tx, &new_item.bank_id, &new_item.subject_id)?;
             let cipher = seal_dual(self.kms().as_ref(), &new_item.id, &key.slot, new_item)?;
             let prior_id = revision_prior_id(record)?;
-            let (prior_from, prior_valid_from): (String, String) = tx
+            let (prior_from, prior_valid_from, stored): (String, String, Option<String>) = tx
                 .query_opt(
-                    "SELECT tx_from, valid_from FROM items WHERE id = $1 AND bank_id = $2",
+                    "SELECT tx_from, valid_from, valid_until FROM items
+                     WHERE id = $1 AND bank_id = $2 FOR UPDATE",
                     &[&prior_id, &record.bank_id],
                 )
                 .am("distilled revision prior start pg")?
-                .map(|row| (row.get(0), row.get(1)))
+                .map(|row| (row.get(0), row.get(1), row.get(2)))
                 .unwrap_or_default();
             refuse_close_before_start(&prior_id, &prior_valid_from, &ts)?;
+            let end = closed_valid_until(&prior_valid_from, stored.as_deref(), &ts);
             let close = close_stamp(&prior_from, &ts);
             let n = tx
                 .execute(
                     "UPDATE items
-                     SET valid_until = $1, tx_until = $2, superseded_by_id = $3, updated_at = $1
+                     SET valid_until = $1, tx_until = $2, superseded_by_id = $3, updated_at = $6
                      WHERE id = $4 AND bank_id = $5 AND tx_until IS NULL",
-                    &[&ts, &close, &new_item.id, &prior_id, &record.bank_id],
+                    &[&end, &close, &new_item.id, &prior_id, &record.bank_id, &ts],
                 )
                 .am("distilled revision prior close pg")?;
             if n == 0 {
