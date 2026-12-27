@@ -136,4 +136,5 @@ fn copy_unescape_keeps_a_multibyte_character() {
 fn copy_rows_refuses_a_value_that_is_not_utf8() {
     let result = copy_rows(&b"a\t\xff\n"[..], [Some(1)]).expect_err("not UTF-8");
     assert!(matches!(result, ClassifyRefusal::Io(_)), "got {result:?}");
+    assert_eq!(result.code(), ErrorCode::ArchiveCorrupt);
 }

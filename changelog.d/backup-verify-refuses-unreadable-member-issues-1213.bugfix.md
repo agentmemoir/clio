@@ -1,0 +1,1 @@
+`clio backup verify` now fails an archive that `clio backup restore` refuses because a member holds content that cannot be read, such as a value that is not text or a damaged database, instead of reporting `not_checked` with exit code 0. Both commands now report such content as `archive_corrupt` instead of `internal`.
