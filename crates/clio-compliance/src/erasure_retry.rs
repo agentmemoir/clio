@@ -266,10 +266,13 @@ fn peer_settled(record: &SubjectRequestRecord, peer_id: &str, rows: &[PeerAction
 /// the run pending with no outcome: the committed evidence binds the retry to
 /// the subject the purge ran for, so neither the refresh nor a destructive
 /// step may run for a subject it does not name. A hard effect error is
-/// returned with no outcome written, and it means no key loss: the workflow
-/// reports `PROCESSING` itself when a failed effect lost the key, and the error
-/// becomes `PROCESSING` here when `steps` show a key lost earlier, unless it is
-/// a refusal, or when the settle fails after the effect. Reconciliation
+/// returned with no outcome written. It can follow a key loss in two cases:
+/// when the steps read before the call show no key lost, because the effect's
+/// own key check counts a failed read as no loss; and when it is a refusal
+/// (`Forbidden`), which is returned even after a loss. Here an error becomes
+/// `PROCESSING` when `steps` show a key lost earlier, unless it is a refusal,
+/// and so does a settle that fails after the effect. The workflow reports
+/// `PROCESSING` itself when a failed effect has lost a key. Reconciliation
 /// reuses this run for the steps a restart resumed.
 pub(crate) fn run_erasure_steps(
     durable: &dyn DurableRequestStore,
