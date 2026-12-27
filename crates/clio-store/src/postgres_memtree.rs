@@ -21,7 +21,7 @@
 use crate::memtree_model::{MemTreeNodeRecord, MemTreeQuery};
 use crate::migrate::IntoAmError;
 use clio_types::{AmError, ErrorCode};
-use postgres::Client;
+use postgres::{Client, GenericClient};
 
 fn encode_children(ids: &[String]) -> String {
     serde_json::to_string(ids).expect("child id list serializes")
@@ -30,11 +30,6 @@ fn encode_children(ids: &[String]) -> String {
 fn decode_children(raw: &str) -> Result<Vec<String>, AmError> {
     serde_json::from_str(raw)
         .map_err(|e| AmError::new(ErrorCode::Internal, format!("memtree child_ids_json: {e}")))
-}
-
-#[cfg(test)]
-pub(crate) fn decode_children_for_test(raw: &str) -> Result<Vec<String>, AmError> {
-    decode_children(raw)
 }
 
 fn map_row(row: &postgres::Row) -> Result<MemTreeNodeRecord, AmError> {
@@ -60,7 +55,10 @@ fn map_row(row: &postgres::Row) -> Result<MemTreeNodeRecord, AmError> {
 }
 
 /// Insert or replace a MemTree node (bank-scoped).
-pub(crate) fn upsert(client: &mut Client, node: &MemTreeNodeRecord) -> Result<(), AmError> {
+pub(crate) fn upsert(
+    client: &mut impl GenericClient,
+    node: &MemTreeNodeRecord,
+) -> Result<(), AmError> {
     if node.bank_id.is_empty() {
         return Err(AmError::new(ErrorCode::MissingBank, "bank is required"));
     }
@@ -166,3 +164,7 @@ pub(crate) fn query(
         .am("memtree query pg")?;
     rows.iter().map(map_row).collect()
 }
+
+#[cfg(test)]
+#[path = "postgres_memtree_tests.rs"]
+mod postgres_memtree_tests;

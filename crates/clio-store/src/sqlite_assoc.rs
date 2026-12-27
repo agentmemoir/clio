@@ -20,7 +20,9 @@
 //! Changes to the association formula should not require changes here.
 
 use crate::assoc::{canonical_pair, coactivation_id};
-use crate::erased_item_note::{detail_without_notes, item_is_erased_sqlite};
+use crate::erased_item_note::{
+    detail_without_notes, item_is_erased_sqlite, lost_link_audit, quotes_lost_link_sqlite,
+};
 use crate::migrate::{IntoAmError, now_iso};
 use crate::model::{AssocEdgeRecord, AssocKind};
 use crate::sqlite::SqliteStore;
@@ -340,7 +342,8 @@ impl SqliteStore {
         })
     }
 
-    /// Trait body: append a PII-safe association audit event.
+    /// Trait body: append a PII-safe association audit event. A row that quotes the
+    /// relationship of a link that is gone by now keeps no text.
     pub(crate) fn record_assoc_audit_impl(
         &self,
         bank_id: &str,
@@ -357,16 +360,29 @@ impl SqliteStore {
         }
         let ts = now_iso();
         let id = format!("assoc-audit-{operation}-{ts}-{}", rand::random::<u32>());
-        let detail = detail.to_string();
         self.with_conn(|conn| {
-            conn.execute(
+            let tx = begin_subject_write(conn, "assoc audit begin")?;
+            let (item_id, detail) = if quotes_lost_link_sqlite(&tx, bank_id, item_id, detail)? {
+                lost_link_audit(item_id, detail)
+            } else {
+                (item_id, detail.clone())
+            };
+            tx.execute(
                 "INSERT INTO audit_events (
                     id, bank_id, operation, item_id, actor, detail_json, created_at
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![id, bank_id, operation, item_id, actor, detail, ts],
+                params![
+                    id,
+                    bank_id,
+                    operation,
+                    item_id,
+                    actor,
+                    detail.to_string(),
+                    ts
+                ],
             )
             .am("assoc audit insert")?;
-            Ok(())
+            tx.commit().am("assoc audit commit")
         })
     }
 

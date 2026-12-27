@@ -20,7 +20,9 @@
 //! Changes to the association formula should not require changes here.
 
 use crate::assoc::{canonical_pair, coactivation_id};
-use crate::erased_item_note::{detail_without_notes, item_is_erased_postgres};
+use crate::erased_item_note::{
+    detail_without_notes, item_is_erased_postgres, lost_link_audit, quotes_lost_link_postgres,
+};
 use crate::item_update::null_subject_err;
 use crate::migrate::{IntoAmError, now_iso};
 use crate::model::{AssocEdgeRecord, AssocKind};
@@ -191,7 +193,8 @@ impl PostgresStore {
         })
     }
 
-    /// Trait body: append a PII-safe association audit event.
+    /// Trait body: append a PII-safe association audit event. A row that quotes the
+    /// relationship of a link that is gone by now keeps no text.
     pub(crate) fn record_assoc_audit_impl(
         &self,
         bank_id: &str,
@@ -208,17 +211,30 @@ impl PostgresStore {
         }
         let ts = now_iso();
         let id = format!("assoc-audit-{operation}-{ts}-{}", rand::random::<u32>());
-        let detail = detail.to_string();
         self.with_client(|client| {
-            client
-                .execute(
-                    "INSERT INTO audit_events (
-                        id, bank_id, operation, item_id, actor, detail_json, created_at
-                     ) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-                    &[&id, &bank_id, &operation, &item_id, &actor, &detail, &ts],
-                )
-                .am("assoc audit insert")?;
-            Ok(())
+            let mut tx = client.transaction().am("assoc audit begin")?;
+            let (item_id, detail) = if quotes_lost_link_postgres(&mut tx, bank_id, item_id, detail)?
+            {
+                lost_link_audit(item_id, detail)
+            } else {
+                (item_id, detail.clone())
+            };
+            tx.execute(
+                "INSERT INTO audit_events (
+                    id, bank_id, operation, item_id, actor, detail_json, created_at
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                &[
+                    &id,
+                    &bank_id,
+                    &operation,
+                    &item_id,
+                    &actor,
+                    &detail.to_string(),
+                    &ts,
+                ],
+            )
+            .am("assoc audit insert")?;
+            tx.commit().am("assoc audit commit")
         })
     }
 
@@ -283,7 +299,7 @@ fn refuse_erased_endpoint(
     let emptied = tx
         .query(
             "SELECT COALESCE(content_ciphertext, '') = '' FROM items
-             WHERE bank_id = $1 AND id IN ($2, $3) ORDER BY id FOR SHARE",
+             WHERE bank_id = $1 AND id IN ($2, $3) ORDER BY id COLLATE \"C\" FOR SHARE",
             &[&bank_id, &a, &b],
         )
         .am("assoc edge endpoint lock")?

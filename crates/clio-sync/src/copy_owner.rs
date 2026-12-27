@@ -194,7 +194,12 @@ fn content_owner(
     subjects.extend(clio_store::journal_subject(content));
     subjects.sort_unstable();
     subjects.dedup();
-    Ok(Some(CopyOwner { subjects, items }))
+    let text_name = clio_store::generated_text_subject(content).map(str::to_owned);
+    Ok(Some(CopyOwner {
+        subjects,
+        items,
+        text_name,
+    }))
 }
 
 /// [`record_copy_owners`] with everything this node holds, for the start of an

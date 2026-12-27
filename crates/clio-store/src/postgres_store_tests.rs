@@ -88,7 +88,7 @@ fn a_sealed_gist_round_trips_through_get_and_query() {
     let bank = unique("pg-gist");
     let id = unique_node(&bank);
     store
-        .upsert_memtree_node(&node(&bank, &id))
+        .upsert_memtree_node(&node(&bank, &id), 0)
         .expect("upsert");
 
     let got = store
@@ -115,7 +115,7 @@ fn the_stored_gist_is_an_envelope_and_not_the_plaintext() {
     let bank = unique("pg-gist");
     let id = unique_node(&bank);
     store
-        .upsert_memtree_node(&node(&bank, &id))
+        .upsert_memtree_node(&node(&bank, &id), 0)
         .expect("upsert");
 
     let raw = stored_gist(&store, &bank, &id).expect("a gist is stored");
@@ -140,7 +140,7 @@ fn a_gist_with_no_usable_dek_reads_as_absent() {
     let bank = unique("pg-gist");
     let id = unique_node(&bank);
     store
-        .upsert_memtree_node(&node(&bank, &id))
+        .upsert_memtree_node(&node(&bank, &id), 0)
         .expect("upsert");
     kms.destroy_dek(&crate::bank_slot(kms.as_ref(), &bank).unwrap())
         .expect("the bank key is destroyed");

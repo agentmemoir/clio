@@ -1,0 +1,208 @@
+// Copyright 2026 Agent Memoir (https://agentmemoir.com/)
+// SPDX-License-Identifier: Apache-2.0
+//
+//! # Responsibility
+//!
+//! This module is responsible for proving which MemTree rows the store takes after an
+//! erasure, on SQLite and Postgres.
+//!
+//! ## Owns
+//! - The count a node write compares, and the items an erasure cleared
+//! - The leaves and summaries an erasure clears
+//! - A node write that waits for an erasure of its bank
+//!
+//! ## Does not own
+//! - Dropping erased items from a tree in memory (the MemTree engine)
+//! - Row round-trips (`memtree_model_persist_tests`)
+//!
+//! ## Boundary
+//!
+//! A new rule for storing or clearing a node should add a case here.
+//!
+//! Test-only. Never compiled into production builds.
+
+use crate::distilled_source_guard::lock_unit_writes;
+use crate::erase_test_support::{link_hub, local_kms, seed_hub, spec};
+use crate::memtree_erasures::MemTreeErasureStore;
+use crate::memtree_model::{MemTreeNodeRecord, MemTreeQuery};
+use crate::postgres_distilled_unit::postgres_distilled_unit_tests::pg_store;
+use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{
+    connect, is_waited_for, session_of,
+};
+use crate::sqlite::SqliteStore;
+use crate::subject_slot::subject_slot_fixtures::{
+    SlotStore, give_own_key, shred_own_key, shred_shared_key,
+};
+use crate::test_unique::unique;
+use crate::{ComplianceStore, Store};
+use std::collections::BTreeSet;
+
+/// A leaf of `item`, or a summary when there is none.
+fn node(bank: &str, id: &str, item: Option<&str>) -> MemTreeNodeRecord {
+    MemTreeNodeRecord {
+        id: id.into(),
+        bank_id: bank.into(),
+        parent_id: None,
+        item_id: item.map(Into::into),
+        depth: i32::from(item.is_none()),
+        interval_start: "2026-06-01".into(),
+        interval_end: "2026-06-01".into(),
+        child_ids: vec![],
+        summary_gist: Some("a text".into()),
+        dirty: false,
+        generation: 1,
+        refreshing: false,
+        task_id: None,
+        last_error: None,
+        created_at: "2026-06-01T00:00:00Z".into(),
+        updated_at: "2026-06-01T00:00:00Z".into(),
+    }
+}
+
+/// The stored node ids of `bank` that hold a text, and those that hold none.
+fn stored(store: &impl Store, bank: &str) -> (Vec<String>, Vec<String>) {
+    let query = MemTreeQuery {
+        bank_id: bank.into(),
+        ..MemTreeQuery::default()
+    };
+    let mut rows = store.query_memtree_nodes(&query).unwrap();
+    rows.sort_by(|a, b| a.id.cmp(&b.id));
+    let (with, without): (Vec<_>, Vec<_>) =
+        rows.into_iter().partition(|row| row.summary_gist.is_some());
+    let ids = |rows: Vec<MemTreeNodeRecord>| rows.into_iter().map(|row| row.id).collect();
+    (ids(with), ids(without))
+}
+
+fn count(store: &impl MemTreeErasureStore, bank: &str) -> i64 {
+    store.memtree_erasures(bank, &[]).unwrap().count
+}
+
+/// An erasure clears the leaves of the erased and derived items and every summary
+/// of its bank, and the store then takes a node only from a caller that knows it.
+fn check_erasure(store: &(impl Store + ComplianceStore)) {
+    let (bank, other) = (unique("b-tree"), unique("b-other"));
+    let subject = unique("s-erased");
+    let erased = seed_hub(store, &bank, &subject);
+    let derived = seed_hub(store, &bank, &unique("s-derived"));
+    let kept = seed_hub(store, &bank, &unique("s-kept"));
+    link_hub(store, &bank, &derived, &erased);
+    let id = |name: &str| format!("{bank}:{name}");
+    let rows = [
+        node(&bank, &id("1-erased"), Some(&erased)),
+        node(&bank, &id("2-erased-again"), Some(&erased)),
+        node(&bank, &id("3-derived"), Some(&derived)),
+        node(&bank, &id("4-kept"), Some(&kept)),
+        node(&bank, &id("5-summary"), None),
+        node(&bank, &id("6-summary"), None),
+        node(&other, &format!("{other}:summary"), None),
+    ];
+    for row in &rows {
+        assert!(store.upsert_memtree_node(row, 0).unwrap(), "{}", row.id);
+    }
+
+    let outcome = store
+        .erase_subject(&spec(&bank, &subject, &unique("req")))
+        .unwrap();
+
+    assert_eq!(
+        outcome.memtree_nodes_purged, 5,
+        "three leaves, two summaries"
+    );
+    let after = (vec![id("4-kept")], vec![id("5-summary"), id("6-summary")]);
+    assert_eq!(stored(store, &bank), after);
+    assert_eq!(stored(store, &other).0, [format!("{other}:summary")]);
+
+    let asked = [erased.clone(), derived.clone(), kept, "absent".into()];
+    let mut seen = store.memtree_erasures(&bank, &asked).unwrap();
+    seen.erased_items.sort_unstable();
+    let mut expected = [erased, derived];
+    expected.sort_unstable();
+    assert_eq!(
+        (seen.count, seen.erased_items.as_slice()),
+        (1, &expected[..])
+    );
+    assert_eq!(count(store, &other), 0, "another bank keeps its count");
+
+    for row in [&rows[0], &rows[4]] {
+        assert!(!store.upsert_memtree_node(row, 0).unwrap(), "{}", row.id);
+    }
+    assert_eq!(stored(store, &bank), after, "a refused node stores nothing");
+    assert!(store.upsert_memtree_node(&rows[4], 1).unwrap());
+    assert_eq!(stored(store, &bank).0, [id("4-kept"), id("5-summary")]);
+
+    let again = spec(&bank, &subject, "again");
+    store.erase_subject(&again).unwrap();
+    assert!(count(store, &bank) >= 1, "the count never falls");
+}
+
+/// The key row of the bank and subject decides before the shared one.
+fn check_key_rows(store: &impl SlotStore) {
+    let bank = unique("b-keys");
+    let [own, shared, revived] = ["own", "shared", "revived"].map(unique);
+    let items = [&own, &shared, &revived].map(|subject| seed_hub(store, &bank, subject));
+    for subject in [&own, &shared, &revived] {
+        store.sql(&format!(
+            "DELETE FROM subject_bank_keys WHERE subject_id = '{subject}'"
+        ));
+    }
+    assert_eq!(erased_of(store, &bank, &items), [""; 0]);
+
+    give_own_key(store, &bank, &own);
+    shred_own_key(store, &bank, &own);
+    shred_shared_key(store, &shared);
+    shred_shared_key(store, &revived);
+    give_own_key(store, &bank, &revived);
+
+    let mut expected = items[..2].to_vec();
+    expected.sort_unstable();
+    assert_eq!(erased_of(store, &bank, &items), expected);
+}
+
+fn erased_of(store: &impl MemTreeErasureStore, bank: &str, items: &[String]) -> Vec<String> {
+    let mut erased = store.memtree_erasures(bank, items).unwrap().erased_items;
+    erased.sort_unstable();
+    erased
+}
+
+#[test]
+fn sqlite_an_erasure_clears_the_tree_and_refuses_an_older_one() {
+    check_erasure(&SqliteStore::open_in_memory(local_kms()).unwrap());
+}
+
+#[test]
+fn postgres_an_erasure_clears_the_tree_and_refuses_an_older_one() {
+    let (_guard, store) = pg_store();
+    check_erasure(&store);
+}
+
+#[test]
+fn sqlite_an_item_is_erased_by_the_key_row_that_decides() {
+    check_key_rows(&SqliteStore::open_in_memory(local_kms()).unwrap());
+}
+
+#[test]
+fn postgres_an_item_is_erased_by_the_key_row_that_decides() {
+    let (_guard, store) = pg_store();
+    check_key_rows(&store);
+}
+
+/// The write reads the count only after the erasure ended, so it does not store
+/// between the clearing and the commit.
+#[test]
+fn postgres_a_node_write_waits_for_an_erasure_of_its_bank() {
+    let (_guard, store) = pg_store();
+    let bank = unique("b-wait");
+    let mut other = connect();
+    let mut tx = other.transaction().unwrap();
+    let holder = session_of(&mut tx);
+    lock_unit_writes(&mut tx, &BTreeSet::from([bank.as_str()])).unwrap();
+    super::purge_postgres(&mut tx, &bank, &[]).unwrap();
+    std::thread::scope(|scope| {
+        let write = scope.spawn(|| store.upsert_memtree_node(&node(&bank, &bank, None), 0));
+        let waited = is_waited_for(holder, || write.is_finished());
+        tx.commit().unwrap();
+        assert!(!write.join().unwrap().unwrap(), "the erasure came first");
+        assert!(waited, "the write did not wait for the erasure");
+    });
+    assert_eq!(stored(&store, &bank), (vec![], vec![]));
+}

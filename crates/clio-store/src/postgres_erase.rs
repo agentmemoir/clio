@@ -42,7 +42,6 @@ use crate::distilled_source_guard::lock_unit_writes;
 use crate::erase_hash::sha256_hex;
 use crate::erase_key::destroy_slot;
 use crate::erase_ledger::{audit_id, old_audit_id};
-use crate::erase_sync_copies::SyncErasure;
 use crate::erasure_plan::{ErasurePlan, names_request_bank, persona_banks, require_denied_slot};
 use crate::migrate::IntoAmError;
 use crate::model::ItemIdentity;
@@ -54,7 +53,7 @@ use crate::postgres_erase::persona_purge::{
 };
 use crate::postgres_erase::slot::{ErasureSlot, banks_on_slot, close_shared};
 use crate::postgres_erase::tombstone::insert_tombstone;
-use crate::postgres_erase::triple_purge::purge_sync_copies;
+use crate::postgres_erase::triple_purge::{purge_sync_copies, sync_erasure};
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::postgres_subject_slot::slot_in_use_postgres;
 use crate::sealed_copies::{blank_postgres, clear_other_keys_postgres};
@@ -139,7 +138,7 @@ fn purge_subject(
     // The slot covers more than one bank when it is the shared one: fan
     // the derived-structure purge out to every other bank that holds the
     // subject's items or beliefs under it.
-    let mut sync = SyncErasure::new(spec.subject_id);
+    let mut sync = sync_erasure(&mut tx, kms, spec.subject_id)?;
     sync.banks = key.copy_banks(&mut tx, spec.bank_id, spec.subject_id)?;
     let mut purge = purge_bank(&mut tx, spec.bank_id, &all_rows, &mut sync)?;
     clear_other_keys_postgres(&mut tx, &key.slot, spec.bank_id, spec.subject_id)?;

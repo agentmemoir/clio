@@ -24,6 +24,9 @@ use crate::erase_test_support::unique;
 use crate::model::{AssocEdgeRecord, AssocKind};
 use crate::pg_scoped_schema::ScopedSchema;
 use crate::postgres::PostgresStore;
+use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{
+    connect, is_waited_for, session_of,
+};
 use crate::store::Store;
 use clio_types::{EpistemicKind, ErrorCode, ItemKind, MemoryItem, SemanticCategory};
 use std::sync::Arc;
@@ -148,6 +151,45 @@ fn postgres_edge_endpoint_subjects_come_in_byte_order() {
     let mut tx = client.transaction().expect("begin");
     let subjects = super::endpoint_subjects(&mut tx, &[&ids[0], &ids[1]]).expect("subjects");
     assert_eq!(subjects, [first, second]);
+}
+
+/// An erasure locks items in byte order, so the edge write locks its endpoints in
+/// that order whatever the database collation is.
+#[test]
+fn postgres_edge_endpoints_are_locked_in_byte_order() {
+    let _guard = crate::lock_pg_test();
+    let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
+    let url = crate::db_url::postgres_url_from_env();
+    let store = PostgresStore::open(url.as_str(), kms).expect("open");
+    let bank = unique("b-byte-order");
+    // A capital letter comes first by byte, not in a language collation.
+    let (first, second) = (format!("B-{bank}"), format!("a-{bank}"));
+    for id in [&first, &second] {
+        store
+            .create_memory_item(&item(id, &bank, "live"), "actor")
+            .expect("seed an endpoint");
+    }
+    let put = || store.put_assoc_edge(&edge(&unique("e"), &bank, &second, &first));
+    let reinforce = || {
+        let edge = store.reinforce_assoc_edge(&bank, &second, &first, 1_000, 0.5);
+        edge.map(|_| ())
+    };
+    let writes: [&(dyn Fn() -> Result<(), clio_types::AmError> + Sync); 2] = [&put, &reinforce];
+    for write in writes {
+        let mut other = connect();
+        let mut tx = other.transaction().expect("begin");
+        let holder = session_of(&mut tx);
+        let row = "SELECT 1 FROM items WHERE id = $1 FOR UPDATE NOWAIT";
+        tx.execute(row, &[&first]).expect("the first row");
+        std::thread::scope(|scope| {
+            let running = scope.spawn(write);
+            assert!(is_waited_for(holder, || running.is_finished()));
+            let free = tx.execute(row, &[&second]).map(|_| ());
+            drop(tx);
+            running.join().expect("writer").expect("the edge is stored");
+            free.expect("the write holds no later row while it waits");
+        });
+    }
 }
 
 /// An edge write that meets an erasure still in flight waits for it on the

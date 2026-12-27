@@ -107,24 +107,27 @@ fn task_get_unknown_is_none_and_reports_ancestor() {
 
     setup
         .store
-        .upsert_memtree_node(&MemTreeNodeRecord {
-            id: "node-1".into(),
-            bank_id: setup.ctx.bank.as_str().into(),
-            parent_id: None,
-            item_id: None,
-            depth: 1,
-            interval_start: T0.into(),
-            interval_end: T1.into(),
-            child_ids: vec![],
-            summary_gist: Some("fixed the login test twice".into()),
-            dirty: false,
-            generation: 1,
-            refreshing: false,
-            task_id: Some("task-a".into()),
-            last_error: None,
-            created_at: T0.into(),
-            updated_at: T0.into(),
-        })
+        .upsert_memtree_node(
+            &MemTreeNodeRecord {
+                id: "node-1".into(),
+                bank_id: setup.ctx.bank.as_str().into(),
+                parent_id: None,
+                item_id: None,
+                depth: 1,
+                interval_start: T0.into(),
+                interval_end: T1.into(),
+                child_ids: vec![],
+                summary_gist: Some("fixed the login test twice".into()),
+                dirty: false,
+                generation: 1,
+                refreshing: false,
+                task_id: Some("task-a".into()),
+                last_error: None,
+                created_at: T0.into(),
+                updated_at: T0.into(),
+            },
+            0,
+        )
         .unwrap();
     let got = task_get(&get_args(&setup, "task-a")).unwrap();
     assert_eq!(

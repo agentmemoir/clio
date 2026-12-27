@@ -9,7 +9,8 @@
 //! ## Owns
 //! - The journal row and the dead letter of a change that arrives after the erasure
 //! - The copies stored without an owner before it
-//! - The copies stored with the keyed owner, before it and by an earlier version
+//! - The copies an earlier version stored with only the keyed owner
+//! - The copies stored while the erasure starts
 //!
 //! ## Does not own
 //! - The owner of a copy (`copy_owner_tests`)
@@ -31,7 +32,9 @@ use crate::copy_owner::{record_copy_owners, record_owners_before_erasure};
 use crate::copy_owner_fixtures::{STAMP, Subject, store_copy, wire};
 use crate::journal_row::journal_row;
 use crate::protocol::ENTITY_KIND_BELIEF;
-use clio_store::{ComplianceStore, CopyTable, DekProvider, ERASED_SYNC_PAYLOAD, Store, SyncStore};
+use clio_store::{
+    ComplianceStore, CopyOwner, CopyTable, DekProvider, ERASED_SYNC_PAYLOAD, Store, SyncStore,
+};
 
 /// A subject that is the text name of its own belief, with a record of its own
 /// that an erasure finds.
@@ -101,7 +104,8 @@ fn no_copy_stays_readable(
 
 const TABLES: [CopyTable; 2] = [CopyTable::Journal, CopyTable::DeadLetter];
 
-/// Keep the belief change of `subject` in both tables with the keyed owner. A
+/// Keep the belief change of `subject` in both tables with only the keyed owner, as
+/// an earlier version stored it. A
 /// change that no sync key seals leaves the whole journal row as its dead letter.
 fn owned_copies(
     store: &(impl Store + SyncStore),
@@ -113,8 +117,14 @@ fn owned_copies(
     store_copy(store, kms, CopyTable::Journal, opened.clone(), sealed);
     let rows = store.journal_list_since(&subject.bank, 0, 5).expect("rows");
     assert_eq!(rows.len(), 1);
-    let owner = rows[0].copy_owner.clone().expect("a recorded owner");
-    assert_eq!(owner.subjects, [format!("belief:{}", opened.entity_id)]);
+    let owner = CopyOwner {
+        subjects: vec![format!("belief:{}", opened.entity_id)],
+        ..CopyOwner::default()
+    };
+    let id = &opened.sync_mutation_id;
+    store
+        .settle_belief_copy(CopyTable::Journal, &subject.bank, id, Some(&owner))
+        .expect("the owner of an earlier version");
     let mut letter = earlier_letter(
         &subject.bank,
         &opened.sync_mutation_id,
@@ -176,6 +186,59 @@ fn a_copy_with_the_keyed_owner_is_reached(
     }
     let after = kept.each_ref().map(|kept| all_copies(store, kms, kept));
     assert_eq!(after, before);
+}
+
+/// A copy stored after the start of an erasure read the copies, and before the
+/// erasure commits, is blanked with the others. The copy of another belief stays.
+fn a_copy_stored_while_an_erasure_starts_is_reached(
+    store: &(impl Store + SyncStore + ComplianceStore),
+    kms: &dyn DekProvider,
+) {
+    let engine = test_engine(store, store, "node-1", Some(kms), STAMP);
+    for sealed in [true, false] {
+        let [gone, kept] = [(); 2].map(|()| text_name(store));
+        record_owners_before_erasure(store, kms, &gone.id, || Ok(vec![paired_key()]))
+            .expect("start of an erasure");
+        for subject in [&gone, &kept] {
+            let opened = subject.change(ENTITY_KIND_BELIEF);
+            store_copy(store, kms, CopyTable::Journal, opened.clone(), sealed);
+            let sent = serde_json::to_string(&wire(&opened, sealed)).expect("envelope");
+            quarantine(
+                &engine,
+                &subject.bank,
+                &opened,
+                &sent,
+                "malformed",
+                "refused",
+            )
+            .expect("dead letter");
+            for row in store.journal_list_since(&subject.bank, 0, 5).expect("rows") {
+                let owner = format!("{:?}", row.copy_owner);
+                assert!(!owner.contains(&subject.marker), "{owner}");
+            }
+        }
+        let before = all_copies(store, kms, &kept);
+
+        gone.erase(store);
+
+        for left in all_copies(store, kms, &gone) {
+            assert!(left.contains("erased"), "sealed: {sealed}: {left}");
+            assert!(!left.contains(&gone.marker), "sealed: {sealed}: {left}");
+        }
+        assert_eq!(all_copies(store, kms, &kept), before);
+        assert!(before.iter().all(|copy| copy.contains(&kept.marker)));
+    }
+}
+
+#[test]
+fn an_erased_text_name_reaches_a_copy_stored_while_it_starts() {
+    let (store, kms) = fixture();
+    a_copy_stored_while_an_erasure_starts_is_reached(store.as_ref(), kms.as_ref());
+}
+
+#[test]
+fn postgres_an_erased_text_name_reaches_a_copy_stored_while_it_starts() {
+    on_postgres(|store, kms| a_copy_stored_while_an_erasure_starts_is_reached(store, kms));
 }
 
 /// The sync keys are read for a text name only while a copy needs one, and a key

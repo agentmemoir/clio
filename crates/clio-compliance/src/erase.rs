@@ -227,6 +227,25 @@ pub fn erase_request(args: &EraseArgs<'_>) -> Result<EraseOutcome, AmError> {
     erase_covered(args, &[args.ctx.bank.as_str().to_owned()], None)
 }
 
+/// Durably deny one key slot of the subject for `banks`: the slot of `bank`, or the
+/// shared one. `text_mark` is denied like the subject id, so the restore check finds
+/// an archived sync copy whose recorded owner holds only that mark.
+///
+/// # Errors
+/// A journal failure.
+pub(crate) fn deny(
+    args: &EraseArgs<'_>,
+    text_mark: Option<&str>,
+    bank: Option<&str>,
+    banks: &[String],
+) -> Result<(), AmError> {
+    for name in text_mark.into_iter().chain([args.subject_id]) {
+        let hash = sha256_hex(args.salt, name);
+        crate::erasure_journal::record_denial(args.journal_path, &hash, bank, banks)?;
+    }
+    Ok(())
+}
+
 /// Record the denial of one key slot, then erase it as the bank of `args` uses
 /// it. The caller has checked `args` and the bank name, and holds the journal's
 /// placement lock.
@@ -234,7 +253,7 @@ pub fn erase_request(args: &EraseArgs<'_>) -> Result<EraseOutcome, AmError> {
 /// The caller has asked [`ComplianceStore::check_erasure`] and
 /// [`ComplianceStore::check_found`] about the slot. The
 /// denial names the bank for a slot of that bank alone, and no bank for the
-/// shared slot. `banks` are the covered banks on the slot: the denial lists them,
+/// shared slot ([`deny`]). `banks` are the covered banks on the slot: the denial lists them,
 /// and the derived structures of each are refreshed. The store refuses the
 /// erasure when a bank outside `confirmed` is on the slot by then.
 ///
@@ -243,6 +262,7 @@ pub fn erase_request(args: &EraseArgs<'_>) -> Result<EraseOutcome, AmError> {
 pub(crate) fn erase_slot(
     args: &EraseArgs<'_>,
     slot: DeniedSlot<'_>,
+    text_mark: Option<&str>,
     banks: &[String],
     confirmed: Option<&[String]>,
 ) -> Result<EraseOutcome, AmError> {
@@ -262,8 +282,8 @@ pub(crate) fn erase_slot(
     };
     // Denial precedes key loss: the journal write fsyncs the file and its
     // directory, and a failure here aborts before `erase_subject` runs.
+    deny(args, text_mark, denied_bank, banks)?;
     let subject_hash = sha256_hex(args.salt, args.subject_id);
-    crate::erasure_journal::record_denial(args.journal_path, &subject_hash, denied_bank, banks)?;
     let mut key_destroyed = false;
     match args
         .store

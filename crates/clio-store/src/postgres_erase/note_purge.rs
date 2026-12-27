@@ -44,9 +44,10 @@ pub(crate) fn purge_notes(
     request_bank: &str,
 ) -> Result<(), AmError> {
     for (bank, notes) in notes_by_bank(erasure, request_bank) {
-        // Every erased row is updated, noted or not: a discard or flag still in
-        // flight holds its item row and takes no subject lock, so this waits
-        // for it and then sees both its column and its audit row.
+        // Every erased row is updated, noted or not. A write about an item of the
+        // erased subject has its subject lock and is over by now, but one about a
+        // derived item has the lock of another subject. It holds its item row, so
+        // this waits for it and then sees both its column and its audit row.
         for item_id in &notes.items {
             tx.execute(
                 "UPDATE items SET
