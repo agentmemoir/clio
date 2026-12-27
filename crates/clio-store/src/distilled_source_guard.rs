@@ -34,7 +34,7 @@ use crate::erased_item_note::item_is_erased_sqlite;
 use crate::migrate::{IntoAmError, now_iso};
 use crate::model::{AssocEdgeRecord, AssocKind};
 use crate::postgres_assoc::endpoint_subjects;
-use crate::postgres_subject_slot::{lock_subject_writes_tx, subject_is_shredded_postgres_tx};
+use crate::postgres_subject_slot::{lock_subject_set_tx, subject_is_shredded_postgres_tx};
 use clio_types::{AmError, ErrorCode};
 use std::collections::BTreeSet;
 
@@ -124,12 +124,11 @@ pub(crate) fn cite_sources_postgres(
 ) -> Result<(), AmError> {
     let ids = read_ids(record);
     let named: Vec<&str> = ids.iter().map(String::as_str).collect();
-    // The subject of a stored item never changes, so this read can name the
-    // locks before they are held.
-    let subjects = endpoint_subjects(tx, &named)?;
-    let mut locks: Vec<&str> = subjects.iter().map(String::as_str).collect();
-    locks.push(unit_subject);
-    lock_subject_writes_tx(tx, locks)?;
+    lock_subject_set_tx(tx, |tx| {
+        let mut subjects: BTreeSet<String> = endpoint_subjects(tx, &named)?.into_iter().collect();
+        subjects.insert(unit_subject.to_owned());
+        Ok(subjects)
+    })?;
     share_unit_writes(tx, &record.bank_id)?;
     let rows = tx
         .query(
