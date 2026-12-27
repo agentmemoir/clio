@@ -26,6 +26,7 @@
 //!
 //! Keep this module focused on the owner of a stored sync copy.
 
+use crate::erase_sync_copies::KIND_ASSOC;
 use crate::sync_store::{SyncDeadLetterRow, SyncJournalRow};
 use clio_types::AmError;
 use serde::{Deserialize, Serialize};
@@ -58,6 +59,15 @@ impl CopyOwner {
     /// records another one for it, so an erasure takes it as a copy of anyone.
     pub(crate) fn unreadable(column: Option<&str>) -> bool {
         column.is_some() && Self::decode(column).is_none()
+    }
+
+    /// Whether the copy of a `kind` change still has no known owner with this one
+    /// recorded, for an erasure and for a restore alike: a graph link names items,
+    /// and an item not stored here gives no subject. Another kind that names items
+    /// alone, such as the close of an item never stored here, has a known owner.
+    #[must_use]
+    pub fn is_link_without_subject(&self, kind: Option<&str>) -> bool {
+        kind == Some(KIND_ASSOC) && self.subjects.is_empty()
     }
 }
 

@@ -166,10 +166,12 @@ pub(crate) fn owner_unknown(owner: Option<&CopyOwner>, envelope_json: &str) -> b
     let Ok(envelope) = serde_json::from_str::<Value>(envelope_json) else {
         return owner.is_none();
     };
-    match envelope.get("entity_kind").and_then(Value::as_str) {
-        // A link names items, and an item not stored here gives no subject.
-        Some(KIND_ASSOC) => owner.is_none_or(|owner| owner.subjects.is_empty()),
-        _ if owner.is_some() => false,
+    let kind = envelope.get("entity_kind").and_then(Value::as_str);
+    if let Some(owner) = owner {
+        return owner.is_link_without_subject(kind);
+    }
+    match kind {
+        Some(KIND_ASSOC) => true,
         // The field is there, so the sender said whose triple it is, or that
         // it is no one's.
         Some(KIND_TRIPLE) => {

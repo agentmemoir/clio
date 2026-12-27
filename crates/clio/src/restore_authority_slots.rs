@@ -181,10 +181,10 @@ impl KeySlots {
         let mut unowned = BTreeSet::new();
         for [bank, owner, envelope] in rows {
             let envelope = envelope.unwrap_or_default();
-            let written_for = serde_json::from_str::<serde_json::Value>(&envelope)
-                .ok()
-                .and_then(|change| Some(change.get("bank")?.as_str()?.to_owned()));
-            let owned = known_owner(owner.as_deref());
+            let change = serde_json::from_str::<serde_json::Value>(&envelope).unwrap_or_default();
+            let text = |key: &str| change.get(key).and_then(serde_json::Value::as_str);
+            let written_for = text("bank").map(str::to_owned);
+            let owned = known_owner(owner.as_deref(), text("entity_kind"));
             let mut subjects = dead_letter_subjects(&envelope);
             if owned.is_none() && subjects.is_empty() && holds_content(&envelope) {
                 unowned.extend(bank.iter().chain(&written_for).cloned());
@@ -248,19 +248,20 @@ pub(super) fn holds_content(payload: &str) -> bool {
     !["", ERASED_SYNC_PAYLOAD, REFUSED_SYNC_PAYLOAD].contains(&payload)
 }
 
-/// The owner one row records, or `None` when it does not tell whose the copy is:
-/// it records none, or it names items alone, whose subject the node that stored
-/// the copy did not know.
-fn known_owner(column: Option<&str>) -> Option<CopyOwner> {
-    CopyOwner::decode(column).filter(|owner| !owner.subjects.is_empty() || owner.items.is_empty())
+/// The owner the row of one `kind` change records, or `None` when it does not tell
+/// whose the copy is: it records none, or the change is a graph link with no known
+/// subject ([`CopyOwner::is_link_without_subject`]).
+fn known_owner(column: Option<&str>, kind: Option<&str>) -> Option<CopyOwner> {
+    CopyOwner::decode(column).filter(|owner| !owner.is_link_without_subject(kind))
 }
 
 /// The bank of one journal row that holds content, when [`known_owner`] gives no
 /// owner. The columns are the bank id, the owner, and the kind of the change; a
 /// persona or tombstone change has no subject to record.
 pub(super) fn unowned_bank([bank, owner, kind]: [Option<String>; 3]) -> Option<String> {
-    let ownerless = ["persona", "tombstone_meta"].contains(&kind.as_deref()?);
-    bank.filter(|_| !ownerless && known_owner(owner.as_deref()).is_none())
+    let kind = kind?;
+    let ownerless = ["persona", "tombstone_meta"].contains(&kind.as_str());
+    bank.filter(|_| !ownerless && known_owner(owner.as_deref(), Some(&kind)).is_none())
 }
 
 #[cfg(test)]
