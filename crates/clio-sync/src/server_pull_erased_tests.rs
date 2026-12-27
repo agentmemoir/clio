@@ -23,7 +23,7 @@
 use super::assemble_page;
 use crate::client::client_tests::{item, paired_cfg, serve, sqlite};
 use crate::client::{SyncClientConfig, push};
-use crate::credential_fixtures::secret;
+use crate::credential_fixtures::unique_name;
 use clio_store::shared_slot_test_support::on_shared_slot;
 use clio_store::{
     ComplianceStore, DekProvider, ERASED_SYNC_PAYLOAD, LocalDevKms, PostgresStore, SqliteStore,
@@ -69,18 +69,22 @@ fn sync_goes_on_after_a_shared_erasure<S: Store + SyncStore + ComplianceStore + 
     kms: &dyn DekProvider,
     sql: impl Fn(&str),
 ) {
-    let (erased, live, subject) = (secret("bank"), secret("bank"), secret("subject"));
+    let (erased, live, subject) = (
+        unique_name("bank"),
+        unique_name("bank"),
+        unique_name("subject"),
+    );
     let bank = live.as_str();
     let create = |bank: &str, id: &str| {
-        let item = item(bank, &format!("{id}-{}", secret("")), &subject, STAMP, "g");
+        let item = item(bank, &unique_name(id), &subject, STAMP, "g");
         store.create_memory_item(&item, "seed").expect("create");
         item.id
     };
     sql(&on_shared_slot(&[&erased, bank], &subject));
     create(&erased, "a-other");
     let old_item = create(bank, "z-old");
-    let old = sealed_row(kms, bank, &secret("m-old"), &subject);
-    let late = sealed_row(kms, bank, &secret("m-late"), &subject);
+    let old = sealed_row(kms, bank, &unique_name("m-old"), &subject);
+    let late = sealed_row(kms, bank, &unique_name("m-late"), &subject);
     store.journal_append(&old).expect("append");
 
     let slot = subject_bank_slot(kms, bank, &subject).expect("slot");
@@ -90,12 +94,12 @@ fn sync_goes_on_after_a_shared_erasure<S: Store + SyncStore + ComplianceStore + 
          WHERE bank_id = '{bank}' AND subject_id = '{subject}'"
     ));
     let new_item = create(bank, "a-new");
-    let kept = sealed_row(kms, bank, &secret("m-kept"), &slot);
+    let kept = sealed_row(kms, bank, &unique_name("m-kept"), &slot);
     store
         .erase_subject(&SubjectEraseSpec {
             bank_id: &erased,
             subject_id: &subject,
-            request_id: &secret("request"),
+            request_id: &unique_name("request"),
             legal_basis: "GDPR_ART_17",
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: STAMP,
