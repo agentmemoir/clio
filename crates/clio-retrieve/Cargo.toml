@@ -16,5 +16,10 @@ jiff = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+[dev-dependencies]
+# The Postgres suite routes its configured-URL gate through the store's
+# test-support seam, which only a dev-dependency turns on.
+clio-store = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true

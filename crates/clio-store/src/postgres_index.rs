@@ -30,13 +30,15 @@
 
 use crate::erased_row_guard::{holds_live_item_postgres, item_not_found};
 use crate::index_store::{
-    IndexStore, domain_predicate, encode_lexical_document, encode_lexical_query, require_bank,
+    IndexStore, candidate_predicate, domain_predicate, encode_lexical_document,
+    encode_lexical_query, require_bank,
 };
 use crate::migrate::{IntoAmError, now_iso};
 use crate::model::{IndexCoverage, IndexJob, KnnHit, SearchHit};
 use crate::postgres::PostgresStore;
-use clio_types::{AmError, ErrorCode, SearchDomain};
+use clio_types::{AmError, ErrorCode, SearchDomain, TimeAxis};
 use pgvector::Vector;
+use postgres::types::ToSql;
 
 impl PostgresStore {
     /// Durable idempotent enqueue used by the item write paths (outbox).
@@ -81,11 +83,9 @@ pub(crate) fn enqueue_index_pending_tx(
     Ok(row.get(0))
 }
 
-/// Current-belief visibility shared by both search legs and the raw KNN:
-/// not discarded, the current transaction belief (`tx_until IS NULL`), not
-/// archived.
-pub(crate) const VISIBLE: &str =
-    "items.discarded_at IS NULL AND items.tx_until IS NULL AND items.archived_at IS NULL";
+/// The `as_of` instant of both search legs, after their three own parameters.
+/// Byte order, the order of recall's per-candidate check, not the database's.
+const INSTANT: &str = "$4::text COLLATE \"C\"";
 
 fn index_job(row: &postgres::Row) -> IndexJob {
     IndexJob {
@@ -130,12 +130,13 @@ impl IndexStore for PostgresStore {
         Ok(n > 0)
     }
 
-    fn lexical_search(
+    fn lexical_search_as_of(
         &self,
         bank_id: &str,
         query: &str,
         domains: &[SearchDomain],
         limit: usize,
+        as_of: Option<(TimeAxis, &str)>,
     ) -> Result<Vec<SearchHit>, AmError> {
         require_bank(bank_id)?;
         if query.trim().is_empty() {
@@ -169,25 +170,27 @@ impl IndexStore for PostgresStore {
             return Ok(vec![]);
         }
         let dom = domain_predicate(domains);
+        let visible = candidate_predicate(as_of.map(|(axis, _)| (axis, INSTANT)));
         let sql = format!(
             "WITH q AS (SELECT websearch_to_tsquery('simple', $2) AS tsq)
              SELECT items.id, ts_rank_cd(items.content_tsv, q.tsq) AS score
              FROM items, q
              WHERE items.bank_id = $1
                AND items.content_tsv @@ q.tsq
-               AND items.discarded_at IS NULL AND items.tx_until IS NULL
-               AND items.archived_at IS NULL
+               AND {visible}
                AND {dom}
              ORDER BY score DESC
              LIMIT $3"
         );
+        let instant = as_of.map(|(_, instant)| instant);
         let mut fetch = limit.max(1);
         loop {
             let rows = self.with_client(|client| {
                 let stmt = client.prepare(&sql).am("lexical prepare")?;
-                let mapped = client
-                    .query(&stmt, &[&bank_id, &encoded_query, &(fetch as i64)])
-                    .am("lexical query")?;
+                let fetch = fetch as i64;
+                let mut params: Vec<&(dyn ToSql + Sync)> = vec![&bank_id, &encoded_query, &fetch];
+                params.extend(instant.as_ref().map(|t| t as &(dyn ToSql + Sync)));
+                let mapped = client.query(&stmt, &params).am("lexical query")?;
                 let mut rows = Vec::new();
                 for row in mapped {
                     rows.push((row.get::<_, String>(0), f64::from(row.get::<_, f32>(1))));
@@ -209,12 +212,13 @@ impl IndexStore for PostgresStore {
         }
     }
 
-    fn dense_search(
+    fn dense_search_as_of(
         &self,
         bank_id: &str,
         query: &[f32],
         domains: &[SearchDomain],
         limit: usize,
+        as_of: Option<(TimeAxis, &str)>,
     ) -> Result<Vec<KnnHit>, AmError> {
         require_bank(bank_id)?;
         if limit == 0 {
@@ -224,25 +228,28 @@ impl IndexStore for PostgresStore {
         // Repeat the halfvec cast in ORDER BY for widths above the plain vector
         // index limit, or the expression index is not used (sequential scan).
         let distance = crate::postgres::distance_expr(self.space(), "e");
+        let visible = candidate_predicate(as_of.map(|(axis, _)| (axis, INSTANT)));
         let sql = format!(
             "SELECT e.item_id, ({distance}) AS distance
              FROM item_embeddings e
              JOIN items ON items.id = e.item_id AND items.bank_id = e.bank_id
              WHERE e.bank_id = $2
-               AND {VISIBLE}
+               AND {visible}
                AND {dom}
              ORDER BY {distance}
              LIMIT $3"
         );
         let embedding = Vector::from(query.to_vec());
         self.validate_dims(query)?;
+        let instant = as_of.map(|(_, instant)| instant);
         let mut fetch = limit.max(1);
         loop {
             let rows = self.with_client(|client| {
                 let stmt = client.prepare(&sql).am("dense prepare")?;
-                let mapped = client
-                    .query(&stmt, &[&embedding, &bank_id, &(fetch as i64)])
-                    .am("dense query")?;
+                let fetch = fetch as i64;
+                let mut params: Vec<&(dyn ToSql + Sync)> = vec![&embedding, &bank_id, &fetch];
+                params.extend(instant.as_ref().map(|t| t as &(dyn ToSql + Sync)));
+                let mapped = client.query(&stmt, &params).am("dense query")?;
                 let mut rows = Vec::new();
                 for row in mapped {
                     rows.push(KnnHit {

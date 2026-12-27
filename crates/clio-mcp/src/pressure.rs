@@ -184,7 +184,7 @@ pub(crate) fn stale_units(state: &McpState, bank: &str) -> Value {
     })
 }
 
-/// Archive-candidate count and whether the scan budget cut the scan short.
+/// Archive-candidate count and whether the scan missed rows.
 ///
 /// Source: `clio_hygiene::hygiene_audit`, run twice over the same bounded row
 /// prefix: once at [`ARCHIVE_BAND_MIN_SCORE`] (every archive- or discard-band
@@ -285,6 +285,10 @@ fn trigger_pressure_value(counts: PressureCounts) -> Value {
 #[cfg(test)]
 #[path = "pressure_tests.rs"]
 mod pressure_tests;
+
+#[cfg(test)]
+#[path = "pressure_partial_scan_tests.rs"]
+mod pressure_partial_scan_tests;
 
 #[cfg(test)]
 #[path = "pressure_failing_store_tests.rs"]

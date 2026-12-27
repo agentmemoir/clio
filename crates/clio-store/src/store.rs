@@ -354,15 +354,15 @@ pub trait Store:
     /// interval end is absent or after `start`. An open-ended item whose interval started before
     /// the window therefore matches: it was still true inside the window.
     ///
-    /// The query's SQL pre-filters four clauses: bank scope, current transaction belief
-    /// (`tx_until IS NULL`), not discarded, and not archived. The shared candidate fetch then
-    /// applies the request's domains, the `as_of`/`time_axis` point filter, and a re-probe of
-    /// the archive marker, so this query is candidates only, never a final answer.
+    /// The query's SQL pre-filters bank scope, not discarded, not archived, and the belief: the
+    /// current transaction belief (`tx_until IS NULL`), or with `as_of` every row, closed ones
+    /// included, whose interval on `axis` holds that instant. The shared candidate fetch then
+    /// applies the request's domains, the point filter, and a re-probe of the archive marker.
     ///
-    /// On `TimeAxis::Transaction` the current-belief clause subsumes the start disjunction: a
-    /// candidate needs `tx_from` before the window end and `tx_until` absent, so the window start
-    /// bound is inert on this axis. The valid axis keeps the full two-bound overlap. Bounds are
-    /// compared as ISO-8601 text, the same convention the store writes.
+    /// Without `as_of` on `TimeAxis::Transaction` the current-belief clause subsumes the start
+    /// disjunction: a candidate needs `tx_from` before the window end and `tx_until` absent, so
+    /// the window start bound is inert there. Bounds compare as ISO-8601 text, as the store
+    /// writes it.
     ///
     /// Returns ids only: never content, scores, or DEK material.
     ///
@@ -376,6 +376,7 @@ pub trait Store:
         start: &str,
         end: &str,
         limit: usize,
+        as_of: Option<&str>,
     ) -> Result<Vec<String>, AmError>;
 
     /// Metadata-only item listing for the memory inspector.

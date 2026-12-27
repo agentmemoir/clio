@@ -194,7 +194,7 @@ pub(crate) fn put_stable_entry_tx(
             &[&slot, &dek_ref, &ts],
         )
         .am("subject_keys upsert")?;
-    crate::item_persist::check_subject_reactivation(sk_rows, slot)?;
+    crate::item_persist::check_subject_reactivation(sk_rows)?;
     close_open_stable(tx, &entry.bank_id, &entry.key, &entry.as_of, &ts)?;
     map_persona_insert(
         tx.execute(

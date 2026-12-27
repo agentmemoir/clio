@@ -381,6 +381,8 @@ mod erase_notes_fixtures;
 #[cfg(test)]
 mod erase_test_support;
 #[cfg(test)]
+mod erased_subject_message_tests;
+#[cfg(test)]
 mod index_queue_tests;
 mod journal_seal;
 mod late_copy;

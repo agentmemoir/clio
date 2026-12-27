@@ -178,20 +178,17 @@ pub(crate) fn content_format_mismatch() -> AmError {
 /// A non-fail-closed DEK provider must never be able to reopen the subject at
 /// the storage layer, so every `subject_keys` upsert keeps `shredded_at` set
 /// and reports zero rows for a shredded subject — mapped here.
-pub(crate) fn shredded_subject_err(subject_id: &str) -> AmError {
+pub(crate) fn shredded_subject_err() -> AmError {
     AmError::new(
         ErrorCode::ErasedSubject,
-        format!(
-            "subject `{subject_id}` was crypto-shredded (erasure); \
-             writes that reactivate it are refused"
-        ),
+        "the subject was crypto-shredded (erasure); writes that reactivate it are refused",
     )
 }
 
 /// Refuse a `subject_keys` upsert that was suppressed by the shred guard.
-pub(crate) fn check_subject_reactivation(updated: u64, subject_id: &str) -> Result<(), AmError> {
+pub(crate) fn check_subject_reactivation(updated: u64) -> Result<(), AmError> {
     if updated == 0 {
-        return Err(shredded_subject_err(subject_id));
+        return Err(shredded_subject_err());
     }
     Ok(())
 }

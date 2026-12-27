@@ -267,7 +267,7 @@ fn lifecycle_identity_inspect_window_archive_and_discard() {
     assert_eq!(store.count_items(&filter).unwrap(), 1);
 
     let (start, end) = ("2025-12-31T00:00:00Z", "2026-12-31T00:00:00Z");
-    let window = store.item_ids_in_window(&bank, TimeAxis::Valid, start, end, 10);
+    let window = store.item_ids_in_window(&bank, TimeAxis::Valid, start, end, 10, None);
     assert_eq!(window.unwrap(), vec![id.clone()]);
 
     let archived_at = "2026-01-02T00:00:00Z";

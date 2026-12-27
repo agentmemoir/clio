@@ -94,7 +94,7 @@ impl Store for CountingStore {
         get_item_identity(bank_id: &str, item_id: &str) -> Result<Option<ItemIdentity>, AmError>;
         discard_item(bank_id: &str, item_id: &str, reason: &str, discarded_at: &str, actor: &str) -> Result<ItemIdentity, AmError>;
         item_is_archived(bank_id: &str, item_id: &str) -> Result<bool, AmError>;
-        item_ids_in_window(bank_id: &str, axis: TimeAxis, start: &str, end: &str, limit: usize) -> Result<Vec<String>, AmError>;
+        item_ids_in_window(bank_id: &str, axis: TimeAxis, start: &str, end: &str, limit: usize, as_of: Option<&str>) -> Result<Vec<String>, AmError>;
         inspect_items(filter: &ItemInspectFilter) -> Result<Vec<ItemInspectRow>, AmError>;
         count_items(filter: &ItemInspectFilter) -> Result<usize, AmError>;
         correct_item(spec: &CorrectionSpec) -> Result<CorrectionOutcome, AmError>;
