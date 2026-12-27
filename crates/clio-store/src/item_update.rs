@@ -23,7 +23,7 @@
 //!
 //! Keep this module focused on the item update transaction body.
 
-use crate::item_persist::source_type_sql;
+use crate::item_persist::{refuse_purged_content, source_type_sql};
 use crate::migrate::{IntoAmError, now_iso, refuse_close_before_start};
 use crate::postgres_subject_slot::subject_is_shredded_postgres_tx;
 use clio_types::{AmError, ErrorCode, MemoryItem};
@@ -100,13 +100,15 @@ pub(crate) fn update_memory_item_sqlite_tx(
     if crate::subject_slot::subject_is_shredded_sqlite(tx, &item.bank_id, &stored)? {
         return Err(crate::item_persist::shredded_subject_err(&stored));
     }
-    let (valid_from, valid_until): (String, Option<String>) = tx
+    let (valid_from, valid_until, content): (String, Option<String>, Option<String>) = tx
         .query_row(
-            "SELECT valid_from, valid_until FROM items WHERE id = ?1 AND bank_id = ?2",
+            "SELECT valid_from, valid_until, content_ciphertext FROM items
+             WHERE id = ?1 AND bank_id = ?2",
             params![item.id, item.bank_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
-        .am("valid time lookup")?;
+        .am("stored row lookup")?;
+    refuse_purged_content(content.as_deref())?;
     refuse_reversed_close(item, &valid_from, valid_until.as_deref())?;
     let n = tx
         .execute(
@@ -202,12 +204,16 @@ pub(crate) fn update_memory_item_postgres_tx(
     if subject_is_shredded_postgres_tx(tx, &item.bank_id, &stored)? {
         return Err(crate::item_persist::shredded_subject_err(&stored));
     }
+    // An erasure of another subject purges this row under a row lock only, so
+    // the row is locked before its content is read.
     let row = tx
         .query_one(
-            "SELECT valid_from, valid_until FROM items WHERE id = $1 AND bank_id = $2",
+            "SELECT valid_from, valid_until, content_ciphertext FROM items
+             WHERE id = $1 AND bank_id = $2 FOR UPDATE",
             &[&item.id, &item.bank_id],
         )
-        .am("valid time lookup")?;
+        .am("stored row lookup")?;
+    refuse_purged_content(row.get(2))?;
     refuse_reversed_close(item, row.get(0), row.get::<_, Option<&str>>(1))?;
     let n = tx
         .execute(

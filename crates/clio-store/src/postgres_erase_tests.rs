@@ -300,6 +300,7 @@ fn postgres_erasure_reads_the_subjects_rows_and_refuses_a_subject_with_none() {
     let other_bank = unique("pg-read-other-bank");
     let banks = store.erase_bank_set(&other_bank, &subject).unwrap();
     assert!(banks.contains(&bank) && banks.contains(&other_bank));
+    store.check_found(&bank, &subject, &bank).unwrap();
 
     let outcome = store
         .erase_subject(&spec(&bank, &subject, &request))
@@ -311,6 +312,8 @@ fn postgres_erasure_reads_the_subjects_rows_and_refuses_a_subject_with_none() {
     assert_eq!(read.len(), outcome.tombstones_written);
     assert!(store.list_tombstones(&bank).unwrap().len() >= read.len());
     let none = unique("pg-read-nobody");
+    let asked = store.check_found(&bank, &none, &bank).unwrap_err();
+    assert_eq!(asked.code, ErrorCode::NotFound);
     let err = store
         .erase_subject(&spec(&bank, &none, &unique("pg-read-req")))
         .unwrap_err();
