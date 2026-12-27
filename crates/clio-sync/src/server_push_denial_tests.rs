@@ -410,7 +410,7 @@ fn a_pulled_denied_subject_is_refused_while_a_clear_row_in_the_batch_applies() {
         "the denied row writes no content"
     );
     assert_eq!(
-        cfg.sync.dead_letter_status("m-held").unwrap(),
+        cfg.sync.dead_letter_status("b-a", "m-held").unwrap(),
         Some(DeadLetterStatus::Open),
         "the denied row is dead-lettered"
     );

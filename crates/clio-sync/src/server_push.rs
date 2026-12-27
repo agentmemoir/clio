@@ -161,13 +161,12 @@ fn refuse(
 ///
 /// A row sealed under this peer's key is opened here, so the subject guard and
 /// the apply effects see the payload the writer sealed, while the journal keeps
-/// relaying that same sealed row to every reader downstream.
-#[allow(clippy::too_many_arguments)]
+/// relaying that same sealed row to every reader downstream. A refusal here is
+/// kept in the mutation's own bank, where the apply path looks for a discard.
 fn apply_and_record(
     engine: &ApplyEngine<'_>,
     options: &ServeOptions,
     auth: &AuthOutcome,
-    bank: &str,
     m: &SyncMutation,
     accepted: &mut Vec<String>,
     rejected: &mut Vec<String>,
@@ -191,7 +190,7 @@ fn apply_and_record(
             )?,
             Err(reason) => {
                 let malformed = crate::protocol::REASON_MALFORMED;
-                return refuse(engine, bank, m, malformed, &reason, rejected);
+                return refuse(engine, &m.bank, m, malformed, &reason, rejected);
             }
         },
         None => apply_mutation_guarded_relaying(
@@ -220,7 +219,7 @@ fn apply_and_record(
             accepted.push(m.sync_mutation_id.clone());
         }
         ApplyOutcome::Stale => {
-            crate::apply::quarantine_stale(engine, bank, m, REFUSED_SYNC_PAYLOAD)?;
+            crate::apply::quarantine_stale(engine, &m.bank, m, REFUSED_SYNC_PAYLOAD)?;
             rejected.push(m.sync_mutation_id.clone());
         }
         ApplyOutcome::DeadLettered { .. } => rejected.push(m.sync_mutation_id.clone()),
@@ -403,7 +402,6 @@ pub(crate) fn handle_push(
             &engine,
             options,
             auth,
-            &bank,
             &m,
             &mut accepted,
             &mut rejected,

@@ -50,7 +50,7 @@ The inventory is not empty. All 86 bound tools already return a JSON object insi
 | `sync_push` | `transfer` — `sync_transfer.rs:57` | hand-built object | by hand |
 | `sync_pull` | `transfer` — `sync_transfer.rs:57` | hand-built object | by hand |
 | `sync_serve` | `sync_serve_with` — `sync_tools.rs:210` | hand-built object | by hand |
-| `sync_ack_skip` | `ack_skip_tool` — `sync_ack.rs:76` | hand-built object | by hand |
+| `sync_ack_skip` | `ack_skip_tool` — `sync_ack.rs:83` | hand-built object | by hand |
 | `retention_profile_set` | `profile_set` — `retention_tools.rs:97` | hand-built object | by hand |
 | `config_set` | `dispatch_write` — `config_tools.rs:51` (arm `:56`) | typed struct | direct |
 | `config_profile_apply` | `dispatch_write` — `config_tools.rs:51` (arm `:62`) | typed struct | direct |

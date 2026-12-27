@@ -8,7 +8,8 @@
 //! ## Owns
 //! - Coverage for `validate_subject_id`, `validate_erasure_subject_id`,
 //!   `validate_key_slot`, `bank_key_slot`, `names_bank_slot`,
-//!   `subject_bank_key_slot`, and `names_subject_bank_slot`
+//!   `subject_bank_key_slot`, `names_subject_bank_slot`, and
+//!   `subject_bank_slot_pair`
 //!
 //! ## Does not own
 //! - The records that call it (their own tests)
@@ -19,8 +20,8 @@
 
 use super::{
     BANK_KEY_SLOT_PREFIX, BLIND_INDEX_KEY_SUBJECT, SUBJECT_BANK_KEY_SLOT_PREFIX, bank_key_slot,
-    names_bank_slot, names_subject_bank_slot, subject_bank_key_slot, validate_erasure_subject_id,
-    validate_key_slot, validate_subject_id,
+    names_bank_slot, names_subject_bank_slot, subject_bank_key_slot, subject_bank_slot_pair,
+    validate_erasure_subject_id, validate_key_slot, validate_subject_id,
 };
 use crate::ErrorCode;
 
@@ -158,6 +159,37 @@ fn only_a_slot_with_the_store_tag_names_its_pair_slot() {
         "alice".to_owned(),
     ] {
         assert!(!names_subject_bank_slot("t1", &other), "{other:?}");
+    }
+}
+
+/// A slot name gives its bank and subject under any store's tag, while an id that
+/// only starts with the prefix gives none.
+#[test]
+fn a_pair_slot_name_gives_its_bank_and_subject() {
+    let pair = Some(("bank:a", "alice:b"));
+    let own = subject_bank_key_slot("t1", "bank:a", "alice:b");
+    for tag in [None, Some("t1"), Some("t2")] {
+        assert_eq!(subject_bank_slot_pair(tag, &own), pair, "{tag:?}");
+    }
+    let shouted = own.replace(
+        SUBJECT_BANK_KEY_SLOT_PREFIX,
+        &SUBJECT_BANK_KEY_SLOT_PREFIX.to_uppercase(),
+    );
+    assert_eq!(subject_bank_slot_pair(None, &shouted), pair);
+    // Only the store's own tag tells where a tag with a colon, or a blank one,
+    // ends.
+    for tag in ["t:x", ""] {
+        let slot = subject_bank_key_slot(tag, "bank:a", "alice:b");
+        assert_eq!(subject_bank_slot_pair(Some(tag), &slot), pair, "{tag:?}");
+        assert_eq!(subject_bank_slot_pair(None, &slot), None, "{tag:?}");
+    }
+    for other in [
+        bank_key_slot("t1", "bank-a"),
+        SUBJECT_BANK_KEY_SLOT_PREFIX.to_owned() + "bank-a",
+        SUBJECT_BANK_KEY_SLOT_PREFIX.to_owned() + "t1:1:bank: ",
+        "alice".to_owned(),
+    ] {
+        assert_eq!(subject_bank_slot_pair(None, &other), None, "{other:?}");
     }
 }
 

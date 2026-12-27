@@ -175,13 +175,18 @@ pub fn bidirectional_with_denial(
     Ok(out)
 }
 
-/// Operator ack-skip for one permanently rejected mutation.
+/// Operator ack-skip for one permanently rejected mutation of one bank.
 /// After the ack the `pull_cursor` may advance past that id.
 ///
 /// # Errors
 /// Storage failures.
-pub fn ack_skip(cfg: &SyncClientConfig, sync_mutation_id: &str, at: &str) -> Result<bool, AmError> {
-    cfg.sync.dead_letter_ack_skip(sync_mutation_id, at)
+pub fn ack_skip(
+    cfg: &SyncClientConfig,
+    bank: &str,
+    sync_mutation_id: &str,
+    at: &str,
+) -> Result<bool, AmError> {
+    cfg.sync.dead_letter_ack_skip(bank, sync_mutation_id, at)
 }
 
 /// Masked status report (device id, cursors, pending counts, endpoint, auth

@@ -46,7 +46,7 @@ pub(crate) fn decrypt_for_apply(
 ) -> Result<Option<SyncMutation>, AmError> {
     if cfg
         .sync
-        .dead_letter_status(&m.sync_mutation_id)?
+        .dead_letter_status(&m.bank, &m.sync_mutation_id)?
         .is_some_and(|status| status == DeadLetterStatus::AckedSkip)
     {
         return Ok(Some(m.clone()));

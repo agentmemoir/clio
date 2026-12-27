@@ -203,21 +203,21 @@ fn dead_letter_list_and_ack_skip_move_rows_between_statuses() {
 
     assert!(
         !store
-            .dead_letter_ack_skip("mut-unknown", "2026-01-03T00:00:00Z")
+            .dead_letter_ack_skip("b1", "mut-unknown", "2026-01-03T00:00:00Z")
             .expect("ack")
     );
     assert!(
         store
-            .dead_letter_ack_skip("mut-a", "2026-01-03T00:00:00Z")
+            .dead_letter_ack_skip("b1", "mut-a", "2026-01-03T00:00:00Z")
             .expect("ack")
     );
     assert!(
         !store
-            .dead_letter_ack_skip("mut-a", "2026-01-04T00:00:00Z")
+            .dead_letter_ack_skip("b1", "mut-a", "2026-01-04T00:00:00Z")
             .expect("ack is one-shot")
     );
     assert_eq!(
-        store.dead_letter_status("mut-a").expect("status"),
+        store.dead_letter_status("b1", "mut-a").expect("status"),
         Some(DeadLetterStatus::AckedSkip)
     );
     let acked = store
@@ -319,14 +319,14 @@ fn dead_letter_reopen_keeps_an_acked_row_acked() {
         .expect("open");
     assert!(
         store
-            .dead_letter_ack_skip("mut-acked", "2026-01-02T00:00:00Z")
+            .dead_letter_ack_skip("b1", "mut-acked", "2026-01-02T00:00:00Z")
             .expect("ack")
     );
     store
         .dead_letter_open(&dlq("mut-acked", "2026-01-03T00:00:00Z"))
         .expect("reopen");
     assert_eq!(
-        store.dead_letter_status("mut-acked").expect("status"),
+        store.dead_letter_status("b1", "mut-acked").expect("status"),
         Some(DeadLetterStatus::AckedSkip),
         "a redelivery must not reopen an acked row"
     );
@@ -363,9 +363,9 @@ fn journal_page_since_stops_after_the_row_that_reaches_the_byte_budget() {
     assert_eq!(s.journal_list_since("b1", 0, 10).expect("list").len(), 4);
 }
 
-/// The ack probe answers for an open dead letter in its own bank only.
+/// The ack probe names the banks that hold an open dead letter only.
 #[test]
-fn dead_letter_open_in_bank_matches_bank_and_open_status() {
+fn dead_letter_open_banks_matches_id_and_open_status() {
     let s = store();
     s.dead_letter_open(&SyncDeadLetterRow {
         sync_mutation_id: "m1".into(),
@@ -380,10 +380,10 @@ fn dead_letter_open_in_bank_matches_bank_and_open_status() {
         copy_owner: None,
     })
     .expect("open");
-    assert!(s.dead_letter_open_in_bank("b1", "m1").expect("probe"));
-    assert!(!s.dead_letter_open_in_bank("b2", "m1").expect("probe"));
-    assert!(!s.dead_letter_open_in_bank("b1", "m2").expect("probe"));
-    s.dead_letter_ack_skip("m1", "2026-01-02T00:00:00Z")
+    let banks = |id: &str| s.dead_letter_open_banks(id).expect("probe");
+    assert_eq!(banks("m1"), ["b1"]);
+    assert_eq!(banks("m2"), [""; 0]);
+    s.dead_letter_ack_skip("b1", "m1", "2026-01-02T00:00:00Z")
         .expect("ack");
-    assert!(!s.dead_letter_open_in_bank("b1", "m1").expect("probe"));
+    assert_eq!(banks("m1"), [""; 0]);
 }

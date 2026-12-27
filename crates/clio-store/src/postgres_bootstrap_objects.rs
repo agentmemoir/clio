@@ -151,8 +151,9 @@ pub(crate) fn declared_index_names(space: &EmbeddingSpace) -> Vec<String> {
     names
 }
 
-/// Trigger names the bootstrap declares: those the migrate DDL names, and one
-/// bank registration trigger per bank-scoped table.
+/// Trigger names the bootstrap declares: those the migrate DDL names, one
+/// bank registration trigger per bank-scoped table, and one store gate trigger
+/// per gated table.
 pub(crate) fn declared_trigger_names() -> Vec<String> {
     let mut names: Vec<String> = MIGRATE_SQL
         .iter()
@@ -163,6 +164,7 @@ pub(crate) fn declared_trigger_names() -> Vec<String> {
             .iter()
             .map(|table| format!("clio_register_bank_{table}")),
     );
+    names.extend(crate::store_gate::tables().map(crate::store_gate::trigger_name));
     names
 }
 

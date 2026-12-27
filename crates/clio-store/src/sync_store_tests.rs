@@ -173,16 +173,16 @@ fn dead_letters_open_reopen_and_ack_skip() {
 
     // Unknown id does not ack.
     assert!(
-        !s.dead_letter_ack_skip("mut-unknown", "2026-01-03T00:00:00Z")
+        !s.dead_letter_ack_skip("b1", "mut-unknown", "2026-01-03T00:00:00Z")
             .expect("ack")
     );
     assert!(
-        s.dead_letter_ack_skip("mut-poison", "2026-01-03T00:00:00Z")
+        s.dead_letter_ack_skip("b1", "mut-poison", "2026-01-03T00:00:00Z")
             .expect("ack")
     );
     // Ack is one-shot: second ack on an already-acked row reports false.
     assert!(
-        !s.dead_letter_ack_skip("mut-poison", "2026-01-04T00:00:00Z")
+        !s.dead_letter_ack_skip("b1", "mut-poison", "2026-01-04T00:00:00Z")
             .expect("ack")
     );
     assert_eq!(
@@ -215,18 +215,21 @@ fn dlq_row(id: &str) -> SyncDeadLetterRow {
 fn dead_letter_status_and_shredded_probe_read_back() {
     let s = store();
     // No dead-letter row yet for an unknown id.
-    assert_eq!(s.dead_letter_status("mut-none").expect("status"), None);
+    assert_eq!(
+        s.dead_letter_status("b1", "mut-none").expect("status"),
+        None
+    );
     s.dead_letter_open(&dlq_row("mut-poison")).expect("open");
     assert_eq!(
-        s.dead_letter_status("mut-poison").expect("status"),
+        s.dead_letter_status("b1", "mut-poison").expect("status"),
         Some(DeadLetterStatus::Open)
     );
     assert!(
-        s.dead_letter_ack_skip("mut-poison", "2026-01-03T00:00:00Z")
+        s.dead_letter_ack_skip("b1", "mut-poison", "2026-01-03T00:00:00Z")
             .expect("ack")
     );
     assert_eq!(
-        s.dead_letter_status("mut-poison").expect("status"),
+        s.dead_letter_status("b1", "mut-poison").expect("status"),
         Some(DeadLetterStatus::AckedSkip)
     );
     // Shredded-subject fail-closed probe.

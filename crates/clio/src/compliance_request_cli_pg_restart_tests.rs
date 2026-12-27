@@ -23,6 +23,7 @@
 //! private schema it owns. Never compiled into production builds.
 
 use super::{CliIo, run_with_state};
+use crate::cli_error::EXIT_OPERATIONAL;
 use crate::cli_read_test_support::{json_of, tokens};
 use clio_mcp::runtime::{McpOpenOptions, McpState};
 use clio_store::{
@@ -261,10 +262,12 @@ fn fail_start_and_retry(state: &Arc<McpState>, request: &str, item: &str) -> Vec
         ],
         state,
     );
-    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
-    let stopped = json_of(&out);
-    assert!(stopped["unfinished_reason"].is_string(), "{stopped}");
-    assert_eq!(stopped["erased_banks"], json!([BANK]), "{stopped}");
+    assert_eq!(code, ExitCode::from(EXIT_OPERATIONAL), "{out}{err}");
+    let stopped = json_of(&err);
+    assert_eq!(stopped["ok"], json!(false), "{stopped}");
+    assert_eq!(stopped["code"], json!("internal"), "{stopped}");
+    let message = stopped["message"].as_str().unwrap_or_default();
+    assert!(message.contains("the erasure is not finished"), "{stopped}");
     state.events.pending_actions().expect("pending")
 }
 

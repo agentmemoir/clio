@@ -27,6 +27,7 @@
 //! Keep this module focused on SQLite derivation-record persistence.
 
 use crate::distilled_evidence::{decode_evidence, encode_evidence};
+use crate::distilled_referrers::removed_detail;
 use crate::distilled_revision::{revision_prior_id, snapshot_projection, validate_revision};
 use crate::distilled_unit::{
     DistilledUnitRecord, decode_source_ids, encode_source_ids, record_version_from_i64,
@@ -266,6 +267,7 @@ impl SqliteStore {
         require_actor(actor)?;
         self.with_conn(|conn| {
             let tx = begin_subject_write(conn, "distilled unit commit begin")?;
+            crate::distilled_source_guard::cite_sources_sqlite(&tx, record)?;
             let key = self.subject_key(&tx, &item.bank_id, &item.subject_id)?;
             let cipher = seal_dual(self.kms().as_ref(), &item.id, &key.slot, item)?;
             create_memory_item_tx(&tx, item, &cipher, &key.dek_ref, actor)?;
@@ -310,6 +312,7 @@ impl SqliteStore {
         let ts = record.distilled_at.clone();
         self.with_conn(|conn| {
             let tx = begin_subject_write(conn, "distilled revision begin")?;
+            crate::distilled_source_guard::cite_sources_sqlite(&tx, record)?;
             let key = self.subject_key(&tx, &new_item.bank_id, &new_item.subject_id)?;
             let cipher = seal_dual(self.kms().as_ref(), &new_item.id, &key.slot, new_item)?;
             let prior_id = revision_prior_id(record)?;
@@ -425,12 +428,7 @@ pub(crate) fn cascade_source_removed_tx(
                 bank_id,
                 record.item_id,
                 actor,
-                serde_json::json!({
-                    "removed_id": removed_id,
-                    "claim_before": claim_before,
-                    "claim_after": record.claim_ids().len(),
-                })
-                .to_string(),
+                removed_detail(&record, removed_id, claim_before),
                 discarded_at,
             ],
         )

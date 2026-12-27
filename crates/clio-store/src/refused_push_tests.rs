@@ -84,13 +84,13 @@ fn holds_the_row_limit(store: &dyn SyncStore) {
     let acked = format!("{bank}-m-1");
     assert!(
         store
-            .dead_letter_ack_skip(&acked, "2026-01-02T00:00:00Z")
+            .dead_letter_ack_skip(&bank, &acked, "2026-01-02T00:00:00Z")
             .expect("ack")
     );
     assert!(refuse("m-over"));
     assert!(refuse("m-1"));
     assert_eq!(
-        store.dead_letter_status(&acked).expect("status"),
+        store.dead_letter_status(&bank, &acked).expect("status"),
         Some(DeadLetterStatus::AckedSkip),
         "a repeated refusal leaves an acknowledged row acknowledged"
     );
@@ -128,7 +128,8 @@ fn keeps_an_envelope_already_stored(store: &dyn SyncStore) {
     assert_eq!(envelope(), crate::ERASED_SYNC_PAYLOAD);
 }
 
-/// The dead-letter key is the mutation id alone, so two banks can meet on one.
+/// Two banks can hold one mutation id. Each bank keeps its own refusal of it, and
+/// counts it against its own limit.
 fn leaves_another_banks_row_alone(store: &dyn SyncStore) {
     let bank = unique("refused-owner");
     store
@@ -141,10 +142,12 @@ fn leaves_another_banks_row_alone(store: &dyn SyncStore) {
         refused.bank_id.clone_from(&other);
         refused.reason_code = "stale_envelope".into();
         refused.detail = "from another bank".into();
-        assert!(!store.dead_letter_open_refused(&refused).expect("refuse"));
+        assert!(store.dead_letter_open_refused(&refused).expect("refuse"));
         assert_eq!(open_rows(store, &bank), before, "{envelope}");
+        let kept = open_rows(store, &other).remove(0);
+        assert_eq!(kept.envelope_json, envelope);
+        assert_eq!(kept.detail, "from another bank");
     }
-    assert_eq!(open_rows(store, &other), Vec::new());
 }
 
 #[test]
@@ -282,7 +285,7 @@ fn store_released_rows(store: &dyn SyncStore) {
     }
     open("acked", plain, &whole_envelope("acked"));
     store
-        .dead_letter_ack_skip("b-acked", "2026-01-02T00:00:00Z")
+        .dead_letter_ack_skip("b", "b-acked", "2026-01-02T00:00:00Z")
         .expect("ack");
     open("erased", plain, crate::ERASED_SYNC_PAYLOAD);
     let keyless = "refused plaintext content: this node holds no sync key, so nothing";

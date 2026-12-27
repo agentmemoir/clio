@@ -58,10 +58,9 @@ fn row_bytes(row: &SyncDeadLetterRow) -> i64 {
 }
 
 /// The SQLite statement. The limit and the write are one statement, so nothing
-/// can land between them. A row of another bank that holds the same mutation id
-/// neither passes the limit nor is changed. The counted rows are named by the
-/// literal predicate of `sync_dead_letter_bank_id_content_free_inx`; a bound
-/// value there would keep the planner from using that index.
+/// can land between them. The counted rows are named by the literal
+/// predicate of `sync_dead_letter_bank_id_content_free_inx`; a bound value there
+/// would keep the planner from using that index.
 const REFUSE_SQLITE: &str = r#"INSERT INTO sync_dead_letter (sync_mutation_id, bank_id,
       reason_code, detail, envelope_json, status, first_seen, updated_at)
     SELECT ?1, ?2, ?3, ?4, ?5, 'open', ?6, ?7
@@ -71,14 +70,15 @@ const REFUSE_SQLITE: &str = r#"INSERT INTO sync_dead_letter (sync_mutation_id, b
           FROM sync_dead_letter
           WHERE bank_id = ?2
             AND status = 'open' AND envelope_json IN ('{"erased":true}', '{"refused":true}'))
-    ON CONFLICT (sync_mutation_id) DO UPDATE SET
-      reason_code = excluded.reason_code, detail = excluded.detail,
+    ON CONFLICT (bank_id, sync_mutation_id) DO UPDATE SET
+      reason_code = excluded.reason_code,
+      detail = CASE WHEN sync_dead_letter.envelope_json = ?10
+        THEN sync_dead_letter.detail ELSE excluded.detail END,
       envelope_json = CASE WHEN excluded.envelope_json = ?10
         THEN excluded.envelope_json ELSE sync_dead_letter.envelope_json END,
       copy_owner = CASE WHEN excluded.envelope_json = ?10
         THEN NULL ELSE sync_dead_letter.copy_owner END,
-      last_error = NULL, updated_at = excluded.updated_at
-    WHERE sync_dead_letter.bank_id = excluded.bank_id"#;
+      last_error = NULL, updated_at = excluded.updated_at"#;
 
 /// The Postgres statement, with the same rules as [`REFUSE_SQLITE`].
 const REFUSE_PG: &str = r#"INSERT INTO sync_dead_letter (sync_mutation_id, bank_id,
@@ -91,14 +91,15 @@ const REFUSE_PG: &str = r#"INSERT INTO sync_dead_letter (sync_mutation_id, bank_
           FROM sync_dead_letter
           WHERE bank_id = $2
             AND status = 'open' AND envelope_json IN ('{"erased":true}', '{"refused":true}'))
-    ON CONFLICT (sync_mutation_id) DO UPDATE SET
-      reason_code = excluded.reason_code, detail = excluded.detail,
+    ON CONFLICT (bank_id, sync_mutation_id) DO UPDATE SET
+      reason_code = excluded.reason_code,
+      detail = CASE WHEN sync_dead_letter.envelope_json = $10
+        THEN sync_dead_letter.detail ELSE excluded.detail END,
       envelope_json = CASE WHEN excluded.envelope_json = $10
         THEN excluded.envelope_json ELSE sync_dead_letter.envelope_json END,
       copy_owner = CASE WHEN excluded.envelope_json = $10
         THEN NULL ELSE sync_dead_letter.copy_owner END,
-      last_error = NULL, updated_at = excluded.updated_at
-    WHERE sync_dead_letter.bank_id = excluded.bank_id"#;
+      last_error = NULL, updated_at = excluded.updated_at"#;
 
 /// SQLite body of `SyncStore::dead_letter_open_refused`.
 pub(crate) fn dead_letter_open_refused_sqlite(

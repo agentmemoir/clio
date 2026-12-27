@@ -246,7 +246,8 @@ pub(crate) fn endpoint_subjects(
 ) -> Result<Vec<String>, AmError> {
     let mut subjects: Vec<String> = tx
         .query(
-            "SELECT DISTINCT subject_id FROM items WHERE id = ANY($1)",
+            "SELECT DISTINCT subject_id FROM items
+             WHERE id = ANY($1) AND subject_id IS NOT NULL",
             &[&item_ids],
         )
         .am("assoc edge endpoint subjects")?

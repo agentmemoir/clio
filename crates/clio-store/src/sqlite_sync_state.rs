@@ -26,7 +26,7 @@
 //! Keep this module focused on SQLite sync state persistence.
 
 use crate::bank_slot::subject_key_destroyed;
-use crate::copy_owner::{CopyOwner, REOPENED_OWNER};
+use crate::copy_owner::{CopyOwner, REOPENED_OWNER, REOPENED_TEXT};
 use crate::migrate::{IntoAmError, now_iso8601};
 use crate::sqlite::SqliteStore;
 use crate::sqlite_sync_rows::{read_conflict_row, read_dlq_row, read_journal_row};
@@ -239,6 +239,7 @@ pub(crate) fn conflict_count_sqlite(store: &SqliteStore, bank_id: &str) -> Resul
 /// reopen keeps the first envelope, except that the erased marker
 /// ([`crate::ERASED_SYNC_PAYLOAD`]) always replaces it: a mutation refused
 /// for an erased subject must not keep the content an earlier refusal stored.
+/// A row without content keeps its text ([`REOPENED_TEXT`]).
 /// An operator-acked row stays acked: a redelivery of its id never reopens it.
 pub(crate) fn dead_letter_open_sqlite(
     store: &SqliteStore,
@@ -249,8 +250,9 @@ pub(crate) fn dead_letter_open_sqlite(
         let tx = crate::subject_slot::begin_subject_write(conn, "sync dlq begin")?;
         let first_seen: String = tx
             .query_row(
-                "SELECT first_seen FROM sync_dead_letter WHERE sync_mutation_id = ?1",
-                params![row.sync_mutation_id],
+                "SELECT first_seen FROM sync_dead_letter \
+                 WHERE bank_id = ?1 AND sync_mutation_id = ?2",
+                params![row.bank_id, row.sync_mutation_id],
                 |r| r.get(0),
             )
             .optional()
@@ -262,13 +264,12 @@ pub(crate) fn dead_letter_open_sqlite(
                 "INSERT INTO sync_dead_letter (sync_mutation_id, bank_id, reason_code, detail, \
              envelope_json, status, first_seen, last_error, updated_at, copy_owner) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?11) \
-             ON CONFLICT (sync_mutation_id) DO UPDATE SET \
-             reason_code = excluded.reason_code, detail = excluded.detail, \
+             ON CONFLICT (bank_id, sync_mutation_id) DO UPDATE SET \
+             reason_code = excluded.reason_code, {REOPENED_TEXT}, \
              envelope_json = CASE WHEN excluded.envelope_json = ?10 \
                THEN excluded.envelope_json ELSE sync_dead_letter.envelope_json END, \
              status = CASE WHEN sync_dead_letter.status = 'acked_skip' \
                THEN sync_dead_letter.status ELSE excluded.status END, \
-             last_error = excluded.last_error, \
              updated_at = excluded.updated_at, copy_owner = {REOPENED_OWNER}"
             ),
             params![
@@ -296,12 +297,13 @@ pub(crate) fn dead_letter_open_sqlite(
 /// SQLite body of `SyncStore::dead_letter_status`: one DLQ row's status.
 pub(crate) fn dead_letter_status_sqlite(
     store: &SqliteStore,
+    bank_id: &str,
     sync_mutation_id: &str,
 ) -> Result<Option<DeadLetterStatus>, AmError> {
     store.with_conn(|conn| {
         conn.query_row(
-            "SELECT status FROM sync_dead_letter WHERE sync_mutation_id = ?1",
-            params![sync_mutation_id],
+            "SELECT status FROM sync_dead_letter WHERE bank_id = ?1 AND sync_mutation_id = ?2",
+            params![bank_id, sync_mutation_id],
             |r| r.get::<_, String>(0),
         )
         .optional()
@@ -313,15 +315,16 @@ pub(crate) fn dead_letter_status_sqlite(
 /// SQLite body of `SyncStore::dead_letter_ack_skip`: ack an open DLQ row.
 pub(crate) fn dead_letter_ack_skip_sqlite(
     store: &SqliteStore,
+    bank_id: &str,
     sync_mutation_id: &str,
     at: &str,
 ) -> Result<bool, AmError> {
     store.with_conn(|conn| {
         let changed = conn
             .execute(
-                "UPDATE sync_dead_letter SET status = 'acked_skip', updated_at = ?2 \
-                 WHERE sync_mutation_id = ?1 AND status = 'open'",
-                params![sync_mutation_id, at],
+                "UPDATE sync_dead_letter SET status = 'acked_skip', updated_at = ?3 \
+                 WHERE bank_id = ?1 AND sync_mutation_id = ?2 AND status = 'open'",
+                params![bank_id, sync_mutation_id, at],
             )
             .am("sync dlq ack skip")?;
         Ok(changed > 0)
@@ -354,23 +357,25 @@ pub(crate) fn dead_letter_list_sqlite(
     })
 }
 
-/// SQLite body of `SyncStore::dead_letter_open_in_bank`: an open DLQ row probe
-/// that reads no envelope.
-pub(crate) fn dead_letter_open_in_bank_sqlite(
+/// SQLite body of `SyncStore::dead_letter_open_banks`: the banks with an open
+/// DLQ row for one id. It reads no envelope.
+pub(crate) fn dead_letter_open_banks_sqlite(
     store: &SqliteStore,
-    bank_id: &str,
     sync_mutation_id: &str,
-) -> Result<bool, AmError> {
+) -> Result<Vec<String>, AmError> {
     store.with_conn(|conn| {
-        conn.query_row(
-            "SELECT 1 FROM sync_dead_letter \
-             WHERE bank_id = ?1 AND sync_mutation_id = ?2 AND status = ?3",
-            params![bank_id, sync_mutation_id, DeadLetterStatus::Open.as_str()],
-            |r| r.get::<_, i64>(0),
+        conn.prepare(
+            "SELECT bank_id FROM sync_dead_letter \
+             WHERE sync_mutation_id = ?1 AND status = ?2 ORDER BY bank_id",
         )
-        .optional()
-        .map(|hit| hit.is_some())
-        .am("sync dlq open in bank")
+        .and_then(|mut stmt| {
+            stmt.query_map(
+                params![sync_mutation_id, DeadLetterStatus::Open.as_str()],
+                |r| r.get(0),
+            )?
+            .collect()
+        })
+        .am("sync dlq open banks")
     })
 }
 

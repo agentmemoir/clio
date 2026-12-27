@@ -44,14 +44,18 @@ const OLD_STAMP: &str = "2026-01-01T00:00:00Z";
 /// A running server whose freshness window is on, because the shipped default
 /// leaves it off and would never refuse a row.
 fn serve_with_window(bank: &str) -> (SyncServer, Arc<SqliteStore>) {
-    let scratch = scoped_store("push-stale", TOKEN, &[bank]);
+    serve_banks(&[bank])
+}
+
+fn serve_banks(banks: &[&str]) -> (SyncServer, Arc<SqliteStore>) {
+    let scratch = scoped_store("push-stale", TOKEN, banks);
     let (store, kms) = sqlite();
     let mut server = sync_serve(SyncServerOptions {
         bind: "127.0.0.1:0".into(),
         store: Arc::clone(&store) as Arc<dyn Store>,
         sync: Arc::clone(&store) as Arc<dyn SyncStore>,
         kms,
-        banks: vec![bank.into()],
+        banks: banks.iter().map(|bank| (*bank).to_owned()).collect(),
         token_file: Some(scratch.path().to_path_buf()),
         dev_mode: false,
         allow_public_bind: false,
@@ -132,6 +136,25 @@ fn a_stale_push_is_rejected_and_quarantined() {
         "the detail names the refused stamp: {}",
         rows[0].detail
     );
+    server.stop();
+}
+
+/// A refused change is kept in its own bank, not in the bank the push names, so
+/// a discard there answers the next push of it.
+#[test]
+fn a_discarded_stale_push_under_another_bank_is_not_refused_again() {
+    let (server, store) = serve_banks(&["b-a", "b-b"]);
+    let addr = server.addr().to_owned();
+    let stale = sealed("m-stale", "b-b", "i-stale", OLD_STAMP);
+    let (_, ack) = push(&addr, "b-a", std::slice::from_ref(&stale));
+    assert_eq!(ack["rejected"], json!(["m-stale"]), "{ack}");
+    assert_eq!(store.dead_letter_open_banks("m-stale").unwrap(), ["b-b"]);
+
+    let at = crate::clock::now_utc();
+    assert!(store.dead_letter_ack_skip("b-b", "m-stale", &at).unwrap());
+    let (_, ack) = push(&addr, "b-a", std::slice::from_ref(&stale));
+    assert_eq!(ack["accepted"], json!(["m-stale"]), "{ack}");
+    assert_eq!(store.dead_letter_open_banks("m-stale").unwrap(), [""; 0]);
     server.stop();
 }
 

@@ -37,6 +37,7 @@ use crate::erasure_plan::{ErasurePlan, not_found, plan, require_covered, shared_
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::postgres_erase::persona_purge::bank_has_persona_context;
+use crate::postgres_erase::retry_aborted;
 use crate::postgres_erase::triple_purge::owned_copy_banks;
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::postgres_subject_slot::slot_in_use_postgres;
@@ -311,15 +312,18 @@ pub(crate) fn close_shared(
     key_destroyed: &mut bool,
 ) -> Result<(), AmError> {
     crate::bank_slot::refuse_bank_slot(kms, subject_id)?;
-    let mut tx = client.transaction().am("erase close begin")?;
-    lock_subject_write_tx(&mut tx, subject_id)?;
-    require_covered(banks, &holders(&mut tx, subject_id)?)?;
-    let own = bank_slots(&mut tx, &OWN_KEYS, subject_id)?;
-    let key = ErasureSlot::named(&mut tx, subject_id, subject_id.to_owned())?;
-    require_sealing_key_store(kms, subject_id, key.key_exists && !key.already_shredded)?;
-    blank_postgres(&mut tx, subject_id)?;
-    key.mark_shredded(&mut tx, subject_id, deleted_at)?;
-    tx.commit().am("erase close commit")?;
+    let (key, own) = retry_aborted(|| {
+        let mut tx = client.transaction().am("erase close begin")?;
+        lock_subject_write_tx(&mut tx, subject_id)?;
+        require_covered(banks, &holders(&mut tx, subject_id)?)?;
+        let own = bank_slots(&mut tx, &OWN_KEYS, subject_id)?;
+        let key = ErasureSlot::named(&mut tx, subject_id, subject_id.to_owned())?;
+        require_sealing_key_store(kms, subject_id, key.key_exists && !key.already_shredded)?;
+        blank_postgres(&mut tx, subject_id)?;
+        key.mark_shredded(&mut tx, subject_id, deleted_at)?;
+        tx.commit().am("erase close commit")?;
+        Ok((key, own))
+    })?;
     if shared_in_use(subject_id, banks, &own) {
         return Ok(());
     }

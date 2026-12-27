@@ -4,17 +4,17 @@
 //! # Responsibility
 //!
 //! This module is responsible for the `hub_distill` wave's write-outcome
-//! helpers: the explicit cross-reference edges a distilled unit writes to its
-//! hub and sources, the optional post-distill cluster-edge prune, and the
-//! per-item anonymized-derivative audit row.
+//! helpers: the audit row of a distilled unit's cross-reference edges, the
+//! optional post-distill cluster-edge prune, and the per-item
+//! anonymized-derivative audit row.
 //!
 //! ## Owns
-//! - `HubDistillEngine::cross_reference`, `prune_cluster`, `audit`
+//! - `HubDistillEngine::audit_cross_reference`, `prune_cluster`, `audit`
 //!
 //! ## Does not own
 //! - The distill pipeline and wave envelope (`hub_distill`)
 //! - Scans (`hub_distill_scan`) and reconcile decisions (`hub_distill_reconcile`)
-//! - Assoc-edge storage (`clio-store`)
+//! - Assoc-edge storage, the cross-reference edges included (`clio-store`)
 //!
 //! ## Boundary
 //!
@@ -27,45 +27,26 @@
 //! Split out of `hub_distill.rs` to keep that file inside the 450-line limit.
 
 use super::HubDistillEngine;
-use clio_store::{AssocEdgeRecord, AssocKind, explicit_id};
+use clio_store::{AssocKind, DistilledUnitRecord};
 use clio_types::{AmError, MemoryItem, OpContext};
 
 impl HubDistillEngine {
-    /// Write the explicit cross-reference edges for a distilled unit (hub
-    /// weight 1.0, each source 0.5) and record the PII-safe audit row.
-    pub(super) fn cross_reference(
+    /// Record the PII-safe audit row of the edges that the store wrote with the
+    /// current revision of a distilled unit.
+    pub(super) fn audit_cross_reference(
         &self,
-        bank: &str,
-        item_id: &str,
-        hub_id: &str,
-        neighbors: &[MemoryItem],
+        record: &DistilledUnitRecord,
         ctx: &OpContext,
     ) -> Result<(), AmError> {
-        let mut endpoints: Vec<(String, f64)> = vec![(hub_id.to_owned(), 1.0)];
-        endpoints.extend(neighbors.iter().map(|n| (n.id.clone(), 0.5)));
-        let count = crate::hub_distill_model::endpoints_count(item_id, hub_id, neighbors);
-        for (endpoint, weight) in endpoints {
-            if endpoint == item_id {
-                continue;
-            }
-            let record = AssocEdgeRecord {
-                id: explicit_id(bank, item_id, &endpoint, super::HUB_DISTILL_JOB),
-                bank_id: bank.to_owned(),
-                source_id: item_id.to_owned(),
-                target_id: endpoint,
-                assoc_kind: AssocKind::Explicit,
-                relationship: Some(super::HUB_DISTILL_JOB.to_owned()),
-                weight,
-                last_updated_at: self.now_millis().to_string(),
-            };
-            self.store.put_assoc_edge(&record)?;
-        }
+        let item_id = record.current_revision_item_id();
+        let mut endpoints = record.claim_ids();
+        endpoints.remove(&item_id);
         self.store.record_assoc_audit(
-            bank,
+            &record.bank_id,
             "hub_distill_cross_ref",
-            Some(item_id),
+            Some(&item_id),
             ctx.actor.as_str(),
-            &serde_json::json!({"hub_id": hub_id, "endpoints": count}),
+            &serde_json::json!({"hub_id": record.hub_id, "endpoints": endpoints.len()}),
         )
     }
 
@@ -122,3 +103,7 @@ impl HubDistillEngine {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "hub_distill_edges_tests.rs"]
+mod hub_distill_edges_tests;

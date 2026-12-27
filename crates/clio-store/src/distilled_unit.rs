@@ -66,8 +66,8 @@ pub const STALE_SOURCE_CHANGED: &str = "source_changed";
 
 /// Association-edge relationship from a distilled unit to each quoted source.
 ///
-/// The writer emits this relationship for its cross-reference edges and both
-/// erasure purge closures match it, so the three sides must hold one literal.
+/// The writer emits this relationship for its cross-reference edges and the
+/// erasure of both backends reads it, so all sides must hold one literal.
 /// The maintenance job kind in `clio-write` currently shares this value; the
 /// cross-crate parity test pins them equal.
 pub const HUB_DISTILL_EDGE_RELATIONSHIP: &str = "hub_distill";

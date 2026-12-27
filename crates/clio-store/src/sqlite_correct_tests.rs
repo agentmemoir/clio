@@ -10,6 +10,7 @@
 //! ## Owns
 //! - The same-second correction case and the later-stamp guard on that path
 //! - The refusal of a correction stamped before the prior row began
+//! - The refusal of a correction of content an erasure purged
 //!
 //! ## Does not own
 //! - Correction refusals and their rollback (`audit_model_correct_reject_tests`)
@@ -23,10 +24,11 @@
 
 use crate::audit_model::CorrectionSpec;
 use crate::batch_test_support_tests::{item, store};
+use crate::erase_test_support::{local_kms, purged_derivative};
 use crate::sqlite::SqliteStore;
 use crate::store::Store;
 use crate::test_unique::unique;
-use clio_types::MemoryItem;
+use clio_types::{ErrorCode, MemoryItem};
 
 const START: &str = "2026-01-01T00:00:00Z";
 const WIDENED: &str = "2026-01-01T00:00:01Z";
@@ -143,4 +145,27 @@ fn correct_after_the_priors_start_keeps_the_requested_stamp() {
         "a later close is stored byte for byte"
     );
     assert_eq!(row.valid_until.as_deref(), Some("2026-03-01T00:00:00Z"));
+}
+
+/// A corrected copy of an item read before an erasure purged it is refused:
+/// it would store the erased text under a new id.
+#[test]
+fn correct_of_purged_content_is_refused() {
+    let s = SqliteStore::open_in_memory(local_kms()).unwrap();
+    let bank = unique("b-correct-purged");
+    let mut new_item = purged_derivative(&s, &bank);
+    let prior_id = std::mem::replace(&mut new_item.id, unique("item-corrected"));
+    let new_id = new_item.id.clone();
+    let err = s
+        .correct_item(&CorrectionSpec {
+            bank_id: bank.clone(),
+            prior_item_id: prior_id,
+            new_item,
+            reason: "stale correction".to_owned(),
+            actor: "tester".to_owned(),
+            timestamp: "2026-07-01T00:00:00Z".to_owned(),
+        })
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::UnreadableContent, "{err}");
+    assert!(s.get_memory_item(&bank, &new_id).unwrap().is_none());
 }

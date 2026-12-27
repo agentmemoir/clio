@@ -134,11 +134,11 @@ fn pg_sync_journal_cursors_conflict_dlq_roundtrip() {
         1
     );
     assert!(
-        s.dead_letter_ack_skip(&poison, "2026-01-02T00:00:00Z")
+        s.dead_letter_ack_skip(&bank, &poison, "2026-01-02T00:00:00Z")
             .expect("ack")
     );
     assert!(
-        !s.dead_letter_ack_skip(&poison, "2026-01-03T00:00:00Z")
+        !s.dead_letter_ack_skip(&bank, &poison, "2026-01-03T00:00:00Z")
             .expect("ack")
     );
     assert_eq!(
@@ -189,7 +189,7 @@ fn pg_sync_dead_letter_status_and_shredded_probe() {
     let _guard = lock_pg_test();
     let bank = unique("bank");
     let s = open_pg();
-    assert_eq!(s.dead_letter_status("m-none").expect("status"), None);
+    assert_eq!(s.dead_letter_status(&bank, "m-none").expect("status"), None);
     let dlq = SyncDeadLetterRow {
         sync_mutation_id: unique("m-dlq"),
         bank_id: bank,
@@ -204,13 +204,15 @@ fn pg_sync_dead_letter_status_and_shredded_probe() {
     };
     s.dead_letter_open(&dlq).expect("open");
     assert_eq!(
-        s.dead_letter_status(&dlq.sync_mutation_id).expect("status"),
+        s.dead_letter_status(&dlq.bank_id, &dlq.sync_mutation_id)
+            .expect("status"),
         Some(DeadLetterStatus::Open)
     );
-    s.dead_letter_ack_skip(&dlq.sync_mutation_id, "2026-01-03T00:00:00Z")
+    s.dead_letter_ack_skip(&dlq.bank_id, &dlq.sync_mutation_id, "2026-01-03T00:00:00Z")
         .expect("ack");
     assert_eq!(
-        s.dead_letter_status(&dlq.sync_mutation_id).expect("status"),
+        s.dead_letter_status(&dlq.bank_id, &dlq.sync_mutation_id)
+            .expect("status"),
         Some(DeadLetterStatus::AckedSkip)
     );
     let live = unique("subj-live");

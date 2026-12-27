@@ -117,6 +117,16 @@ pub(crate) const BLANK_DEAD_LETTER: &str = r#"UPDATE sync_dead_letter
     SET envelope_json = '{"erased":true}', copy_owner = NULL,
       detail = 'content erased', last_error = NULL "#;
 
+/// The text of a reopened dead letter, for its `SET` list. A row without content
+/// keeps its own text, so it stays without content; only its reason code follows
+/// the later refusal.
+pub(crate) const REOPENED_TEXT: &str = r#"detail = CASE
+      WHEN sync_dead_letter.envelope_json IN ('{"erased":true}', '{"refused":true}')
+      THEN sync_dead_letter.detail ELSE excluded.detail END,
+    last_error = CASE
+      WHEN sync_dead_letter.envelope_json IN ('{"erased":true}', '{"refused":true}')
+      THEN NULL ELSE excluded.last_error END"#;
+
 /// What a reopened dead letter records as its owner. It follows the envelope: a
 /// content-free row has none, and a row that keeps its first envelope keeps the
 /// first owner recorded for it.

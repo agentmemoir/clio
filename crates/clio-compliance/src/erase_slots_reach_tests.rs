@@ -227,14 +227,16 @@ fn a_failed_read_after_the_first_slot<S: Backend>(case: &Case<S>) {
     case.confirm(&banks);
     let first = AfterFirstSlot {
         seen: EraseVecSink::default(),
+        // A column, not the table: on PostgreSQL the test's search path also
+        // holds `public`, where another table of the same name can answer.
         step: &|| {
             case.store
-                .sql("ALTER TABLE compliance_tombstones RENAME TO unreadable");
+                .sql("ALTER TABLE compliance_tombstones RENAME COLUMN request_id TO unreadable");
         },
     };
     let stopped = case.erase(&banks, &first).unwrap();
     case.store
-        .sql("ALTER TABLE unreadable RENAME TO compliance_tombstones");
+        .sql("ALTER TABLE compliance_tombstones RENAME COLUMN unreadable TO request_id");
     assert_eq!(stopped.status, "PROCESSING");
     assert!(stopped.unfinished_reason.is_some());
     assert_eq!(stopped.erased_banks, ["bank-a"]);

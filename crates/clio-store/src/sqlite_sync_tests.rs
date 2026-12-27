@@ -151,10 +151,10 @@ fn conflict_and_dead_letter_read_back<S: SyncStore>(s: &S, bank: &str, mid: &str
     })
     .expect("dead letter");
     assert_eq!(
-        s.dead_letter_status(mid).expect("status"),
+        s.dead_letter_status(bank, mid).expect("status"),
         Some(DeadLetterStatus::Open)
     );
-    assert!(s.dead_letter_open_in_bank(bank, mid).expect("probe"));
+    assert_eq!(s.dead_letter_open_banks(mid).expect("probe"), [bank]);
     assert_eq!(
         s.dead_letter_list(bank, DeadLetterStatus::Open, 10)
             .expect("list")
@@ -167,10 +167,10 @@ fn conflict_and_dead_letter_read_back<S: SyncStore>(s: &S, bank: &str, mid: &str
         1
     );
     assert!(
-        s.dead_letter_ack_skip(mid, "2026-01-02T00:00:00Z")
+        s.dead_letter_ack_skip(bank, mid, "2026-01-02T00:00:00Z")
             .expect("ack")
     );
-    assert!(!s.dead_letter_open_in_bank(bank, mid).expect("probe"));
+    assert_eq!(s.dead_letter_open_banks(mid).expect("probe"), [""; 0]);
 }
 
 #[test]

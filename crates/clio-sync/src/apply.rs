@@ -223,6 +223,14 @@ pub(crate) fn apply_mutation_guarded_relaying(
     guarded(engine, denial, authority, m, envelope_json, journal_as)
 }
 
+/// Whether an operator discarded this change in its bank.
+fn skipped(engine: &ApplyEngine<'_>, m: &SyncMutation) -> Result<bool, AmError> {
+    let status = engine
+        .sync
+        .dead_letter_status(&m.bank, &m.sync_mutation_id)?;
+    Ok(status == Some(DeadLetterStatus::AckedSkip))
+}
+
 fn guarded(
     engine: &ApplyEngine<'_>,
     denial: Option<&dyn ErasureDenial>,
@@ -262,7 +270,7 @@ fn guarded(
     }
     // Operator-acked skips stay skipped: re-delivery of an acked poison id is
     // a documented no-op and may never re-open the row.
-    if engine.sync.dead_letter_status(&m.sync_mutation_id)? == Some(DeadLetterStatus::AckedSkip) {
+    if skipped(engine, m)? {
         return Ok(ApplyResult::plain(ApplyOutcome::Duplicate));
     }
     // Freshness sits after the id pre-checks and before the content-hash guard:

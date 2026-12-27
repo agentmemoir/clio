@@ -160,6 +160,11 @@ fn an_erasure_of_one_bank_keeps_copies_under_the_shared_slot() {
 }
 
 #[test]
+fn an_erasure_of_one_bank_clears_its_content_under_another_key() {
+    run(sealed::an_own_slot_erasure_clears_content_under_another_key);
+}
+
+#[test]
 fn a_sealed_copy_or_a_held_key_is_erasable_without_rows() {
     run(sealed::a_copy_or_a_key_is_content);
 }
