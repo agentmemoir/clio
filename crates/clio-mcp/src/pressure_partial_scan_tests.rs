@@ -3,8 +3,9 @@
 //
 //! # Responsibility
 //!
-//! This module tests that `maintenance_status` and `stats` do not report a
-//! hygiene count as complete when the scan skipped rows.
+//! This module tests which skipped rows make `maintenance_status` and `stats`
+//! hold back a hygiene count: not those of an erased subject, but those whose
+//! content is otherwise unreadable.
 //!
 //! ## Owns
 //! - Test-only. Never compiled into production builds.
@@ -20,7 +21,7 @@
 //! Keep this module focused on counts over skipped rows.
 
 use super::pressure_tests::{BANK, NOW, state_for_bank};
-use clio_store::SubjectEraseSpec;
+use clio_store::{DistilledUnitRecord, SubjectEraseSpec};
 use clio_types::{EpistemicKind, ItemKind, MemoryItem, SemanticCategory};
 use serde_json::{Value, json};
 
@@ -50,7 +51,7 @@ fn item(id: &str) -> MemoryItem {
 }
 
 #[test]
-fn counts_over_skipped_rows_are_not_reported_as_complete() {
+fn counts_are_held_back_for_unreadable_rows_but_not_for_erased_ones() {
     let s = state_for_bank(BANK);
     for id in ["erased", "kept"] {
         s.store
@@ -60,37 +61,61 @@ fn counts_over_skipped_rows_are_not_reported_as_complete() {
     let args = json!({"bank": BANK, "timestamp": NOW});
     let call =
         |tool: &str| -> Value { crate::read_tools::dispatch(&s, tool, &args).expect("report") };
-    let archive = |status: Value| status["pressure"]["archive_candidates"].clone();
+    let archive = || call("maintenance_status")["pressure"]["archive_candidates"].clone();
+    let erase = |subject_id: &str| {
+        s.compliance
+            .erase_subject(&SubjectEraseSpec {
+                bank_id: BANK,
+                subject_id,
+                request_id: subject_id,
+                legal_basis: "GDPR_ART_17",
+                reason_code: "COMPLIANCE_CRYPTO_SHRED",
+                deleted_at: NOW,
+                salt: b"test-salt",
+                slot: None,
+                banks: None,
+            })
+            .expect("erase");
+    };
+    let assert_counts = |reported: bool| {
+        let entry = archive();
+        assert_eq!(entry["incomplete"], json!(!reported), "{entry}");
+        assert!(entry["count"].is_u64(), "{entry}");
+        let stats = call("stats").to_string();
+        for count in ["\"flagged\"", "\"archive candidates\""] {
+            assert_eq!(stats.contains(count), reported, "{count}: {stats}");
+        }
+    };
 
-    assert_eq!(
-        archive(call("maintenance_status"))["incomplete"],
-        json!(false)
+    assert_counts(true);
+
+    erase("subj-erased");
+    assert_counts(true);
+
+    // A derived item whose source is erased is purged, though its own subject
+    // is not erased, so its row reads like a damaged one.
+    let unit_id = "hub-distill:unit";
+    let mut unit = item(unit_id);
+    unit.source_ref = Some("hub_distilled".into());
+    unit.snapshot = Some(json!({
+        "hub_id": "kept",
+        "neighbor_ids": ["source"],
+        "neighbor_count": 1,
+    }));
+    s.store
+        .create_memory_item(&item("source"), "agent")
+        .expect("source");
+    let record = DistilledUnitRecord::new(
+        BANK,
+        unit_id,
+        "kept",
+        ["source".to_owned()],
+        "hub_distilled",
+        NOW,
     );
-    let whole = call("stats").to_string();
-    for count in ["\"flagged\"", "\"archive candidates\""] {
-        assert!(whole.contains(count), "{count}: {whole}");
-    }
-
-    s.compliance
-        .erase_subject(&SubjectEraseSpec {
-            bank_id: BANK,
-            subject_id: "subj-erased",
-            request_id: "req-1",
-            legal_basis: "GDPR_ART_17",
-            reason_code: "COMPLIANCE_CRYPTO_SHRED",
-            deleted_at: NOW,
-            salt: b"test-salt",
-            slot: None,
-            banks: None,
-        })
-        .expect("erase");
-
-    assert_eq!(
-        archive(call("maintenance_status"))["incomplete"],
-        json!(true)
-    );
-    let partial = call("stats").to_string();
-    for count in ["\"flagged\"", "\"archive candidates\""] {
-        assert!(!partial.contains(count), "{count}: {partial}");
-    }
+    s.store
+        .commit_distilled_unit(&unit, &record, "agent")
+        .expect("unit");
+    erase("subj-source");
+    assert_counts(false);
 }
