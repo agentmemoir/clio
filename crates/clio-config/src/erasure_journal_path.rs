@@ -55,7 +55,9 @@ const DEPLOYMENT_ID_LEN: usize = 32;
 /// fallback refuses instead, because a journal that followed the process's
 /// working directory would not stay outside the paths a restore replaces.
 ///
-/// The lookup is injected so tests never read the host environment.
+/// The lookup is injected so tests never read the host environment. A test
+/// build also refuses the default journal of its own process, so a test started
+/// without `CLIO_DATA_DIR` never writes the journal of the installed Clio.
 ///
 /// # Errors
 /// [`ErrorCode::ConfigCorrupt`] when no override is set and no absolute data
@@ -71,6 +73,8 @@ where
         .parent()
         .map(Path::to_path_buf)
         .filter(|dir| dir.is_absolute());
+    #[cfg(any(test, feature = "test-journal-guard"))]
+    let data_dir = data_dir.filter(|dir| !is_own_default_data_dir(dir));
     data_dir
         .map(|dir| dir.join(ERASURE_JOURNAL_FILE_NAME))
         .ok_or_else(|| {
@@ -82,6 +86,18 @@ where
                 ),
             )
         })
+}
+
+/// Whether `dir` is the data directory this process's own `XDG_DATA_HOME` or
+/// `HOME` gives when no variable names one. Only test builds ask.
+#[cfg(any(test, feature = "test-journal-guard"))]
+fn is_own_default_data_dir(dir: &Path) -> bool {
+    let own_home = |key: &str| {
+        matches!(key, "HOME" | "XDG_DATA_HOME")
+            .then(|| std::env::var(key).ok())
+            .flatten()
+    };
+    default_sqlite_path(&own_home).parent() == Some(dir)
 }
 
 /// Mint a deployment identity: 32 random bytes as 64 lowercase hex characters.
