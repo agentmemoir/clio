@@ -40,6 +40,7 @@ fn store_copy(source: &Site, table: CopyTable) {
     match table {
         CopyTable::Journal => {
             let row = SyncJournalRow {
+                seq: 0,
                 sync_mutation_id,
                 bank_id,
                 entity_kind: "belief".into(),
@@ -49,8 +50,10 @@ fn store_copy(source: &Site, table: CopyTable) {
                 device_id: "dev-1".into(),
                 content_hash: "hash".into(),
                 content_sealed: Some(SEALED.into()),
+                client_encrypted: true,
+                admission_receipt: None,
+                created_at: "t0".into(),
                 copy_owner,
-                ..SyncJournalRow::default()
             };
             store.journal_append(&row).expect("journal row");
         }

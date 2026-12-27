@@ -232,6 +232,7 @@ pub(crate) fn a_refused_change_that_names_no_subject_is_blanked_by_any_covering_
         Some(CopyOwner {
             subjects: Vec::new(),
             items: vec![unique("never-stored")],
+            text_name: None,
         })
     };
     let text = serde_json::json!({"gist": "text of someone"});

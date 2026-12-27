@@ -118,6 +118,7 @@ fn only_readable_content_that_names_no_subject_has_an_unknown_owner() {
         let items_alone = CopyOwner {
             subjects: Vec::new(),
             items: vec!["x".to_owned()],
+            text_name: None,
         };
         let envelope = envelope(kind, "x", &data);
         let without = owner_unknown(None, &envelope);
