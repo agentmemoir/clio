@@ -182,21 +182,21 @@ impl MemTreeMaint {
         ))
     }
 
-    /// Upsert the leaf an attach placed plus every row the attach changed.
+    /// Upsert the leaf an attach placed plus every row in `changed`.
     ///
-    /// The attach reports the ancestors it dirtied, and the tree reports the
-    /// child ids a fan-out split re-parented; those with the leaf are the whole
+    /// The caller passes the ancestors the attach dirtied and what every split
+    /// not yet stored dirtied or re-parented; those with the leaf are the whole
     /// change set. A node that only gained a child keeps its own stored row
     /// correct by the child's row being in the set, so no node's children are
     /// persisted merely because it has children. The set is therefore the leaf's
-    /// depth plus what one split moved, not the width of the bank. Anything
+    /// depth plus what those splits moved, not the width of the bank. Anything
     /// outside the set kept its row's columns, and a stale row for a node no
     /// longer reachable is unreachable for a reader too.
     fn persist_attach(
         &self,
         bank_id: &str,
         leaf_id: &str,
-        dirty: &[String],
+        changed: &[String],
     ) -> Result<(), AmError> {
         let Some(store) = self.store.as_deref() else {
             return Ok(());
@@ -208,9 +208,8 @@ impl MemTreeMaint {
                 return Ok(());
             };
             let mut ids = HashSet::from([leaf_id.to_owned()]);
-            ids.extend(dirty.iter().cloned());
+            ids.extend(changed.iter().cloned());
             ids.extend(tree.ancestors_of(leaf_id));
-            ids.extend(tree.reparented.iter().cloned());
             ids
         };
         self.store_rows(store, bank_id, node_ids)
@@ -243,13 +242,16 @@ impl MemTreeMaint {
         Some((leaf_id, ancestors))
     }
 
-    /// Take the halves of every split that no signal reported yet.
-    fn take_split(&self, bank_id: &str) -> HashSet<String> {
+    /// Take the halves of every split, and the nodes a split moved, that no
+    /// signal reported yet.
+    fn take_split(&self, bank_id: &str) -> (HashSet<String>, Vec<String>) {
         let mut forest = self.forest.lock().expect("forest");
         if forest.tree(bank_id).is_none() {
-            return HashSet::new();
+            return (HashSet::new(), Vec::new());
         }
-        std::mem::take(&mut forest.tree_mut(bank_id).split)
+        let tree = forest.tree_mut(bank_id);
+        let halves = std::mem::take(&mut tree.split);
+        (halves, std::mem::take(&mut tree.reparented))
     }
 
     /// Record a row write, or a dispatch wait, that did not land.
@@ -294,13 +296,15 @@ impl MaintenanceHook for MemTreeMaint {
         let bank_id = &signal.bank_id;
         let placed = self.place_leaf(&signal);
         // Taken also when the leaf is gone: its attach may have split a node.
-        let mut dirty = self.take_split(bank_id);
+        let (mut dirty, moved) = self.take_split(bank_id);
         dirty.extend(placed.iter().flat_map(|(_, ancestors)| ancestors.clone()));
         let dirty: Vec<String> = dirty.into_iter().collect();
         self.enqueue_dirty(bank_id, &dirty);
+        // A moved node needs its new parent stored, not a new summary.
+        let changed: Vec<String> = dirty.into_iter().chain(moved).collect();
         let saved = match &placed {
-            Some((leaf_id, _)) => self.persist_attach(bank_id, leaf_id, &dirty),
-            None => self.persist_nodes(bank_id, &dirty),
+            Some((leaf_id, _)) => self.persist_attach(bank_id, leaf_id, &changed),
+            None => self.persist_nodes(bank_id, &changed),
         };
         if let Err(error) = saved {
             self.record_persist_failure(&error);
