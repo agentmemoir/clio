@@ -387,7 +387,7 @@ fn rotation_control_row_sealed_under_the_rotated_away_key_is_quarantined_and_the
     left_without_effect(&r, BANK, SOURCE);
     // The operator discards the unopenable row; the next pull of the same bank
     // delivers a row sealed under the key this node still holds, and it applies.
-    assert!(ack_skip(&r.cfg, &stale.sync_mutation_id, STAMP).expect("ack skip"));
+    assert!(ack_skip(&r.cfg, BANK, &stale.sync_mutation_id, STAMP).expect("ack skip"));
     hand_push(&r.addr, BANK, sealed(BANK, SOURCE_AFTER, OP_UPSERT, &held));
     pull(&r.cfg, &[BANK.to_owned()]).expect("pull after the discard");
     let got = r

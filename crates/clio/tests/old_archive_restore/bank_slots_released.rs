@@ -7,7 +7,7 @@
 //! a store of the released format, on both backends.
 //!
 //! ## Owns
-//! - The released-format scenario
+//! - The released-format scenarios
 //!
 //! ## Does not own
 //! - The store and deployment helpers (see `bank_slots`)
@@ -24,6 +24,7 @@ use crate::bank_slots::{A, B, SUBJECT, Site, deployment, on_postgres};
 use crate::guard_fixtures::{assert_refused, run_cli, run_restore, subject_hash};
 use crate::support::Readback;
 use clio::store::shared_slot_test_support::{RELEASED_SCHEMA, on_shared_slot};
+use clio::store::{DeadLetterStatus, ERASED_SYNC_PAYLOAD};
 use clio_compliance::record_denial;
 
 /// An archive of the released format, which has no table for the slots of a bank
@@ -76,4 +77,54 @@ fn sqlite_archive_of_the_released_format_keeps_its_result() {
 #[test]
 fn postgres_archive_of_the_released_format_keeps_its_result() {
     on_postgres(an_archive_of_the_released_format_keeps_its_result);
+}
+
+/// The released store could hold a change of bank A under bank B. The first open
+/// after a restore of its archive gives A its change back without content.
+fn an_archive_of_the_released_format_returns_a_dead_letter_to_its_bank(pg: Option<&str>) {
+    let (scratch, backups, journal) = deployment("bank-slots-dead-letter");
+    let source = Site::new(&scratch, "source", pg);
+    source.execute(&on_shared_slot(&[A], SUBJECT));
+    source.write(A, SUBJECT);
+    source.execute(RELEASED_SCHEMA);
+    source.execute(&format!(
+        r#"INSERT INTO sync_dead_letter (sync_mutation_id, bank_id, reason_code, detail,
+             envelope_json, first_seen)
+           VALUES ('m-1', '{B}', 'malformed', 'refused',
+             '{{"bank":"{A}","entity_kind":"task","content":{{"mode":"plain","data":{{}}}}}}',
+             't0')"#
+    ));
+    let archive = source.archive(&backups, &journal);
+    let target = Site::new(&scratch, "target", pg);
+
+    let output = run_restore(
+        &journal,
+        &target.kms,
+        &backups,
+        target.target(),
+        &[&archive.id],
+    );
+
+    assert_eq!(output.code, Some(0), "{}", output.stderr);
+    let store = target.open();
+    assert_eq!(store.dead_letter_open_banks("m-1").unwrap(), [A, B]);
+    for bank in [A, B] {
+        let rows = store
+            .dead_letter_list(bank, DeadLetterStatus::Open, 10)
+            .unwrap();
+        assert_eq!(rows[0].envelope_json, ERASED_SYNC_PAYLOAD, "{bank}");
+        assert_eq!(rows[0].detail, "content erased", "{bank}");
+    }
+    assert!(store.dead_letter_ack_skip(B, "m-1", "t1").unwrap());
+    assert_eq!(store.dead_letter_open_banks("m-1").unwrap(), [A]);
+}
+
+#[test]
+fn sqlite_archive_of_the_released_format_returns_a_dead_letter_to_its_bank() {
+    an_archive_of_the_released_format_returns_a_dead_letter_to_its_bank(None);
+}
+
+#[test]
+fn postgres_archive_of_the_released_format_returns_a_dead_letter_to_its_bank() {
+    on_postgres(an_archive_of_the_released_format_returns_a_dead_letter_to_its_bank);
 }

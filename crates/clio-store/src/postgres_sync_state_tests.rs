@@ -134,7 +134,10 @@ fn postgres_sync_state_reads_back_what_was_written() {
     assert_eq!(store.conflict_count(&bank).expect("count"), 1);
 
     let dead = unique("pg-state-d");
-    assert_eq!(store.dead_letter_status(&dead).expect("status"), None);
+    assert_eq!(
+        store.dead_letter_status(&bank, &dead).expect("status"),
+        None
+    );
     store
         .dead_letter_open(&SyncDeadLetterRow {
             sync_mutation_id: dead.clone(),
@@ -150,7 +153,7 @@ fn postgres_sync_state_reads_back_what_was_written() {
         })
         .expect("open");
     assert_eq!(
-        store.dead_letter_status(&dead).expect("status"),
+        store.dead_letter_status(&bank, &dead).expect("status"),
         Some(DeadLetterStatus::Open)
     );
     assert_eq!(
@@ -161,7 +164,7 @@ fn postgres_sync_state_reads_back_what_was_written() {
     );
     assert!(
         store
-            .dead_letter_ack_skip(&dead, "2026-01-02T00:00:00Z")
+            .dead_letter_ack_skip(&bank, &dead, "2026-01-02T00:00:00Z")
             .expect("ack")
     );
 
@@ -192,12 +195,12 @@ fn postgres_dead_letter_reopen_keeps_an_acked_row_acked() {
     };
     store.dead_letter_open(&row).expect("open");
     store
-        .dead_letter_ack_skip(&row.sync_mutation_id, "2026-06-03T00:00:00Z")
+        .dead_letter_ack_skip(&row.bank_id, &row.sync_mutation_id, "2026-06-03T00:00:00Z")
         .expect("ack");
     store.dead_letter_open(&row).expect("reopen");
     assert_eq!(
         store
-            .dead_letter_status(&row.sync_mutation_id)
+            .dead_letter_status(&row.bank_id, &row.sync_mutation_id)
             .expect("status"),
         Some(DeadLetterStatus::AckedSkip),
         "a redelivery must not reopen an acked row"
@@ -205,8 +208,8 @@ fn postgres_dead_letter_reopen_keeps_an_acked_row_acked() {
 }
 
 /// The Postgres journal page read stops after the row whose stored payload
-/// brings the sum to the byte budget, and the ack probe answers for an open
-/// dead letter in its own bank only.
+/// brings the sum to the byte budget, and the ack probe names the bank of
+/// an open dead letter.
 #[test]
 fn postgres_page_read_and_ack_probe_are_bounded() {
     let _guard = lock_pg_test();
@@ -251,10 +254,5 @@ fn postgres_page_read_and_ack_probe_are_bounded() {
             copy_owner: None,
         })
         .expect("open");
-    assert!(store.dead_letter_open_in_bank(&bank, &id).expect("probe"));
-    assert!(
-        !store
-            .dead_letter_open_in_bank("pg-other-bank", &id)
-            .expect("probe")
-    );
+    assert_eq!(store.dead_letter_open_banks(&id).expect("probe"), [bank]);
 }

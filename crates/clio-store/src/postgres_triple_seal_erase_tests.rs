@@ -321,7 +321,7 @@ fn pg_the_erase_blanks_the_sync_journal_and_dead_letter_copies() {
     );
     assert_eq!(envelope, r#"{"erased":true}"#);
     assert_eq!(
-        pg.dead_letter_status(&format!("dlq-{}", ids.edge))
+        pg.dead_letter_status(&bank, &format!("dlq-{}", ids.edge))
             .expect("status"),
         Some(crate::sync_store::DeadLetterStatus::Open),
         "the quarantine row survives"

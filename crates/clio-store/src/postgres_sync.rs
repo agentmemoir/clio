@@ -113,13 +113,19 @@ impl SyncStore for PostgresStore {
 
     fn dead_letter_status(
         &self,
+        bank_id: &str,
         sync_mutation_id: &str,
     ) -> Result<Option<DeadLetterStatus>, AmError> {
-        state::dead_letter_status_pg(self, sync_mutation_id)
+        state::dead_letter_status_pg(self, bank_id, sync_mutation_id)
     }
 
-    fn dead_letter_ack_skip(&self, sync_mutation_id: &str, at: &str) -> Result<bool, AmError> {
-        state::dead_letter_ack_skip_pg(self, sync_mutation_id, at)
+    fn dead_letter_ack_skip(
+        &self,
+        bank_id: &str,
+        sync_mutation_id: &str,
+        at: &str,
+    ) -> Result<bool, AmError> {
+        state::dead_letter_ack_skip_pg(self, bank_id, sync_mutation_id, at)
     }
 
     fn dead_letter_list(
@@ -131,12 +137,8 @@ impl SyncStore for PostgresStore {
         state::dead_letter_list_pg(self, bank_id, status, limit)
     }
 
-    fn dead_letter_open_in_bank(
-        &self,
-        bank_id: &str,
-        sync_mutation_id: &str,
-    ) -> Result<bool, AmError> {
-        state::dead_letter_open_in_bank_pg(self, bank_id, sync_mutation_id)
+    fn dead_letter_open_banks(&self, sync_mutation_id: &str) -> Result<Vec<String>, AmError> {
+        state::dead_letter_open_banks_pg(self, sync_mutation_id)
     }
 
     fn dead_letter_count(&self, bank_id: &str, status: DeadLetterStatus) -> Result<i64, AmError> {

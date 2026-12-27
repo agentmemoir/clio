@@ -165,6 +165,10 @@ pub fn sync_defs() -> Vec<ToolDef> {
                     s("Dead-lettered sync mutation id to acknowledge (never re-pushed)."),
                 ),
                 (
+                    "bank",
+                    s("Bank of the dead letter; needed when several banks hold this id."),
+                ),
+                (
                     "confirm",
                     b("Perform the ack; default false (dry-run: {acked: false, would_ack: id})."),
                 ),

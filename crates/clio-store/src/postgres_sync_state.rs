@@ -27,7 +27,7 @@
 //! Keep this module focused on Postgres sync state persistence.
 
 use crate::bank_slot::subject_key_destroyed;
-use crate::copy_owner::{CopyOwner, REOPENED_OWNER};
+use crate::copy_owner::{CopyOwner, REOPENED_OWNER, REOPENED_TEXT};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::postgres_sync_rows::{limit_i64, read_conflict_row, read_dlq_row, read_journal_row};
@@ -245,7 +245,8 @@ pub(crate) fn conflict_count_pg(store: &PostgresStore, bank_id: &str) -> Result<
 
 /// Postgres body of `SyncStore::dead_letter_open`: open/reopen a DLQ row. A
 /// reopen keeps the first envelope, except that the erased marker
-/// ([`crate::ERASED_SYNC_PAYLOAD`]) always replaces it. An operator-acked row
+/// ([`crate::ERASED_SYNC_PAYLOAD`]) always replaces it. A row without
+/// content keeps its text ([`REOPENED_TEXT`]). An operator-acked row
 /// stays acked: a redelivery of its id never reopens it.
 pub(crate) fn dead_letter_open_pg(
     store: &PostgresStore,
@@ -259,14 +260,12 @@ pub(crate) fn dead_letter_open_pg(
                 "INSERT INTO sync_dead_letter (sync_mutation_id, bank_id, reason_code, \
                  detail, envelope_json, status, first_seen, last_error, updated_at, copy_owner) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $11) \
-                 ON CONFLICT (sync_mutation_id) DO UPDATE SET \
-                 bank_id = excluded.bank_id, \
-                 reason_code = excluded.reason_code, detail = excluded.detail, \
+                 ON CONFLICT (bank_id, sync_mutation_id) DO UPDATE SET \
+                 reason_code = excluded.reason_code, {REOPENED_TEXT}, \
                  envelope_json = CASE WHEN excluded.envelope_json = $10 \
                    THEN excluded.envelope_json ELSE sync_dead_letter.envelope_json END, \
                  status = CASE WHEN sync_dead_letter.status = 'acked_skip' \
                    THEN sync_dead_letter.status ELSE excluded.status END, \
-                 last_error = excluded.last_error, \
                  updated_at = excluded.updated_at, copy_owner = {REOPENED_OWNER}"
             ),
             &[
@@ -293,13 +292,14 @@ pub(crate) fn dead_letter_open_pg(
 /// Postgres body of `SyncStore::dead_letter_status`: one DLQ row's status.
 pub(crate) fn dead_letter_status_pg(
     store: &PostgresStore,
+    bank_id: &str,
     sync_mutation_id: &str,
 ) -> Result<Option<DeadLetterStatus>, AmError> {
     store.with_client(|client| {
         let row = client
             .query_opt(
-                "SELECT status FROM sync_dead_letter WHERE sync_mutation_id = $1",
-                &[&sync_mutation_id],
+                "SELECT status FROM sync_dead_letter WHERE bank_id = $1 AND sync_mutation_id = $2",
+                &[&bank_id, &sync_mutation_id],
             )
             .am("sync dlq status")?;
         Ok(row.map(|r| DeadLetterStatus::parse(r.get(0)).unwrap_or(DeadLetterStatus::Open)))
@@ -309,15 +309,16 @@ pub(crate) fn dead_letter_status_pg(
 /// Postgres body of `SyncStore::dead_letter_ack_skip`: ack an open DLQ row.
 pub(crate) fn dead_letter_ack_skip_pg(
     store: &PostgresStore,
+    bank_id: &str,
     sync_mutation_id: &str,
     at: &str,
 ) -> Result<bool, AmError> {
     store.with_client(|client| {
         let n = client
             .execute(
-                "UPDATE sync_dead_letter SET status = 'acked_skip', updated_at = $2 \
-                 WHERE sync_mutation_id = $1 AND status = 'open'",
-                &[&sync_mutation_id, &at],
+                "UPDATE sync_dead_letter SET status = 'acked_skip', updated_at = $3 \
+                 WHERE bank_id = $1 AND sync_mutation_id = $2 AND status = 'open'",
+                &[&bank_id, &sync_mutation_id, &at],
             )
             .am("sync dlq ack skip")?;
         Ok(n > 0)
@@ -345,26 +346,21 @@ pub(crate) fn dead_letter_list_pg(
     })
 }
 
-/// Postgres body of `SyncStore::dead_letter_open_in_bank`: an open DLQ row
-/// probe that reads no envelope.
-pub(crate) fn dead_letter_open_in_bank_pg(
+/// Postgres body of `SyncStore::dead_letter_open_banks`: the banks with an
+/// open DLQ row for one id. It reads no envelope.
+pub(crate) fn dead_letter_open_banks_pg(
     store: &PostgresStore,
-    bank_id: &str,
     sync_mutation_id: &str,
-) -> Result<bool, AmError> {
+) -> Result<Vec<String>, AmError> {
     store.with_client(|client| {
-        let row = client
-            .query_opt(
-                "SELECT 1 FROM sync_dead_letter \
-                 WHERE bank_id = $1 AND sync_mutation_id = $2 AND status = $3",
-                &[
-                    &bank_id,
-                    &sync_mutation_id,
-                    &DeadLetterStatus::Open.as_str(),
-                ],
+        let rows = client
+            .query(
+                "SELECT bank_id FROM sync_dead_letter \
+                 WHERE sync_mutation_id = $1 AND status = $2 ORDER BY bank_id",
+                &[&sync_mutation_id, &DeadLetterStatus::Open.as_str()],
             )
-            .am("sync dlq open in bank")?;
-        Ok(row.is_some())
+            .am("sync dlq open banks")?;
+        Ok(rows.iter().map(|row| row.get(0)).collect())
     })
 }
 

@@ -176,6 +176,15 @@
       "candidate_sha256": "503fe2a565520d156d97c850494243cf89725067d1dbb141643fdffb41f0b685",
       "max_bytes": 140906,
       "max_tokens": 30218
+    },
+    {
+      "decision_id": "mcp-ack-skip-bank-2026-12-26",
+      "date": "2026-12-26",
+      "reason": "Decision: sync_ack_skip publishes an optional bank argument, because two banks can hold one mutation id, and the schema token allowance is raised for it. The canonical tools array measures 141012 bytes and 30240 cl100k_base tokens: 106 bytes and 22 tokens above the 140906 bytes and 30218 tokens before it. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "1a09be1dcd3f26fb0722ba013e63869babd8f366",
+      "candidate_sha256": "a5f6a85f1f7015de403007b12120a57bd400cabfc54132dab84691239f3d5271",
+      "max_bytes": 141012,
+      "max_tokens": 30240
     }
   ]
 }

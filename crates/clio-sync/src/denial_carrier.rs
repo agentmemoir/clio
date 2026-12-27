@@ -196,7 +196,9 @@ pub(crate) fn guard_redelivery(
         return Ok(None);
     }
     // An operator who skipped the refused row lets a pull go on past it.
-    let status = engine.sync.dead_letter_status(&m.sync_mutation_id)?;
+    let status = engine
+        .sync
+        .dead_letter_status(&m.bank, &m.sync_mutation_id)?;
     if status == Some(DeadLetterStatus::AckedSkip) {
         return Ok(Some(ApplyOutcome::Duplicate));
     }

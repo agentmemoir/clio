@@ -71,6 +71,7 @@ mod copy_inventory_converge;
 mod copy_owner;
 pub use copy_owner::{CopyOwner, CopyOwnerStore, CopyTable, OwnedCopy};
 mod db_url;
+mod dead_letter_key;
 mod dek;
 mod dek_envelope;
 mod dek_row;
