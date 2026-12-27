@@ -35,7 +35,7 @@ const SCHEMA: [&str; 4] = [
     include_str!("../../../sql/003_local_compliance_slots.sql"),
 ];
 
-/// Every sealed column, and a key that the row of its table must name.
+/// Every sealed column that the name scan finds, and a key that the row of its table must name.
 const SEALED_COLUMNS: [(&str, &str, &str); 13] = [
     ("items", "content_ciphertext", "subject DEK"),
     ("triples", "object_ciphertext", "subject DEK"),
@@ -51,6 +51,11 @@ const SEALED_COLUMNS: [(&str, &str, &str); 13] = [
     ("memtree_nodes", "summary_gist", "bank DEK"),
     ("sync_mutations", "content_sealed", "peer sync key"),
 ];
+
+/// Sealed columns that the name scan cannot find, listed by hand. `envelope_json`
+/// holds a sealed dead-letter payload, and its name does not say so.
+const SEALED_BY_HAND: [(&str, &str, &str); 1] =
+    [("sync_dead_letter", "envelope_json", "dead-letter payload")];
 
 /// The schema columns whose name says they hold sealed data.
 fn sealed_schema_columns() -> Vec<(&'static str, &'static str)> {
@@ -77,7 +82,7 @@ fn sealed_schema_columns() -> Vec<(&'static str, &'static str)> {
 fn every_sealed_column_of_the_schema_has_a_row_that_names_its_key() {
     let listed: Vec<_> = SEALED_COLUMNS.iter().map(|c| (c.0, c.1)).collect();
     assert_eq!(sealed_schema_columns(), listed);
-    for (table, column, key) in SEALED_COLUMNS {
+    for (table, column, key) in SEALED_COLUMNS.into_iter().chain(SEALED_BY_HAND) {
         let row = ROW_PLAN
             .iter()
             .find(|row| row.tables.contains(&table))
@@ -112,9 +117,9 @@ fn assert_keys_are_named(ledger: &ScopeInventory) {
         .filter_map(|row| Some((row.family, row.key_path.as_deref()?)))
         .collect();
     let carrier = format!("carrier item's {SUBJECT_DEK}");
-    let client = "client-sealed journal payload: peer sync key";
+    let client = "client-sealed journal and dead-letter payload: peer sync key";
     let journal = format!(
-        "server-sealed journal payload: {SUBJECT_DEK}, or bank DEK when it names no subject; {client}"
+        "server-sealed journal and dead-letter payload: {SUBJECT_DEK}, or bank DEK when it names no subject; {client}"
     );
     let store_file = format!("subject DEKs and bank DEKs held in the per-store key file; {client}");
     assert_eq!(

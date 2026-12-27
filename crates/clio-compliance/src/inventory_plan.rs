@@ -233,7 +233,7 @@ pub(crate) static ROW_PLAN: &[RowPlan] = &[
         custody: Custody::Clio,
         readability: Readability::Sealed,
         key_path: Some(
-            "server-sealed journal payload: subject DEK (subject_keys.dek_ref or subject_bank_keys.dek_ref), or bank DEK when it names no subject; client-sealed journal payload: peer sync key",
+            "server-sealed journal and dead-letter payload: subject DEK (subject_keys.dek_ref or subject_bank_keys.dek_ref), or bank DEK when it names no subject; client-sealed journal and dead-letter payload: peer sync key",
         ),
         action: RetentionAction::Erase,
         proof: "sql/001_core.sql",
@@ -335,7 +335,7 @@ pub(crate) static ROW_PLAN: &[RowPlan] = &[
         custody: Custody::Clio,
         readability: Readability::Sealed,
         key_path: Some(
-            "subject DEKs and bank DEKs held in the per-store key file; client-sealed journal payload: peer sync key",
+            "subject DEKs and bank DEKs held in the per-store key file; client-sealed journal and dead-letter payload: peer sync key",
         ),
         action: RetentionAction::Retain,
         proof: "crates/clio-store/src/restore_state.rs",
