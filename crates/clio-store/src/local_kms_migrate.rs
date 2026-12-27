@@ -60,25 +60,17 @@ pub(crate) fn install_empty_store(path: &Path) -> Result<(), AmError> {
         let _ = std::fs::remove_file(&tmp);
         return Err(error);
     }
-    let installed = place_store(&tmp, path, |from, to| std::fs::hard_link(from, to));
-    let _ = std::fs::remove_file(&tmp);
-    installed
+    place_store(&tmp, path, |from, to| std::fs::hard_link(from, to))
 }
 
-/// Give the built store the name `path` through `link`, or through a rename
-/// that never replaces where the filesystem has no hard links.
+/// Give the built store the name `path`, or keep the store already there. The
+/// temp name is gone afterwards.
 fn place_store(
     tmp: &Path,
     path: &Path,
     link: fn(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<(), AmError> {
-    let placed = match link(tmp, path) {
-        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
-            clio_config::rename_new(tmp, path)
-        }
-        linked => linked,
-    };
-    match placed {
+    match clio_config::place_new(tmp, path, link) {
         // Another process installed the store first; keep theirs.
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
         placed => placed.am("install key store"),

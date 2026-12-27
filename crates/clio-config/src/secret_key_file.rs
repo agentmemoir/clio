@@ -174,9 +174,9 @@ pub type IoError = fn(&Path, &str, &std::io::Error) -> AmError;
 /// file beside it, never a short file under its name: a short key file is refused
 /// as damaged by every later run, a short key-store record names no store, and a
 /// short creation record is read back as a wrong creation time. A filesystem
-/// without hard links gets the file through [`crate::rename_new()`] instead, which
-/// keeps both promises. The directory is synced after that where the platform
-/// allows it, so the new name survives a crash as well as the bytes.
+/// without hard links gets the file through the rename of [`crate::place_new()`]
+/// instead, which keeps both promises. The directory is synced after that where
+/// the platform allows it, so the new name survives a crash as well as the bytes.
 ///
 /// The encryption key file, the sync key file, both key-store records, the
 /// sync key's creation record, the dated config backup, and the generated
@@ -192,9 +192,8 @@ pub fn publish_new(
     io_error: IoError,
 ) -> Result<(), AmError> {
     let staged = stage(path, put_bytes, io_error)?;
-    let published = name_staged(&staged, path, |from, to| fs::hard_link(from, to))
+    let published = crate::place_new(&staged, path, |from, to| fs::hard_link(from, to))
         .map_err(|err| io_error(path, "create", &err));
-    let _ = fs::remove_file(&staged);
     if published.is_ok() {
         sync_parent(path);
     }
@@ -277,21 +276,6 @@ fn create_staged(path: &Path, io_error: IoError) -> Result<(PathBuf, fs::File), 
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(err) => return Err(io_error(path, "create", &err)),
         }
-    }
-}
-
-/// Give the staged file the name `path` through `link`, or through
-/// [`crate::rename_new()`] where the filesystem has no hard links.
-fn name_staged(
-    staged: &Path,
-    path: &Path,
-    link: fn(&Path, &Path) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    match link(staged, path) {
-        Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => {
-            crate::rename_new(staged, path)
-        }
-        linked => linked,
     }
 }
 

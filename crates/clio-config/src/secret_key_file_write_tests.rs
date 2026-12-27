@@ -38,9 +38,10 @@ use std::path::Path;
 use clio_types::{AmError, ErrorCode};
 use zeroize::Zeroizing;
 
+use crate::place_new;
 use crate::secret_key::{KEY_FILE_ENV, KEY_FILE_ONLY_ENV, KEY_LEN};
 use crate::secret_key_file::{
-    io_error, keystore_is_bypassed, name_staged, publish_new, read_or_create, write_key_file,
+    io_error, keystore_is_bypassed, publish_new, read_or_create, write_key_file,
 };
 use crate::sync_key_test_support::TempDir;
 
@@ -190,7 +191,7 @@ fn a_filesystem_without_hard_links_gets_the_staged_key_itself() {
     fs::write(&staged, [3_u8; KEY_LEN]).expect("the staged key");
     let written = fs::metadata(&staged).expect("the staged key").ino();
 
-    name_staged(&staged, &key_path, no_links).expect("the key takes its name");
+    place_new(&staged, &key_path, no_links).expect("the key takes its name");
 
     assert_eq!(fs::read(&key_path).expect("the key"), vec![3_u8; KEY_LEN]);
     assert_eq!(
@@ -199,7 +200,7 @@ fn a_filesystem_without_hard_links_gets_the_staged_key_itself() {
         "the synced file takes the name, so no short file has it"
     );
     fs::write(&staged, [4_u8; KEY_LEN]).expect("a second staged key");
-    let err = name_staged(&staged, &key_path, no_links).expect_err("the name is taken");
+    let err = place_new(&staged, &key_path, no_links).expect_err("the name is taken");
     assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
     assert_eq!(fs::read(&key_path).expect("the key"), vec![3_u8; KEY_LEN]);
 }
