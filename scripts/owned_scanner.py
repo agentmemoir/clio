@@ -35,6 +35,8 @@ import sys
 from pathlib import Path
 from typing import Iterator, NamedTuple
 
+from rust_literals import spans
+
 TEST_FUNCTION_MARKERS = ("#[test]", "#[tokio::test]", "#[rstest", "#[test_case]")
 SUPPORT_SUFFIXES = ("_test_support.rs", "_fixtures.rs", "_seam.rs")
 
@@ -43,9 +45,6 @@ _TEST_GATE = re.compile(r"cfg\(\s*(?:all\((?:(?:[^()]|\([^()]*\))*?,)?\s*)?test\
 _MOD = re.compile(r"(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z_0-9]*)\s*(\{|;)")
 _PATH_ATTR = re.compile(r'path\s*=\s*"([^"]+)"')
 _WORD = re.compile(r"[A-Za-z_0-9]")
-#: A raw string opener: r, br or cr, zero or more hashes, then a quote. The same
-#: form as RAW_OPEN in executable_code.py, kept here so this module imports nothing new.
-RAW_OPEN = re.compile(r'(?<!\w)[bc]?r(#*)"')
 
 
 class Declaration(NamedTuple):
@@ -78,57 +77,14 @@ def read_text(path: Path) -> str:
 
 
 def strip_comments(source: str) -> str:
-    """Remove comments, keep string literals.
-
-    Rust strings have no nested-comment form, so a small scanner is enough and
-    avoids depending on a parser. Raw strings are handled because a raw string can
-    contain a `//` that must not start a comment.
-    """
+    """Remove comments, keep string and char literals."""
     out: list[str] = []
-    i = 0
-    n = len(source)
-    while i < n:
-        ch = source[i]
-        if ch == "/" and i + 1 < n and source[i + 1] == "/":
-            while i < n and source[i] != "\n":
-                i += 1
-        elif ch == "/" and i + 1 < n and source[i + 1] == "*":
-            depth = 1
-            i += 2
-            while i < n and depth:
-                if source.startswith("/*", i):
-                    depth += 1
-                    i += 2
-                elif source.startswith("*/", i):
-                    depth -= 1
-                    i += 2
-                else:
-                    i += 1
-        elif ch in "rbc" and (raw := RAW_OPEN.match(source, i)):
-            # A raw string has no escapes. It ends at the first quote followed by
-            # as many hashes as its opener, so a comment marker or a backslash
-            # inside it is text, not a comment or an escape.
-            close = '"' + raw.group(1)
-            end = source.find(close, raw.end())
-            end = n if end < 0 else end + len(close)
-            out.append(source[i:end])
-            i = end
-        elif ch == '"':
-            out.append(ch)
-            i += 1
-            while i < n:
-                if source[i] == "\\":
-                    out.append(source[i : i + 2])
-                    i += 2
-                    continue
-                out.append(source[i])
-                if source[i] == '"':
-                    i += 1
-                    break
-                i += 1
-        else:
-            out.append(ch)
-            i += 1
+    cursor = 0
+    for start, end, comment in spans(source):
+        if comment:
+            out.append(source[cursor:start])
+            cursor = end
+    out.append(source[cursor:])
     return "".join(out)
 
 

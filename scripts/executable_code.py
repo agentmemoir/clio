@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import re
 
+from rust_literals import spans
+
 #: The `fn` keyword as its own token, followed by a name. The prefixes Rust
 #: allows in front of `fn` — visibility, `default`, `const`, `async`, `unsafe`,
 #: `extern "C"` — need no separate pattern here: the scan only needs the `fn`
@@ -34,12 +36,6 @@ MACRO = re.compile(
 )
 
 
-#: The opening of a raw string literal: `r`, `br` or `cr`, zero or more `#`, then a
-#: quote. The lookbehind stops it matching the end of a name, as in `bar"`. A raw
-#: string has no escapes, so its quotes and backslashes are never read as code.
-RAW_OPEN = re.compile(r'(?<!\w)[bc]?r(#*)"')
-
-
 def _strip_noise(source: str) -> str:
     """Blank comments, string and raw string literals, and char literals, keeping offsets.
 
@@ -49,73 +45,8 @@ def _strip_noise(source: str) -> str:
     fails safe, because the file then stays judged rather than skipped.
     """
     out = list(source)
-    i, n = 0, len(source)
-    while i < n:
-        ch = source[i]
-        nxt = source[i + 1] if i + 1 < n else ""
-        if ch == "/" and nxt == "/":
-            while i < n and source[i] != "\n":
-                out[i] = " "
-                i += 1
-        elif ch == "/" and nxt == "*":
-            depth = 0
-            while i < n:
-                if source[i] == "/" and i + 1 < n and source[i + 1] == "*":
-                    depth += 1
-                    out[i] = out[i + 1] = " "
-                    i += 2
-                    continue
-                if source[i] == "*" and i + 1 < n and source[i + 1] == "/":
-                    depth -= 1
-                    out[i] = out[i + 1] = " "
-                    i += 2
-                    if depth == 0:
-                        break
-                    continue
-                if source[i] != "\n":
-                    out[i] = " "
-                i += 1
-        elif ch == '"':
-            out[i] = " "
-            i += 1
-            while i < n and source[i] != '"':
-                if source[i] == "\\" and i + 1 < n:
-                    out[i] = out[i + 1] = " "
-                    i += 2
-                    continue
-                if source[i] != "\n":
-                    out[i] = " "
-                i += 1
-            if i < n:
-                out[i] = " "
-                i += 1
-        elif ch == "'":
-            # A char literal is quote, one escaped-or-plain char, quote. A
-            # lifetime or a label does not close after one character, so it
-            # is left alone rather than read as a literal.
-            j = i + 1
-            if j < n and source[j] == "\\":
-                j += 2
-            else:
-                j += 1
-            if j < n and source[j] == "'":
-                for k in range(i, j + 1):
-                    out[k] = " "
-                i = j + 1
-            else:
-                i += 1
-        elif ch in "rbc" and (raw := RAW_OPEN.match(source, i)):
-            # A raw string has no escapes. It ends at the first quote that is
-            # followed by as many hashes as its opener.
-            close = '"' + raw.group(1)
-            end = source.find(close, raw.end())
-            end = n if end < 0 else end + len(close)
-            for k in range(i, end):
-                if source[k] != "\n":
-                    out[k] = " "
-            i = end
-        else:
-            i += 1
+    for start, end, _ in spans(source):
+        out[start:end] = re.sub(r"[^\n]", " ", source[start:end])
     return "".join(out)
 
 
