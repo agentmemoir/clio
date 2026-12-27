@@ -32,15 +32,16 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
 use clio_types::{AmError, ErrorCode};
 use zeroize::Zeroizing;
 
+use crate::place_new;
 use crate::secret_key::{KEY_FILE_ENV, KEY_FILE_ONLY_ENV, KEY_LEN};
 use crate::secret_key_file::{
-    copy_in, io_error, keystore_is_bypassed, publish_new, read_or_create, write_key_file,
+    io_error, keystore_is_bypassed, publish_new, read_or_create, write_key_file,
 };
 use crate::sync_key_test_support::TempDir;
 
@@ -182,19 +183,26 @@ fn a_short_key_file_is_refused_under_the_hold_and_never_replaced() {
 }
 
 #[test]
-fn a_filesystem_without_hard_links_gets_the_key_copied_in() {
+fn a_filesystem_without_hard_links_gets_the_staged_key_itself() {
     let dir = TempDir::new("secret-key-no-hard-links");
     let staged = dir.join("clio.key.staged");
     let key_path = dir.join("clio.key");
+    let no_links = |_: &Path, _: &Path| Err(std::io::ErrorKind::Unsupported.into());
     fs::write(&staged, [3_u8; KEY_LEN]).expect("the staged key");
+    let written = fs::metadata(&staged).expect("the staged key").ino();
 
-    copy_in(&staged, &key_path, io_error).expect("the key is copied in");
+    place_new(&staged, &key_path, no_links).expect("the key takes its name");
 
     assert_eq!(fs::read(&key_path).expect("the key"), vec![3_u8; KEY_LEN]);
-    assert_eq!(mode_of(&key_path), 0o600, "the key file is 0600");
-    let err =
-        copy_in(&staged, &key_path, io_error).expect_err("an existing key file is never replaced");
-    assert!(err.message.contains("cannot create"), "{}", err.message);
+    assert_eq!(
+        fs::metadata(&key_path).expect("the key").ino(),
+        written,
+        "the synced file takes the name, so no short file has it"
+    );
+    fs::write(&staged, [4_u8; KEY_LEN]).expect("a second staged key");
+    let err = place_new(&staged, &key_path, no_links).expect_err("the name is taken");
+    assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(&key_path).expect("the key"), vec![3_u8; KEY_LEN]);
 }
 
 #[test]

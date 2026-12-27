@@ -81,6 +81,13 @@ pub fn place_staged_key(staged: &Path, destination: &Path) -> KeySwapReport {
     if let Err(error) = refuse_not_a_key_store(staged) {
         return unreplaced(error.message);
     }
+    // A run that creates a key store here waits for this hold where the kernel
+    // cannot keep it from replacing the restored one, so the hold covers the
+    // sidecars and the rename, direct or from a copy.
+    let _lock = match clio_config::hold_directory_names(destination) {
+        Ok(lock) => lock,
+        Err(error) => return unreplaced(error.to_string()),
+    };
     // The same rule as the store, on the one file it would otherwise skip: the
     // key store is a SQLite database too, and SQLite replays a journal it finds
     // beside a database by name. A hot journal left by the old key store would

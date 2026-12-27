@@ -174,9 +174,9 @@ pub type IoError = fn(&Path, &str, &std::io::Error) -> AmError;
 /// file beside it, never a short file under its name: a short key file is refused
 /// as damaged by every later run, a short key-store record names no store, and a
 /// short creation record is read back as a wrong creation time. A filesystem
-/// without hard links gets the bytes copied into a direct create instead, which
-/// has that window. The directory is synced after the link where the platform
-/// allows it, so the new name survives a crash as well as the bytes.
+/// without hard links gets the file through the rename of [`crate::place_new()`]
+/// instead, which keeps both promises. The directory is synced after that where
+/// the platform allows it, so the new name survives a crash as well as the bytes.
 ///
 /// The encryption key file, the sync key file, both key-store records, the
 /// sync key's creation record, the dated config backup, and the generated
@@ -192,13 +192,8 @@ pub fn publish_new(
     io_error: IoError,
 ) -> Result<(), AmError> {
     let staged = stage(path, put_bytes, io_error)?;
-    let published = match fs::hard_link(&staged, path) {
-        Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => {
-            copy_in(&staged, path, io_error)
-        }
-        linked => linked.map_err(|err| io_error(path, "create", &err)),
-    };
-    let _ = fs::remove_file(&staged);
+    let published = crate::place_new(&staged, path, |from, to| fs::hard_link(from, to))
+        .map_err(|err| io_error(path, "create", &err));
     if published.is_ok() {
         sync_parent(path);
     }
@@ -282,15 +277,6 @@ fn create_staged(path: &Path, io_error: IoError) -> Result<(PathBuf, fs::File), 
             Err(err) => return Err(io_error(path, "create", &err)),
         }
     }
-}
-
-/// The fallback for a filesystem without hard links: a direct create of `path`.
-fn copy_in(staged: &Path, path: &Path, io_error: IoError) -> Result<(), AmError> {
-    let mut file = open_new_owner_only(path).map_err(|err| io_error(path, "create", &err))?;
-    fs::File::open(staged)
-        .and_then(|mut bytes| std::io::copy(&mut bytes, &mut file))
-        .and_then(|_| file.sync_all())
-        .map_err(|err| io_error(path, "write", &err))
 }
 
 /// An owner-only file that could not be created or written.
