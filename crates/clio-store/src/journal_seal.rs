@@ -32,19 +32,22 @@
 //! seals it again under the slot `journal_seal_slot` names. A row is updated
 //! only while it still holds the value the pass read. A row whose subject was
 //! erased, under the name its payload holds or under the keyed form of it, is
-//! blanked the way an erasure blanks it. A row that cannot be opened, or whose
-//! new slot refuses a seal, is left as it is. No key is destroyed:
+//! blanked the way an erasure blanks it, and so is a dead letter that holds the
+//! same envelope. An earlier build moved a belief row to the keyed slot without
+//! looking for that erasure, so a store that records one reads the rows under a
+//! keyed slot too, and those under a bank's own slot for a belief subject. A row
+//! that cannot be opened, or whose new slot refuses a seal, is left as it is. No key is destroyed:
 //! `sync-journal` can be a real subject's key.
 
-use crate::belief_subject::keyed_generated_subject;
-use crate::copy_owner::BLANK_JOURNAL;
+use crate::belief_subject::{PREFIX, keyed_generated_subject};
+use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, RECORDS_ERASURE};
 use crate::dek::{CiphertextEnvelope, DekProvider, composite_row_id};
 use crate::migrate::IntoAmError;
 use crate::postgres_subject_slot::{live_subject_slot_postgres, lock_subject_writes_tx};
 pub(crate) use crate::sealed_copies::{blank_postgres, blank_sqlite};
 use crate::subject_slot::live_subject_slot_sqlite;
 use crate::sync_store::SyncStore;
-use clio_types::{AmError, ErrorCode};
+use clio_types::{AmError, ErrorCode, SUBJECT_BANK_KEY_SLOT_PREFIX};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
@@ -83,6 +86,15 @@ pub fn journal_subject(content: &Value) -> Option<String> {
     Some(keyed.unwrap_or_else(|| subject.to_owned()))
 }
 
+/// The `belief:<proposition>` subject a belief payload still names, or `None`
+/// when it names no such subject. [`journal_subject`] gives the keyed form of it.
+/// An erasure can have been asked for either name.
+#[must_use]
+pub fn generated_text_subject(content: &Value) -> Option<&str> {
+    let written = written_subject(content)?;
+    (journal_subject(content)? != written).then_some(written)
+}
+
 /// The key slot that seals a plain journal payload of `bank_id`: the slot the
 /// bank uses for its subject ([`journal_subject`]), or, for a payload that names
 /// no subject (a persona record, say), the bank's own slot, which no subject id
@@ -105,7 +117,9 @@ pub fn journal_seal_slot(
 }
 
 /// Server-sealed rows an earlier build may have sealed under another slot.
-/// A belief subject that starts with `bel-` is already keyed.
+/// A belief subject that starts with `bel-` is already keyed, and a bank's own slot
+/// for a belief subject is already the bank's, so such a row can only need a change
+/// in a store that records an erasure.
 fn scan() -> String {
     let belief_len = BELIEF_HEAD.len();
     format!(
@@ -113,7 +127,10 @@ fn scan() -> String {
          WHERE encrypted = 0 AND content_sealed IS NOT NULL \
          AND (substr(content_sealed, 1, {fixed_len}) = '{OLD_FIXED_HEAD}' \
          OR (substr(content_sealed, 1, {belief_len}) = '{BELIEF_HEAD}' \
-         AND substr(content_sealed, {next}, 4) <> 'bel-'))",
+         AND substr(content_sealed, {next}, 4) <> 'bel-') \
+         OR ((substr(content_sealed, 1, {belief_len}) = '{BELIEF_HEAD}' \
+         OR content_sealed LIKE '{{\"subject_id\":\"{SUBJECT_BANK_KEY_SLOT_PREFIX}%:{PREFIX}%') \
+         AND ({RECORDS_ERASURE})))",
         fixed_len = OLD_FIXED_HEAD.len(),
         next = belief_len + 1,
     )
@@ -232,6 +249,10 @@ const UPDATE_POSTGRES: &str = "UPDATE sync_mutations SET content_sealed = $1 \
 const READ_SQLITE: &str = "WHERE bank_id = ?1 AND sync_mutation_id = ?2 AND content_sealed = ?3";
 const READ_POSTGRES: &str = "WHERE bank_id = $1 AND sync_mutation_id = $2 AND content_sealed = $3";
 
+/// The dead letter that holds the same envelope, for [`BLANK_DEAD_LETTER`].
+const COPY_SQLITE: &str = "WHERE bank_id = ?1 AND sync_mutation_id = ?2 AND envelope_json = ?3";
+const COPY_POSTGRES: &str = "WHERE bank_id = $1 AND sync_mutation_id = $2 AND envelope_json = $3";
+
 /// Rows one Postgres transaction of an open-time pass takes. Each row locks at
 /// most two subjects, and the server keeps every held lock in one table of
 /// fixed size.
@@ -275,10 +296,11 @@ pub(crate) fn reseal_sqlite(
                 UPDATE_SQLITE,
                 rusqlite::params![new, row.bank_id, row.mutation_id, row.sealed],
             ),
-            Some(Change::Blank) => tx.execute(
-                &format!("{BLANK_JOURNAL} {READ_SQLITE}"),
-                rusqlite::params![row.bank_id, row.mutation_id, row.sealed],
-            ),
+            Some(Change::Blank) => {
+                let read = [&row.bank_id, &row.mutation_id, &row.sealed];
+                tx.execute(&format!("{BLANK_DEAD_LETTER} {COPY_SQLITE}"), read)
+                    .and_then(|_| tx.execute(&format!("{BLANK_JOURNAL} {READ_SQLITE}"), read))
+            }
             None => Ok(0),
         }
         .am("journal reseal update")?;
@@ -337,10 +359,12 @@ fn reseal_batch(
                 UPDATE_POSTGRES,
                 &[&new, &row.bank_id, &row.mutation_id, &row.sealed],
             ),
-            Some(Change::Blank) => tx.execute(
-                &format!("{BLANK_JOURNAL} {READ_POSTGRES}"),
-                &[&row.bank_id, &row.mutation_id, &row.sealed],
-            ),
+            Some(Change::Blank) => {
+                let read: [&(dyn postgres::types::ToSql + Sync); 3] =
+                    [&row.bank_id, &row.mutation_id, &row.sealed];
+                tx.execute(&format!("{BLANK_DEAD_LETTER} {COPY_POSTGRES}"), &read)
+                    .and_then(|_| tx.execute(&format!("{BLANK_JOURNAL} {READ_POSTGRES}"), &read))
+            }
             None => Ok(0),
         }
         .am("journal reseal update")?;

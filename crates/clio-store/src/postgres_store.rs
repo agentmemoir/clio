@@ -19,11 +19,11 @@ use crate::audit_model::{CorrectionOutcome, CorrectionSpec, ItemAuditTrail};
 use crate::distilled_unit::DistilledUnitRecord;
 use crate::embedding_space::EmbeddingSpace;
 use crate::erased_row_guard::holds_live_item_postgres;
+use crate::index_store::candidate_predicate;
 use crate::memtree_seal::{open_gist, seal_gist};
 use crate::migrate::{IntoAmError, now_iso};
 use crate::model::{AssocEdgeRecord, ItemInspectFilter, ItemInspectRow, KnnHit, VectorSlot};
 use crate::postgres::{PostgresStore, distance_expr};
-use crate::postgres_index::VISIBLE;
 use crate::store::Store;
 use clio_types::{AmError, MemoryItem};
 use pgvector::Vector;
@@ -190,12 +190,13 @@ impl Store for PostgresStore {
         // The halfvec form repeats the identical cast in ORDER BY so the
         // expression index is used instead of falling back to a sequential scan.
         let distance = distance_expr(self.space(), "e");
+        let visible = candidate_predicate(None);
         let sql = format!(
             "SELECT e.item_id, ({distance}) AS distance
              FROM item_embeddings e
              JOIN items ON items.id = e.item_id AND items.bank_id = e.bank_id
              WHERE e.bank_id = $2
-               AND {VISIBLE}
+               AND {visible}
              ORDER BY {distance}
              LIMIT $3"
         );
@@ -377,8 +378,9 @@ impl Store for PostgresStore {
         start: &str,
         end: &str,
         limit: usize,
+        as_of: Option<&str>,
     ) -> Result<Vec<String>, AmError> {
-        self.item_ids_in_window_impl(bank_id, axis, start, end, limit)
+        self.item_ids_in_window_impl(bank_id, axis, start, end, limit, as_of)
     }
 
     fn inspect_items(&self, filter: &ItemInspectFilter) -> Result<Vec<ItemInspectRow>, AmError> {

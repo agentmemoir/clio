@@ -270,9 +270,9 @@ fn a_copy_under_a_rotated_key_is_reached(case: &Case) {
 
     let key = std::fs::read(&path).unwrap();
     std::fs::write(&path, b"damaged").unwrap();
-    record_owners(&case.state, &get).expect_err("a damaged key file");
+    record_owners(&case.state, &subject, &get).expect_err("a damaged key file");
     std::fs::write(&path, key).unwrap();
-    record_owners(&case.state, &get).unwrap();
+    record_owners(&case.state, &subject, &get).unwrap();
     assert_eq!(copy().copy_owner.unwrap().subjects, [subject.as_str()]);
 
     let erased = Case::erase(&case.state, &subject);

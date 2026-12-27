@@ -27,10 +27,10 @@
 
 use crate::assoc::cut_explicit_id;
 use crate::erase_notes::{
-    BLANK_LOST_CONFLICTS, BankNotes, ERASED_NOTE, Stored, holds_text, name_trigger_remedy,
-    notes_by_bank,
+    BLANK_LOST_CONFLICTS, BankNotes, ERASED_NOTE, LOST_BELIEF_ROWS, Stored, holds_text,
+    name_trigger_remedy, notes_by_bank,
 };
-use crate::erase_sync_copies::{KIND_ASSOC, SyncErasure};
+use crate::erase_sync_copies::{CopyBanks, KIND_ASSOC, SyncErasure};
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
 use rusqlite::{Transaction, params};
@@ -62,6 +62,16 @@ pub(crate) fn purge_notes(
             )
             .am("erase item notes")?;
         }
+        // An earlier version purged a derived item and left its notes.
+        tx.execute(
+            "UPDATE items SET
+               discard_reason = CASE WHEN discard_reason IS NOT NULL THEN ?2 END,
+               hygiene_flag = CASE WHEN hygiene_flag IS NOT NULL THEN ?2 END
+             WHERE bank_id = ?1 AND COALESCE(content_ciphertext, '') = ''
+               AND (discard_reason <> ?2 OR hygiene_flag <> ?2)",
+            params![bank, ERASED_NOTE],
+        )
+        .am("erase purged item notes")?;
         let stored = stored_records(tx, bank)?;
         for (table, operation) in [("audit_events", "operation"), ("hygiene_audit_logs", "''")] {
             purge_details(tx, (table, operation), bank, &notes, &stored)?;
@@ -71,12 +81,37 @@ pub(crate) fn purge_notes(
     Ok(())
 }
 
-/// The items, beliefs, and links the bank holds after the purge.
+/// Blank the free-text notes about the beliefs that `banks` no longer store. A
+/// repeat erasure finds no record that leads it to such a bank.
+pub(crate) fn purge_lost_belief_notes(
+    tx: &Transaction<'_>,
+    banks: &CopyBanks,
+) -> Result<(), AmError> {
+    let rows: Vec<(String, String, String)> = tx
+        .prepare(LOST_BELIEF_ROWS)
+        .am("lost belief notes prepare")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .am("lost belief notes query")?
+        .collect::<Result<_, _>>()
+        .am("lost belief notes rows")?;
+    let update =
+        format!("UPDATE audit_events SET detail_json = {DETAIL_WITHOUT_NOTES} WHERE id = ?1");
+    for (id, bank, detail) in &rows {
+        if banks.covers(bank) && holds_text(None, detail) {
+            tx.execute(&update, [id])
+                .am("lost belief notes update")
+                .map_err(name_trigger_remedy)?;
+        }
+    }
+    Ok(())
+}
+
+/// The items with content, beliefs, and links the bank holds after the purge.
 fn stored_records(tx: &Transaction<'_>, bank: &str) -> Result<Stored, AmError> {
     let mut stored = Stored::default();
     let mut records = tx
         .prepare(
-            "SELECT id FROM items WHERE bank_id = ?1
+            "SELECT id FROM items WHERE bank_id = ?1 AND COALESCE(content_ciphertext, '') <> ''
              UNION ALL SELECT id FROM beliefs WHERE bank_id = ?1",
         )
         .am("erase notes records prepare")?;

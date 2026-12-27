@@ -7,12 +7,13 @@
 //! window into one parameterized `SELECT` shared by both storage backends.
 //!
 //! ## Owns
-//! - Window input validation, axis column selection, and placeholder numbering
-//! - The candidate predicate, ordering, and limit clause text
+//! - Window input validation and placeholder numbering
+//! - The window predicate, ordering, and limit clause text
 //!
 //! ## Does not own
 //! - Statement execution or parameter binding (the backend window modules)
-//! - Caller-side domain, archive, and `as_of` filtering of fetched ids
+//! - Which rows are candidates at all (`index_store::candidate_predicate`)
+//! - Caller-side domain filtering of fetched ids
 //!
 //! ## Boundary
 //!
@@ -21,6 +22,7 @@
 //!
 //! Keep this module focused on the shared item-window query compiler.
 
+use crate::index_store::{axis_columns, candidate_predicate};
 use clio_types::{AmError, ErrorCode, TimeAxis};
 
 /// Upper bound on [`crate::Store::item_ids_in_window`] results.
@@ -33,7 +35,8 @@ pub const MAX_WINDOW_ITEMS: usize = 1000;
 pub(crate) struct CompiledWindow {
     /// The full `SELECT`, including its `ORDER BY` and `LIMIT` clauses.
     pub sql: String,
-    /// String parameter values in placeholder order: bank, end, start.
+    /// String parameter values in placeholder order: bank, end, start, and
+    /// the `as_of` instant when there is one.
     pub params: Vec<String>,
 }
 
@@ -41,7 +44,8 @@ pub(crate) struct CompiledWindow {
 ///
 /// The window is half-open: an item matches when its interval start is before
 /// `end` and its interval end is absent or after `start`. Bounds compare as
-/// ISO-8601 text, the same convention the store writes.
+/// ISO-8601 text, the same convention the store writes. `as_of` also requires
+/// the interval to hold that instant, and lets closed rows in.
 ///
 /// # Errors
 /// Empty bank or bounds, `start >= end`, a zero limit, or a limit above
@@ -52,6 +56,7 @@ pub(crate) fn compile_window(
     start: &str,
     end: &str,
     limit: usize,
+    as_of: Option<&str>,
     placeholder: char,
 ) -> Result<CompiledWindow, AmError> {
     if bank_id.is_empty() {
@@ -84,18 +89,25 @@ pub(crate) fn compile_window(
             format!("item window limit is capped at {MAX_WINDOW_ITEMS}, got {limit}"),
         ));
     }
-    let (start_col, end_col) = match axis {
-        TimeAxis::Valid => ("valid_from", "valid_until"),
-        TimeAxis::Transaction => ("tx_from", "tx_until"),
+    let (start_col, end_col) = axis_columns(axis);
+    let mut params = vec![bank_id.to_owned(), end.to_owned(), start.to_owned()];
+    // Byte order on both backends (see `candidate_predicate`).
+    let instant = if placeholder == '$' {
+        "$4::text COLLATE \"C\""
+    } else {
+        "?4"
     };
+    let visible = candidate_predicate(as_of.map(|_| (axis, instant)));
+    params.extend(as_of.map(str::to_owned));
+    let limit_at = params.len() + 1;
     let sql = format!(
-        "SELECT id FROM items WHERE bank_id = {placeholder}1 AND discarded_at IS NULL \
-         AND archived_at IS NULL AND tx_until IS NULL AND {start_col} < {placeholder}2 \
-         AND ({end_col} IS NULL OR {end_col} > {placeholder}3) \
-         ORDER BY {start_col} DESC, id ASC LIMIT {placeholder}4"
+        "SELECT id FROM items WHERE bank_id = {placeholder}1 AND {visible} \
+         AND {start_col} < {placeholder}2 AND ({end_col} IS NULL OR {end_col} > {placeholder}3) \
+         ORDER BY {start_col} DESC, id ASC LIMIT {placeholder}{limit_at}"
     );
-    Ok(CompiledWindow {
-        sql,
-        params: vec![bank_id.to_owned(), end.to_owned(), start.to_owned()],
-    })
+    Ok(CompiledWindow { sql, params })
 }
+
+#[cfg(test)]
+#[path = "window_query_tests.rs"]
+mod window_query_tests;

@@ -134,6 +134,7 @@ impl Store for FaultyStore {
             start: &str,
             end: &str,
             limit: usize,
+            as_of: Option<&str>,
         ) -> Result<Vec<String>, AmError>;
         correct_item(
             spec: &clio_store::CorrectionSpec,

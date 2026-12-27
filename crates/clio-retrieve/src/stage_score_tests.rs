@@ -55,6 +55,7 @@ fn dense_distance(store: &Arc<SqliteStore>, bank: &str, query: &[f32], id: &str)
             query,
             domains: Vec::new(),
             limit: 10,
+            as_of: None,
         },
     )
     .expect("dense search");
@@ -73,6 +74,7 @@ fn lexical_score(store: &Arc<SqliteStore>, bank: &str, query: &str, id: &str) ->
             query,
             domains: Vec::new(),
             limit: 10,
+            as_of: None,
         },
     )
     .expect("lexical search");

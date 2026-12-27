@@ -200,6 +200,7 @@ impl Store for WaveStore {
             start: &str,
             end: &str,
             limit: usize,
+            as_of: Option<&str>,
         ) -> Result<Vec<String>, AmError>;
         inspect_items(
             filter: &ItemInspectFilter,

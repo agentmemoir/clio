@@ -65,6 +65,16 @@ pub(crate) const BLANK_PERSONA_CONFLICTS: &str = "UPDATE sync_conflicts
     SET entity_id = '[erased]', winner_mutation_id = 'local:[erased]'
     WHERE bank_id = $1 AND entity_kind = 'persona'";
 
+/// The audit rows about a belief its bank no longer stores. Only an erasure
+/// deletes a belief, so each is about an erased subject. An erasure by an earlier
+/// version left the text in them.
+pub(crate) const LOST_BELIEF_ROWS: &str = "SELECT id, bank_id, detail_json FROM audit_events
+    WHERE epistemic_kind = 'belief'
+      AND NOT EXISTS (SELECT 1 FROM beliefs AS b
+        WHERE b.bank_id = audit_events.bank_id AND b.id = audit_events.item_id)
+      AND NOT EXISTS (SELECT 1 FROM items AS i
+        WHERE i.bank_id = audit_events.bank_id AND i.id = audit_events.item_id)";
+
 /// Operations on a subject request all start with this. Their rows name the
 /// request, and their reason is a fixed word.
 const REQUEST_OPERATIONS: &str = "subject_request_";
@@ -184,3 +194,7 @@ impl BankNotes<'_> {
 #[cfg(test)]
 #[path = "erase_notes_tests.rs"]
 mod erase_notes_tests;
+
+#[cfg(test)]
+#[path = "erase_notes_repeat_tests.rs"]
+mod erase_notes_repeat_tests;

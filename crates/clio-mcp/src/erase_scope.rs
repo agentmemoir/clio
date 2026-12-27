@@ -103,7 +103,7 @@ fn reached_banks(
     subject_id: &str,
 ) -> Result<Vec<String>, AmError> {
     if ctx.actor.is_privileged() {
-        record_owners(state, &|key| std::env::var(key).ok())?;
+        record_owners(state, subject_id, &|key| std::env::var(key).ok())?;
     }
     let holders: BTreeSet<String> = state
         .bank_scope
@@ -127,10 +127,13 @@ fn reached_banks(
 /// # Errors
 /// A storage failure, or a sync key store that cannot be read while a copy needs
 /// it.
-fn record_owners(state: &McpState, get: &dyn Fn(&str) -> Option<String>) -> Result<(), AmError> {
-    clio_sync::record_owners_before_erasure(state.sync.as_ref(), state.kms.as_ref(), || {
-        custody_cipher(get)
-    })
+fn record_owners(
+    state: &McpState,
+    subject_id: &str,
+    get: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), AmError> {
+    let (sync, kms) = (state.sync.as_ref(), state.kms.as_ref());
+    clio_sync::record_owners_before_erasure(sync, kms, subject_id, || custody_cipher(get))
 }
 
 /// Whether the caller reaches every one of `banks`.

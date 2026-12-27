@@ -12,7 +12,7 @@
 //! ## Does not own
 //! - Window predicate compilation (see `window_query`) or the SQLite
 //!   implementation (see `sqlite_window`)
-//! - Caller-side domain, archive, and `as_of` filtering of the returned ids
+//! - Caller-side domain filtering of the returned ids
 //!
 //! ## Boundary
 //!
@@ -35,9 +35,10 @@ impl PostgresStore {
         start: &str,
         end: &str,
         limit: usize,
+        as_of: Option<&str>,
     ) -> Result<Vec<String>, AmError> {
-        let compiled = compile_window(bank_id, axis, start, end, limit, '$')?;
-        // The compiled params are bank, end, and start, bound as text. The
+        let compiled = compile_window(bank_id, axis, start, end, limit, as_of, '$')?;
+        // The compiled params are bound as text, in placeholder order. The
         // limit is bound by the backend as `bigint`, the shape `LIMIT`
         // expects on Postgres.
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);

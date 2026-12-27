@@ -69,7 +69,7 @@ mod continuous;
 mod copy_inventory;
 mod copy_inventory_converge;
 mod copy_owner;
-pub use copy_owner::{CopyOwner, CopyOwnerStore, CopyTable, OwnedCopy};
+pub use copy_owner::{CopyOwner, CopyOwnerStore, CopySet, CopyTable, OwnedCopy};
 mod db_url;
 mod dead_letter_key;
 mod dek;
@@ -100,6 +100,7 @@ mod erase_sync_copies;
 pub use erase_sync_copies::{
     ERASED_SYNC_PAYLOAD, OWNERLESS_KINDS, dead_letter_subjects, owner_unknown,
 };
+mod erased_item_note;
 mod erased_row_guard;
 mod erasure_denial;
 mod erasure_plan;
@@ -306,7 +307,7 @@ pub use erasure_plan::{DeniedSlot, ErasurePlan};
 pub use history_store::HistoryStore;
 pub use hygiene_store::{HygieneLogEntry, HygieneStore};
 pub use index_store::IndexStore;
-pub use journal_seal::{journal_seal_slot, journal_subject};
+pub use journal_seal::{generated_text_subject, journal_seal_slot, journal_subject};
 pub use keyed_digest::{keyed_digest, keyed_digest_hex};
 pub use local_events::{LocalEventIntent, LocalEventState, LocalEventStore, LocalEventView};
 pub use memtree_erasures::{MemTreeErasureStore, MemTreeErasures};

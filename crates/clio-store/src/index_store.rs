@@ -22,16 +22,18 @@
 //! Keep this module focused on the backend-agnostic index contract.
 
 use crate::model::{IndexCoverage, IndexJob, KnnHit, SearchHit};
-use clio_types::{AmError, ErrorCode, SearchDomain};
+use clio_types::{AmError, ErrorCode, SearchDomain, TimeAxis};
 use std::fmt::Write as _;
 
 /// Dual-backend index pipeline repository (queue + lexical + scoped search).
 ///
-/// Search visibility policy (both legs, both backends): only rows whose item is
-/// the current transaction belief (`tx_until IS NULL`) and not discarded
-/// (`discarded_at IS NULL`) are searchable. Invalidated items keep their rows
-/// (bi-temporal reads stay possible) but drop out of current-belief search.
-/// Lexical text and vectors are derived state: safe to wipe and rebuild.
+/// Search visibility policy (both legs, both backends): never a discarded or
+/// archived row. Without `as_of`, only the current transaction belief
+/// (`tx_until IS NULL`). With `as_of = (axis, instant)`, every row, closed ones
+/// included, whose interval on that axis holds the instant. The query applies
+/// the rule, so the limit counts visible rows only. Invalidated items keep
+/// their index rows for this. Lexical text and vectors are derived state: safe
+/// to wipe and rebuild.
 pub trait IndexStore: Send + Sync {
     /// Upsert the lexical document for one item (FTS5 row / `content_tsv`).
     ///
@@ -51,12 +53,26 @@ pub trait IndexStore: Send + Sync {
     /// Storage failures.
     fn delete_lexical_doc(&self, bank_id: &str, item_id: &str) -> Result<bool, AmError>;
 
+    /// [`Self::lexical_search_as_of`] over the current belief.
+    ///
+    /// # Errors
+    /// As for that method.
+    fn lexical_search(
+        &self,
+        bank_id: &str,
+        query: &str,
+        domains: &[SearchDomain],
+        limit: usize,
+    ) -> Result<Vec<SearchHit>, AmError> {
+        self.lexical_search_as_of(bank_id, query, domains, limit, None)
+    }
+
     /// BM25-style lexical search within one bank.
     ///
     /// Ranks best-first with a normalized score (higher = better). The query is
     /// expanded into the same keyed digests the stored form carries before it
     /// reaches SQL, so an indexed word and its query spelling meet, and neither
-    /// side exposes the word. Domain and current-belief filters are applied
+    /// side exposes the word. Domain and visibility filters are applied
     /// in-query; the fetch widens until the limit is filled or candidates are
     /// exhausted.
     ///
@@ -68,13 +84,28 @@ pub trait IndexStore: Send + Sync {
     /// # Errors
     /// Empty bank, empty query, a missing blind-index key on a non-empty
     /// index, or storage failures.
-    fn lexical_search(
+    fn lexical_search_as_of(
         &self,
         bank_id: &str,
         query: &str,
         domains: &[SearchDomain],
         limit: usize,
+        as_of: Option<(TimeAxis, &str)>,
     ) -> Result<Vec<SearchHit>, AmError>;
+
+    /// [`Self::dense_search_as_of`] over the current belief.
+    ///
+    /// # Errors
+    /// As for that method.
+    fn dense_search(
+        &self,
+        bank_id: &str,
+        query: &[f32],
+        domains: &[SearchDomain],
+        limit: usize,
+    ) -> Result<Vec<KnnHit>, AmError> {
+        self.dense_search_as_of(bank_id, query, domains, limit, None)
+    }
 
     /// Cosine KNN within one bank, filtered in-query by domains.
     ///
@@ -82,12 +113,13 @@ pub trait IndexStore: Send + Sync {
     ///
     /// # Errors
     /// Empty bank, dimension mismatch, or storage failures.
-    fn dense_search(
+    fn dense_search_as_of(
         &self,
         bank_id: &str,
         query: &[f32],
         domains: &[SearchDomain],
         limit: usize,
+        as_of: Option<(TimeAxis, &str)>,
     ) -> Result<Vec<KnnHit>, AmError>;
 
     /// Durable enqueue of one index job (transactional outbox row). Returns
@@ -263,6 +295,34 @@ pub(crate) fn domain_predicate(domains: &[SearchDomain]) -> String {
         })
         .collect();
     format!("({})", parts.join(" OR "))
+}
+
+/// The condition an `items` row meets to be a search candidate, under the policy
+/// documented on [`IndexStore`]. The second half of `as_of` is the SQL
+/// expression for the instant. It must compare as bytes, as recall's own
+/// per-candidate check does: `SQLite` text does so by default, Postgres needs
+/// `COLLATE "C"`.
+#[must_use]
+pub(crate) fn candidate_predicate(as_of: Option<(TimeAxis, &str)>) -> String {
+    let belief = match as_of {
+        None => "items.tx_until IS NULL".to_owned(),
+        Some((axis, instant)) => {
+            let (from, until) = axis_columns(axis);
+            format!(
+                "items.{from} <= {instant} AND (items.{until} IS NULL OR {instant} < items.{until})"
+            )
+        }
+    };
+    format!("items.discarded_at IS NULL AND items.archived_at IS NULL AND {belief}")
+}
+
+/// The start and end columns of one time axis.
+#[must_use]
+pub(crate) fn axis_columns(axis: TimeAxis) -> (&'static str, &'static str) {
+    match axis {
+        TimeAxis::Valid => ("valid_from", "valid_until"),
+        TimeAxis::Transaction => ("tx_from", "tx_until"),
+    }
 }
 
 /// Refuse an empty bank id before a query reaches either backend.

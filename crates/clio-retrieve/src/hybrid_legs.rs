@@ -70,6 +70,7 @@ pub(crate) fn dense_candidates(
             query: vector,
             domains: req.domains.clone(),
             limit: fetch,
+            as_of: req.as_of.as_deref().map(|at| (req.time_axis, at)),
         },
     ) {
         Ok(hits) => hits
@@ -99,6 +100,7 @@ pub(crate) fn lexical_candidates(
             query: &req.query,
             domains: req.domains.clone(),
             limit: fetch,
+            as_of: req.as_of.as_deref().map(|at| (req.time_axis, at)),
         },
     )?;
     Ok(hits
@@ -116,15 +118,22 @@ pub(crate) fn lexical_candidates(
 /// it can enter a raw-score comparison. Ordering is deterministic (interval
 /// start descending, then id ascending) and documented on
 /// `Store::item_ids_in_window`. Bank scope, the axis' interval membership, and
-/// the current-belief/discard eligibility all belong to that store query; the
-/// shared candidate fetch then applies domains, archive, and `as_of`.
+/// the belief/`as_of`/discard eligibility all belong to that store query; the
+/// shared candidate fetch then applies domains.
 pub(crate) fn temporal_candidates(
     store: &dyn Store,
     req: &RetrieveRequest,
     window: &TemporalWindow,
     fetch: usize,
 ) -> Result<Vec<String>, AmError> {
-    store.item_ids_in_window(&req.bank, req.time_axis, &window.start, &window.end, fetch)
+    store.item_ids_in_window(
+        &req.bank,
+        req.time_axis,
+        &window.start,
+        &window.end,
+        fetch,
+        req.as_of.as_deref(),
+    )
 }
 
 /// Resolve the relative window (when the request carries one) and read the
@@ -151,3 +160,7 @@ pub(crate) fn temporal_leg(
     };
     Ok((window, ids))
 }
+
+#[cfg(test)]
+#[path = "hybrid_legs_tests.rs"]
+mod hybrid_legs_tests;

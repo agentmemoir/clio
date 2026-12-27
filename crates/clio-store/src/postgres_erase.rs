@@ -48,7 +48,7 @@ use crate::migrate::IntoAmError;
 use crate::model::ItemIdentity;
 use crate::postgres::PostgresStore;
 use crate::postgres_erase::derived_purge::{purge_bank, select_items};
-use crate::postgres_erase::note_purge::purge_notes;
+use crate::postgres_erase::note_purge::{purge_lost_belief_notes, purge_notes};
 use crate::postgres_erase::persona_purge::{
     lock_persona_erase, purge_persona_context, write_persona_erase_tombstone,
 };
@@ -62,7 +62,7 @@ use clio_types::{AmError, ErrorCode};
 use postgres::GenericClient;
 
 mod derived_purge;
-mod note_purge;
+pub(crate) mod note_purge;
 mod persona_purge;
 mod slot;
 mod tombstone;
@@ -167,6 +167,9 @@ fn purge_subject(
     // now on.
     blank_postgres(&mut tx, &key.slot)?;
     purge_notes(&mut tx, &sync, spec.bank_id)?;
+    if key.already_shredded {
+        purge_lost_belief_notes(&mut tx, &sync.banks)?;
+    }
 
     // Persona context is bank-scoped (persona rows carry no subject
     // attribution): purge it in the banks `persona_banks` names, in
