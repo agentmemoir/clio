@@ -182,11 +182,11 @@ fn postgres_edge_endpoints_are_locked_in_byte_order() {
         let row = "SELECT 1 FROM items WHERE id = $1 FOR UPDATE NOWAIT";
         tx.execute(row, &[&first]).expect("the first row");
         std::thread::scope(|scope| {
-            let writer = scope.spawn(write);
-            assert!(is_waited_for(holder, || writer.is_finished()));
+            let running = scope.spawn(write);
+            assert!(is_waited_for(holder, || running.is_finished()));
             let free = tx.execute(row, &[&second]).map(|_| ());
             drop(tx);
-            writer.join().expect("writer").expect("the edge is stored");
+            running.join().expect("writer").expect("the edge is stored");
             free.expect("the write holds no later row while it waits");
         });
     }
