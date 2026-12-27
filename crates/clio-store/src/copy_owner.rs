@@ -28,8 +28,9 @@
 //! Keep this module focused on the owner of a stored sync copy.
 
 use crate::belief_subject::PREFIX;
-use crate::erase_hash::sha256_hex;
+use crate::dek::DekProvider;
 use crate::erase_sync_copies::KIND_ASSOC;
+use crate::keyed_digest::keyed_digest_hex;
 use crate::sync_store::{SyncDeadLetterRow, SyncJournalRow};
 use clio_types::AmError;
 use serde::{Deserialize, Serialize};
@@ -43,12 +44,37 @@ pub struct CopyOwner {
     pub subjects: Vec<String>,
     /// The items of the copy's own bank whose erasure blanks the copy.
     pub items: Vec<String>,
+    /// The `belief:<proposition>` name the payload holds, when it holds one. The
+    /// erasure of that name takes the copy too. The column stores only the mark of
+    /// it, so an owner read back from the store has none.
+    #[serde(skip)]
+    pub text_name: Option<String>,
 }
 
 impl CopyOwner {
-    /// The column encoding.
-    pub(crate) fn encode(&self) -> String {
-        serde_json::to_string(self).expect("two string lists always serialize")
+    /// The column encoding, with the text name as its mark. A write creates the key
+    /// of the mark, as the write of a belief does.
+    ///
+    /// # Errors
+    /// The blind-index key cannot be resolved or created.
+    pub(crate) fn encode(&self, kms: &dyn DekProvider) -> Result<String, AmError> {
+        let mut stored = self.clone();
+        if let Some(text) = &self.text_name {
+            stored
+                .subjects
+                .push(mark(&*kms.ensure_blind_index_key()?, text));
+            stored.subjects.sort_unstable();
+            stored.subjects.dedup();
+        }
+        Ok(serde_json::to_string(&stored).expect("two string lists always serialize"))
+    }
+
+    /// The names of the subjects whose erasure blanks the copy.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.subjects
+            .iter()
+            .chain(&self.text_name)
+            .map(String::as_str)
     }
 
     /// Parse the column encoding. A value that does not parse is an unknown
@@ -73,24 +99,58 @@ impl CopyOwner {
     pub fn is_link_without_subject(&self, kind: Option<&str>) -> bool {
         kind == Some(KIND_ASSOC) && self.subjects.is_empty()
     }
-
-    /// This owner with the mark of `text`, the `belief:<proposition>` name the
-    /// payload holds. The erasure of that name then finds the copy, and the owner
-    /// does not hold the proposition.
-    #[must_use]
-    pub fn with_text_name(mut self, text: &str) -> Self {
-        self.subjects.extend(text_name_mark(text));
-        self.subjects.sort_unstable();
-        self.subjects.dedup();
-        self
-    }
 }
 
-/// The mark of a `belief:` subject, or `None` for another subject.
-pub(crate) fn text_name_mark(subject: &str) -> Option<String> {
-    subject
-        .starts_with(PREFIX)
-        .then(|| format!("belief-text:{}", sha256_hex(b"copy owner", subject)))
+/// The column value of a row that records `owner`.
+///
+/// # Errors
+/// As [`CopyOwner::encode`].
+pub(crate) fn encoded(
+    owner: Option<&CopyOwner>,
+    kms: &dyn DekProvider,
+) -> Result<Option<String>, AmError> {
+    owner.map(|owner| owner.encode(kms)).transpose()
+}
+
+/// Domain label, so this digest never equals another role's under the same key.
+const MARK_DOMAIN: &[u8] = b"clio/copy-owner/text-name/v1";
+
+/// The mark of a `belief:<proposition>` name: a digest under the blind-index key, as
+/// the identity key of a belief is, so the column does not tell the proposition.
+fn mark(key: &[u8; 32], text: &str) -> String {
+    format!(
+        "belief-text:{}",
+        keyed_digest_hex(key, MARK_DOMAIN, text.as_bytes(), 32)
+    )
+}
+
+/// Whether a stored copy carries a mark.
+pub(crate) const HOLDS_MARK: &str = r#"SELECT
+    EXISTS (SELECT 1 FROM sync_mutations WHERE copy_owner LIKE '%"belief-text:%')
+    OR EXISTS (SELECT 1 FROM sync_dead_letter WHERE copy_owner LIKE '%"belief-text:%')"#;
+
+/// The mark to find the copies of `subject` by, or `None` when no copy can carry it.
+///
+/// A lookup never creates key material. Without the key no copy can carry a mark,
+/// unless the key store is wrong: `holds_mark` ([`HOLDS_MARK`]) tells the two apart,
+/// so an erasure with such a key store fails instead of passing copies over.
+///
+/// # Errors
+/// The key cannot be resolved while a copy carries a mark, or `holds_mark` fails.
+pub(crate) fn lookup_mark(
+    kms: &dyn DekProvider,
+    subject: &str,
+    holds_mark: impl FnOnce() -> Result<bool, AmError>,
+) -> Result<Option<String>, AmError> {
+    if !subject.starts_with(PREFIX) {
+        return Ok(None);
+    }
+    let key = match kms.blind_index_key() {
+        Ok(key) => key,
+        Err(_) if !holds_mark()? => return Ok(None),
+        Err(_) => kms.blind_index_key()?,
+    };
+    Ok(Some(mark(&key, subject)))
 }
 
 /// Which stored copies a pass over them reads.

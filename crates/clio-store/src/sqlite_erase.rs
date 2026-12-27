@@ -99,7 +99,6 @@ impl SqliteStore {
     }
 }
 use crate::erase_key::destroy_slot;
-use crate::erase_sync_copies::SyncErasure;
 use crate::erasure_plan::{ErasurePlan, names_request_bank, persona_banks, require_denied_slot};
 use crate::model::ItemIdentity;
 use crate::sealed_copies::{blank_sqlite, clear_other_keys_sqlite};
@@ -109,7 +108,7 @@ use crate::sqlite_erase_purge::{
     purge_bank, purge_persona_context, select_items, write_persona_erase_tombstone,
 };
 use crate::sqlite_erase_slot::{ErasureSlot, close_shared};
-use crate::sqlite_erase_triples::purge_sync_copies;
+use crate::sqlite_erase_triples::{purge_sync_copies, sync_erasure};
 use crate::subject_slot::begin_subject_write;
 use clio_types::AmError;
 use rusqlite::Connection;
@@ -274,7 +273,7 @@ fn erase_subject_tx(
     // The slot covers more than one bank when it is the shared one: fan the
     // derived-structure purge out to every other bank that holds the subject's
     // items or beliefs under it.
-    let mut sync = SyncErasure::new(spec.subject_id);
+    let mut sync = sync_erasure(&tx, store.kms.as_ref(), spec.subject_id)?;
     sync.banks = key.copy_banks(&tx, spec.bank_id, spec.subject_id)?;
     let mut all_rows = items;
     let mut purge = purge_bank(&tx, spec.bank_id, &all_rows, &mut sync)?;

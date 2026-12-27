@@ -4,7 +4,7 @@
 //! # Responsibility
 //!
 //! This module is responsible for reading the rows of one bank that tie its items
-//! to the items they were built from, for an erasure.
+//! to the items they were built from, for an erasure and a discard.
 //!
 //! ## Owns
 //! - The reads of the unit edges, the unit records, the removed sources, and the
@@ -24,7 +24,7 @@
 //! Keep this module focused on reading the links of one bank.
 
 use crate::distilled_referrers::UnitLinks;
-use crate::distilled_unit::HUB_DISTILL_EDGE_RELATIONSHIP;
+use crate::distilled_unit::{DistilledUnitRecord, HUB_DISTILL_EDGE_RELATIONSHIP};
 use crate::migrate::IntoAmError;
 use crate::{postgres_distilled_unit, sqlite_distilled_unit};
 use clio_types::AmError;
@@ -70,19 +70,55 @@ pub(crate) fn distilled_referrers_sqlite(
         corrected: pairs(CORRECTED, &[bank_id])?,
         ..UnitLinks::default()
     };
+    (links.records, links.unreadable) = unit_records_sqlite(tx, bank_id)?;
+    Ok(links.built_from(item_ids))
+}
+
+/// The unit records of `bank_id`, and the unit ids of those that do not decode.
+///
+/// # Errors
+/// Storage failures.
+fn unit_records_sqlite(
+    tx: &rusqlite::Transaction<'_>,
+    bank_id: &str,
+) -> Result<(Vec<DistilledUnitRecord>, Vec<String>), AmError> {
+    let (mut records, mut unreadable) = (Vec::new(), Vec::new());
     let mut stmt = tx
         .prepare(&sqlite_distilled_unit::select_bank())
-        .am("erase derived units prepare")?;
-    let mut rows = stmt.query([bank_id]).am("erase derived units query")?;
-    while let Some(row) = rows.next().am("erase derived unit")? {
+        .am("bank units prepare")?;
+    let mut rows = stmt.query([bank_id]).am("bank units query")?;
+    while let Some(row) = rows.next().am("bank unit")? {
         match sqlite_distilled_unit::map_row(row) {
-            Ok(record) => links.records.push(record),
-            Err(_) => links
-                .unreadable
-                .push(row.get("item_id").am("erase derived unit id")?),
+            Ok(record) => records.push(record),
+            Err(_) => unreadable.push(row.get("item_id").am("bank unit id")?),
         }
     }
-    Ok(links.built_from(item_ids))
+    Ok((records, unreadable))
+}
+
+/// The unit records of `bank_id` that name `removed_id` as a claim, for its
+/// discard. A record that does not decode names nothing and could not be written
+/// back, so it is left as it is, with a warning, and does not stop the discard.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn units_claiming_sqlite(
+    tx: &rusqlite::Transaction<'_>,
+    bank_id: &str,
+    removed_id: &str,
+) -> Result<Vec<DistilledUnitRecord>, AmError> {
+    Ok(claiming(unit_records_sqlite(tx, bank_id)?, removed_id))
+}
+
+fn claiming(
+    (mut records, unreadable): (Vec<DistilledUnitRecord>, Vec<String>),
+    removed_id: &str,
+) -> Vec<DistilledUnitRecord> {
+    for unit_id in unreadable {
+        clio_config::log::warn("distilled_unit_unreadable", &[("unit", unit_id.as_str())]);
+    }
+    records.retain(|record| record.claim_ids().contains(removed_id));
+    records
 }
 
 /// The Postgres twin of [`distilled_referrers_sqlite`].
@@ -104,16 +140,41 @@ pub(crate) fn distilled_referrers_postgres(
         corrected: pairs(CORRECTED, &[&bank_id])?,
         ..UnitLinks::default()
     };
+    (links.records, links.unreadable) = unit_records_postgres(tx, bank_id)?;
+    Ok(links.built_from(item_ids))
+}
+
+/// The Postgres twin of [`unit_records_sqlite`].
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn unit_records_postgres(
+    tx: &mut postgres::Transaction<'_>,
+    bank_id: &str,
+) -> Result<(Vec<DistilledUnitRecord>, Vec<String>), AmError> {
+    let (mut records, mut unreadable) = (Vec::new(), Vec::new());
     let rows = tx
         .query(&postgres_distilled_unit::select_bank(), &[&bank_id])
-        .am("erase derived units query")?;
+        .am("bank units query")?;
     for row in &rows {
         match postgres_distilled_unit::map_row(row) {
-            Ok(record) => links.records.push(record),
-            Err(_) => links.unreadable.push(row.get("item_id")),
+            Ok(record) => records.push(record),
+            Err(_) => unreadable.push(row.get("item_id")),
         }
     }
-    Ok(links.built_from(item_ids))
+    Ok((records, unreadable))
+}
+
+/// The Postgres twin of [`units_claiming_sqlite`].
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn units_claiming_postgres(
+    tx: &mut postgres::Transaction<'_>,
+    bank_id: &str,
+    removed_id: &str,
+) -> Result<Vec<DistilledUnitRecord>, AmError> {
+    Ok(claiming(unit_records_postgres(tx, bank_id)?, removed_id))
 }
 
 #[cfg(test)]

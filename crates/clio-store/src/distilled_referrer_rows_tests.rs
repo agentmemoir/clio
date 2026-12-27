@@ -120,6 +120,37 @@ fn check_undecodable_record(store: &(impl SlotStore + ComplianceStore)) {
     assert!(is_readable(store, &bank, &intact), "built from a kept item");
 }
 
+/// A discard removes the item from the units it reads and leaves a unit record it
+/// cannot read as it is.
+fn check_undecodable_discard(store: &(impl SlotStore + ComplianceStore)) {
+    let bank = unique("b-undecodable");
+    let source = seed_hub(store, &bank, &unique("s-source"));
+    let [broken, intact] = ["broken", "intact"].map(|case| {
+        let hub_subject = unique("s-hub");
+        let hub = seed_hub(store, &bank, &hub_subject);
+        let id = format!("hub-distill:{bank}:{case}");
+        let item = hub_item(&bank, &id, &hub_subject, &hub, &[&source]);
+        let record = record(&bank, &id, &hub, std::slice::from_ref(&source));
+        store
+            .commit_distilled_unit(&item, &record, "agent")
+            .unwrap();
+        id
+    });
+    store.sql(&format!(
+        "UPDATE distilled_units SET source_ids_json = 'not json' WHERE item_id = '{broken}'"
+    ));
+
+    store
+        .discard_item(&bank, &source, "wrong", LATER, "agent")
+        .expect("one unit record does not stop a discard");
+
+    let kept = store.get_distilled_unit(&bank, &intact).unwrap().unwrap();
+    assert!(!kept.source_ids.contains(&source), "{kept:?}");
+    assert!(kept.stale_reason.is_some(), "{kept:?}");
+    let sources = "SELECT source_ids_json FROM distilled_units WHERE item_id = $1";
+    assert_eq!(store.strings(sources, &broken), ["not json"]);
+}
+
 fn pg_store() -> (crate::PgTestGuard, PostgresStore) {
     let guard = crate::lock_pg_test();
     let url = crate::db_url::postgres_url_from_env();
@@ -162,6 +193,17 @@ fn postgres_a_correction_waits_for_an_erasure_of_its_bank() {
 #[test]
 fn sqlite_an_erasure_runs_past_a_unit_record_that_does_not_decode() {
     check_undecodable_record(&SqliteStore::open_in_memory(local_kms()).unwrap());
+}
+
+#[test]
+fn sqlite_a_discard_runs_past_a_unit_record_that_does_not_decode() {
+    check_undecodable_discard(&SqliteStore::open_in_memory(local_kms()).unwrap());
+}
+
+#[test]
+fn postgres_a_discard_runs_past_a_unit_record_that_does_not_decode() {
+    let (_guard, store) = pg_store();
+    check_undecodable_discard(&store);
 }
 
 #[test]

@@ -191,6 +191,7 @@ pub(crate) fn a_refused_link_with_no_known_subject_is_blanked_by_any_covering_er
     let items_alone = CopyOwner {
         subjects: Vec::new(),
         items: vec![unique("never-stored")],
+        ..CopyOwner::default()
     };
     let cases = [
         ("unrecorded", None, true),
@@ -231,6 +232,7 @@ pub(crate) fn a_refused_change_that_names_no_subject_is_blanked_by_any_covering_
         Some(CopyOwner {
             subjects: Vec::new(),
             items: vec![unique("never-stored")],
+            text_name: None,
         })
     };
     let text = serde_json::json!({"gist": "text of someone"});

@@ -150,7 +150,7 @@ impl Store for WaveStore {
             bank_id: &str,
             item_id: &str,
         ) -> Result<Option<String>, AmError>;
-        upsert_memtree_node(node: &MemTreeNodeRecord) -> Result<(), AmError>;
+        upsert_memtree_node(node: &MemTreeNodeRecord, seen: i64) -> Result<bool, AmError>;
         get_memtree_node(
             bank_id: &str,
             node_id: &str,
@@ -395,3 +395,13 @@ fn the_hub_wave_count_is_per_bank_and_nonzero_while_running() {
 }
 
 impl clio_store::TripleAssertion for WaveStore {}
+
+impl clio_store::MemTreeErasureStore for WaveStore {
+    fn memtree_erasures(
+        &self,
+        bank_id: &str,
+        item_ids: &[String],
+    ) -> Result<clio_store::MemTreeErasures, AmError> {
+        self.inner.memtree_erasures(bank_id, item_ids)
+    }
+}

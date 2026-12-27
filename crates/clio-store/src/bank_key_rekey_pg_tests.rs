@@ -101,7 +101,7 @@ fn write_bank(store: &PostgresStore, bank: &str) {
         .put_preference_state(&preference(bank), "agent")
         .unwrap();
     store
-        .upsert_memtree_node(&node(bank, &unique("pg-node-rekey")))
+        .upsert_memtree_node(&node(bank, &unique("pg-node-rekey")), 0)
         .unwrap();
 }
 

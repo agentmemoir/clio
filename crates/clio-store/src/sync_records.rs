@@ -177,7 +177,7 @@ pub(crate) fn journal_append_sqlite(
     store: &SqliteStore,
     row: &crate::sync_store::SyncJournalRow,
 ) -> Result<crate::sync_store::JournalAppendOutcome, AmError> {
-    use crate::copy_owner::CopyOwner;
+    use crate::copy_owner::encoded;
     use crate::late_copy::{LateCopy, recheck_sqlite};
     use crate::sync_store::JournalAppendOutcome;
     use rusqlite::OptionalExtension;
@@ -225,7 +225,7 @@ pub(crate) fn journal_append_sqlite(
                 encrypted,
                 row.admission_receipt,
                 row.created_at,
-                row.copy_owner.as_ref().map(CopyOwner::encode),
+                encoded(row.copy_owner.as_ref(), store.kms().as_ref())?,
             ],
         )
         .am("sync journal insert")?;

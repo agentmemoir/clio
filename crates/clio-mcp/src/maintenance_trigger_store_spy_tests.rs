@@ -83,7 +83,7 @@ impl Store for CountingStore {
         embedding_space() -> Result<EmbeddingSpace, AmError>;
         upsert_subject_key_ref(bank_id: &str, subject_id: &str, dek_ref: &str, status: &str) -> Result<(), AmError>;
         inspect_content_ciphertext(bank_id: &str, item_id: &str) -> Result<Option<String>, AmError>;
-        upsert_memtree_node(node: &MemTreeNodeRecord) -> Result<(), AmError>;
+        upsert_memtree_node(node: &MemTreeNodeRecord, seen: i64) -> Result<bool, AmError>;
         get_memtree_node(bank_id: &str, node_id: &str) -> Result<Option<MemTreeNodeRecord>, AmError>;
         query_memtree_nodes(query: &MemTreeQuery) -> Result<Vec<MemTreeNodeRecord>, AmError>;
         commit_triple_add(item: &MemoryItem, edge: &TripleRecord, supersede: bool, actor: &str) -> Result<TripleAddOutcome, AmError>;
@@ -126,6 +126,16 @@ impl clio_store::DistilledUnitStore for CountingStore {
 }
 
 impl clio_store::TripleAssertion for CountingStore {}
+
+impl clio_store::MemTreeErasureStore for CountingStore {
+    fn memtree_erasures(
+        &self,
+        bank_id: &str,
+        item_ids: &[String],
+    ) -> Result<clio_store::MemTreeErasures, AmError> {
+        self.inner.memtree_erasures(bank_id, item_ids)
+    }
+}
 
 /// Two idle ticks read only the banks the tick selects, never the store's
 /// historical bank list: the unresolved banks seeded in the store are never

@@ -15,6 +15,7 @@
 //!
 //! ## Does not own
 //! - Record SQL and row decoding (see `postgres_distilled_unit`)
+//! - The affected records (`distilled_referrer_rows`)
 //! - Snapshot re-projection (see `postgres_distilled_unit`)
 //! - Discard validation and telemetry (`postgres_discard`)
 //!
@@ -25,9 +26,10 @@
 //!
 //! Keep this module focused on the Postgres discard-path cascade.
 
+use crate::distilled_referrer_rows::{unit_records_postgres, units_claiming_postgres};
 use crate::distilled_referrers::removed_detail;
 use crate::migrate::IntoAmError;
-use crate::postgres_distilled_unit::{list_tx, reproject_snapshot_tx, update_record_tx};
+use crate::postgres_distilled_unit::{reproject_snapshot_tx, update_record_tx};
 use crate::postgres_subject_slot::lock_subject_set_tx;
 use clio_types::AmError;
 use std::collections::BTreeSet;
@@ -58,8 +60,10 @@ fn cascade_subjects(
     removed_id: &str,
 ) -> Result<BTreeSet<String>, AmError> {
     let mut item_ids = vec![removed_id.to_owned()];
+    // The cascade itself warns of a record that does not decode.
+    let (records, _) = unit_records_postgres(tx, bank_id)?;
     item_ids.extend(
-        list_tx(&mut *tx, bank_id)?
+        records
             .iter()
             .filter(|record| record.claim_ids().contains(removed_id))
             .map(|record| record.current_revision_item_id()),
@@ -94,10 +98,7 @@ pub(crate) fn cascade_source_removed_tx(
     discarded_at: &str,
     actor: &str,
 ) -> Result<(), AmError> {
-    for mut record in list_tx(&mut *tx, bank_id)? {
-        if !record.claim_ids().contains(removed_id) {
-            continue;
-        }
+    for mut record in units_claiming_postgres(tx, bank_id, removed_id)? {
         let claim_before = record.claim_ids().len();
         record.source_ids.retain(|id| id != removed_id);
         // The current revision's evidence list follows the claim set: a source
