@@ -183,7 +183,7 @@ find_at() {  # find_at <commit> <name>
     json)         re='serde_json::from_(slice|str|reader)' ;;
     sql-format)   re='(execute|execute_batch|query|query_row|query_one|query_opt|prepare|batch_execute)\( *&?format!' ;;
     tables)       re='CREATE (VIRTUAL )?TABLE'; in+=(sql) ;;
-    restore)      re='begin_restore\(|check_restore_at_plan\(|place_staged_key\(' ;;
+    restore)      re='begin_restore\(|check_restore_at_plan\(|KeyStoreHold::take|place_staged_key\(' ;;
     ignored)      re='#\[ignore'; in=('crates/*.rs') ;;
     silent-skip)  re='(eprintln|println)!\(.*[sS]kip'; in=('crates/*test*.rs') ;;
     skip-switch)  re='CLIO_SKIP_PG_TESTS'; in=(.github .config Makefile mk scripts hooks.d) ;;
