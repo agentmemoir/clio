@@ -60,6 +60,7 @@ fn raw_keyword(store: &Arc<SqliteStore>, id: &str) -> f64 {
             query: "alpha",
             domains: Vec::new(),
             limit: 10,
+            as_of: None,
         },
     )
     .expect("lexical search")

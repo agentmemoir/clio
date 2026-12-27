@@ -4,8 +4,8 @@
 //! # Responsibility
 //!
 //! This module is responsible for the bank-scoped KNN scan policy and its
-//! current-belief visibility filter, on top of the backend scan the
-//! `vector_backend` seam provides.
+//! visibility filter, on top of the backend scan the `vector_backend` seam
+//! provides.
 //!
 //! ## Owns
 //! - `knn_in_bank`: the fetch-widening policy plus the visibility post-filter
@@ -25,27 +25,28 @@
 //! Keep this module focused on the SQLite KNN scan policy and visibility
 //! filter.
 
+use crate::index_store::candidate_predicate;
 use crate::migrate::IntoAmError;
 use crate::model::KnnHit;
 use crate::vector_backend::knn_scan;
-use clio_types::AmError;
+use clio_types::{AmError, TimeAxis};
 use rusqlite::types::Value;
 use rusqlite::{Connection, params_from_iter};
 use std::collections::BTreeSet;
 
-/// Exact in-bank top-k over currently visible items.
+/// Exact in-bank top-k over visible items.
 ///
 /// The backend scan returns rows unfiltered (it cannot constrain auxiliary
 /// columns inside the scan), so the scan widens until `k` visible in-bank
 /// rows are collected or the scan is exhausted. Visibility is the index legs'
-/// current-belief rule: the item is the current transaction belief
-/// (`tx_until IS NULL`), not discarded, and not archived. A corrected prior
-/// keeps its vector row but never returns.
+/// rule ([`candidate_predicate`]): without `as_of`, a corrected prior keeps its
+/// vector row but never returns.
 pub(crate) fn knn_in_bank(
     conn: &Connection,
     bank_id: &str,
     query: &[f32],
     k: usize,
+    as_of: Option<(TimeAxis, &str)>,
 ) -> Result<Vec<KnnHit>, AmError> {
     // Start at `k` (not a large fixed over-fetch) so multi-bank cases must widen.
     let mut fetch_k = k.max(1);
@@ -59,7 +60,7 @@ pub(crate) fn knn_in_bank(
                 in_bank.push(KnnHit { item_id, distance });
             }
         }
-        let visible = visible_item_ids(conn, bank_id, &in_bank)?;
+        let visible = visible_item_ids(conn, bank_id, &in_bank, as_of)?;
         let out: Vec<KnnHit> = in_bank
             .into_iter()
             .filter(|hit| visible.contains(&hit.item_id))
@@ -75,23 +76,26 @@ pub(crate) fn knn_in_bank(
     }
 }
 
-/// The ids in `hits` whose item rows are currently visible, in one query.
+/// The ids in `hits` whose item rows are visible, in one query.
 fn visible_item_ids(
     conn: &Connection,
     bank_id: &str,
     hits: &[KnnHit],
+    as_of: Option<(TimeAxis, &str)>,
 ) -> Result<BTreeSet<String>, AmError> {
     if hits.is_empty() {
         return Ok(BTreeSet::new());
     }
     let placeholders = vec!["?"; hits.len()].join(", ");
+    // The anonymous id placeholders number on from the highest one before them.
+    let visible = candidate_predicate(as_of.map(|(axis, _)| (axis, "?2")));
     let sql = format!(
         "SELECT id FROM items
-         WHERE bank_id = ? AND discarded_at IS NULL AND tx_until IS NULL
-           AND archived_at IS NULL AND id IN ({placeholders})"
+         WHERE bank_id = ?1 AND {visible} AND id IN ({placeholders})"
     );
-    let mut binds: Vec<Value> = Vec::with_capacity(hits.len() + 1);
+    let mut binds: Vec<Value> = Vec::with_capacity(hits.len() + 2);
     binds.push(Value::Text(bank_id.to_owned()));
+    binds.extend(as_of.map(|(_, instant)| Value::Text(instant.to_owned())));
     for hit in hits {
         binds.push(Value::Text(hit.item_id.clone()));
     }

@@ -145,15 +145,15 @@ fn final_of(payload: &Value, id: &str) -> f64 {
         .expect("numeric final")
 }
 
-/// The raw backend lexical score the lexical arm sees for one id, read through
-/// the same `clio_index` facade retrieval uses, so the floor value comes from
-/// the real score rather than a guess.
+/// The raw backend lexical score of one id, read through the `clio_index`
+/// facade retrieval uses, so the floor value comes from a real score.
 fn raw_keyword(state: &McpState, id: &str) -> f64 {
     let args = LexicalSearchArgs {
         bank: BANK,
         query: QUERY,
         domains: vec![],
         limit: 10,
+        as_of: None,
     };
     let found = lexical_search(state.index.as_ref(), &args).expect("lexical search");
     let hit = found

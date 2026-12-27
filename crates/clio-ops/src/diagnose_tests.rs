@@ -137,21 +137,23 @@ impl IndexStore for FakeIndex {
     fn delete_lexical_doc(&self, _b: &str, _i: &str) -> Result<bool, AmError> {
         unimplemented!()
     }
-    fn lexical_search(
+    fn lexical_search_as_of(
         &self,
         _b: &str,
         _q: &str,
         _d: &[clio_types::SearchDomain],
         _l: usize,
+        _a: Option<(clio_types::TimeAxis, &str)>,
     ) -> Result<Vec<clio_store::SearchHit>, AmError> {
         unimplemented!()
     }
-    fn dense_search(
+    fn dense_search_as_of(
         &self,
         _b: &str,
         _q: &[f32],
         _d: &[clio_types::SearchDomain],
         _l: usize,
+        _a: Option<(clio_types::TimeAxis, &str)>,
     ) -> Result<Vec<clio_store::KnnHit>, AmError> {
         unimplemented!()
     }

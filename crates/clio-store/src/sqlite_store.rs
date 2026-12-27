@@ -163,7 +163,7 @@ impl Store for SqliteStore {
         if k == 0 {
             return Ok(Vec::new());
         }
-        self.with_conn(|conn| knn_in_bank(conn, bank_id, query, k))
+        self.with_conn(|conn| knn_in_bank(conn, bank_id, query, k, None))
     }
 
     fn embedding_space(&self) -> Result<EmbeddingSpace, AmError> {
@@ -375,8 +375,9 @@ impl Store for SqliteStore {
         start: &str,
         end: &str,
         limit: usize,
+        as_of: Option<&str>,
     ) -> Result<Vec<String>, AmError> {
-        self.item_ids_in_window_impl(bank_id, axis, start, end, limit)
+        self.item_ids_in_window_impl(bank_id, axis, start, end, limit, as_of)
     }
 
     fn inspect_items(
