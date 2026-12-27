@@ -269,7 +269,7 @@ fn wrong_cipher_key_quarantines_then_ack_skip_unfreezes() {
         .unwrap()[0]
         .sync_mutation_id
         .clone();
-    assert!(ack_skip(&cfg_b, &poison, "2026-01-01T00:00:00Z").expect("ack"));
+    assert!(ack_skip(&cfg_b, "bk", &poison, "2026-01-01T00:00:00Z").expect("ack"));
     pull(&cfg_b, &["bk".to_owned()]).expect("re-pull after ack");
     let report = sync_status(&cfg_b, &["bk".to_owned()]).expect("status");
     assert_eq!(report.banks[0].dead_letter_open, 0);

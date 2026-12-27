@@ -728,7 +728,7 @@ CREATE TABLE IF NOT EXISTS sync_conflicts
 
 CREATE TABLE IF NOT EXISTS sync_dead_letter
 (
-  sync_mutation_id                                                                             text PRIMARY KEY,
+  sync_mutation_id                                                                             text NOT NULL,
   bank_id                                                                                      text NOT NULL,
   reason_code                                                                                  text NOT NULL,
   detail                                                                                       text NOT NULL,
@@ -738,7 +738,9 @@ CREATE TABLE IF NOT EXISTS sync_dead_letter
   last_error                                                                                   text,
   updated_at                                                                                   text,
   -- The owner of the envelope, as in `sync_mutations`.
-  copy_owner                                                                                   text
+  copy_owner                                                                                   text,
+  -- Two banks can hold one mutation id: it names a change, not its bank.
+  PRIMARY KEY (bank_id, sync_mutation_id)
 );
 
 -- The rows the per-bank limit on refused pushes counts. The predicate is

@@ -26,6 +26,8 @@ FROM sync_dead_letter
 WHERE status = 'open' AND bank_id = '<bank>';
 ```
 
+On PostgreSQL, the first open after an upgrade from 0.3.2 or earlier, or after a restore of a backup from such a release, clears the stored content of the dead letters and sets `detail` to `content erased`. An erasure sets the same text on both backends. A later pull that refuses such a row again updates `reason_code` and leaves `detail` as it is, so read the change on the node that wrote it.
+
 Check that `detail` names the value bound. For any other reason, follow the refusal text in `detail` instead of this page.
 
 ## Discard the row
@@ -42,6 +44,12 @@ Then confirm, with an optional reason:
 ```
 sync_ack_skip({"sync_mutation_id": "<id>", "confirm": true, "reason": "<why>"})
 → {"acked": true, "sync_mutation_id": "<id>", ...}
+```
+
+Two banks can each hold an open dead letter with the same id. The confirmed call is then refused and names the banks. Add the bank whose row you discard; the row of the other bank stays open:
+
+```
+sync_ack_skip({"sync_mutation_id": "<id>", "bank": "<bank>", "confirm": true})
 ```
 
 `acked` is `false` when no open dead letter has that id. The tool sets the row's status to `acked_skip`. The next pull passes the row through without applying it, and the cursor moves past it.

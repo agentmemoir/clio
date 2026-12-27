@@ -258,7 +258,7 @@ fn assert_denied_subject_refused(client: &McpState, held: &str) {
         "the denied row never became readable"
     );
     assert_eq!(
-        client.sync.dead_letter_status(held).unwrap(),
+        client.sync.dead_letter_status("b-held", held).unwrap(),
         Some(DeadLetterStatus::Open),
         "the denied row is dead-lettered"
     );

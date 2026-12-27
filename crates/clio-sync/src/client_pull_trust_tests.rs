@@ -136,7 +136,7 @@ fn a_carrier_from_an_untrusted_peer_records_nothing() {
     );
     assert_eq!(
         cfg.sync
-            .dead_letter_status("denial:req-pull-trust")
+            .dead_letter_status(BANK, "denial:req-pull-trust")
             .unwrap(),
         Some(DeadLetterStatus::Open),
         "the refusal is quarantined for the operator"

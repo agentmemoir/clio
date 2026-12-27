@@ -301,7 +301,7 @@ fn an_ack_skipped_row_passes_through_unopened() {
         .expect("seed the row");
     assert!(
         store
-            .dead_letter_ack_skip("m-ack", STAMP)
+            .dead_letter_ack_skip(BANK, "m-ack", STAMP)
             .expect("ack skip")
     );
     let envelope = serde_json::to_string(&m).expect("envelope");

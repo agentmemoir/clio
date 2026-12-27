@@ -148,27 +148,34 @@ pub trait SyncStore: crate::CopyOwnerStore + crate::PairSlotStore + Send + Sync 
     /// [`Self::dead_letter_open`] for a mutation a push refused, whose row must
     /// carry a content-free envelope. A new row is stored only while the bank
     /// is under [`crate::REFUSED_PUSH_MAX_ROWS`] and
-    /// [`crate::REFUSED_PUSH_MAX_BYTES`]; `false` when it was not stored. A row
-    /// of another bank that holds the same mutation id is never changed.
+    /// [`crate::REFUSED_PUSH_MAX_BYTES`]; `false` when it was not stored.
     ///
     /// # Errors
     /// Storage failures.
     fn dead_letter_open_refused(&self, row: &SyncDeadLetterRow) -> Result<bool, AmError>;
 
-    /// Read the current dead-letter status of one mutation id.
+    /// Read the current dead-letter status of one mutation id in the bank.
+    /// Another bank can hold the same id with a status of its own.
     ///
     /// # Errors
     /// Storage failures.
     fn dead_letter_status(
         &self,
+        bank_id: &str,
         sync_mutation_id: &str,
     ) -> Result<Option<DeadLetterStatus>, AmError>;
 
-    /// Record an operator ack-skip; returns `false` when the id is unknown.
+    /// Record an operator ack-skip in the bank; returns `false` when the bank
+    /// holds no open row for the id.
     ///
     /// # Errors
     /// Storage failures.
-    fn dead_letter_ack_skip(&self, sync_mutation_id: &str, at: &str) -> Result<bool, AmError>;
+    fn dead_letter_ack_skip(
+        &self,
+        bank_id: &str,
+        sync_mutation_id: &str,
+        at: &str,
+    ) -> Result<bool, AmError>;
 
     /// List dead-letter rows for the bank with the given status.
     ///
@@ -181,15 +188,11 @@ pub trait SyncStore: crate::CopyOwnerStore + crate::PairSlotStore + Send + Sync 
         limit: usize,
     ) -> Result<Vec<SyncDeadLetterRow>, AmError>;
 
-    /// `true` when the bank holds an open dead letter for this mutation id.
+    /// The banks that hold an open dead letter for this mutation id, in order.
     ///
     /// # Errors
     /// Storage failures.
-    fn dead_letter_open_in_bank(
-        &self,
-        bank_id: &str,
-        sync_mutation_id: &str,
-    ) -> Result<bool, AmError>;
+    fn dead_letter_open_banks(&self, sync_mutation_id: &str) -> Result<Vec<String>, AmError>;
 
     /// Count dead-letter rows for the bank with the given status.
     ///

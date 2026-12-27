@@ -199,7 +199,7 @@ fn the_erase_blanks_the_sync_journal_and_dead_letter_copies() {
     assert!(!envelope.contains(NEEDLE), "envelope must be blanked");
     assert_eq!(envelope, crate::ERASED_SYNC_PAYLOAD);
     assert_eq!(
-        s.dead_letter_status("dlq-e-1").expect("status"),
+        s.dead_letter_status(&bank, "dlq-e-1").expect("status"),
         Some(crate::sync_store::DeadLetterStatus::Open),
         "the quarantine row survives"
     );
