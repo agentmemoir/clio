@@ -55,6 +55,7 @@ pub mod kms_path;
 pub(crate) mod link_open;
 pub mod log;
 pub mod mission_match;
+pub(crate) mod place_new;
 pub mod profile;
 pub mod ranking;
 pub mod retention;
@@ -126,6 +127,7 @@ pub use export_path::{
 };
 pub use history_knobs::HistoryKnobs;
 pub use link_open::open_read_no_follow;
+pub use place_new::{hold_directory_names, place_new};
 pub use profile::{Profile, ToolImplStatus, ToolInventoryEntry, coding_tool_inventory};
 pub use retention::{
     DuplicateTolerance, INERT_FIELDS_HONORED_BY, PackFidelityDefault, ProvenanceFloorDefault,
