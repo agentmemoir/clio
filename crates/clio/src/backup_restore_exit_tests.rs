@@ -335,15 +335,14 @@ fn a_swap_refusal_and_a_swap_failure_map_apart() {
 }
 
 #[test]
-fn a_postgres_load_the_role_may_not_run_is_a_refusal() {
-    let refused = AmError::new(ErrorCode::Forbidden, "does not own the tables");
+fn a_postgres_load_refusal_and_a_load_failure_map_apart() {
     let failed = AmError::new(ErrorCode::Internal, "connection lost");
 
-    assert_eq!(
-        postgres_load_failure(&refused),
-        RestoreFailure::PostgresLoadRefused
-    );
-    assert_eq!(exit_code_for(postgres_load_failure(&refused)), EXIT_USAGE);
+    for code in [ErrorCode::Forbidden, ErrorCode::InvalidArgument] {
+        let refused = postgres_load_failure(&AmError::new(code, "refused"));
+        assert_eq!(refused, RestoreFailure::PostgresLoadRefused);
+        assert_eq!(exit_code_for(refused), EXIT_USAGE);
+    }
     assert_eq!(
         postgres_load_failure(&failed),
         RestoreFailure::PostgresLoadFailed
