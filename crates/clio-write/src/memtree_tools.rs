@@ -250,12 +250,17 @@ fn hubs_text(
     }
 }
 
+#[path = "memtree_tools_forest.rs"]
+mod memtree_tools_forest;
+
 /// `memtree_get(node_id)` bank-scoped: the stored row, else an unflushed node.
 ///
 /// The store is the source of truth. A process that has held this bank in its
 /// forest for a long time would otherwise answer from memory and never see a
 /// row an earlier process wrote, so the forest is consulted only when the store
-/// holds no row for the id.
+/// holds no row for the id. The leaf of an erased item is not found, and a tree
+/// that is behind the erasures of the bank answers an internal node without its
+/// summary.
 pub fn memtree_get(
     store: &dyn Store,
     forest: &SharedMemForest,
@@ -272,14 +277,20 @@ pub fn memtree_get(
     if let Some(record) = stored {
         return ToolResult::success(node_from_record(record));
     }
-    let unflushed = forest
-        .lock()
-        .expect("forest")
-        .tree(bank_id)
-        .and_then(|t| t.get(node_id))
-        .cloned();
-    match unflushed {
-        Some(node) => ToolResult::success(node),
+    let held = memtree_tools_forest::candidates(store, forest, bank_id, |tree| {
+        tree.get(node_id).cloned().into_iter().collect()
+    });
+    let (mut unflushed, behind) = match held {
+        Ok(held) => held,
+        Err(error) => return ToolResult::failure(error),
+    };
+    match unflushed.pop() {
+        Some(mut node) => {
+            if behind {
+                memtree_tools_forest::withhold_summary(forest, &mut node);
+            }
+            ToolResult::success(node)
+        }
         None => ToolResult::failure(AmError::new(
             ErrorCode::NotFound,
             format!("memtree node `{node_id}` not found in bank `{bank_id}`"),
@@ -294,6 +305,9 @@ pub fn memtree_get(
 /// process has not flushed yet: that is a partial-memory answer shaped as a
 /// complete one. Where both hold one id, the forest copy wins, because the
 /// forest holds what this process just attached and is the fresher of the two.
+/// That does not hold for a tree that is behind the erasures of the bank: then
+/// the stored row wins, and an internal node without one has no summary. The
+/// leaf of an erased item is in neither.
 /// Sorting and truncation are `BankMemTree::query`'s own, so the answer is
 /// ordered the same way whichever side a node came from.
 ///
@@ -320,15 +334,31 @@ pub fn memtree_query(
             (node.id.clone(), node)
         })
         .collect();
-    {
-        // The forest applies the depth, task and time-range predicates itself,
-        // so only a node the filter selects reaches this map.
-        let guard = forest.lock().expect("forest");
-        if let Some(tree) = guard.tree(bank_id) {
-            for node in tree.query(filter) {
-                by_id.insert(node.id.clone(), node);
+    // The forest applies the depth, task and time-range predicates itself, so
+    // only a node the filter selects reaches this map. It is asked for as many
+    // nodes as it answers, so an erased leaf does not take the place of another.
+    let widest = MemTreeQueryFilter {
+        limit: Some(1000),
+        ..filter.clone()
+    };
+    let held = memtree_tools_forest::candidates(store, forest, bank_id, |tree| tree.query(&widest));
+    let (held, behind) = match held {
+        Ok(held) => held,
+        Err(error) => return ToolResult::failure(error),
+    };
+    for mut node in held {
+        if behind {
+            if by_id.contains_key(&node.id) {
+                continue;
+            }
+            // A row the query did not select still wins over the copy.
+            match store.get_memtree_node(bank_id, &node.id) {
+                Ok(Some(_)) => continue,
+                Ok(None) => memtree_tools_forest::withhold_summary(forest, &mut node),
+                Err(error) => return ToolResult::failure(error),
             }
         }
+        by_id.insert(node.id.clone(), node);
     }
     let mut nodes: Vec<MemTreeNode> = by_id.into_values().collect();
     nodes.sort_by(|a, b| {
@@ -368,6 +398,10 @@ pub fn memtree_query(
 #[cfg(test)]
 #[path = "memtree_tools_tests.rs"]
 mod memtree_tools_tests;
+
+#[cfg(test)]
+#[path = "memtree_tools_erase_tests.rs"]
+mod memtree_tools_erase_tests;
 
 #[cfg(test)]
 #[path = "memtree_tools_status_tests.rs"]
