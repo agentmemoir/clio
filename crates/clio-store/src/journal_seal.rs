@@ -43,7 +43,7 @@ use crate::belief_subject::{PREFIX, keyed_generated_subject};
 use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, RECORDS_ERASURE};
 use crate::dek::{CiphertextEnvelope, DekProvider, composite_row_id};
 use crate::migrate::IntoAmError;
-use crate::postgres_subject_slot::{live_subject_slot_postgres, lock_subject_writes_tx};
+use crate::postgres_live_slots::LiveSlots;
 pub(crate) use crate::sealed_copies::{blank_postgres, blank_sqlite};
 use crate::subject_slot::live_subject_slot_sqlite;
 use crate::sync_store::SyncStore;
@@ -348,12 +348,15 @@ fn reseal_batch(
     batch: &[Opened],
 ) -> Result<u64, AmError> {
     let mut tx = client.transaction().am("journal reseal begin")?;
-    let subjects = batch.iter().flat_map(|row| &row.subjects);
-    lock_subject_writes_tx(&mut tx, subjects.map(String::as_str).collect())?;
+    let pairs = batch.iter().flat_map(|opened| {
+        let bank_id = opened.row.bank_id.as_str();
+        opened.subjects.iter().map(move |s| (bank_id, s.as_str()))
+    });
+    let slots = LiveSlots::lock(&mut tx, &pairs.collect())?;
     let mut changed = 0;
     for opened in batch {
         let row = &opened.row;
-        let resolve = |subject: &str| live_subject_slot_postgres(&mut tx, &row.bank_id, subject);
+        let resolve = |subject: &str| slots.of(&row.bank_id, subject);
         changed += match opened.change(kms, resolve)? {
             Some(Change::Seal(new)) => tx.execute(
                 UPDATE_POSTGRES,

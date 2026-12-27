@@ -22,6 +22,7 @@
 //! ## Does not own
 //! - The choice of the slot a new pair starts with (`first_write`)
 //! - The slot names (`bank_slot`) and the keys behind them (the key store)
+//! - The same answer for a group of banks and subjects (`postgres_live_slots`)
 //! - Sealing content (callers seal under the slot they get here)
 //! - Erasure, sync, and the slot of a bank itself
 //!
@@ -122,7 +123,8 @@ pub(crate) fn live_subject_slot_postgres(
 }
 
 /// Take the write lock of each subject once, in byte order, so two writes that
-/// reach the same subjects never wait for each other in a circle.
+/// reach the same subjects never wait for each other in a circle. The server
+/// takes the locks of one statement in the order of its `ORDER BY`.
 ///
 /// # Errors
 /// Storage failures.
@@ -132,9 +134,12 @@ pub(crate) fn lock_subject_writes_tx(
 ) -> Result<(), AmError> {
     subjects.sort_unstable();
     subjects.dedup();
-    for subject in subjects {
-        lock_subject_write_tx(tx, subject)?;
-    }
+    tx.execute(
+        "SELECT pg_advisory_xact_lock(hashtext('subject-key:' || s.subject))
+         FROM unnest($1::text[]) WITH ORDINALITY AS s (subject, place) ORDER BY s.place",
+        &[&subjects],
+    )
+    .am("subject write advisory locks")?;
     Ok(())
 }
 

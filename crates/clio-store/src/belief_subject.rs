@@ -48,9 +48,8 @@ use crate::belief_subject_erased::{drop_erased_postgres, drop_erased_sqlite, era
 use crate::dek::{CiphertextEnvelope, DekProvider};
 use crate::journal_seal::BATCH;
 use crate::migrate::{IntoAmError, now_iso};
-use crate::postgres_subject_slot::{
-    live_subject_slot_postgres, lock_subject_writes_tx, record_subject_key_postgres,
-};
+use crate::postgres_live_slots::LiveSlots;
+use crate::postgres_subject_slot::{lock_subject_writes_tx, record_subject_key_postgres};
 use crate::subject_slot::{live_subject_slot_sqlite, record_subject_key_sqlite};
 use crate::sync_store::SyncStore;
 use clio_types::{AmError, BeliefObject, ErrorCode};
@@ -360,14 +359,16 @@ fn move_batch(
 ) -> Result<u64, AmError> {
     let mut tx = client.transaction().am("belief subject begin")?;
     // The erasure's lock order: every subject lock comes before a row lock.
-    let subjects = batch
-        .iter()
-        .flat_map(|from| [&from.row.subject_id, &from.subject_id]);
-    lock_subject_writes_tx(&mut tx, subjects.map(String::as_str).collect())?;
+    // No move changes the slot or the erased marker of another belief's subjects.
+    let pairs = batch.iter().flat_map(|from| {
+        let bank_id = from.row.bank_id.as_str();
+        [&from.row.subject_id, &from.subject_id].map(|s| (bank_id, s.as_str()))
+    });
+    let slots = LiveSlots::lock(&mut tx, &pairs.collect())?;
     let mut moved = 0;
     for from in batch {
         let (row, subject) = (&from.row, &from.subject_id);
-        let slot = |subject: &str| live_subject_slot_postgres(&mut tx, &row.bank_id, subject);
+        let slot = |subject: &str| slots.of(&row.bank_id, subject);
         let Some(to) = from.seal(kms, slot)? else {
             continue;
         };
