@@ -32,9 +32,11 @@
 
 use crate::compliance_store::{BankPurge, EraseRow, PurgedTriples};
 use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, PERSONA_JOURNAL};
+use crate::distilled_referrers::UnitLinks;
 use crate::distilled_unit::HUB_DISTILL_EDGE_RELATIONSHIP;
 use crate::erase_sync_copies::{KIND_ASSOC, KIND_BELIEF, KIND_ITEM, KIND_TRIPLE, SyncErasure};
 use crate::migrate::IntoAmError;
+use crate::sqlite_distilled_unit::list;
 use crate::sqlite_erase_records::{delete_item_edges, purge_beliefs, purge_item_records};
 use crate::sqlite_erase_triples::purge_item_triples;
 use crate::vector_backend;
@@ -355,38 +357,36 @@ fn purge_memtree(
     Ok(purged)
 }
 
-/// Derived hub-distilled items that reference an erased item via the
-/// `HUB_DISTILL_EDGE_RELATIONSHIP` edge. Every referrer is purged: Clio keeps no
-/// retention path for an affirmatively anonymized derivative.
+/// The hub-distilled items built from an erased item, see
+/// [`UnitLinks::built_from`]. Every unit found is purged: Clio keeps no retention
+/// path for an affirmatively anonymized derivative.
 fn distilled_referrers(
     tx: &rusqlite::Transaction<'_>,
     bank_id: &str,
     item_ids: &[String],
 ) -> Result<Vec<String>, AmError> {
-    let mut out: Vec<String> = Vec::new();
-    let mut stmt = tx
-        .prepare(
-            "SELECT source_id, target_id FROM assoc_edges
-             WHERE bank_id = ?1 AND relationship = ?3
-               AND (source_id = ?2 OR target_id = ?2)",
-        )
-        .am("erase derived prepare")?;
-    for item_id in item_ids {
+    let pairs = |sql: &str, matched: &str| {
+        let mut stmt = tx.prepare(sql).am("erase derived prepare")?;
         let rows = stmt
-            .query_map(
-                params![bank_id, item_id, HUB_DISTILL_EDGE_RELATIONSHIP],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-            )
+            .query_map([bank_id, matched], |r| Ok((r.get(0)?, r.get(1)?)))
             .am("erase derived query")?;
-        for row in rows {
-            let (source, target) = row.am("erase derived row")?;
-            let other = if &source == item_id { target } else { source };
-            if !item_ids.contains(&other) && !out.contains(&other) {
-                out.push(other);
-            }
-        }
-    }
-    Ok(out)
+        rows.collect::<Result<_, _>>().am("erase derived row")
+    };
+    let links = UnitLinks {
+        edges: pairs(
+            "SELECT source_id, target_id FROM assoc_edges
+             WHERE bank_id = ?1 AND relationship = ?2",
+            HUB_DISTILL_EDGE_RELATIONSHIP,
+        )?,
+        records: list(bank_id, tx)?,
+        removed: pairs(
+            "SELECT item_id, detail_json FROM audit_events
+             WHERE bank_id = ?1 AND operation = ?2
+               AND item_id IN (SELECT item_id FROM distilled_units WHERE bank_id = ?1)",
+            "hub_distill_source_removed",
+        )?,
+    };
+    Ok(links.built_from(item_ids))
 }
 
 /// Purge a derived item's index rows, its SPO triple rows, and its sealed content.

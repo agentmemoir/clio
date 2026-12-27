@@ -56,6 +56,7 @@ where
     let postgres_error = (&err as &dyn std::any::Any).downcast_ref::<postgres::Error>();
     if postgres_error.is_some_and(|error| {
         matches!(error.code(), Some(code) if *code == postgres::error::SqlState::T_R_DEADLOCK_DETECTED
+            || *code == postgres::error::SqlState::T_R_SERIALIZATION_FAILURE
             || *code == postgres::error::SqlState::LOCK_NOT_AVAILABLE)
     }) {
         return AmError::new(ErrorCode::StorageBusy, "Postgres lock conflict; retry the command");

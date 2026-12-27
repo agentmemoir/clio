@@ -276,7 +276,8 @@ impl HubDistillEngine {
         };
         let mut write = |admitted: &MemoryItem| {
             self.store
-                .revise_distilled_unit(updated, admitted, ctx.actor.as_str())
+                .revise_distilled_unit(updated, admitted, ctx.actor.as_str())?;
+            self.audit_cross_reference(updated, ctx)
         };
         let decision = gated_create(
             &GateRequest {
@@ -340,7 +341,6 @@ impl HubDistillEngine {
             return Ok(outcome);
         }
         self.audit_reconcile(bank, &record, candidate, true, &claim_counts, ctx)?;
-        self.cross_reference(bank, &candidate.id, &record.hub_id, claim_sources, ctx)?;
         Ok(DistillOutcome {
             hub_id: record.hub_id,
             item_id: candidate.id.clone(),

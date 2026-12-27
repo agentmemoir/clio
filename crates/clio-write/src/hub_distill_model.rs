@@ -202,17 +202,6 @@ impl SignalSource for HubSignalSource {
     }
 }
 
-/// Count endpoints that will receive a cross-reference (hub + distinct neighbors).
-pub(crate) fn endpoints_count(item_id: &str, hub_id: &str, neighbors: &[MemoryItem]) -> usize {
-    let mut n = 1;
-    for neighbor in neighbors {
-        if neighbor.id != item_id && neighbor.id != hub_id {
-            n += 1;
-        }
-    }
-    n
-}
-
 /// Short lexical text for a neighbor (gist, else id).
 pub(crate) fn neighbor_text(item: &MemoryItem) -> String {
     item.gist
