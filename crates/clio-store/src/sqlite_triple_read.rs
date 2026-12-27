@@ -19,7 +19,8 @@
 
 use crate::item_persist::open_context;
 use crate::migrate::{
-    IntoAmError, close_stamp, closed_valid_until, now_iso, refuse_close_before_start,
+    IntoAmError, close_stamp, closed_valid_until, has_readable_end, now_iso,
+    refuse_close_before_start,
 };
 use crate::sqlite::SqliteStore;
 use crate::sqlite_triple_invalidate::invalidate_item_tx;
@@ -302,7 +303,7 @@ impl SqliteStore {
                 {
                     continue;
                 }
-                if open_until.is_none() {
+                if !has_readable_end(open_until.as_deref()) {
                     refuse_close_before_start(&id, &valid_from, valid_until)?;
                 }
                 let end = closed_valid_until(&valid_from, open_until.as_deref(), valid_until);

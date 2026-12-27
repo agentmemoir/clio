@@ -18,7 +18,8 @@
 
 use crate::item_persist::{kind_columns, require_actor, seal_dual, source_type_sql};
 use crate::migrate::{
-    IntoAmError, close_stamp, closed_valid_until, now_iso, refuse_close_before_start,
+    IntoAmError, close_stamp, closed_valid_until, has_readable_end, now_iso,
+    refuse_close_before_start,
 };
 use crate::postgres::PostgresStore;
 use crate::postgres_memory::lock_subject_write_tx;
@@ -88,10 +89,7 @@ pub(crate) fn commit_triple_add_tx(
         )
         .am("open triples query")?;
     if supersede {
-        for r in open_rows
-            .iter()
-            .filter(|r| r.get::<_, Option<String>>(3).is_none())
-        {
+        for r in open_rows.iter().filter(|r| !has_readable_end(r.get(3))) {
             refuse_close_before_start(r.get(0), r.get(2), &edge.valid_from)?;
         }
     }

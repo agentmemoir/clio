@@ -20,7 +20,8 @@ use crate::item_persist::{
     kind_columns, map_item_insert, require_actor, seal_dual, source_type_sql,
 };
 use crate::migrate::{
-    IntoAmError, close_stamp, closed_valid_until, now_iso, refuse_close_before_start,
+    IntoAmError, close_stamp, closed_valid_until, has_readable_end, now_iso,
+    refuse_close_before_start,
 };
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::{begin_subject_write, record_subject_key_sqlite};
@@ -100,7 +101,7 @@ pub(crate) fn commit_triple_add_tx(
             .am("open triples query")?;
         for row in rows {
             let (id, tx_from, valid_from, valid_until) = row.am("open triple row")?;
-            if supersede && valid_until.is_none() {
+            if supersede && !has_readable_end(valid_until.as_deref()) {
                 refuse_close_before_start(&id, &valid_from, &edge.valid_from)?;
             }
             let end = closed_valid_until(&valid_from, valid_until.as_deref(), &edge.valid_from);
