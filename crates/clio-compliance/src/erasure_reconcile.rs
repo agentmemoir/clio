@@ -289,7 +289,7 @@ enum ResumeOutcome {
 /// work must stay pending until the purge commits. Only a preflight refusal
 /// with the probes showing no effect at all settles denied. A resumed step's
 /// error leaves the action pending, so a hard effect error never becomes a
-/// denial.
+/// denial. Only a run that finds nothing settles, because it closes the request.
 fn resume_erasure_action(
     durable: &dyn DurableRequestStore,
     events: &dyn LocalEventStore,
@@ -417,10 +417,10 @@ fn refuse_a_foreign_subject(
 
 /// Whether one resumed run settled the action or left work outstanding.
 fn settled_or_pending(outcome: Result<EraseOutcome, AmError>) -> ResumeOutcome {
-    if outcome.is_ok_and(|outcome| outcome.status == STATUS_COMPLETED) {
-        ResumeOutcome::Settled
-    } else {
-        ResumeOutcome::Pending
+    match outcome.map(|outcome| outcome.status == STATUS_COMPLETED) {
+        Ok(true) => ResumeOutcome::Settled,
+        Err(err) if err.code == ErrorCode::NotFound => ResumeOutcome::Settled,
+        _ => ResumeOutcome::Pending,
     }
 }
 
