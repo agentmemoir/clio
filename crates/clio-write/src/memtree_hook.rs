@@ -216,6 +216,42 @@ impl MemTreeMaint {
         self.store_rows(store, bank_id, node_ids)
     }
 
+    /// Place the leaf of `signal`, or find it where a write path placed it before.
+    /// Returns its node id and the ids of its dirty ancestors, or `None` when the
+    /// item is not published or its leaf is gone.
+    fn place_leaf(&self, signal: &MaintenanceSignal) -> Option<(String, Vec<String>)> {
+        let item = self.leaves.get(&signal.bank_id, &signal.item_id)?;
+        let attach = AttachLeaf {
+            item_id: signal.item_id.clone(),
+            bank_id: signal.bank_id.clone(),
+            interval_start: item.created_at.clone(),
+            interval_end: item.created_at,
+            gist: item.gist,
+            task_id: None,
+        };
+        let mut forest = self.forest.lock().expect("forest");
+        let tree = forest.tree_mut(&signal.bank_id);
+        if let Ok(attached) = tree.attach_leaf(attach) {
+            return Some(attached);
+        }
+        // A write path that places the leaf itself and dispatches the signal
+        // afterwards gets here with the leaf already placed. That is not a reason
+        // to persist nothing: the node the first attach created is exactly the one
+        // this signal reports, so the rows are taken from the tree as it stands.
+        let leaf_id = tree.leaf_node_id_for_item(&signal.item_id)?.to_owned();
+        let ancestors = tree.ancestors_of(&leaf_id);
+        Some((leaf_id, ancestors))
+    }
+
+    /// Take the halves of every split that no signal reported yet.
+    fn take_split(&self, bank_id: &str) -> HashSet<String> {
+        let mut forest = self.forest.lock().expect("forest");
+        if forest.tree(bank_id).is_none() {
+            return HashSet::new();
+        }
+        std::mem::take(&mut forest.tree_mut(bank_id).split)
+    }
+
     /// Record a row write, or a dispatch wait, that did not land.
     ///
     /// The item write has already been answered when this runs, so the
@@ -255,37 +291,18 @@ impl MemTreeMaint {
 
 impl MaintenanceHook for MemTreeMaint {
     fn on_leaf_attached(&self, signal: MaintenanceSignal) {
-        let Some(item) = self.leaves.get(&signal.bank_id, &signal.item_id) else {
-            return;
+        let bank_id = &signal.bank_id;
+        let placed = self.place_leaf(&signal);
+        // Taken also when the leaf is gone: its attach may have split a node.
+        let mut dirty = self.take_split(bank_id);
+        dirty.extend(placed.iter().flat_map(|(_, ancestors)| ancestors.clone()));
+        let dirty: Vec<String> = dirty.into_iter().collect();
+        self.enqueue_dirty(bank_id, &dirty);
+        let saved = match &placed {
+            Some((leaf_id, _)) => self.persist_attach(bank_id, leaf_id, &dirty),
+            None => self.persist_nodes(bank_id, &dirty),
         };
-        let attach = AttachLeaf {
-            item_id: signal.item_id.clone(),
-            bank_id: signal.bank_id.clone(),
-            interval_start: item.created_at.clone(),
-            interval_end: item.created_at,
-            gist: item.gist,
-            task_id: None,
-        };
-        let (leaf_id, dirty) = {
-            let mut forest = self.forest.lock().expect("forest");
-            let tree = forest.tree_mut(&signal.bank_id);
-            if let Ok(attached) = tree.attach_leaf(attach) {
-                attached
-            } else {
-                // A write path that places the leaf itself and dispatches the
-                // signal afterwards gets here with the leaf already placed. That
-                // is not a reason to persist nothing: the node the first attach
-                // created is exactly the one this signal reports, so the rows are
-                // taken from the tree as it stands.
-                let Some(leaf_id) = tree.leaf_node_id_for_item(&signal.item_id) else {
-                    return;
-                };
-                let dirty = tree.ancestors_of(leaf_id);
-                (leaf_id.to_owned(), dirty)
-            }
-        };
-        self.enqueue_dirty(&signal.bank_id, &dirty);
-        if let Err(error) = self.persist_attach(&signal.bank_id, &leaf_id, &dirty) {
+        if let Err(error) = saved {
             self.record_persist_failure(&error);
         }
     }
@@ -327,3 +344,7 @@ mod memtree_hook_tests;
 #[cfg(test)]
 #[path = "memtree_hook_erase_tests.rs"]
 mod memtree_hook_erase_tests;
+
+#[cfg(test)]
+#[path = "memtree_hook_split_tests.rs"]
+mod memtree_hook_split_tests;

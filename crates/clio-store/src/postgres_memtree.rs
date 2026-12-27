@@ -32,11 +32,6 @@ fn decode_children(raw: &str) -> Result<Vec<String>, AmError> {
         .map_err(|e| AmError::new(ErrorCode::Internal, format!("memtree child_ids_json: {e}")))
 }
 
-#[cfg(test)]
-pub(crate) fn decode_children_for_test(raw: &str) -> Result<Vec<String>, AmError> {
-    decode_children(raw)
-}
-
 fn map_row(row: &postgres::Row) -> Result<MemTreeNodeRecord, AmError> {
     let child_raw: String = row.get(7);
     Ok(MemTreeNodeRecord {
@@ -169,3 +164,7 @@ pub(crate) fn query(
         .am("memtree query pg")?;
     rows.iter().map(map_row).collect()
 }
+
+#[cfg(test)]
+#[path = "postgres_memtree_tests.rs"]
+mod postgres_memtree_tests;

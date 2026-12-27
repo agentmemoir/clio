@@ -26,7 +26,8 @@ use clio_types::{AmError, ErrorCode};
 impl BankMemTree {
     /// Attach a leaf in time order; mark ancestors dirty; split on fan-out overflow.
     ///
-    /// Returns the new leaf node id and the ancestor ids marked dirty.
+    /// Returns the new leaf node id and the ids marked dirty: its ancestors and both
+    /// halves of every split.
     pub fn attach_leaf(&mut self, leaf: AttachLeaf) -> Result<(String, Vec<String>), AmError> {
         if leaf.bank_id != self.bank_id {
             return Err(AmError::new(
@@ -241,7 +242,8 @@ impl BankMemTree {
                 last_error: None,
             };
             self.nodes.insert(sibling_id.clone(), sibling);
-            split_dirty.push(sibling_id.clone());
+            split_dirty.extend([current_id.clone(), sibling_id.clone()]);
+            self.split.extend([current_id.clone(), sibling_id.clone()]);
             // Sibling interval must cover every assigned child's true span, not
             // only the last child's interval_end (an earlier child can extend further).
             self.refresh_interval_from_children(&sibling_id);

@@ -145,7 +145,10 @@ pub(crate) fn distilled_referrers_postgres(
 }
 
 /// The Postgres twin of [`unit_records_sqlite`].
-fn unit_records_postgres(
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn unit_records_postgres(
     tx: &mut postgres::Transaction<'_>,
     bank_id: &str,
 ) -> Result<(Vec<DistilledUnitRecord>, Vec<String>), AmError> {

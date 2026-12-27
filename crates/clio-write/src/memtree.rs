@@ -114,6 +114,11 @@ pub struct BankMemTree {
     /// durable write of their new `parent_id`; emptied at the start of every
     /// attach, so it holds at most one attach's moves.
     pub(crate) reparented: Vec<String>,
+    /// Both halves of every split since the maintenance hook last took this set.
+    /// Each lost its summary, and an ancestor chain does not name the half the new
+    /// leaf is not in. A write path can attach before the hook runs, so attaches
+    /// add up here.
+    pub(crate) split: HashSet<String>,
     /// The count of erasures of the bank the placed items were last checked
     /// against; `None` before the first check.
     pub(crate) seen_erasures: Option<i64>,
@@ -133,6 +138,7 @@ impl BankMemTree {
             nodes: HashMap::new(),
             placement: HashMap::new(),
             reparented: Vec::new(),
+            split: HashSet::new(),
             seen_erasures: None,
             unchecked: HashSet::new(),
             seq: AtomicU64::new(1),
