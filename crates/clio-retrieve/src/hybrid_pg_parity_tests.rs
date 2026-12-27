@@ -41,10 +41,13 @@ fn unique(prefix: &str) -> String {
 }
 
 fn seed<S: Store + IndexStore>(store: &S, bank: &str) {
-    for (id, gist) in [("A", "alpha shared token"), ("B", "beta shared token")] {
-        let entry = fx::item(id, bank, gist);
+    // An item id is unique across banks, so each id carries the per-run bank
+    // name: a second run against the same database must not reuse it.
+    for (suffix, gist) in [("A", "alpha shared token"), ("B", "beta shared token")] {
+        let id = format!("{bank}-{suffix}");
+        let entry = fx::item(&id, bank, gist);
         store.create_memory_item(&entry, "agent").expect("create");
-        store.put_lexical_doc(bank, id, gist).expect("lexical");
+        store.put_lexical_doc(bank, &id, gist).expect("lexical");
     }
 }
 
