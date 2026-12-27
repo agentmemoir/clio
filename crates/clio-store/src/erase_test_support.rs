@@ -216,10 +216,10 @@ pub(crate) fn seed(store: &dyn Store, bank: &str, subject: &str) -> (String, Str
     let leaf = unique("node-leaf");
     let parent = unique("node-parent");
     store
-        .upsert_memtree_node(&memtree_leaf(bank, &leaf, &a, &parent))
+        .upsert_memtree_node(&memtree_leaf(bank, &leaf, &a, &parent), 0)
         .unwrap();
     store
-        .upsert_memtree_node(&memtree_parent(bank, &parent, &leaf))
+        .upsert_memtree_node(&memtree_parent(bank, &parent, &leaf), 0)
         .unwrap();
     (a, parent)
 }
@@ -351,24 +351,27 @@ pub(crate) fn seed_ghost(store: &dyn Store, bank: &str, subject: &str) -> String
         .unwrap();
     let leaf = unique("ghost-leaf");
     store
-        .upsert_memtree_node(&MemTreeNodeRecord {
-            id: leaf,
-            bank_id: bank.into(),
-            parent_id: Some("ghost-parent".into()),
-            item_id: Some(item.clone()),
-            depth: 0,
-            interval_start: "2026-06-01".into(),
-            interval_end: "2026-06-01".into(),
-            child_ids: vec![],
-            summary_gist: Some("secret gist text".into()),
-            dirty: false,
-            generation: 0,
-            refreshing: false,
-            task_id: None,
-            last_error: None,
-            created_at: "2026-06-01T00:00:00Z".into(),
-            updated_at: "2026-06-01T00:00:00Z".into(),
-        })
+        .upsert_memtree_node(
+            &MemTreeNodeRecord {
+                id: leaf,
+                bank_id: bank.into(),
+                parent_id: Some("ghost-parent".into()),
+                item_id: Some(item.clone()),
+                depth: 0,
+                interval_start: "2026-06-01".into(),
+                interval_end: "2026-06-01".into(),
+                child_ids: vec![],
+                summary_gist: Some("secret gist text".into()),
+                dirty: false,
+                generation: 0,
+                refreshing: false,
+                task_id: None,
+                last_error: None,
+                created_at: "2026-06-01T00:00:00Z".into(),
+                updated_at: "2026-06-01T00:00:00Z".into(),
+            },
+            0,
+        )
         .unwrap();
     item
 }

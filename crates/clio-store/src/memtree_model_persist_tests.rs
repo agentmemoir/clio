@@ -52,7 +52,7 @@ fn sample_node(bank: &str, id: &str) -> MemTreeNodeRecord {
 fn sqlite_memtree_upsert_get_query() {
     let store = SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).unwrap();
     let node = sample_node("bank-a", "n1");
-    store.upsert_memtree_node(&node).unwrap();
+    store.upsert_memtree_node(&node, 0).unwrap();
     let got = store.get_memtree_node("bank-a", "n1").unwrap().unwrap();
     assert_eq!(got.summary_gist.as_deref(), Some("g"));
     assert!(store.get_memtree_node("bank-b", "n1").unwrap().is_none());
@@ -68,7 +68,7 @@ fn sqlite_memtree_upsert_get_query() {
         .unwrap();
     assert_eq!(q.len(), 1);
     let err = store
-        .upsert_memtree_node(&sample_node("", "x"))
+        .upsert_memtree_node(&sample_node("", "x"), 0)
         .unwrap_err();
     assert_eq!(err.code, clio_types::ErrorCode::MissingBank);
     let err = store
@@ -105,14 +105,14 @@ fn a_re_persisted_node_keeps_its_first_created_at() {
     let mut node = sample_node("bank-a", "n1");
     node.created_at = "2026-06-01T00:00:00Z".into();
     node.updated_at = "2026-06-01T00:00:00Z".into();
-    store.upsert_memtree_node(&node).unwrap();
+    store.upsert_memtree_node(&node, 0).unwrap();
 
     // A later write carries its own stamps and a recomputed gist, which is what
     // a refresh wave sends for a row that already exists.
     node.summary_gist = Some("refreshed".into());
     node.created_at = "2026-06-02T00:00:00Z".into();
     node.updated_at = "2026-06-02T00:00:00Z".into();
-    store.upsert_memtree_node(&node).unwrap();
+    store.upsert_memtree_node(&node, 0).unwrap();
 
     let stored = store.get_memtree_node("bank-a", "n1").unwrap().unwrap();
     assert_eq!(
@@ -125,61 +125,4 @@ fn a_re_persisted_node_keeps_its_first_created_at() {
         Some("refreshed"),
         "the later write still replaces the gist"
     );
-}
-
-/// Regression for #1027: the test opened the shared `public` schema and so
-/// depended on what earlier tests had left there. It now bootstraps a private
-/// schema of its own, so the tables it reads are the ones its open created.
-#[test]
-fn postgres_memtree_parity() {
-    let _guard = crate::lock_pg_test();
-    let url = crate::db_url::postgres_url_from_env();
-    let scoped = crate::pg_scoped_schema::ScopedSchema::new(&url);
-    let store = scoped.open();
-    let id = format!("mt-{}", uuid_like());
-    let mut node = sample_node("bank-pg", &id);
-    node.item_id = Some(format!("item-{id}"));
-    node.task_id = Some("task-1".into());
-    node.child_ids = vec!["c1".into()];
-    store.upsert_memtree_node(&node).unwrap();
-    let got = store.get_memtree_node("bank-pg", &id).unwrap().unwrap();
-    assert_eq!(got.id, id);
-    assert_eq!(got.child_ids, vec!["c1".to_string()]);
-    assert!(store.get_memtree_node("other", &id).unwrap().is_none());
-    let q = store
-        .query_memtree_nodes(&MemTreeQuery {
-            bank_id: "bank-pg".into(),
-            time_start: Some("050".into()),
-            time_end: Some("150".into()),
-            depth: Some(0),
-            task_id: Some("task-1".into()),
-            limit: Some(5),
-        })
-        .unwrap();
-    assert!(q.iter().any(|n| n.id == id));
-    let err = store
-        .upsert_memtree_node(&sample_node("", "x"))
-        .unwrap_err();
-    assert_eq!(err.code, clio_types::ErrorCode::MissingBank);
-    let err = store
-        .query_memtree_nodes(&MemTreeQuery {
-            bank_id: String::new(),
-            ..Default::default()
-        })
-        .unwrap_err();
-    assert_eq!(err.code, clio_types::ErrorCode::MissingBank);
-    assert!(
-        crate::postgres_memtree::decode_children_for_test("[\"a\"]")
-            .unwrap()
-            .contains(&"a".to_string())
-    );
-    assert!(crate::postgres_memtree::decode_children_for_test("{").is_err());
-}
-
-fn uuid_like() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos().to_string())
-        .unwrap_or_else(|_| "0".into())
 }

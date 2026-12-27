@@ -169,7 +169,7 @@ fn write_bank(store: &SqliteStore, bank: &str) {
         .put_preference_state(&preference(bank), "agent")
         .unwrap();
     store
-        .upsert_memtree_node(&node(bank, &unique("node-rekey")))
+        .upsert_memtree_node(&node(bank, &unique("node-rekey")), 0)
         .unwrap();
 }
 

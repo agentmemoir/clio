@@ -166,7 +166,7 @@ impl Store for CountingStore {
         upsert_vector(slot: &VectorSlot) -> Result<(), AmError>;
         delete_vector(bank_id: &str, item_id: &str) -> Result<bool, AmError>;
         upsert_subject_key_ref(bank_id: &str, subject_id: &str, dek_ref: &str, status: &str) -> Result<(), AmError>;
-        upsert_memtree_node(node: &MemTreeNodeRecord) -> Result<(), AmError>;
+        upsert_memtree_node(node: &MemTreeNodeRecord, seen: i64) -> Result<bool, AmError>;
         commit_triple_add(item: &MemoryItem, edge: &TripleRecord, supersede: bool, actor: &str) -> Result<TripleAddOutcome, AmError>;
         triple_end(bank_id: &str, subject: &str, predicate: &str, object: Option<&str>, valid_until: &str, tx_until: &str) -> Result<TripleEndOutcome, AmError>;
         invalidate_item(bank_id: &str, item_id: &str, valid_until: &str, tx_until: &str, replacement_id: Option<&str>, actor: &str) -> Result<TripleEndOutcome, AmError>;
@@ -343,3 +343,13 @@ pub fn derived_writer_names() -> Vec<String> {
 }
 
 impl clio_store::TripleAssertion for CountingStore {}
+
+impl clio_store::MemTreeErasureStore for CountingStore {
+    fn memtree_erasures(
+        &self,
+        bank_id: &str,
+        item_ids: &[String],
+    ) -> Result<clio_store::MemTreeErasures, AmError> {
+        self.inner.memtree_erasures(bank_id, item_ids)
+    }
+}

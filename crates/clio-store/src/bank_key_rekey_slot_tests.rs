@@ -40,7 +40,7 @@ fn a_gist_moves_to_the_bank_slot<S: SlotStore>(open: &dyn Fn() -> S) {
     };
     let store = open();
     give_own_key(&store, &bank, &bank);
-    store.upsert_memtree_node(&node(&bank, &id)).unwrap();
+    store.upsert_memtree_node(&node(&bank, &id), 0).unwrap();
     // An earlier build sealed the gist under the slot the bank id names.
     let earlier = store
         .keys()
