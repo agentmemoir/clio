@@ -192,7 +192,8 @@ find_at() {  # find_at <commit> <name>
     scan-ignore)  re='zizmor: ignore'; in=(.github) ;;
     *) echo "no search named $2" >&2; return 2 ;;
   esac
-  git grep -nE "$re" "$1" -- "${in[@]}" | sed "s/^$1://" | awk '!/^[^:]*\.rs:[0-9]+: *\/\//'
+  # git grep exits 1 when nothing matches. That is not an error here.
+  { git grep -nE "$re" "$1" -- "${in[@]}" || [ $? -eq 1 ]; } | sed "s/^$1://" | awk '!/^[^:]*\.rs:[0-9]+: *\/\//'
 }
 s() { find_at "$COMMIT" "$1"; }
 grown() { comm -13 <(find_at "$BASE" "$1" | sed -E 's/:[0-9]+:/:/' | sort -u) <(s "$1" | sed -E 's/:[0-9]+:/:/' | sort -u); }
