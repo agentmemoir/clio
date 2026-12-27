@@ -76,7 +76,7 @@ impl Store for FailingStore {
         embedding_space() -> Result<EmbeddingSpace, AmError>;
         upsert_subject_key_ref(bank_id: &str, subject_id: &str, dek_ref: &str, status: &str) -> Result<(), AmError>;
         inspect_content_ciphertext(bank_id: &str, item_id: &str) -> Result<Option<String>, AmError>;
-        upsert_memtree_node(node: &MemTreeNodeRecord) -> Result<(), AmError>;
+        upsert_memtree_node(node: &MemTreeNodeRecord, seen: i64) -> Result<bool, AmError>;
         get_memtree_node(bank_id: &str, node_id: &str) -> Result<Option<MemTreeNodeRecord>, AmError>;
         query_memtree_nodes(query: &MemTreeQuery) -> Result<Vec<MemTreeNodeRecord>, AmError>;
         commit_triple_add(item: &MemoryItem, edge: &TripleRecord, supersede: bool, actor: &str) -> Result<TripleAddOutcome, AmError>;
@@ -149,7 +149,7 @@ impl Store for SecondScanFails {
         embedding_space() -> Result<EmbeddingSpace, AmError>;
         upsert_subject_key_ref(bank_id: &str, subject_id: &str, dek_ref: &str, status: &str) -> Result<(), AmError>;
         inspect_content_ciphertext(bank_id: &str, item_id: &str) -> Result<Option<String>, AmError>;
-        upsert_memtree_node(node: &MemTreeNodeRecord) -> Result<(), AmError>;
+        upsert_memtree_node(node: &MemTreeNodeRecord, seen: i64) -> Result<bool, AmError>;
         get_memtree_node(bank_id: &str, node_id: &str) -> Result<Option<MemTreeNodeRecord>, AmError>;
         query_memtree_nodes(query: &MemTreeQuery) -> Result<Vec<MemTreeNodeRecord>, AmError>;
         commit_triple_add(item: &MemoryItem, edge: &TripleRecord, supersede: bool, actor: &str) -> Result<TripleAddOutcome, AmError>;
@@ -262,3 +262,15 @@ fn failing_sources_render_the_exact_unavailable_reason() {
 
 impl clio_store::TripleAssertion for FailingStore {}
 impl clio_store::TripleAssertion for SecondScanFails {}
+
+impl clio_store::MemTreeErasureStore for FailingStore {
+    fail_every_call! {
+        memtree_erasures(bank_id: &str, item_ids: &[String]) -> Result<clio_store::MemTreeErasures, AmError>;
+    }
+}
+
+impl clio_store::MemTreeErasureStore for SecondScanFails {
+    fail_every_call! {
+        memtree_erasures(bank_id: &str, item_ids: &[String]) -> Result<clio_store::MemTreeErasures, AmError>;
+    }
+}

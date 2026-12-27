@@ -63,6 +63,7 @@ impl BankMemTree {
             last_error: None,
         };
         self.nodes.insert(leaf_id.clone(), node);
+        self.unchecked.insert(leaf.item_id.clone());
         self.placement.insert(leaf.item_id, leaf_id.clone());
 
         if self.root_id.is_none() {
@@ -244,7 +245,12 @@ impl BankMemTree {
             // Sibling interval must cover every assigned child's true span, not
             // only the last child's interval_end (an earlier child can extend further).
             self.refresh_interval_from_children(&sibling_id);
-            self.nodes.get_mut(&current_id).expect("current").dirty = true;
+            // Its summary still holds the text of the children that moved, and an
+            // erasure of one of them would not find it here.
+            let split = self.nodes.get_mut(&current_id).expect("current");
+            split.dirty = true;
+            split.summary_gist = None;
+            split.generation = split.generation.saturating_add(1);
 
             if self.root_id.as_deref() == Some(current_id.as_str()) {
                 let new_root_id = self.next_id("int");

@@ -77,6 +77,8 @@ struct SeamState {
 pub(crate) struct CrashSeam {
     inner: Arc<dyn Store>,
     state: Mutex<SeamState>,
+    /// What runs once, after the next read of the erasures of a bank.
+    after_erasure_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl CrashSeam {
@@ -91,7 +93,14 @@ impl CrashSeam {
                 claim_armed: false,
                 claim_fired: 0,
             }),
+            after_erasure_read: Mutex::new(None),
         })
+    }
+
+    /// Run `action` once, between the next read of the erasures of a bank and
+    /// what the caller does with it.
+    pub(crate) fn after_next_erasure_read(&self, action: impl FnOnce() + Send + 'static) {
+        *self.after_erasure_read.lock().expect("seam") = Some(Box::new(action));
     }
 
     /// Arm the one-shot fault: the next distilled-unit write fails.
@@ -214,7 +223,7 @@ impl Store for CrashSeam {
             bank_id: &str,
             item_id: &str,
         ) -> Result<Option<String>, AmError>;
-        upsert_memtree_node(node: &MemTreeNodeRecord) -> Result<(), AmError>;
+        upsert_memtree_node(node: &MemTreeNodeRecord, seen: i64) -> Result<bool, AmError>;
         get_memtree_node(
             bank_id: &str,
             node_id: &str,
@@ -360,3 +369,18 @@ impl clio_store::DistilledUnitStore for CrashSeam {
 }
 
 impl clio_store::TripleAssertion for CrashSeam {}
+
+impl clio_store::MemTreeErasureStore for CrashSeam {
+    fn memtree_erasures(
+        &self,
+        bank_id: &str,
+        item_ids: &[String],
+    ) -> Result<clio_store::MemTreeErasures, AmError> {
+        let erasures = self.inner.memtree_erasures(bank_id, item_ids);
+        let action = self.after_erasure_read.lock().expect("seam").take();
+        if let Some(action) = action {
+            action();
+        }
+        erasures
+    }
+}

@@ -231,11 +231,12 @@ impl Store for SqliteStore {
     fn upsert_memtree_node(
         &self,
         node: &crate::memtree_model::MemTreeNodeRecord,
-    ) -> Result<(), AmError> {
+        seen_erasures: i64,
+    ) -> Result<bool, AmError> {
         let kms = self.kms();
         let mut node = node.clone();
         node.summary_gist = seal_gist(kms.as_ref(), &node)?;
-        self.with_conn(|conn| crate::sqlite_memtree::upsert(conn, &node))
+        self.with_conn(|conn| crate::memtree_erasures::upsert_sqlite(conn, &node, seen_erasures))
     }
 
     fn get_memtree_node(

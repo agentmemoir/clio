@@ -11,6 +11,8 @@
 //!   then upsert the rows the attach created or changed
 //! - The store handle carried by the engine, and the constructor that wires it
 //! - The write-time stamp a persisted row carries
+//! - Checking the text of a tree against the erasures of its bank before a row of
+//!   it is stored
 //! - The persist-failure record (count and last message) a row write that did
 //!   not land leaves on the engine
 //!
@@ -45,10 +47,14 @@ use crate::memtree::AttachLeaf;
 use crate::memtree_maint::{MemTreeMaint, SharedMemForest};
 use crate::memtree_record::record_from_node;
 use clio_store::{MemTreeNodeRecord, Store};
-use clio_types::AmError;
+use clio_types::{AmError, ErrorCode};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// How often one persist section starts again because an erasure came between.
+const ERASURE_RETRIES: usize = 8;
 
 /// Persistence failures the write path hit, kept so a later status read reports
 /// them.
@@ -106,20 +112,74 @@ impl MemTreeMaint {
         if node_ids.is_empty() {
             return Ok(());
         }
-        let now = now_stamp();
         let _gate = self.persist_errors.gate();
-        let records: Vec<MemTreeNodeRecord> = {
-            let forest = self.forest.lock().expect("forest");
-            let Some(tree) = forest.tree(bank_id) else {
-                return Ok(());
+        self.store_rows(store, bank_id, node_ids.iter().cloned().collect())
+    }
+
+    /// Upsert the rows of `node_ids`, and never one with text of an erased item.
+    ///
+    /// An erasure can run in another process, which this tree is not told of. So
+    /// the snapshot is checked before it is stored: the store says how many
+    /// erasures the bank records and which items the tree holds are erased. When
+    /// that is news, the erased leaves are detached and a new snapshot is taken. A
+    /// row is stored only while the count stays the one the snapshot was checked
+    /// against. The caller holds the persist gate.
+    fn store_rows(
+        &self,
+        store: &dyn Store,
+        bank_id: &str,
+        mut node_ids: HashSet<String>,
+    ) -> Result<(), AmError> {
+        let now = now_stamp();
+        for _ in 0..ERASURE_RETRIES {
+            let (records, seen, mut asked) = {
+                let forest = self.forest.lock().expect("forest");
+                let Some(tree) = forest.tree(bank_id) else {
+                    return Ok(());
+                };
+                let records: Vec<MemTreeNodeRecord> = node_ids
+                    .iter()
+                    .filter_map(|id| tree.get(id))
+                    .map(|node| record_from_node(node, &now))
+                    .collect();
+                let asked: Vec<String> = tree.unchecked.iter().cloned().collect();
+                (records, tree.seen_erasures, asked)
             };
-            node_ids
-                .iter()
-                .filter_map(|id| tree.get(id))
-                .map(|node| record_from_node(node, &now))
-                .collect()
-        };
-        upsert_all(store, records)
+            let mut erasures = store.memtree_erasures(bank_id, &asked)?;
+            let is_news = seen != Some(erasures.count);
+            if is_news {
+                asked = {
+                    let forest = self.forest.lock().expect("forest");
+                    let placed = forest.tree(bank_id).map(|tree| tree.placement.keys());
+                    placed.into_iter().flatten().cloned().collect()
+                };
+                erasures = store.memtree_erasures(bank_id, &asked)?;
+            }
+            self.detach_erased(bank_id, &erasures.erased_items);
+            {
+                let mut forest = self.forest.lock().expect("forest");
+                let tree = forest.tree_mut(bank_id);
+                tree.seen_erasures = Some(erasures.count);
+                for item_id in &asked {
+                    tree.unchecked.remove(item_id);
+                }
+                if is_news {
+                    // The erasure cleared every stored summary of the bank.
+                    let summaries = tree.nodes.values().filter(|n| n.summary_gist.is_some());
+                    node_ids.extend(summaries.map(|node| node.id.clone()));
+                }
+            }
+            if is_news || !erasures.erased_items.is_empty() {
+                continue;
+            }
+            if upsert_all(store, records, erasures.count)? {
+                return Ok(());
+            }
+        }
+        Err(AmError::new(
+            ErrorCode::StorageBusy,
+            "memtree rows were not stored: erasures of the bank kept coming between",
+        ))
     }
 
     /// Upsert the leaf an attach placed plus every row the attach changed.
@@ -141,26 +201,19 @@ impl MemTreeMaint {
         let Some(store) = self.store.as_deref() else {
             return Ok(());
         };
-        let now = now_stamp();
         let _gate = self.persist_errors.gate();
-        let records: Vec<MemTreeNodeRecord> = {
+        let node_ids = {
             let forest = self.forest.lock().expect("forest");
             let Some(tree) = forest.tree(bank_id) else {
                 return Ok(());
             };
-            let mut ids = Vec::with_capacity(dirty.len().saturating_add(tree.reparented.len() + 4));
-            ids.push(leaf_id.to_owned());
+            let mut ids = HashSet::from([leaf_id.to_owned()]);
             ids.extend(dirty.iter().cloned());
             ids.extend(tree.ancestors_of(leaf_id));
             ids.extend(tree.reparented.iter().cloned());
-            ids.sort();
-            ids.dedup();
-            ids.iter()
-                .filter_map(|id| tree.get(id))
-                .map(|node| record_from_node(node, &now))
-                .collect()
+            ids
         };
-        upsert_all(store, records)
+        self.store_rows(store, bank_id, node_ids)
     }
 
     /// Record a row write, or a dispatch wait, that did not land.
@@ -246,20 +299,31 @@ fn now_stamp() -> String {
     clio_store::millis_to_rfc3339(millis)
 }
 
-/// Write the rows one by one, stopping at the first failure.
+/// Write the rows one by one, stopping at the first failure. Returns `false` when
+/// the bank records another count of erasures than `seen`, which stops it too.
 ///
 /// The error is returned, not dropped: the hook runs after the write has been
 /// answered and has no caller to fail, so the only honest thing left is to hand
 /// the error to [`MemTreeMaint::record_persist_failure`] at the call site. The
 /// node keeps its dirty mark, but that alone retries only what a refresh wave
 /// processes, which is not the leaf this upsert belongs to.
-fn upsert_all(store: &dyn Store, records: Vec<MemTreeNodeRecord>) -> Result<(), AmError> {
+fn upsert_all(
+    store: &dyn Store,
+    records: Vec<MemTreeNodeRecord>,
+    seen: i64,
+) -> Result<bool, AmError> {
     for record in records {
-        store.upsert_memtree_node(&record)?;
+        if !store.upsert_memtree_node(&record, seen)? {
+            return Ok(false);
+        }
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
 #[path = "memtree_hook_tests.rs"]
 mod memtree_hook_tests;
+
+#[cfg(test)]
+#[path = "memtree_hook_erase_tests.rs"]
+mod memtree_hook_erase_tests;

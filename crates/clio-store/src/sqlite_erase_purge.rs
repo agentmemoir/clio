@@ -42,7 +42,7 @@ use crate::sqlite_erase_records::{delete_item_edges, purge_beliefs, purge_item_r
 use crate::sqlite_erase_triples::purge_item_triples;
 use crate::vector_backend;
 use clio_types::AmError;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 /// Item rows (metadata only) for one subject in one bank.
 pub(crate) fn select_items(
@@ -291,74 +291,23 @@ pub(crate) fn purge_bank(
         let edges = delete_item_edges(tx, bank_id, &row.item_id)?;
         out.edges += edges.len();
         sync.add(bank_id, KIND_ASSOC, edges);
-        out.memtree += purge_memtree(tx, bank_id, &row.item_id)?;
         let purged = purge_item_triples(tx, bank_id, &row.item_id)?;
         out.triples += purged.rows;
         sync.add(bank_id, KIND_TRIPLE, purged.ids);
     }
     for item_id in &derived {
-        let (v, e, m, t) = purge_derived_item(tx, bank_id, item_id)?;
+        let (v, e, t) = purge_derived_item(tx, bank_id, item_id)?;
         out.vectors += v;
         out.edges += e.len();
         sync.add(bank_id, KIND_ASSOC, e);
-        out.memtree += m;
         out.triples += t.rows;
         sync.add(bank_id, KIND_TRIPLE, t.ids);
     }
+    out.memtree =
+        crate::memtree_erasures::purge_sqlite(tx, bank_id, erased_ids.iter().chain(&derived))?;
     let beliefs = purge_beliefs(tx, bank_id, &sync.subject_id)?;
     sync.add(bank_id, KIND_BELIEF, beliefs);
     Ok(out)
-}
-
-/// Delete the subject's MemTree leaf nodes and dirty their ancestor chain.
-fn purge_memtree(
-    tx: &rusqlite::Transaction<'_>,
-    bank_id: &str,
-    item_id: &str,
-) -> Result<usize, AmError> {
-    let leaf: Option<(String, Option<String>)> = tx
-        .query_row(
-            "SELECT id, parent_id FROM memtree_nodes WHERE bank_id = ?1 AND item_id = ?2",
-            params![bank_id, item_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .am("erase memtree leaf")?;
-    let Some((node_id, mut parent)) = leaf else {
-        return Ok(0);
-    };
-    tx.execute("DELETE FROM memtree_nodes WHERE id = ?1", params![node_id])
-        .am("erase memtree delete")?;
-    let mut purged = 1usize;
-    let mut hops = 0usize;
-    while let Some(pid) = parent.take() {
-        hops += 1;
-        if hops > 64 {
-            break;
-        }
-        let updated = tx
-            .execute(
-                "UPDATE memtree_nodes SET dirty = 1, summary_gist = NULL,
-                        generation = generation + 1
-                 WHERE id = ?1 AND bank_id = ?2",
-                params![pid, bank_id],
-            )
-            .am("erase memtree dirty")?;
-        if updated == 0 {
-            break;
-        }
-        purged += updated;
-        parent = tx
-            .query_row(
-                "SELECT parent_id FROM memtree_nodes WHERE id = ?1",
-                params![pid],
-                |r| r.get::<_, Option<String>>(0),
-            )
-            .optional()
-            .am("erase memtree parent")?
-            .flatten();
-    }
-    Ok(purged)
 }
 
 /// Purge a derived item's index rows, its SPO triple rows, and its sealed content.
@@ -366,7 +315,7 @@ fn purge_derived_item(
     tx: &rusqlite::Transaction<'_>,
     bank_id: &str,
     item_id: &str,
-) -> Result<(usize, Vec<String>, usize, PurgedTriples), AmError> {
+) -> Result<(usize, Vec<String>, PurgedTriples), AmError> {
     let vectors = vector_backend::erase_vector_rows(tx, item_id, bank_id, "erase derived vector")?;
     tx.execute(
         "DELETE FROM index_pending WHERE item_id = ?1 AND bank_id = ?2",
@@ -376,14 +325,13 @@ fn purge_derived_item(
     tx.execute("DELETE FROM items_fts WHERE item_id = ?1", params![item_id])
         .am("erase derived fts")?;
     let edges = delete_item_edges(tx, bank_id, item_id)?;
-    let memtree = purge_memtree(tx, bank_id, item_id)?;
     let triples = purge_item_triples(tx, bank_id, item_id)?;
     tx.execute(
         "UPDATE items SET content_ciphertext = NULL WHERE id = ?1 AND bank_id = ?2",
         params![item_id, bank_id],
     )
     .am("erase derived content")?;
-    Ok((vectors, edges, memtree, triples))
+    Ok((vectors, edges, triples))
 }
 
 #[cfg(test)]

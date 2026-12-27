@@ -95,7 +95,8 @@ pub trait AsyncStore: Send + Sync {
     async fn upsert_memtree_node(
         &self,
         node: crate::memtree_model::MemTreeNodeRecord,
-    ) -> Result<(), AmError>;
+        seen_erasures: i64,
+    ) -> Result<bool, AmError>;
     /// Get a MemTree node by bank + id.
     async fn get_memtree_node(
         &self,
@@ -297,9 +298,10 @@ impl<S: Store + 'static> AsyncStore for BlockingAsyncStore<S> {
     async fn upsert_memtree_node(
         &self,
         node: crate::memtree_model::MemTreeNodeRecord,
-    ) -> Result<(), AmError> {
+        seen_erasures: i64,
+    ) -> Result<bool, AmError> {
         let inner = Arc::clone(&self.inner);
-        tokio::task::spawn_blocking(move || inner.upsert_memtree_node(&node))
+        tokio::task::spawn_blocking(move || inner.upsert_memtree_node(&node, seen_erasures))
             .await
             .expect("store blocking task")
     }

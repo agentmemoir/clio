@@ -5,6 +5,7 @@
 use crate::audit_model::{CorrectionOutcome, CorrectionSpec, ItemAuditTrail};
 use crate::distilled_unit::DistilledUnitRecord;
 use crate::embedding_space::EmbeddingSpace;
+use crate::memtree_model::{MemTreeNodeRecord, MemTreeQuery};
 use crate::model::{
     AssocEdgeRecord, ItemIdentity, ItemInspectFilter, ItemInspectRow, KnnHit, VectorSlot,
 };
@@ -20,7 +21,11 @@ use serde_json::Value;
 /// long-term write tools must wrap them with admission gates before commit. This
 /// file is near the 450-line cap: the next addition needs a module split, not another reflow.
 pub trait Store:
-    crate::distilled_unit_store::DistilledUnitStore + TripleAssertion + Send + Sync
+    crate::distilled_unit_store::DistilledUnitStore
+    + crate::memtree_erasures::MemTreeErasureStore
+    + TripleAssertion
+    + Send
+    + Sync
 {
     /// Delete one item row and its derived rows (vector, lexical, index job,
     /// distilled-unit record, distill intents), scoped by bank, in one
@@ -218,14 +223,13 @@ pub trait Store:
         item_id: &str,
     ) -> Result<Option<String>, AmError>;
 
-    /// Insert or replace a MemTree node (bank-scoped).
+    /// Insert or replace a MemTree node (bank-scoped), unless its bank records another
+    /// count of erasures than `seen`, which `memtree_erasures` gives.
+    /// Returns whether the node was stored.
     ///
     /// # Errors
     /// Validation or storage failures.
-    fn upsert_memtree_node(
-        &self,
-        node: &crate::memtree_model::MemTreeNodeRecord,
-    ) -> Result<(), AmError>;
+    fn upsert_memtree_node(&self, node: &MemTreeNodeRecord, seen: i64) -> Result<bool, AmError>;
 
     /// Read a MemTree node scoped by bank.
     ///
@@ -235,16 +239,13 @@ pub trait Store:
         &self,
         bank_id: &str,
         node_id: &str,
-    ) -> Result<Option<crate::memtree_model::MemTreeNodeRecord>, AmError>;
+    ) -> Result<Option<MemTreeNodeRecord>, AmError>;
 
     /// Query MemTree nodes with filters (bank required).
     ///
     /// # Errors
     /// Validation or storage failures.
-    fn query_memtree_nodes(
-        &self,
-        query: &crate::memtree_model::MemTreeQuery,
-    ) -> Result<Vec<crate::memtree_model::MemTreeNodeRecord>, AmError>;
+    fn query_memtree_nodes(&self, query: &MemTreeQuery) -> Result<Vec<MemTreeNodeRecord>, AmError>;
 
     /// Atomic gated-carrier create + SPO insert with optional subject+predicate supersede.
     ///
