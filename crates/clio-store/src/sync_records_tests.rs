@@ -3,10 +3,10 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for the tests of the SQLite sync SQL bodies in `sync_records`: the owner a journal append writes, and the items the change feed leaves out because an erasure emptied them.
+//! This module is responsible for the tests of the SQLite sync SQL bodies in `sync_records`: the owner a journal append writes, the items the change feed leaves out because an erasure emptied them, and the place the edge and triple feeds resume at.
 //!
 //! ## Owns
-//! - SQLite coverage for `journal_append_sqlite` and `feed_items_sqlite`
+//! - SQLite coverage for `journal_append_sqlite` and the item, edge and triple feeds
 //!
 //! ## Does not own
 //! - The persona and belief feeds (`sync_records_persona`)
@@ -16,12 +16,13 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::{feed_items_sqlite, journal_append_sqlite};
+use super::{feed_assoc_sqlite, feed_items_sqlite, feed_triples_sqlite, journal_append_sqlite};
 use crate::copy_owner_fixtures::{journal, owned_by};
 use crate::erase_test_support::{local_kms, memory_item, unique};
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
 use crate::store::Store;
+use crate::sync_store_rows::WM_ENTITY_SEP;
 
 fn store() -> SqliteStore {
     SqliteStore::open_in_memory(local_kms()).expect("sqlite")
@@ -98,4 +99,44 @@ fn the_item_feed_leaves_out_what_an_erasure_emptied() {
         .expect("erase marks");
 
     assert_eq!(fed(), [kept]);
+}
+
+/// The edge and the triple feed resume strictly after the row a watermark names, also
+/// when the next row has the same stamp.
+#[test]
+fn the_edge_and_triple_feeds_resume_after_the_watermark() {
+    let store = store();
+    let (bank, item) = (unique("feed-resume"), unique("item"));
+    store
+        .create_memory_item(&memory_item(&bank, &item, "subject"), "tester")
+        .expect("item");
+    for id in ["row-1", "row-2"] {
+        store
+            .test_execute(&format!(
+                "INSERT INTO assoc_edges (id, bank_id, source_id, target_id, assoc_kind, weight,
+                                          last_updated_at, created_at, updated_at)
+                 VALUES ('{id}', '{bank}', '{item}', '{id}', 'explicit', 0.5, 't1', 't1', 't1');
+                 INSERT INTO triples (id, bank_id, item_id, subject, predicate, object_ciphertext,
+                                      epistemic_kind, valid_from, tx_from, tx_until, created_at)
+                 VALUES ('{id}', '{bank}', '{item}', 's', '{id}', 'sealed', 'fact', 't0', 't0',
+                         't1', 't0')"
+            ))
+            .expect("rows");
+    }
+    let resumed = format!("t1{WM_ENTITY_SEP}row-1");
+    for (since, expected) in [("t0", &["row-1", "row-2"][..]), (&resumed, &["row-2"])] {
+        let edges = feed_assoc_sqlite(&store, &bank, since, 10).expect("edges");
+        let triples = feed_triples_sqlite(&store, &bank, since, 10).expect("triples");
+        for (kind, op, fed) in [
+            ("assoc_edge", "upsert", edges),
+            ("triple", "invalidate", triples),
+        ] {
+            let ids: Vec<&str> = fed.iter().map(|row| row.entity_id.as_str()).collect();
+            assert_eq!(ids, expected, "{kind} since {since}");
+            for row in &fed {
+                let row = (&*row.entity_kind, &*row.op, &*row.transaction_time);
+                assert_eq!(row, (kind, op, "t1"));
+            }
+        }
+    }
 }
