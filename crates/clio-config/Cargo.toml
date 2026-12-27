@@ -12,6 +12,11 @@ description = "Config loading, profiles, ranking env, and secret masking for Age
 # dev-dependency turns it on, so nothing in a shipped binary can make a running
 # Clio seal a value under a key its operator did not create.
 test-key-injection = []
+# Makes erasure-journal resolution refuse the default journal of the running
+# process, so a test never writes the journal of the Clio installed on the
+# machine. Only a dev-dependency turns it on: a crate whose tests can reach the
+# journal lists it there.
+test-journal-guard = []
 # Runs the Linux round trip against a real Secret Service daemon, which needs a
 # session bus the ordinary suite cannot assume. Off by default so the suite stays
 # host-independent; the `linux-secret-service` CI job turns it on inside

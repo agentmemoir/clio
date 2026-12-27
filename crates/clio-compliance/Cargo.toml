@@ -25,6 +25,8 @@ x25519-dalek = { workspace = true }
 rustix = { workspace = true }
 
 [dev-dependencies]
+# Keeps a test process off the machine's own erasure journal.
+clio-config = { workspace = true, features = ["test-journal-guard"] }
 # The Postgres test suites route their opt-out and fail-closed decision through
 # the store's test-support seam, which only a dev-dependency turns on.
 clio-store = { workspace = true, features = ["test-support"] }

@@ -38,6 +38,20 @@ fn stored_item_id(state: &McpState) {
 }
 
 #[test]
+fn a_test_process_has_no_default_erase_journal() {
+    let own_home = |key: &str| {
+        matches!(key, "HOME" | "XDG_DATA_HOME")
+            .then(|| std::env::var(key).ok())
+            .flatten()
+    };
+    let resolved = clio_compliance::JournalHold::resolve_journal_path(None, &own_home);
+    assert_eq!(
+        resolved.map_err(|error| error.code),
+        Err(clio_types::ErrorCode::ConfigCorrupt)
+    );
+}
+
+#[test]
 fn update_rejects_fact_rule() {
     let s = state();
     let out = call(

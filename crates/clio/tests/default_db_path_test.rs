@@ -14,6 +14,7 @@
 //!   `sqlite::memory:`, and the fail-closed malformed-data-dir error
 //! - Refusing a mistyped address, and a Postgres key store with no data
 //!   directory, before anything is written under the working directory
+//! - A test build writing no erasure journal under its own home
 //! - Help output showing the resolved default without side effects
 //!
 //! ## Does not own
@@ -159,6 +160,31 @@ fn t31_01_no_flags_persists_to_xdg_default() {
         "restart against the default db failed: {}",
         String::from_utf8_lossy(&reopen.stderr)
     );
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_test_build_writes_no_erasure_journal_under_its_own_home() {
+    let home = temp_dir("own-journal-home");
+    let home_s = home.to_str().expect("utf8 home");
+    let seeded = clio_cmd(&[("HOME", home_s)])
+        .args(["mcp", "stdio"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run clio mcp stdio");
+    assert!(seeded.status.success());
+
+    let out = clio_cmd(&[("HOME", home_s)])
+        .args(["backup", "create"])
+        .output()
+        .expect("run clio backup create");
+
+    let journal = home.join(".local/share/clio/erasure-journal.json");
+    assert!(!journal.exists(), "wrote {}", journal.display());
+    assert!(!out.status.success(), "backup create must fail closed");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("CLIO_ERASURE_JOURNAL_FILE"), "{stderr}");
 
     let _ = std::fs::remove_dir_all(&home);
 }

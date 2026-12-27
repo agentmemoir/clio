@@ -95,8 +95,9 @@ x25519-dalek = { workspace = true }
 # The deployment config seals its secrets, so a test that runs `clio setup` or
 # `config set` at deployment scope needs a Clio encryption key. The feature
 # compiles in the test-only injection seam; without it such a test would fall
-# through to the machine's real key store.
-clio-config = { workspace = true, features = ["test-key-injection"] }
+# through to the machine's real key store. The journal guard keeps a test
+# process off the machine's own erasure journal.
+clio-config = { workspace = true, features = ["test-key-injection", "test-journal-guard"] }
 # The Postgres integration harnesses route their opt-out and target description
 # through the store's test-support seam, which only a dev-dependency turns on.
 clio-store = { workspace = true, features = ["test-support"] }
