@@ -167,7 +167,7 @@ fn a_member_the_meta_declares_but_the_archive_does_not_carry_is_refused() {
 }
 
 #[test]
-fn a_key_store_with_nowhere_to_land_is_reported_as_a_partial_restore() {
+fn a_key_store_that_cannot_be_held_is_refused_before_the_load() {
     let _guard = lock_pg_test();
     let base = base_url();
     let a = ScopedSchema::new(&base);
@@ -178,24 +178,27 @@ fn a_key_store_with_nowhere_to_land_is_reported_as_a_partial_restore() {
     seed(&b, &scratch.join("kms-b.json"), 0);
     let id = snapshot(&scratch, &a, &kms_a);
 
-    // The destination's directory does not exist, so the swap cannot place
-    // the key store; the load itself still happened.
-    let kms_broken = scratch.join("missing-dir").join("kms.json");
-    let kms_broken_string = kms_broken.display().to_string();
-    let (code, payload, err) = run_json_in_with(
-        &scratch,
-        &["restore", &id, "--yes"],
-        &[
-            ("CLIO_DATABASE_URL", b.url()),
-            ("CLIO_KMS_FILE", &kms_broken_string),
-        ],
-    );
-    assert_eq!(code, ExitCode::from(3), "{err}");
-    assert_eq!(payload["result"], "partial", "{payload}");
-    assert_eq!(payload["failed_step"], "key-store swap", "{payload}");
-    assert!(payload["failure"].is_string(), "{payload}");
-    let state_b = clio_store::postgres_target_state(b.url()).expect("measure B");
-    assert_eq!(state_b.count_of("items"), Some(2), "the load happened");
+    // One directory does not exist, and in the other a directory has the lock
+    // file's name. The key store could not be placed after the load, so the
+    // rows are not loaded either.
+    let blocked = scratch.join("blocked");
+    std::fs::create_dir_all(blocked.join(".clio-publish.lock")).expect("block the lock file");
+    for dir in [scratch.join("missing-dir"), blocked] {
+        let destination = dir.join("kms.json");
+        let (code, _, err) = run_json_in_with(
+            &scratch,
+            &["restore", &id, "--yes"],
+            &[
+                ("CLIO_DATABASE_URL", b.url()),
+                ("CLIO_KMS_FILE", &destination.display().to_string()),
+            ],
+        );
+        assert_eq!(code, ExitCode::from(1), "{err}");
+        assert!(err.contains(&dir.display().to_string()), "{err}");
+        let state_b = clio_store::postgres_target_state(b.url()).expect("measure B");
+        assert_eq!(state_b.count_of("items"), Some(0), "nothing was loaded");
+        assert!(!destination.exists(), "no key store was placed");
+    }
 }
 
 #[test]
@@ -210,9 +213,9 @@ fn a_count_mismatch_and_a_failed_key_swap_are_both_named() {
     seed(&b, &scratch.join("kms-b.json"), 1);
 
     // The archive's meta claims one more items row than its member can load,
-    // so the post-commit count check fails; the key store's destination
-    // directory does not exist, so the swap fails too. Two separate problems
-    // must both reach the operator.
+    // so the post-commit count check fails; a directory has the key store's
+    // name, so the swap fails too. Two separate problems must both reach the
+    // operator.
     let backup_dir = scratch.join("backups");
     std::fs::create_dir_all(&backup_dir).expect("create the backup directory");
     let mut staged_paths: Vec<std::path::PathBuf> = Vec::new();
@@ -229,8 +232,7 @@ fn a_count_mismatch_and_a_failed_key_swap_are_both_named() {
             table.rows += 1;
         }
     }
-    // The archive carries a key member, so the restore attempts the swap. Its
-    // destination is under a directory that does not exist, so the swap fails.
+    // The archive carries a key member, so the restore attempts the swap.
     let id = assemble_pg_archive_with_keys(
         &backup_dir,
         &facts,
@@ -241,11 +243,13 @@ fn a_count_mismatch_and_a_failed_key_swap_are_both_named() {
     );
     drop(staged_paths);
 
-    let kms_broken = scratch.join("missing-dir").join("kms.json");
+    let kms_broken = scratch.join("kms-directory.json");
+    std::fs::create_dir(&kms_broken).expect("block the key store's name");
     let kms_broken_string = kms_broken.display().to_string();
     let (code, payload, err) = run_json_in_with(
         &scratch,
-        &["restore", &id, "--yes"],
+        // The snapshot would refuse that directory before the load.
+        &["restore", &id, "--yes", "--no-pre-backup"],
         &[
             ("CLIO_DATABASE_URL", b.url()),
             ("CLIO_KMS_FILE", &kms_broken_string),

@@ -3,7 +3,7 @@
 //
 //! # Responsibility
 //!
-//! This module tests the key-only key-store swap (`place_staged_key`): the
+//! This module tests the key-store placement (`place_staged_key`): the
 //! failure reporting the caller must surface, the staged-then-swapped sequence
 //! when the staged key does not already sit beside its destination, and the
 //! exclusive create that refuses a staging path this code did not just make.
@@ -119,15 +119,17 @@ fn a_key_destination_with_no_directory_is_reported() {
 fn a_copy_that_cannot_stage_is_reported_and_leaves_nothing() {
     let scratch = Scratch::new("place-key-nodir");
     let staged = staged_key(&scratch.0);
-    // The destination's directory does not exist, so the staged copy
-    // cannot be written; the failure is reported and the destination
-    // stays absent.
+    // The destination's directory is gone, so neither the rename nor the
+    // staged copy can be written there. A restore meets this only when the
+    // directory goes away after it took the hold; without the directory, it
+    // cannot take the hold and never gets here.
     let destination = scratch.join("missing-dir").join("clio.kms.json");
 
     let report = place_staged_key(&staged, &destination);
 
-    assert!(report.is_partial());
     assert!(!report.replaced);
+    let failure = report.failure.expect("the failure is reported");
+    assert!(failure.contains("could not be staged"), "{failure}");
     assert!(!destination.exists());
 }
 
