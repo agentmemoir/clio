@@ -180,9 +180,90 @@ fn postgres_a_persona_erasure_stays_in_its_bank() {
     a_persona_erasure_stays_in_its_bank(&schema.open());
 }
 
-/// The rebuild copies every row, gives a row without content its fixed text, puts
-/// the index and the triggers back, the store gate included, and does not run
-/// again.
+/// What a store of an earlier release holds after its first open: no content and no
+/// text of any row, and an open row in the bank of each change another bank held.
+fn an_open_converts_the_rows_of_an_earlier_release(
+    open: &dyn Fn() -> Box<dyn SyncStore>,
+    execute: &dyn Fn(&str),
+) {
+    let store = open();
+    let stored = |id: &str, bank: &str, envelope: String| SyncDeadLetterRow {
+        sync_mutation_id: id.into(),
+        bank_id: bank.into(),
+        envelope_json: envelope,
+        // The last refusal of the id wrote the text, whichever bank it was for.
+        detail: "refusal text of b".into(),
+        last_error: Some("refusal text of b".into()),
+        ..change(bank, "s-a")
+    };
+    let of = |bank: &str| change(bank, "s").envelope_json;
+    for row in [
+        stored("acked", "a", of("a")),
+        stored("erased", "a", crate::ERASED_SYNC_PAYLOAD.into()),
+        stored("no-json", "a", "not json".into()),
+        stored("refused", "a", REFUSED_SYNC_PAYLOAD.into()),
+        stored("shared", "a", of("a")),
+        // A stale push of a change of `b`, under the bank the request named.
+        stored("stale", "a", of("b")),
+    ] {
+        store.dead_letter_open(&row).expect("open");
+    }
+    for id in ["acked", "stale"] {
+        assert!(store.dead_letter_ack_skip("a", id, LATER).expect("ack"));
+    }
+    drop(store);
+    execute(RELEASED_SCHEMA);
+
+    let refused = ("refused".into(), REFUSED_SYNC_PAYLOAD.into(), blank("").2);
+    let mut in_a = ["erased", "no-json", "shared", "stale"].map(blank).to_vec();
+    in_a.insert(2, refused);
+    for _ in 0..2 {
+        let store = open();
+        assert_eq!(contents(&*store, "a"), in_a);
+        assert_eq!(contents(&*store, "b"), [blank("stale")]);
+        let acked = rows(&*store, "a", DeadLetterStatus::AckedSkip);
+        assert_eq!(acked.len(), 1);
+        assert_eq!(acked[0].detail, blank("").2);
+        for row in rows(&*store, "a", DeadLetterStatus::Open)
+            .iter()
+            .chain(&acked)
+        {
+            assert_eq!(row.last_error, None, "{}", row.sync_mutation_id);
+        }
+    }
+    let store = open();
+    assert!(store.dead_letter_ack_skip("b", "stale", LATER).expect("b"));
+    store.dead_letter_open(&change("c", "s-c")).expect("later");
+    let kept = open_row(&*store, "c");
+    drop(store);
+    assert_eq!(open_row(&*open(), "c"), kept);
+}
+
+#[test]
+fn sqlite_an_open_converts_the_rows_of_an_earlier_release() {
+    let dir = crate::test_unique::scratch_dir("clio-store-dead-letter-rows");
+    let path = dir.join("store.db");
+    an_open_converts_the_rows_of_an_earlier_release(
+        &|| Box::new(SqliteStore::open(&path, local_kms()).expect("open")),
+        &|sql| {
+            let store = SqliteStore::open(&path, local_kms()).expect("open");
+            store.test_execute(sql).expect("released");
+        },
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn postgres_an_open_converts_the_rows_of_an_earlier_release() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    an_open_converts_the_rows_of_an_earlier_release(&|| Box::new(schema.open()), &|sql| {
+        schema.execute(sql).expect("released");
+    });
+}
+
+/// The rebuild keeps every row, puts the index and the triggers back, the store
+/// gate included, and does not run again.
 #[test]
 fn sqlite_an_open_gives_a_released_table_the_bank_in_its_key() {
     let dir = crate::test_unique::scratch_dir("clio-store-dead-letter-key");
@@ -205,26 +286,6 @@ fn sqlite_an_open_gives_a_released_table_the_bank_in_its_key() {
     let store = open();
     let fresh = schema(&store);
     store.dead_letter_open(&change("a", "s-a")).expect("a");
-    let mut acked = change("a", "s-a");
-    acked.sync_mutation_id = "acked".into();
-    store.dead_letter_open(&acked).expect("acked");
-    store
-        .dead_letter_ack_skip("a", "acked", LATER)
-        .expect("ack");
-    let mut erased = change("e", "s-e");
-    erased.envelope_json = crate::ERASED_SYNC_PAYLOAD.into();
-    erased.detail = "refusal text".into();
-    erased.last_error = Some("refusal text".into());
-    store
-        .dead_letter_open(&SyncDeadLetterRow {
-            sync_mutation_id: "erased".into(),
-            ..erased
-        })
-        .expect("erased");
-    let all = |store: &SqliteStore| {
-        [DeadLetterStatus::Open, DeadLetterStatus::AckedSkip].map(|status| rows(store, "a", status))
-    };
-    let before = all(&store);
     store.test_execute(RELEASED_SCHEMA).expect("released");
     assert_ne!(schema(&store), fresh);
     drop(store);
@@ -232,9 +293,7 @@ fn sqlite_an_open_gives_a_released_table_the_bank_in_its_key() {
     for _ in 0..2 {
         let store = open();
         assert_eq!(schema(&store), fresh);
-        assert_eq!(all(&store), before);
-        assert_eq!(contents(&store, "e"), [blank("erased")]);
-        assert_eq!(open_row(&store, "e").last_error, None);
+        assert_eq!(contents(&store, "a"), [blank(ID)]);
     }
     let store = open();
     store.dead_letter_open(&change("b", "s-b")).expect("b");
@@ -269,27 +328,15 @@ fn blank(id: &str) -> (String, String, String) {
     )
 }
 
-/// The change of bank `a` goes back to it, no row of the earlier release keeps
-/// content, the store gate holds on the table, and a later open leaves the rows
-/// written since as they are.
+/// The change of bank `a` goes back to it, a later pull writes no text on it, and
+/// the store gate holds on the table.
 #[test]
 fn postgres_an_open_returns_a_change_to_its_bank() {
     let _guard = crate::lock_pg_test();
     let schema = ScopedSchema::new(&base_url());
     let store = schema.open();
     let taken = change("a", "s-a");
-    let mut own = change("b", "s-b");
-    own.sync_mutation_id = "own".into();
-    let mut no_json = own.clone();
-    no_json.sync_mutation_id = "no-json".into();
-    no_json.envelope_json = "not json".into();
-    for row in [&own, &no_json, &taken] {
-        store.dead_letter_open(row).expect("open");
-    }
-    let mut push = own.clone();
-    push.sync_mutation_id = "push".into();
-    push.envelope_json = REFUSED_SYNC_PAYLOAD.into();
-    assert!(store.dead_letter_open_refused(&push).expect("push"));
+    store.dead_letter_open(&taken).expect("open");
     drop(store);
     schema.execute(RELEASED_SCHEMA).expect("released");
     schema
@@ -299,11 +346,7 @@ fn postgres_an_open_returns_a_change_to_its_bank() {
     let store = schema.open();
     assert_eq!(contents(&store, "a"), [blank(ID)]);
     assert_eq!(open_row(&store, "a").first_seen, taken.first_seen);
-    let refused = ("push".into(), push.envelope_json, push.detail);
-    assert_eq!(
-        contents(&store, "b"),
-        [blank("no-json"), blank(ID), blank("own"), refused]
-    );
+    assert_eq!(contents(&store, "b"), [blank(ID)]);
     let mut pulled = taken;
     pulled.detail = "refusal text".into();
     store.dead_letter_open(&pulled).expect("next pull");
@@ -311,12 +354,6 @@ fn postgres_an_open_returns_a_change_to_its_bank() {
     let unmarked = "RESET clio.store_format; UPDATE sync_dead_letter SET detail = detail";
     let error = schema.execute(unmarked).unwrap_err();
     assert!(error.message.contains("a newer Clio release"), "{error:?}");
-    let mut later = change("c", "s-c");
-    later.first_seen = LATER.into();
-    store.dead_letter_open(&later).expect("later");
-    let kept = open_row(&store, "c");
-    drop(store);
-    assert_eq!(open_row(&schema.open(), "c"), kept);
 }
 
 /// A restore of an archive of the earlier release loads its rows and settings

@@ -26,7 +26,7 @@ FROM sync_dead_letter
 WHERE status = 'open' AND bank_id = '<bank>';
 ```
 
-On PostgreSQL, the first open after an upgrade from 0.3.2 or earlier, or after a restore of a backup from such a release, clears the stored content of the dead letters and sets `detail` to `content erased`. An erasure sets the same text on both backends. A later pull that refuses such a row again updates `reason_code` and leaves `detail` as it is, so read the change on the node that wrote it.
+The first open after an upgrade from 0.3.2 or earlier, or after a restore of a backup from such a release, clears the stored content of the dead letters and sets `detail` to `content erased`. An erasure sets the same text. A later pull that refuses such a row again updates `reason_code` and leaves `detail` as it is, so read the change on the node that wrote it.
 
 Check that `detail` names the value bound. For any other reason, follow the refusal text in `detail` instead of this page.
 

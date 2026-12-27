@@ -40,7 +40,7 @@ use crate::support_pg::{
 use clio::store::shared_slot_test_support::on_shared_slot;
 use clio::store::{
     ComplianceStore, DekProvider, LocalDevKms, PostgresStore, ScopedSchema, SqliteStore, Store,
-    lock_pg_test, subject_bank_slot,
+    SyncStore, lock_pg_test, subject_bank_slot,
 };
 use clio::{Actor, AmError, Bank, ErrorCode, OpContext};
 use clio_compliance::{
@@ -52,7 +52,7 @@ pub(crate) const A: &str = "bank-a";
 pub(crate) const B: &str = "bank-b";
 pub(crate) const SUBJECT: &str = "subject-shared-by-banks";
 
-trait AnyStore: Store + ComplianceStore {}
+pub(crate) trait AnyStore: Store + ComplianceStore + SyncStore {}
 impl AnyStore for SqliteStore {}
 impl AnyStore for PostgresStore {}
 
@@ -90,7 +90,7 @@ impl Site {
         }
     }
 
-    fn open(&self) -> Box<dyn AnyStore> {
+    pub(crate) fn open(&self) -> Box<dyn AnyStore> {
         self.open_with(&self.kms)
     }
 
