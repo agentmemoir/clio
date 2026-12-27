@@ -104,7 +104,7 @@ use crate::erasure_plan::{ErasurePlan, names_request_bank, persona_banks, requir
 use crate::model::ItemIdentity;
 use crate::sealed_copies::{blank_sqlite, clear_other_keys_sqlite};
 use crate::sqlite_erase_fan_out::fan_out_banks;
-use crate::sqlite_erase_notes::purge_notes;
+use crate::sqlite_erase_notes::{purge_lost_belief_notes, purge_notes};
 use crate::sqlite_erase_purge::{
     purge_bank, purge_persona_context, select_items, write_persona_erase_tombstone,
 };
@@ -294,6 +294,9 @@ fn erase_subject_tx(
     // that has moved to a slot of its own: no key opens it from now on.
     blank_sqlite(&tx, &key.slot)?;
     purge_notes(&tx, &sync, spec.bank_id)?;
+    if key.already_shredded {
+        purge_lost_belief_notes(&tx, &sync.banks)?;
+    }
 
     // Persona context is bank-scoped (persona rows carry no subject
     // attribution): purge it in the banks `persona_banks` names. A bank whose

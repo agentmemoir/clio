@@ -13,6 +13,7 @@
 //! - [`CopyOwnerStore`], the lookups, the recording of an owner, and the
 //!   blanking of a copy that can get none
 //! - The statements that blank one stored copy, shared by every purge
+//! - The mark an owner carries while the text name of its belief is erased
 //!
 //! ## Does not own
 //! - Which copies an erasure blanks (`erase_sync_copies`)
@@ -26,6 +27,8 @@
 //!
 //! Keep this module focused on the owner of a stored sync copy.
 
+use crate::belief_subject::PREFIX;
+use crate::erase_hash::sha256_hex;
 use crate::erase_sync_copies::KIND_ASSOC;
 use crate::sync_store::{SyncDeadLetterRow, SyncJournalRow};
 use clio_types::AmError;
@@ -70,7 +73,38 @@ impl CopyOwner {
     pub fn is_link_without_subject(&self, kind: Option<&str>) -> bool {
         kind == Some(KIND_ASSOC) && self.subjects.is_empty()
     }
+
+    /// This owner with the mark of `text`, the `belief:<proposition>` name the
+    /// payload holds. The erasure of that name then finds the copy, and the owner
+    /// does not hold the proposition.
+    #[must_use]
+    pub fn with_text_name(mut self, text: &str) -> Self {
+        self.subjects.extend(text_name_mark(text));
+        self.subjects.sort_unstable();
+        self.subjects.dedup();
+        self
+    }
 }
+
+/// The mark of a `belief:` subject, or `None` for another subject.
+pub(crate) fn text_name_mark(subject: &str) -> Option<String> {
+    subject
+        .starts_with(PREFIX)
+        .then(|| format!("belief-text:{}", sha256_hex(b"copy owner", subject)))
+}
+
+/// Which stored copies a pass over them reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopySet {
+    /// The copies that hold content and record no owner.
+    NoOwner,
+    /// The copies whose recorded owner is a `belief:` subject. The payload can
+    /// hold another name of that subject than the owner does.
+    BeliefSubject,
+}
+
+/// The condition of [`CopySet::BeliefSubject`]. A blanked copy has no owner.
+const BELIEF_OWNER: &str = r#"copy_owner LIKE '%"belief:%'"#;
 
 /// Which table a stored copy sits in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +138,30 @@ impl CopyTable {
                 r#"copy_owner IS NULL
                    AND envelope_json NOT IN ('{"erased":true}', '{"refused":true}')"#,
             ),
+        }
+    }
+
+    /// The condition that selects the copies of `set` in this table.
+    pub(crate) const fn holds(self, set: CopySet) -> &'static str {
+        match set {
+            CopySet::NoOwner => self.unowned().1,
+            CopySet::BeliefSubject => BELIEF_OWNER,
+        }
+    }
+
+    /// The statement that settles one copy of [`CopySet::BeliefSubject`]: it
+    /// blanks the copy `$1`, `$2` (bank, mutation id), or, with `owned`, records
+    /// the owner `$1` on the copy `$2`, `$3`. SQLite numbers a parameter by its
+    /// first use, so they are in that order.
+    pub(crate) fn settle(self, owned: bool) -> String {
+        if owned {
+            let set_owner = self.unowned().0;
+            format!(
+                "{set_owner} $1 WHERE bank_id = $2 AND sync_mutation_id = $3 AND {BELIEF_OWNER}"
+            )
+        } else {
+            let blank = self.blank();
+            format!("{blank} WHERE bank_id = $1 AND sync_mutation_id = $2 AND {BELIEF_OWNER}")
         }
     }
 }
@@ -194,26 +252,28 @@ pub trait CopyOwnerStore {
     /// Storage failures.
     fn item_subjects(&self, bank_id: &str, item_ids: &[String]) -> Result<Vec<String>, AmError>;
 
-    /// Journal rows that hold content and record no owner, after the
+    /// The journal rows of `set`, after the
     /// `(bank_id, sync_mutation_id)` position, in that order. Rows sealed under
     /// a sync key are left out unless `client_sealed` is set, so a node without
     /// one does not read a whole journal it cannot open.
     ///
     /// # Errors
     /// Storage failures.
-    fn unowned_journal_rows(
+    fn journal_copies(
         &self,
+        set: CopySet,
         after: (&str, &str),
         limit: usize,
         client_sealed: bool,
     ) -> Result<Vec<SyncJournalRow>, AmError>;
 
-    /// The dead-letter twin of [`Self::unowned_journal_rows`].
+    /// The dead-letter twin of [`Self::journal_copies`].
     ///
     /// # Errors
     /// Storage failures.
-    fn unowned_dead_letters(
+    fn dead_letter_copies(
         &self,
+        set: CopySet,
         after: (&str, &str),
         limit: usize,
     ) -> Result<Vec<SyncDeadLetterRow>, AmError>;
@@ -241,6 +301,19 @@ pub trait CopyOwnerStore {
         table: CopyTable,
         bank_id: &str,
         sync_mutation_id: &str,
+    ) -> Result<(), AmError>;
+
+    /// Record `owner` on one copy of [`CopySet::BeliefSubject`], or blank the copy
+    /// when it is `None`. A copy that left the set meanwhile stays as it is.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn settle_belief_copy(
+        &self,
+        table: CopyTable,
+        bank_id: &str,
+        sync_mutation_id: &str,
+        owner: Option<&CopyOwner>,
     ) -> Result<(), AmError>;
 
     /// Blank a journal row that no longer opens because its key is destroyed,

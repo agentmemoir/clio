@@ -24,7 +24,7 @@
 
 use crate::apply::ApplyEngine;
 use crate::clock::now_utc;
-use crate::copy_owner::unattributable_change;
+use crate::copy_owner::keeps_no_content;
 use crate::protocol::{SyncContent, SyncMutation};
 use clio_store::{CiphertextEnvelope, DekProvider, SyncJournalRow};
 use clio_types::{AmError, ErrorCode};
@@ -40,7 +40,7 @@ pub fn journal_row(
     m: &SyncMutation,
 ) -> Result<SyncJournalRow, AmError> {
     let copy_owner = crate::copy_owner::copy_owner(engine.sync, &opened.bank, opened)?;
-    let erased = unattributable_change(engine.sync, opened, copy_owner.as_ref())?;
+    let erased = keeps_no_content(engine.sync, &opened.bank, opened, copy_owner.as_ref())?;
     let content_sealed = match (&m.content, engine.kms) {
         _ if erased => Some(clio_store::ERASED_SYNC_PAYLOAD.to_owned()),
         (SyncContent::Plain(v), Some(kms)) => {

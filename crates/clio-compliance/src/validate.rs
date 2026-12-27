@@ -158,6 +158,9 @@ pub fn validate(args: &ValidateArgs<'_>) -> Result<ValidateOutcome, AmError> {
                         format!("item `{}` not found in bank", args.item_id),
                     )
                 })?;
+            // A reviewer attests content, so an item whose content was erased
+            // is refused here the way every read of it is.
+            args.store.get_memory_item(args.bank_id, args.item_id)?;
             let mut detail = json!({
                 "action": "attest",
                 "note": note,
@@ -328,6 +331,10 @@ mod validate_test_support;
 #[cfg(test)]
 #[path = "validate_tests.rs"]
 mod validate_tests;
+
+#[cfg(test)]
+#[path = "validate_erased_tests.rs"]
+mod validate_erased_tests;
 
 #[cfg(test)]
 #[path = "validate_principal_tests.rs"]

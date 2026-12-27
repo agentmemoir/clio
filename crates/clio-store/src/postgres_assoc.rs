@@ -20,6 +20,7 @@
 //! Changes to the association formula should not require changes here.
 
 use crate::assoc::{canonical_pair, coactivation_id};
+use crate::erased_item_note::{detail_without_notes, item_is_erased_postgres};
 use crate::item_update::null_subject_err;
 use crate::migrate::{IntoAmError, now_iso};
 use crate::model::{AssocEdgeRecord, AssocKind};
@@ -264,10 +265,11 @@ pub(crate) fn endpoint_subjects(
     Ok(subjects)
 }
 
-/// Refuse an edge whose `a` or `b` endpoint belongs to an erased subject,
-/// holding each endpoint subject's write lock so no erasure commits between the
-/// probe and the caller's write. The key row of the bank and subject decides,
-/// and the shared one without it.
+/// Refuse an edge whose `a` or `b` endpoint belongs to an erased subject or lost
+/// its content to the erasure of its source, holding each endpoint subject's write
+/// lock and then each endpoint row, so no erasure commits between the probe and
+/// the caller's write. The key row of the bank and subject decides about the
+/// subject, and the shared one without it.
 fn refuse_erased_endpoint(
     tx: &mut postgres::Transaction<'_>,
     bank_id: &str,
@@ -277,6 +279,16 @@ fn refuse_erased_endpoint(
     for subject_id in endpoint_subjects(tx, &[a, b])? {
         crate::postgres_memory::lock_subject_write_tx(tx, &subject_id)?;
     }
+    // The erasure of a source empties a derived item under its row lock alone.
+    let emptied = tx
+        .query(
+            "SELECT COALESCE(content_ciphertext, '') = '' FROM items
+             WHERE bank_id = $1 AND id IN ($2, $3) ORDER BY id FOR SHARE",
+            &[&bank_id, &a, &b],
+        )
+        .am("assoc edge endpoint lock")?
+        .iter()
+        .any(|row| row.get(0));
     let erased: bool = tx
         .query_one(
             "SELECT EXISTS (SELECT 1 FROM items i \
@@ -289,7 +301,7 @@ fn refuse_erased_endpoint(
         )
         .am("assoc edge erased-endpoint probe")?
         .get(0);
-    if erased {
+    if emptied || erased {
         return Err(crate::sqlite_assoc::erased_endpoint_err());
     }
     Ok(())
@@ -352,9 +364,13 @@ pub(crate) fn record_audit_event_tx(
             "audit event requires bank, operation, and actor",
         ));
     }
+    let detail = match item_id {
+        Some(item) if item_is_erased_postgres(tx, bank_id, item)? => detail_without_notes(detail),
+        _ => detail.clone(),
+    }
+    .to_string();
     let ts = now_iso();
     let id = format!("audit-{operation}-{ts}-{}", rand::random::<u32>());
-    let detail = detail.to_string();
     tx.execute(
         "INSERT INTO audit_events (
             id, bank_id, operation, item_id, actor, detail_json, created_at

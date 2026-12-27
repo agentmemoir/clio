@@ -22,7 +22,8 @@
 //! Keep this module focused on the Postgres copy-owner statements.
 
 use crate::copy_owner::{
-    BLANK_JOURNAL, CopyOwnerStore, CopyTable, OwnedCopy, READ_ROW, RECORDS_ERASURE,
+    BLANK_JOURNAL, CopyOwner, CopyOwnerStore, CopySet, CopyTable, OwnedCopy, READ_ROW,
+    RECORDS_ERASURE,
 };
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
@@ -78,8 +79,9 @@ impl CopyOwnerStore for PostgresStore {
         })
     }
 
-    fn unowned_journal_rows(
+    fn journal_copies(
         &self,
+        set: CopySet,
         after: (&str, &str),
         limit: usize,
         client_sealed: bool,
@@ -87,21 +89,22 @@ impl CopyOwnerStore for PostgresStore {
         let sql = format!(
             "SELECT {JOURNAL_COLS} FROM sync_mutations WHERE encrypted <= {} AND {}",
             i32::from(client_sealed),
-            CopyTable::Journal.unowned().1
+            CopyTable::Journal.holds(set)
         );
-        unowned(self, &sql, after, limit, read_journal_row)
+        copies(self, &sql, after, limit, read_journal_row)
     }
 
-    fn unowned_dead_letters(
+    fn dead_letter_copies(
         &self,
+        set: CopySet,
         after: (&str, &str),
         limit: usize,
     ) -> Result<Vec<SyncDeadLetterRow>, AmError> {
         let sql = format!(
             "SELECT {DLQ_COLS} FROM sync_dead_letter WHERE {}",
-            CopyTable::DeadLetter.unowned().1
+            CopyTable::DeadLetter.holds(set)
         );
-        unowned(self, &sql, after, limit, read_dlq_row)
+        copies(self, &sql, after, limit, read_dlq_row)
     }
 
     fn record_copy_owners(&self, table: CopyTable, copies: &[OwnedCopy]) -> Result<(), AmError> {
@@ -177,6 +180,26 @@ impl CopyOwnerStore for PostgresStore {
         })
     }
 
+    fn settle_belief_copy(
+        &self,
+        table: CopyTable,
+        bank_id: &str,
+        sync_mutation_id: &str,
+        owner: Option<&CopyOwner>,
+    ) -> Result<(), AmError> {
+        let sql = table.settle(owner.is_some());
+        self.with_client(|client| {
+            match owner {
+                Some(owner) => {
+                    client.execute(&sql, &[&owner.encode(), &bank_id, &sync_mutation_id])
+                }
+                None => client.execute(&sql, &[&bank_id, &sync_mutation_id]),
+            }
+            .am("belief copy settle")
+            .map(|_| ())
+        })
+    }
+
     fn blank_erased_row(&self, row: &SyncJournalRow) -> Result<(), AmError> {
         self.with_client(|client| {
             client
@@ -192,7 +215,7 @@ impl CopyOwnerStore for PostgresStore {
 
 /// One page of the rows `sql` selects, after the `(bank_id, sync_mutation_id)`
 /// position.
-fn unowned<T>(
+fn copies<T>(
     store: &PostgresStore,
     sql: &str,
     (bank_id, mutation_id): (&str, &str),

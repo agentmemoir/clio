@@ -11,6 +11,7 @@
 //! - Finding those subjects, and dropping their beliefs and key rows, for
 //!   SQLite and Postgres
 //! - Destroying the keyed subject of each dropped belief
+//! - Having the notes about those beliefs cleared
 //!
 //! ## Does not own
 //! - The move of a live generated subject, and the moved mark
@@ -31,14 +32,18 @@
 
 use crate::belief_subject::{PREFIX, mark, unnamed};
 use crate::dek::DekProvider;
+use crate::erase_sync_copies::CopyBanks;
 use crate::migrate::IntoAmError;
+use crate::sqlite_erase_notes::purge_lost_belief_notes;
 use clio_types::AmError;
 
 /// Key rows of erased subjects that can name a proposition. A belief id starts
-/// with `bel-`, so the keyed form is not listed.
+/// with `bel-`, so the keyed form is not listed. A proposition can start so too:
+/// its subject is listed while a belief of another id is stored under it.
 const SCAN_ERASED: &str = "SELECT subject_id FROM subject_keys \
      WHERE shredded_at IS NOT NULL AND substr(subject_id, 1, 7) = 'belief:' \
-     AND substr(subject_id, 8, 4) <> 'bel-'";
+     AND (substr(subject_id, 8, 4) <> 'bel-' OR EXISTS (SELECT 1 FROM beliefs b \
+     WHERE b.subject_id = subject_keys.subject_id AND b.subject_id <> 'belief:' || b.id))";
 
 /// The beliefs an erased subject left behind. A bank with a live key row of
 /// its own for the subject is left out: that row decides for its beliefs.
@@ -58,6 +63,25 @@ fn purge(p: &str) -> [String; 2] {
         format!("DELETE FROM belief_confidence_entries WHERE belief_id IN (SELECT id {left})"),
         format!("DELETE {left}"),
     ]
+}
+
+/// What becomes of the key row of an erased `subject` once its beliefs are gone,
+/// or `None` when the row stays. `p` is the parameter of the subject, and `kept`
+/// tells whether a keyed subject refuses each belief it held.
+///
+/// A subject that can be the keyed form of another belief is that belief's erasure
+/// marker, so its row stays. A belief id has no white space.
+fn settle_key_row(subject: &str, p: &str, kept: bool) -> Option<String> {
+    let can_be_keyed = subject
+        .strip_prefix(PREFIX)
+        .is_some_and(|id| id.starts_with("bel-") && !id.contains(char::is_whitespace));
+    if can_be_keyed {
+        None
+    } else if kept {
+        Some(mark(p, true))
+    } else {
+        Some(drop_erased(p))
+    }
 }
 
 /// Drop the key row of an erased subject that had no belief left to keep
@@ -98,6 +122,7 @@ pub(crate) fn drop_erased_sqlite(
             .collect::<Result<_, _>>()
             .am("erased subject scan row")?
     };
+    let mut dropped = false;
     for subject in subjects {
         // A row whose key still waits to be destroyed stays.
         if !kms.dek_destroyed(&subject)? {
@@ -111,17 +136,18 @@ pub(crate) fn drop_erased_sqlite(
                 .am("erased subject ids")?;
             mapped.collect::<Result<_, _>>().am("erased subject id")?
         };
-        let last = if refuse_keyed(kms, &ids)? {
-            mark("?1", true)
-        } else {
-            drop_erased("?1")
-        };
+        let last = settle_key_row(&subject, "?1", refuse_keyed(kms, &ids)?);
         // No key opens a journal row still sealed under the subject, and its
         // plain envelope names the proposition.
         crate::journal_seal::blank_sqlite(tx, &subject)?;
-        for sql in purge("?1").iter().chain([&last]) {
+        for sql in purge("?1").iter().chain(&last) {
             tx.execute(sql, [&subject]).am("erased subject drop")?;
         }
+        dropped = true;
+    }
+    // No repeat of the erasure finds a subject once its key row is gone.
+    if dropped {
+        purge_lost_belief_notes(tx, &CopyBanks::All)?;
     }
     Ok(())
 }
@@ -148,6 +174,7 @@ pub(crate) fn drop_erased_postgres(
     kms: &dyn DekProvider,
     erased: &[String],
 ) -> Result<(), AmError> {
+    let mut dropped = false;
     for subject in erased {
         // A row whose key still waits to be destroyed stays.
         if !kms.dek_destroyed(subject)? {
@@ -159,15 +186,15 @@ pub(crate) fn drop_erased_postgres(
             .iter()
             .map(|r| r.get(0))
             .collect();
-        let last = if refuse_keyed(kms, &ids)? {
-            mark("$1", true)
-        } else {
-            drop_erased("$1")
-        };
+        let last = settle_key_row(subject, "$1", refuse_keyed(kms, &ids)?);
         crate::journal_seal::blank_postgres(tx, subject)?;
-        for sql in purge("$1").iter().chain([&last]) {
+        for sql in purge("$1").iter().chain(&last) {
             tx.execute(sql, &[subject]).am("erased subject drop")?;
         }
+        dropped = true;
+    }
+    if dropped {
+        crate::postgres_erase::note_purge::purge_lost_belief_notes(tx, &CopyBanks::All)?;
     }
     Ok(())
 }

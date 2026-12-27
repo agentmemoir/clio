@@ -20,9 +20,11 @@
 //! Changes to the association formula should not require changes here.
 
 use crate::assoc::{canonical_pair, coactivation_id};
+use crate::erased_item_note::{detail_without_notes, item_is_erased_sqlite};
 use crate::migrate::{IntoAmError, now_iso};
 use crate::model::{AssocEdgeRecord, AssocKind};
 use crate::sqlite::SqliteStore;
+use crate::subject_slot::begin_subject_write;
 use clio_types::{AmError, ErrorCode};
 use rusqlite::{OptionalExtension, Row, params};
 use serde_json::Value;
@@ -103,8 +105,9 @@ pub(crate) fn erased_endpoint_err() -> AmError {
     )
 }
 
-/// Refuse an edge whose `a` or `b` endpoint belongs to an erased subject. The
-/// key row of the bank and subject decides, and the shared one without it.
+/// Refuse an edge whose `a` or `b` endpoint belongs to an erased subject or lost
+/// its content to the erasure of its source. The key row of the bank and subject
+/// decides about the subject, and the shared one without it.
 fn refuse_erased_endpoint(
     tx: &rusqlite::Transaction<'_>,
     bank_id: &str,
@@ -118,7 +121,8 @@ fn refuse_erased_endpoint(
                ON b.bank_id = i.bank_id AND b.subject_id = i.subject_id \
              LEFT JOIN subject_keys k ON k.subject_id = i.subject_id \
              WHERE i.bank_id = ?1 AND i.id IN (?2, ?3) \
-               AND COALESCE(b.status, k.status) = 'shredded')",
+               AND (COALESCE(b.status, k.status) = 'shredded' \
+                 OR COALESCE(i.content_ciphertext, '') = ''))",
             params![bank_id, a, b],
             |r| r.get(0),
         )
@@ -183,21 +187,17 @@ pub(crate) fn record_audit_event_tx(
             "audit event requires bank, operation, and actor",
         ));
     }
+    let kept = match item_id {
+        Some(item) if item_is_erased_sqlite(tx, bank_id, item)? => &detail_without_notes(detail),
+        _ => detail,
+    };
     let ts = now_iso();
     let id = format!("audit-{operation}-{ts}-{}", rand::random::<u32>());
     tx.execute(
         "INSERT INTO audit_events (
             id, bank_id, operation, item_id, actor, detail_json, created_at
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![
-            id,
-            bank_id,
-            operation,
-            item_id,
-            actor,
-            detail.to_string(),
-            ts
-        ],
+        params![id, bank_id, operation, item_id, actor, kept.to_string(), ts],
     )
     .am("audit event insert")?;
     Ok(())
@@ -380,7 +380,7 @@ impl SqliteStore {
         detail: &Value,
     ) -> Result<(), AmError> {
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("audit event begin")?;
+            let tx = begin_subject_write(conn, "audit event begin")?;
             record_audit_event_tx(&tx, bank_id, operation, item_id, actor, detail)?;
             tx.commit().am("audit event commit")?;
             Ok(())

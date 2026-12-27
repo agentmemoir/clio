@@ -20,10 +20,13 @@
 //! Changes to SQLite hygiene SQL should normally require changes here.
 //! Changes to Postgres hygiene SQL should not require changes here.
 
+use crate::erase_notes::ERASED_NOTE;
+use crate::erased_item_note::{detail_without_notes, item_is_erased_sqlite};
 use crate::hygiene_store::{HygieneLogEntry, validate_log_action};
 use crate::migrate::{IntoAmError, now_iso, now_iso8601};
 use crate::model::ItemIdentity;
 use crate::sqlite::SqliteStore;
+use crate::subject_slot::begin_subject_write;
 use clio_types::{AmError, ErrorCode};
 use rusqlite::{OptionalExtension, params};
 
@@ -55,6 +58,10 @@ impl SqliteStore {
         timestamp: &str,
     ) -> Result<ItemIdentity, AmError> {
         hygiene_item_tx(self, bank_id, item_id, actor, "hygiene_flag", |tx| {
+            let note = match note {
+                Some(_) if item_is_erased_sqlite(tx, bank_id, item_id)? => Some(ERASED_NOTE),
+                note => note,
+            };
             let n = tx
                 .execute(
                     "UPDATE items SET hygiene_flag = ?1, updated_at = ?2
@@ -107,7 +114,13 @@ impl SqliteStore {
     pub(crate) fn insert_hygiene_log_impl(&self, entry: &HygieneLogEntry) -> Result<(), AmError> {
         validate_log_action(&entry.action)?;
         self.with_conn(|conn| {
-            conn.execute(
+            let tx = begin_subject_write(conn, "hygiene log begin")?;
+            let detail = if item_is_erased_sqlite(&tx, &entry.bank_id, &entry.item_id)? {
+                &detail_without_notes(&entry.detail)
+            } else {
+                &entry.detail
+            };
+            tx.execute(
                 "INSERT INTO hygiene_audit_logs (
                     id, bank_id, item_id, noise_score, action, actor,
                     confirmed, dry_run, detail_json, created_at
@@ -121,12 +134,12 @@ impl SqliteStore {
                     entry.actor,
                     i64::from(entry.confirmed),
                     i64::from(entry.dry_run),
-                    entry.detail.to_string(),
+                    detail.to_string(),
                     entry.created_at,
                 ],
             )
             .am("hygiene log insert")?;
-            Ok(())
+            tx.commit().am("hygiene log commit")
         })
     }
 

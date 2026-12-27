@@ -19,6 +19,8 @@
 //! Changes to SQLite discard SQL should normally require changes here.
 //! Changes to Postgres discard SQL should not require changes here.
 
+use crate::erase_notes::ERASED_NOTE;
+use crate::erased_item_note::item_is_erased_sqlite;
 use crate::migrate::IntoAmError;
 use crate::model::ItemIdentity;
 use crate::sqlite::SqliteStore;
@@ -79,7 +81,6 @@ impl SqliteStore {
         // The canonical form, because `updated_at` and `discarded_at` are both
         // compared as text by the items change feed and the inspect filter.
         let ts = crate::migrate::now_iso8601();
-        let detail = serde_json::json!({ "reason": reason }).to_string();
         self.with_conn(|conn| {
             let tx = begin_subject_write(conn, "discard begin")?;
             let row: Option<(Option<String>, String, Option<String>)> = tx
@@ -103,6 +104,12 @@ impl SqliteStore {
                     format!("item `{item_id}` is already discarded"),
                 ));
             }
+            let reason = if item_is_erased_sqlite(&tx, bank_id, item_id)? {
+                ERASED_NOTE
+            } else {
+                reason
+            };
+            let detail = serde_json::json!({ "reason": reason }).to_string();
             let n = tx
                 .execute(
                     "UPDATE items SET discarded_at = ?1, discard_reason = ?2, updated_at = ?3
