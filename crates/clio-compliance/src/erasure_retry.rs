@@ -309,8 +309,8 @@ pub(crate) fn run_erasure_steps(
         Ok(false) => {
             return Ok(outcome.stopped_by(&AmError::new(
                 ErrorCode::Forbidden,
-                "the subject is erased here, but the request cannot complete: a peer or a copy \
-                 action of it is still open, or its erasure was denied",
+                "the subject is erased here, but the request cannot complete: a peer or an action \
+                 of it is still open, or its erasure was denied",
             )));
         }
         Err(err) => return Ok(outcome.stopped_by(&err)),

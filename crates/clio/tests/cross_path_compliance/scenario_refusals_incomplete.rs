@@ -175,7 +175,12 @@ fn two_live_peers<S: PeerStore>(env: &Env, request: &str, open: impl Fn() -> S) 
         "--request-id {request} --subject-id {DENIED_SUBJECT} --legal-basis GDPR_ART_17 \
          --confirm --actor harness --bank {BANK}"
     );
-    let first = env.value("request-retry", &tail);
+    let retried = env.command("request-retry", &tail);
+    let answer = String::from_utf8_lossy(&retried.stderr);
+    assert_eq!(retried.status.code(), Some(1), "{answer}");
+    assert!(answer.contains("still open"), "{answer}");
+    let held = format!("--request-id {request} --bank {BANK}");
+    let first = env.value("request-status", &held);
     assert_eq!(first["technical_completion"], json!("pending"), "{first}");
     assert!(
         first["pending_operator_actions"]
@@ -183,7 +188,6 @@ fn two_live_peers<S: PeerStore>(env: &Env, request: &str, open: impl Fn() -> S) 
             .is_some_and(|actions| !actions.is_empty()),
         "{first}"
     );
-    let held = format!("--request-id {request} --bank {BANK}");
     let peers = env.value("peer-status", &held);
     assert_peer_slots(&peers, &["peer-a", "peer-b"]);
     assert_eq!(peers["peer-a"], json!("pending"), "peer a holds a copy");

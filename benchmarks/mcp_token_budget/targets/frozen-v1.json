@@ -208,16 +208,16 @@
         }
       },
       "final_target": {
-        "tokens": 30290,
-        "bytes": 141248
+        "tokens": 30425,
+        "bytes": 141847
       },
       "measured_candidate": {
         "path": "crates/clio-mcp/tests/fixtures/schema_pack.json",
-        "sha256": "0df5b9f16e9a0afb8b29602e229c760a382b6a4ed560962f6e36e1297640fcc3",
-        "bytes": 141248,
-        "tokens": 30290
+        "sha256": "700257129ff50178fd2c45ff27103c624a61833cac3c927506854d2cabcae607",
+        "bytes": 141847,
+        "tokens": 30425
       },
-      "reason": "The erase tools publish exception, unfinished_reason and report_unread_reason in their output schema. The all preset keeps its record of the initial row, factor, and target. The final ceilings are the live measurement of clio mcp schema-export --tools all at this change: 30290 tokens and 141248 bytes, sha256 0df5b9f16e9a0afb8b29602e229c760a382b6a4ed560962f6e36e1297640fcc3. No later run recomputes or replaces the final ceilings, and the preset is still checked."
+      "reason": "The erase tools and the subject_request tools publish exception, unfinished_reason and report_unread_reason in their output schema where they return them. The all preset keeps its record of the initial row, factor, and target. The final ceilings are the live measurement of clio mcp schema-export --tools all at this change: 30425 tokens and 141847 bytes, sha256 700257129ff50178fd2c45ff27103c624a61833cac3c927506854d2cabcae607. No later run recomputes or replaces the final ceilings, and the preset is still checked."
     }
   ],
   "targets": [
@@ -294,8 +294,8 @@
       "baseline_row": "client/synthetic-eager-client/turn/1/tokens",
       "baseline_value": 21691,
       "factor": 70,
-      "target": 30290,
-      "headroom": -8599,
+      "target": 30425,
+      "headroom": -8734,
       "label": "Decision"
     },
     {
@@ -305,8 +305,8 @@
       "baseline_row": "client/synthetic-eager-client/turn/1/bytes",
       "baseline_value": 105632,
       "factor": 80,
-      "target": 141248,
-      "headroom": -35616,
+      "target": 141847,
+      "headroom": -36215,
       "label": "Decision"
     }
   ]

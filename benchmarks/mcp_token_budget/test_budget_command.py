@@ -30,7 +30,7 @@ import budget_targets
 REPO_ROOT = HERE.parents[1]
 PACK = REPO_ROOT / "crates" / "clio-mcp" / "tests" / "fixtures" / "schema_pack.json"
 
-FIXTURE_DIGEST = "0df5b9f16e9a0afb8b29602e229c760a382b6a4ed560962f6e36e1297640fcc3"
+FIXTURE_DIGEST = "700257129ff50178fd2c45ff27103c624a61833cac3c927506854d2cabcae607"
 
 ACTIVATED_ROW = "activated_skill_body/tokens"
 ACTIVATED_TOKENS = 602
@@ -64,7 +64,7 @@ class CommandTests(unittest.TestCase):
             preset: {
                 "sha256": "ab" * 32,
                 "bytes": 140806 if preset == "all" else 84505,
-                "tokens": 30290 if preset == "all" else 15183,
+                "tokens": 30425 if preset == "all" else 15183,
             }
             for preset in budget_targets.TARGET_PRESETS
         }
@@ -87,16 +87,16 @@ class CommandTests(unittest.TestCase):
             "decision_id": "mcp-erase-retry-reasons-2026-12-27",
             "date": "2026-12-27",
             "base_commit": "f5bb2d38d688d1cd727c6cdc46fe7c176e74c2d3",
-            "max_bytes": 141248,
-            "max_tokens": 30290,
+            "max_bytes": 141847,
+            "max_tokens": 30425,
         }
         self.assertEqual(report["allowance"], expected_allowance)
         self.assertEqual(report["failures"], [])
         self.assertEqual(
             report["candidate"],
-            {"sha256": FIXTURE_DIGEST, "bytes": 141248, "tokens": 30290},
+            {"sha256": FIXTURE_DIGEST, "bytes": 141847, "tokens": 30425},
         )
-        self.assertEqual([arm["delta"] for arm in report["arms"]], [35616, 8599])
+        self.assertEqual([arm["delta"] for arm in report["arms"]], [36215, 8734])
         for arm in report["arms"]:
             self.assertEqual(arm["verdict"], "pass")
             self.assertEqual(arm["allowance"], expected_allowance)
@@ -295,7 +295,7 @@ class ActivatedCommandTests(unittest.TestCase):
             preset: {
                 "sha256": "ab" * 32,
                 "bytes": 140806 if preset == "all" else 84505,
-                "tokens": 30290 if preset == "all" else 15183,
+                "tokens": 30425 if preset == "all" else 15183,
             }
             for preset in budget_targets.TARGET_PRESETS
         }

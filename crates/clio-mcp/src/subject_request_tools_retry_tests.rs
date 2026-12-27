@@ -95,7 +95,7 @@ fn erase_prepared(state: &McpState, tool: &str, prepare: impl FnOnce(&str, &str)
 /// required action is unknown.
 fn erase_with_an_unreadable_copy(state: &McpState, tool: &str) -> Value {
     erase_prepared(state, tool, |request, _| {
-        save_unreadable_copy(state, request)
+        save_unreadable_copy(state, request);
     })
 }
 
