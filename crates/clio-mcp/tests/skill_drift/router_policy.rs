@@ -32,15 +32,16 @@
 //! `mcp_tool_groups_data`, which the table is compared against.
 
 use clio_types::GROUP_TABLE;
+use yaml_serde::Value;
 
-use crate::{SKILL, body_under};
+use crate::{SKILL, body_under, frontmatter};
 
 /// The one frontmatter `name` the skill may declare.
 const SKILL_NAME: &str = "clio-mcp";
 
 /// The one frontmatter `description` the skill may declare: one trigger
 /// sentence and one negative trigger, with no further claim beside them.
-const SKILL_DESCRIPTION: &str = "Use when the task needs Clio memory: a recall question about the person's preferences or earlier work, or a stated preference, dislike, fact or decision to save. DO NOT TRIGGER on a turn that needs no memory at all.";
+const SKILL_DESCRIPTION: &str = "Use when the task needs Clio memory (a recall question about the person's preferences or earlier work, or a stated preference, dislike, fact or decision to save). DO NOT TRIGGER on a turn that needs no memory at all.";
 
 /// The label used when a failure names the file it read.
 const SKILL_LABEL: &str = "the skill `skills/clio-mcp/SKILL.md`";
@@ -93,20 +94,16 @@ const NO_UPDATE: [&str; 6] = [
     "upgrade clio",
 ];
 
-/// One frontmatter value by key, or a failure naming the missing key.
-fn frontmatter_value(key: &str) -> &'static str {
-    let prefix = format!("{key}:");
-    SKILL
-        .lines()
-        .skip(1)
-        .take_while(|line| *line != "---")
-        .find_map(|line| line.strip_prefix(&prefix))
-        .map_or_else(
-            || {
-                panic!("the skill frontmatter has no `{key}:` line: declare it so the router states its identity")
-            },
-            str::trim,
-        )
+/// One frontmatter value by key, read through the YAML parser so the value is
+/// the one a client reads, or a failure naming the missing key.
+fn frontmatter_value(key: &str) -> String {
+    frontmatter::mapping(SKILL_LABEL, SKILL)
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| {
+            panic!("the skill frontmatter has no `{key}` string: declare it so the router states its identity")
+        })
+        .to_string()
 }
 
 /// The router table's data rows, in file order, without the header or separator.
