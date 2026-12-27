@@ -17,7 +17,10 @@
 //! Changes to Postgres supersession write SQL should normally require changes here.
 
 use crate::item_persist::{kind_columns, require_actor, seal_dual, source_type_sql};
-use crate::migrate::{IntoAmError, close_stamp, now_iso, refuse_close_before_start};
+use crate::migrate::{
+    IntoAmError, close_stamp, closed_valid_until, has_readable_end, now_iso,
+    refuse_close_before_start,
+};
 use crate::postgres::PostgresStore;
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::postgres_subject_slot::record_subject_key_postgres;
@@ -86,23 +89,26 @@ pub(crate) fn commit_triple_add_tx(
         )
         .am("open triples query")?;
     if supersede {
-        for r in open_rows
-            .iter()
-            .filter(|r| r.get::<_, Option<String>>(3).is_none())
-        {
+        for r in open_rows.iter().filter(|r| !has_readable_end(r.get(3))) {
             refuse_close_before_start(r.get(0), r.get(2), &edge.valid_from)?;
         }
     }
-    let prior_edges: Vec<(String, String)> =
-        open_rows.iter().map(|r| (r.get(0), r.get(1))).collect();
+    let prior_edges: Vec<(String, String, String)> = open_rows
+        .iter()
+        .map(|r| {
+            let stored: Option<String> = r.get(3);
+            let end = closed_valid_until(r.get(2), stored.as_deref(), &edge.valid_from);
+            (r.get(0), r.get(1), end.to_owned())
+        })
+        .collect();
     if supersede {
-        for (pid, prior_tx_from) in &prior_edges {
+        for (pid, prior_tx_from, end) in &prior_edges {
             tx.execute(
                 "UPDATE triples
-                 SET valid_until = COALESCE(valid_until, $1), tx_until = $2, updated_at = $3
+                 SET valid_until = $1, tx_until = $2, updated_at = $3
                  WHERE id = $4 AND bank_id = $5",
                 &[
-                    &edge.valid_from,
+                    end,
                     &close_stamp(prior_tx_from, &edge.tx_from),
                     &ts,
                     pid,
@@ -117,7 +123,7 @@ pub(crate) fn commit_triple_add_tx(
             "open subject+predicate edge exists; set supersede=true or triple_end first",
         ));
     }
-    let prior_edge_ids: Vec<String> = prior_edges.into_iter().map(|(id, _)| id).collect();
+    let prior_edge_ids: Vec<String> = prior_edges.into_iter().map(|(id, ..)| id).collect();
     record_subject_key_postgres(tx, &item.bank_id, &item.subject_id, seal.dek_ref, &ts)?;
     crate::postgres_memory::map_pg_item_insert(tx.execute(
         "INSERT INTO items (

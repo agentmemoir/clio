@@ -35,7 +35,7 @@ use crate::distilled_unit::{
     revision_from_i64,
 };
 use crate::item_persist::{open_dual, require_actor, seal_dual, seal_dual_content};
-use crate::migrate::{IntoAmError, close_stamp, refuse_close_before_start};
+use crate::migrate::{IntoAmError, close_stamp, closed_valid_until, refuse_close_before_start};
 use crate::sqlite::SqliteStore;
 use crate::sqlite_memory::create_memory_item_tx;
 use crate::subject_slot::{begin_subject_write, subject_is_shredded_sqlite, subject_slot_sqlite};
@@ -320,23 +320,24 @@ impl SqliteStore {
             let key = self.subject_key(&tx, &new_item.bank_id, &new_item.subject_id)?;
             let cipher = seal_dual(self.kms().as_ref(), &new_item.id, &key.slot, new_item)?;
             let prior_id = revision_prior_id(record)?;
-            let (prior_from, prior_valid_from): (String, String) = tx
+            let (prior_from, prior_valid_from, stored): (String, String, Option<String>) = tx
                 .query_row(
-                    "SELECT tx_from, valid_from FROM items WHERE id = ?1 AND bank_id = ?2",
+                    "SELECT tx_from, valid_from, valid_until FROM items WHERE id = ?1 AND bank_id = ?2",
                     params![prior_id, record.bank_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()
                 .am("distilled revision prior start")?
                 .unwrap_or_default();
             refuse_close_before_start(&prior_id, &prior_valid_from, &ts)?;
+            let end = closed_valid_until(&prior_valid_from, stored.as_deref(), &ts);
             let close = close_stamp(&prior_from, &ts);
             let n = tx
                 .execute(
                     "UPDATE items
-                     SET valid_until = ?1, tx_until = ?2, superseded_by_id = ?3, updated_at = ?1
+                     SET valid_until = ?1, tx_until = ?2, superseded_by_id = ?3, updated_at = ?6
                      WHERE id = ?4 AND bank_id = ?5 AND tx_until IS NULL",
-                    params![ts, close, new_item.id, prior_id, record.bank_id],
+                    params![end, close, new_item.id, prior_id, record.bank_id, ts],
                 )
                 .am("distilled revision prior close")?;
             if n == 0 {

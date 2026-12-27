@@ -280,10 +280,42 @@ pub(crate) fn refuse_close_before_start(
     }
 }
 
-/// [`stamp_instant`], with the bare date a released row may hold read as its
-/// midnight UTC.
+/// The `valid_until` a close at `close` leaves on a row: the earlier of the
+/// stored end and the close.
+///
+/// A stated end that is already behind the close stays, spelled as stored.
+/// So does any stored end when the close is dated before the row began, since
+/// that close would end the row before its start. Stamps are compared as
+/// instants: a released row may hold the offset, zone-less stamp or bare date
+/// its caller gave. An end that reads as none of these stays too, because
+/// nothing shows that the close is earlier.
+pub(crate) fn closed_valid_until<'a>(
+    valid_from: &str,
+    stored: Option<&'a str>,
+    close: &'a str,
+) -> &'a str {
+    let Some(end) = stored else { return close };
+    let (Some(kept), Some(at)) = (valid_instant(end), valid_instant(close)) else {
+        return end;
+    };
+    let before_start = valid_instant(valid_from).is_some_and(|from| at < from);
+    if kept <= at || before_start {
+        end
+    } else {
+        close
+    }
+}
+
+/// Whether the stored end reads as an instant. A triple close dated before the
+/// row began keeps such an end; without one it is refused.
+pub(crate) fn has_readable_end(stored: Option<&str>) -> bool {
+    stored.and_then(valid_instant).is_some()
+}
+
+/// [`stamp_instant`], or [`stamp_millis`] for what a released row may hold
+/// without a zone, read as UTC: a date-time or a bare date.
 fn valid_instant(raw: &str) -> Option<i64> {
-    stamp_instant(raw).or_else(|| stamp_instant(&format!("{raw}T00:00:00Z")))
+    stamp_instant(raw).or_else(|| stamp_millis(raw))
 }
 
 /// `YYYY-MM-DDThh:mm:ss[.fraction](Z|±hh:mm)` → (instant, offset in seconds east
@@ -361,6 +393,10 @@ mod canonical_tests;
 #[cfg(test)]
 #[path = "migrate_reason_tests.rs"]
 mod reason_tests;
+
+#[cfg(test)]
+#[path = "migrate_close_end_tests.rs"]
+mod close_end_tests;
 
 #[cfg(test)]
 #[path = "migrate_compliance_slots_tests.rs"]
