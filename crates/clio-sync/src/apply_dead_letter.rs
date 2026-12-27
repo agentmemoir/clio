@@ -15,7 +15,8 @@
 //!   refusal, under `stale_envelope` or `malformed_stamp`
 //! - The `stale_refused` counter and the `__status` last-refusal line
 //! - The content-free envelope kept for a refusal of an erased subject's
-//!   content, and the content-free record kept for a refused push
+//!   content or of a change no one can attribute, and the content-free record
+//!   kept for a refused push
 //!
 //! ## Does not own
 //! - The apply matrix and LWW conflict resolution (`apply`)
@@ -34,7 +35,7 @@
 use crate::apply::apply_freshness::writer_stamp_epoch;
 use crate::apply::{ApplyEngine, ApplyOutcome};
 use crate::clock::now_utc;
-use crate::copy_owner::copy_owner;
+use crate::copy_owner::{copy_owner, unattributable_change};
 use crate::protocol::{
     REASON_ERASED_SUBJECT, REASON_MALFORMED_STAMP, REASON_STALE_ENVELOPE, SyncMutation,
     reason_code_for,
@@ -120,16 +121,21 @@ fn open_row(
     let owner = if refused_push {
         None
     } else {
-        copy_owner(engine.sync, m)?
+        copy_owner(engine.sync, bank_id, m)?
     };
     let banks = [bank_id, m.bank.as_str()];
-    let envelope = kept_envelope(
-        engine.sync,
-        banks,
-        reason_code,
-        owner.as_ref(),
-        envelope_json,
-    )?;
+    // A refused push holds no content, so it keeps its own marker.
+    let envelope = if !refused_push && unattributable_change(engine.sync, m, owner.as_ref())? {
+        ERASED_ENVELOPE
+    } else {
+        kept_envelope(
+            engine.sync,
+            banks,
+            reason_code,
+            owner.as_ref(),
+            envelope_json,
+        )?
+    };
     let row = SyncDeadLetterRow {
         sync_mutation_id: m.sync_mutation_id.clone(),
         bank_id: bank_id.to_owned(),

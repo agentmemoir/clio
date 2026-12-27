@@ -23,15 +23,18 @@
 //! Test-only. Never compiled into production builds. The erasing tests share
 //! `erase_journal_serial`, because each writes the deployment's erasure journal.
 
-use super::ERASE_SCOPE_REFUSAL;
+use super::{ERASE_SCOPE_REFUSAL, record_owners};
 use crate::principal::Principal;
 use crate::runtime::{McpOpenOptions, McpState};
 use crate::subject_request_tools::subject_request_tools_scenario_tests::{call, store_item};
 use crate::subject_request_tools::subject_request_tools_tests::erase_journal_serial;
+use crate::sync_tools::sync_tools_test_support_tests::{TempDir, state as sender_state};
+use crate::sync_tools::{client_cfg, custody_cipher};
 use clio_store::shared_slot_test_support::on_shared_slot;
 use clio_store::{
-    DekProvider, ERASED_SYNC_PAYLOAD, PostgresStore, ScopedSchema, SqliteStore, SyncJournalRow,
-    SyncStore, composite_row_id, lock_pg_test, subject_bank_slot,
+    DeadLetterStatus, DekProvider, ERASED_SYNC_PAYLOAD, PostgresStore, ScopedSchema, SqliteStore,
+    SyncDeadLetterRow, SyncJournalRow, SyncStore, composite_row_id, lock_pg_test,
+    subject_bank_slot,
 };
 use clio_types::Actor;
 use serde_json::{Value, json};
@@ -205,6 +208,78 @@ fn a_copy_outside_the_grant_stays(case: &Case) {
     assert!(case.copy_blanked());
 }
 
+/// Another bank keeps a refused link between two items of the subject, stored
+/// without an owner by an earlier version. The erasure finds the owner first, so
+/// it reaches that bank and takes the copy.
+fn a_copy_without_an_owner_is_reached(case: &Case) {
+    let subject = case.subject("unowned");
+    case.own_slots(&subject, &[MINE]);
+    let item = format!("{MINE}-{subject}");
+    let link = json!({"sync_mutation_id": format!("link-{subject}"), "bank": MINE,
+        "entity_kind": "assoc_edge", "entity_id": "link", "op": "upsert",
+        "transaction_time": STAMP, "device_id": "device", "content_hash": "hash",
+        "content": {"mode": "plain", "data": {"source_id": item, "target_id": item}}});
+    case.raw
+        .dead_letter_open(&SyncDeadLetterRow {
+            sync_mutation_id: format!("link-{subject}"),
+            bank_id: OTHER.into(),
+            reason_code: "malformed".into(),
+            detail: "refused".into(),
+            envelope_json: link.to_string(),
+            status: DeadLetterStatus::Open,
+            first_seen: STAMP.into(),
+            last_error: None,
+            updated_at: None,
+            copy_owner: None,
+        })
+        .unwrap();
+
+    let erased = Case::erase(&case.state, &subject);
+
+    assert_eq!(erased["erased_banks"], json!([MINE, OTHER]), "{erased}");
+    let letters = case.raw.dead_letter_list(OTHER, DeadLetterStatus::Open, 10);
+    assert_eq!(letters.unwrap()[0].envelope_json, ERASED_SYNC_PAYLOAD);
+}
+
+/// This node relays a copy sealed under a sync key its owner rotated since, and
+/// holds nothing else of the subject. The keys it holds give the copy its owner,
+/// and an erasure then takes it. A damaged key file stops the pass.
+fn a_copy_under_a_rotated_key_is_reached(case: &Case) {
+    let subject = case.subject("rotated");
+    let dir = TempDir::new("erase-scope-keys");
+    let path = dir.key().display().to_string();
+    let get = |key: &str| (key == clio_config::SYNC_KEY_FILE_ENV).then(|| path.clone());
+    let rotate = || {
+        clio_config::sync_key::generate(&get, Some(clio_config::KeySource::File)).unwrap();
+    };
+    rotate();
+    let served = call(
+        &case.state,
+        "sync_serve",
+        json!({"dev": true, "ttl_secs": 20, "banks": [MINE]}),
+    );
+    let sender = sender_state();
+    store_item(&sender, &format!("relayed-{subject}"), &subject, MINE);
+    let mut client = client_cfg(&sender, served["addr"].as_str(), None);
+    client.cipher = custody_cipher(&get).unwrap();
+    clio_sync::client::push(&client, &[MINE.to_owned()]).unwrap();
+    rotate();
+    let copy = || case.raw.journal_list_since(MINE, 0, 10).unwrap().remove(0);
+    assert!(copy().client_encrypted);
+    assert_eq!(copy().copy_owner, None);
+
+    let key = std::fs::read(&path).unwrap();
+    std::fs::write(&path, b"damaged").unwrap();
+    record_owners(&case.state, &get).expect_err("a damaged key file");
+    std::fs::write(&path, key).unwrap();
+    record_owners(&case.state, &get).unwrap();
+    assert_eq!(copy().copy_owner.unwrap().subjects, [subject.as_str()]);
+
+    let erased = Case::erase(&case.state, &subject);
+    assert_eq!(erased["ok"], json!(true), "{erased}");
+    assert_eq!(copy().content_sealed.as_deref(), Some(ERASED_SYNC_PAYLOAD));
+}
+
 /// Store the first item of the subject in `THIRD`, with a credential for it.
 fn first_write(case: &Case, subject: &str) -> Value {
     let banks = vec![THIRD.into()];
@@ -335,12 +410,14 @@ fn unique(name: &str) -> String {
     format!("{name}-{}-{nanos}", std::process::id())
 }
 
-const SCENARIOS: [fn(&Case); 8] = [
+const SCENARIOS: [fn(&Case); 10] = [
     a_shared_slot_outside_the_grant_is_kept,
     a_bound_caller_erases_its_own_slot,
     another_bank_is_not_told,
     an_unbound_caller_erases_every_slot,
     a_copy_outside_the_grant_stays,
+    a_copy_without_an_owner_is_reached,
+    a_copy_under_a_rotated_key_is_reached,
     a_later_write_tells_whether_the_shared_slot_closed,
     a_stopped_erasure_gives_its_reason,
     a_retry_for_another_subject_is_unfinished,

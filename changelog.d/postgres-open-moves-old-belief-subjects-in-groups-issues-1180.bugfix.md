@@ -1,1 +1,0 @@
-A PostgreSQL store with many beliefs that an earlier version stored under a generated subject, or with many erased or moved subjects of that kind, opens again. The open now handles them in groups with one transaction each, so it no longer fills the PostgreSQL lock table and fails with `out of shared memory`.

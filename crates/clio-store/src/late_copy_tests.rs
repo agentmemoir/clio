@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - The late copies of a bank that moved, that was erased, and of another bank
+//! - The late copies a client sealed, by their recorded owner
 //!
 //! ## Does not own
 //! - The move of the stored values (`slot_move_tests`)
@@ -21,8 +22,9 @@
 
 use crate::ERASED_SYNC_PAYLOAD;
 use crate::bank_slot::subject_bank_slot;
+use crate::copy_owner_fixtures::{dead_letter, journal, journal_blanked, letter_blanked, owned_by};
 use crate::dek::{CiphertextEnvelope, composite_row_id};
-use crate::erase_test_support::{on_shared_slot, spec};
+use crate::erase_test_support::{memory_item, on_shared_slot, spec};
 use crate::journal_seal::JOURNAL_FIELD;
 use crate::pair_slot_store::PairSlotStore;
 use crate::postgres_subject_slot::postgres_subject_slot_tests::on_postgres;
@@ -86,6 +88,47 @@ fn a_late_copy_follows_its_bank<S: EraseStore + PairSlotStore>(open: &dyn Fn() -
 
     assert_eq!(stored(&store, &ids[2]), [ERASED_SYNC_PAYLOAD; 2]);
     assert!(opens_under(&store, &moved, &ids[0], &own));
+}
+
+/// A copy a client sealed names no key slot, so its recorded owner alone tells
+/// that the erasure missed it.
+fn a_late_client_sealed_copy_of_an_erased_subject_is_blanked(store: &impl EraseStore) {
+    let (bank, erased) = (unique("late"), unique("erased"));
+    store
+        .create_memory_item(&memory_item(&bank, &unique("item"), &erased), "agent")
+        .unwrap();
+    store
+        .erase_subject(&spec(&bank, &erased, &unique("request")))
+        .unwrap();
+
+    let other = unique("other");
+    let mut shared = owned_by(&other);
+    shared.subjects.push(erased.clone());
+    for (id, owner, blanked) in [
+        ("erased", owned_by(&erased), true),
+        ("shared", shared, true),
+        ("other", owned_by(&other), false),
+    ] {
+        let owner = Some(owner);
+        store
+            .journal_append(&journal(&bank, id, "task", owner.clone()))
+            .unwrap();
+        store
+            .dead_letter_open(&dead_letter(&bank, id, "task", owner))
+            .unwrap();
+        assert_eq!(journal_blanked(store, &bank, id), blanked, "journal {id}");
+        assert_eq!(letter_blanked(store, &bank, id), blanked, "letter {id}");
+    }
+}
+
+#[test]
+fn sqlite_a_late_client_sealed_copy_of_an_erased_subject_is_blanked() {
+    on_sqlite(|open| a_late_client_sealed_copy_of_an_erased_subject_is_blanked(&open()));
+}
+
+#[test]
+fn postgres_a_late_client_sealed_copy_of_an_erased_subject_is_blanked() {
+    on_postgres(|open| a_late_client_sealed_copy_of_an_erased_subject_is_blanked(&open()));
 }
 
 #[test]

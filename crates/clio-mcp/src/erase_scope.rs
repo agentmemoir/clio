@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - The choice between the banks on one key slot and every bank that holds the subject
+//! - Recording the owners of the stored sync copies before the banks are read
 //! - The one refusal a bound credential gets for a subject outside its grant
 //!
 //! ## Does not own
@@ -23,6 +24,7 @@
 
 use crate::runtime::McpState;
 use crate::subject_request_tools::env;
+use crate::sync_tools::custody_cipher;
 use clio_compliance::subject_bank_coordination::started_erase_banks;
 use clio_types::{AmError, ErrorCode, OpContext};
 use std::collections::BTreeSet;
@@ -100,6 +102,9 @@ fn reached_banks(
     ctx: &OpContext,
     subject_id: &str,
 ) -> Result<Vec<String>, AmError> {
+    if ctx.actor.is_privileged() {
+        record_owners(state, &|key| std::env::var(key).ok())?;
+    }
     let holders: BTreeSet<String> = state
         .bank_scope
         .subject_bank_slots(subject_id)?
@@ -113,6 +118,19 @@ fn reached_banks(
     state
         .bank_scope
         .subject_bank_set(ctx.bank.as_str(), subject_id)
+}
+
+/// Record the owner of every sync copy this node can open. A bank whose only copy
+/// of the subject names no owner is otherwise no holder, and the purge passes the
+/// copy over.
+///
+/// # Errors
+/// A storage failure, or a sync key store that cannot be read while a copy needs
+/// it.
+fn record_owners(state: &McpState, get: &dyn Fn(&str) -> Option<String>) -> Result<(), AmError> {
+    clio_sync::record_owners_before_erasure(state.sync.as_ref(), state.kms.as_ref(), || {
+        custody_cipher(get)
+    })
 }
 
 /// Whether the caller reaches every one of `banks`.

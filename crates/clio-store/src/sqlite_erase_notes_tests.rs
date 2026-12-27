@@ -116,6 +116,12 @@ fn erasure_leaves_no_note_about_the_subjects_records_in_any_table() {
 }
 
 #[test]
+fn an_erasure_takes_the_ids_of_lost_records_out_of_the_conflicts() {
+    let s = SqliteStore::open_in_memory(local_kms()).expect("sqlite");
+    crate::conflict_id_fixtures::an_erasure_takes_the_ids_of_lost_records(&s);
+}
+
+#[test]
 fn every_detail_key_of_the_seeded_rows_is_listed() {
     let s = SqliteStore::open_in_memory(local_kms()).expect("sqlite");
     let notes = seeded(&s);

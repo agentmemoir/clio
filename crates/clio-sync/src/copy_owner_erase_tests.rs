@@ -42,7 +42,7 @@ use std::sync::Arc;
 
 /// Everything this node reads in the bank's copies of one table: the row as it
 /// is stored, and the payload each key the node holds opens.
-fn readable(
+pub(super) fn readable(
     store: &impl SyncStore,
     kms: &dyn DekProvider,
     table: CopyTable,
@@ -115,7 +115,7 @@ fn an_erasure_leaves_no_readable_copy_on_postgres() {
 /// Run `check` in a private schema: the shared one holds beliefs of other
 /// tests, and a triple is not looked up in a database whose beliefs this key
 /// store did not seal.
-fn on_postgres(check: impl FnOnce(&PostgresStore, &dyn DekProvider)) {
+pub(super) fn on_postgres(check: impl FnOnce(&PostgresStore, &dyn DekProvider)) {
     let _guard = clio_store::lock_pg_test();
     let url =
         std::env::var("CLIO_DATABASE_URL").expect("CLIO_DATABASE_URL names the test database");

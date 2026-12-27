@@ -108,6 +108,10 @@ fn an_unplaceable_stamp_is_reported_once() {
         line.contains(UNPLACEABLE),
         "the refusal line names the refused value: {line}"
     );
+    assert!(
+        line.contains("item") && !line.contains("i-bad"),
+        "the refusal line names the kind and no record id: {line}"
+    );
     server.stop();
 }
 
