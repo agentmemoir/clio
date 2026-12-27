@@ -105,4 +105,4 @@ mod erased_row_guard_tests;
 
 #[cfg(test)]
 #[path = "erased_row_guard_race_tests.rs"]
-mod erased_row_guard_race_tests;
+pub(crate) mod erased_row_guard_race_tests;

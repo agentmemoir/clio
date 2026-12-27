@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - The opaque, vector, and lexical writers against an erasure, in both orders
+//! - Running two operations so that both wait at the same time
 //!
 //! ## Does not own
 //! - The same writers after an erasure ended (`erased_row_guard_tests`)
@@ -66,7 +67,7 @@ enum Erased {
 /// Run `first` and `second` at the same time. A third session holds what both
 /// need until both wait, so neither ends before the other starts, and the
 /// database serves them in the order they came.
-fn at_one_time<A: Send, B: Send>(
+pub(crate) fn at_one_time<A: Send, B: Send>(
     hold: impl FnOnce(&mut postgres::Transaction<'_>),
     first: impl FnOnce() -> A + Send,
     second: impl FnOnce() -> B + Send,
