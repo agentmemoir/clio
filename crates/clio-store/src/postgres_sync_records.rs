@@ -305,7 +305,7 @@ pub(crate) fn feed_persona_prefs_pg(
                     bank_id: bank_id.to_owned(),
                     key: key.clone(),
                     value: row.get(1),
-                    trend: row.get(2),
+                    trend: crate::postgres_required::required(row, 2, "persona_preferences")?,
                     confidence: row.get(4),
                     source: row.get(5),
                     source_ref: row.get(6),

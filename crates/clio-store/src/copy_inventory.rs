@@ -32,6 +32,7 @@
 use crate::copy_inventory_converge::{converge_copy_inventory_sqlite, converge_pg};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
+use crate::postgres_required::required;
 use crate::sqlite::SqliteStore;
 use clio_types::{AmError, ErrorCode};
 use rusqlite::OptionalExtension;
@@ -311,6 +312,7 @@ impl CopyInventoryStore for PostgresStore {
                 )
                 .am("copy inventory read")?
                 .map(|row| pg_row(&row))
+                .transpose()?
                 .ok_or_else(lost_row)?;
             if stored != *row {
                 if stored.request_id != row.request_id || stored.custody != row.custody {
@@ -339,7 +341,7 @@ impl CopyInventoryStore for PostgresStore {
     fn load(&self, copy_id: &str) -> Result<Option<CopyInventoryRow>, AmError> {
         self.with_client(|client| {
             converge_pg(client)?;
-            Ok(client
+            client
                 .query_opt(
                     "SELECT copy_id, request_id, custody, owner, required_action, state, \
                             exception_reason, updated_at
@@ -347,7 +349,8 @@ impl CopyInventoryStore for PostgresStore {
                     &[&copy_id],
                 )
                 .am("copy inventory read")?
-                .map(|row| pg_row(&row)))
+                .map(|row| pg_row(&row))
+                .transpose()
         })
     }
 
@@ -362,7 +365,7 @@ impl CopyInventoryStore for PostgresStore {
                     &[],
                 )
                 .am("copy inventory list rows")?;
-            Ok(rows.iter().map(pg_row).collect())
+            rows.iter().map(pg_row).collect()
         })
     }
 
@@ -382,22 +385,23 @@ impl CopyInventoryStore for PostgresStore {
                     &[],
                 )
                 .am("copy inventory open gap rows")?;
-            Ok(rows.iter().map(pg_row).collect())
+            rows.iter().map(pg_row).collect()
         })
     }
 }
 
-fn pg_row(row: &postgres::Row) -> CopyInventoryRow {
-    CopyInventoryRow {
-        copy_id: row.get(0),
-        request_id: row.get(1),
-        custody: row.get(2),
-        owner: row.get(3),
-        required_action: row.get(4),
-        state: row.get(5),
+fn pg_row(row: &postgres::Row) -> Result<CopyInventoryRow, AmError> {
+    const TABLE: &str = "copy_inventory";
+    Ok(CopyInventoryRow {
+        copy_id: required(row, 0, TABLE)?,
+        request_id: required(row, 1, TABLE)?,
+        custody: required(row, 2, TABLE)?,
+        owner: required(row, 3, TABLE)?,
+        required_action: required(row, 4, TABLE)?,
+        state: required(row, 5, TABLE)?,
         exception_reason: row.get(6),
-        updated_at: row.get(7),
-    }
+        updated_at: required(row, 7, TABLE)?,
+    })
 }
 
 #[cfg(test)]
