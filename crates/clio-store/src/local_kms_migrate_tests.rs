@@ -102,6 +102,48 @@ fn install_empty_store_installs_once_and_keeps_the_winner() {
 }
 
 #[test]
+fn a_filesystem_without_hard_links_keeps_the_store_already_in_place() {
+    let dir = temp_dir("no-hard-links");
+    let path = dir.join("clio.kms.json");
+    let second = dir.join("second");
+    install_empty_store(&second).expect("the second creator's store");
+    install_empty_store(&path).expect("the first creator's store");
+    let first = Connection::open(&path).expect("the first store opens");
+
+    place_store(&second, &path, |_, _| {
+        Err(std::io::ErrorKind::Unsupported.into())
+    })
+    .expect("the second creator uses the store in place");
+
+    // The first creator's open store is still the file at the path.
+    insert_slot_if_absent(&first, "s", 1, "k").expect("the first creator writes");
+    drop(first);
+    let conn = Connection::open(&path).expect("the store opens");
+    let slots: i64 = conn
+        .query_row("SELECT COUNT(*) FROM slots", [], |row| row.get(0))
+        .expect("the slots are counted");
+    assert_eq!(slots, 1, "the store at the path holds the first slot");
+    fs::remove_dir_all(&dir).expect("the directory is removed");
+}
+
+#[test]
+fn a_filesystem_without_hard_links_gets_a_new_store() {
+    let dir = temp_dir("no-hard-links-new");
+    let path = dir.join("clio.kms.json");
+    let built = dir.join("built");
+    install_empty_store(&built).expect("the built store");
+
+    place_store(&built, &path, |_, _| {
+        Err(std::io::ErrorKind::Unsupported.into())
+    })
+    .expect("the store takes its name");
+
+    let bytes = fs::read(&path).expect("the store");
+    assert!(bytes.starts_with(SQLITE_MAGIC), "a whole store is in place");
+    fs::remove_dir_all(&dir).expect("the directory is removed");
+}
+
+#[test]
 fn install_empty_store_leaves_an_entry_it_did_not_create() {
     let dir = temp_dir("temp-name-taken");
     let path = dir.join("clio.kms.json");

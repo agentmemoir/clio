@@ -8,7 +8,7 @@
 //! parent-directory creation.
 //!
 //! ## Owns
-//! - Atomic empty-store installation (hard link, rename fallback)
+//! - Atomic empty-store installation (hard link, or a rename that never replaces)
 //! - Temp file names, permissions, and parent directories
 //!
 //! ## Does not own
@@ -27,8 +27,9 @@
 //!
 //! ## Concurrency
 //!
-//! An empty store is installed with a hard link, so two processes creating it
-//! at once never replace each other's open file.
+//! An empty store is installed with a hard link, or with a rename that keeps an
+//! existing file, so two processes creating it at once never replace each
+//! other's open file.
 
 use crate::local_kms_db::{init_schema, seed_format_version};
 use crate::migrate::IntoAmError;
@@ -41,7 +42,7 @@ static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Install a fully initialized empty store at `path`.
 ///
-/// The hard link only succeeds when `path` is still absent, so concurrent
+/// The store takes its name only when `path` is still absent, so concurrent
 /// creators keep one file instead of replacing each other's open store.
 ///
 /// # Errors
@@ -59,15 +60,29 @@ pub(crate) fn install_empty_store(path: &Path) -> Result<(), AmError> {
         let _ = std::fs::remove_file(&tmp);
         return Err(error);
     }
-    let installed = match std::fs::hard_link(&tmp, path) {
-        Ok(()) => Ok(()),
-        // Another process installed the store first; keep theirs.
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        // Filesystems without hard links fall back to an atomic rename.
-        Err(_) => std::fs::rename(&tmp, path).am("install key store"),
-    };
+    let installed = place_store(&tmp, path, |from, to| std::fs::hard_link(from, to));
     let _ = std::fs::remove_file(&tmp);
     installed
+}
+
+/// Give the built store the name `path` through `link`, or through a rename
+/// that never replaces where the filesystem has no hard links.
+fn place_store(
+    tmp: &Path,
+    path: &Path,
+    link: fn(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), AmError> {
+    let placed = match link(tmp, path) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+            clio_config::rename_new(tmp, path)
+        }
+        linked => linked,
+    };
+    match placed {
+        // Another process installed the store first; keep theirs.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        placed => placed.am("install key store"),
+    }
 }
 
 /// Per-process, per-call temp name beside the store, so concurrent creators

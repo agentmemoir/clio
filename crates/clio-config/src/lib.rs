@@ -57,6 +57,7 @@ pub mod log;
 pub mod mission_match;
 pub mod profile;
 pub mod ranking;
+pub(crate) mod rename_new;
 pub mod retention;
 pub mod retention_levels;
 pub mod retention_mission;
@@ -127,6 +128,7 @@ pub use export_path::{
 pub use history_knobs::HistoryKnobs;
 pub use link_open::open_read_no_follow;
 pub use profile::{Profile, ToolImplStatus, ToolInventoryEntry, coding_tool_inventory};
+pub use rename_new::rename_new;
 pub use retention::{
     DuplicateTolerance, INERT_FIELDS_HONORED_BY, PackFidelityDefault, ProvenanceFloorDefault,
     RETENTION_PROFILE_VERSION, RecallScope, ResolvedRetention, RetentionProfile, Verbosity,
