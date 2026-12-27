@@ -189,22 +189,19 @@ fn a_new_deployment_id_is_64_lowercase_hex_characters() {
 }
 
 /// Tests elsewhere confirm erasures, which write the journal this process
-/// resolves, so `.cargo/config.toml` points the data directory of a test run away
-/// from the one this machine's own Clio uses.
+/// resolves. A test binary started directly has no `CLIO_DATA_DIR`, so a test
+/// build refuses the default journal of its own home.
 #[test]
-fn a_test_process_does_not_resolve_the_default_journal() {
-    let process = |key: &str| std::env::var(key).ok();
-    let default = |key: &str| {
+fn a_test_build_refuses_the_default_journal_of_its_own_process() {
+    let own_home = |key: &str| {
         matches!(key, "HOME" | "XDG_DATA_HOME")
-            .then(|| process(key))
+            .then(|| std::env::var(key).ok())
             .flatten()
     };
 
-    assert_ne!(
-        resolve_journal_path(&process).ok(),
-        resolve_journal_path(&default).ok(),
-        "this test process resolves the machine's own erasure journal; run it through cargo, or \
-         set CLIO_DATA_DIR to a scratch directory"
+    assert_eq!(
+        resolve_journal_path(&own_home).map_err(|error| error.code),
+        Err(ErrorCode::ConfigCorrupt)
     );
 }
 

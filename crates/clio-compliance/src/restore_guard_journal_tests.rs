@@ -37,6 +37,19 @@ use clio_types::ErrorCode;
 use std::path::PathBuf;
 
 #[test]
+fn resolve_journal_path_refuses_the_default_journal_of_a_test_process() {
+    let own_home = |key: &str| {
+        matches!(key, "HOME" | "XDG_DATA_HOME")
+            .then(|| std::env::var(key).ok())
+            .flatten()
+    };
+    assert_eq!(
+        JournalHold::resolve_journal_path(None, &own_home).map_err(|error| error.code),
+        Err(ErrorCode::ConfigCorrupt)
+    );
+}
+
+#[test]
 fn resolve_journal_path_accepts_a_document_equal_to_the_deployment_resolution() {
     // A document that names the same path the deployment resolves to is the one
     // accepted configuration: both the restore CLI and the erase boundary take
