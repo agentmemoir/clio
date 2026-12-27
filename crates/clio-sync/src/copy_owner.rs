@@ -36,6 +36,7 @@ use crate::protocol::{
 };
 use clio_store::{
     CopyOwner, CopyTable, DekProvider, ERASED_SYNC_PAYLOAD, OwnedCopy, SyncJournalRow, SyncStore,
+    owner_unknown,
 };
 use clio_types::AmError;
 use serde_json::Value;
@@ -56,6 +57,32 @@ pub(crate) fn unattributable_change(
 ) -> Result<bool, AmError> {
     Ok(matches!(change.content, SyncContent::Plain(_))
         && unattributable(sync, &change.entity_kind, owner)?)
+}
+
+/// [`unattributable_change`] for a refused `change`, which no later apply can give an
+/// owner. It also takes a change of a record that belongs to a subject and does not
+/// say to which one: every erasure of its bank blanks such a dead letter
+/// ([`owner_unknown`]), so one that arrives after an erasure keeps no content. A
+/// graph link stays, because the items it names can still arrive.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn unattributable_refusal(
+    sync: &dyn SyncStore,
+    change: &SyncMutation,
+    owner: Option<&CopyOwner>,
+) -> Result<bool, AmError> {
+    if unattributable_change(sync, change, owner)? {
+        return Ok(true);
+    }
+    let names_no_one = matches!(change.content, SyncContent::Plain(_))
+        && change.entity_kind != ENTITY_KIND_ASSOC
+        && owner.is_some()
+        && owner_unknown(
+            owner,
+            &serde_json::to_string(change).expect("serialize a change"),
+        );
+    Ok(names_no_one && sync.records_erasure()?)
 }
 
 /// The rule of [`unattributable_change`] for a change this node has opened: a
@@ -251,11 +278,12 @@ pub(crate) fn record_copy_owners(
         let mut found = Vec::new();
         for row in &rows {
             let letter = serde_json::from_str::<SyncMutation>(&row.envelope_json);
-            let (owner, blank) = if let Ok(m) = letter {
+            let (owner, blank) = if let Ok(mut m) = letter {
                 match opened_content(&m, keys) {
                     Some(content) => {
-                        let owner = change_owner(sync, &row.bank_id, &m, &content)?;
-                        let blank = unattributable(sync, &m.entity_kind, owner.as_ref())?;
+                        m.content = SyncContent::Plain(content);
+                        let owner = copy_owner(sync, &row.bank_id, &m)?;
+                        let blank = unattributable_refusal(sync, &m, owner.as_ref())?;
                         (owner, blank)
                     }
                     None => (None, false),
@@ -326,3 +354,7 @@ mod copy_owner_erase_tests;
 #[cfg(test)]
 #[path = "copy_owner_tests.rs"]
 mod copy_owner_tests;
+
+#[cfg(test)]
+#[path = "copy_owner_unnamed_tests.rs"]
+mod copy_owner_unnamed_tests;

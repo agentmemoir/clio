@@ -8,7 +8,8 @@
 //!
 //! ## Owns
 //! - `move_sqlite` / `move_postgres`, the move inside the caller's transaction
-//! - The list of columns that hold content of one subject
+//! - The list of columns that hold content of one subject, which the restore
+//!   check reads too
 //!
 //! ## Does not own
 //! - Whether a bank moves at all (`pair_slot_store`)
@@ -60,6 +61,11 @@ const COLUMNS: [Column; 10] = [
     column("sync_mutations", "content_sealed", JOURNAL_FIELD),
     column("sync_dead_letter", "envelope_json", JOURNAL_FIELD),
 ];
+
+/// Every column that can hold content sealed for a subject, with its table.
+pub fn subject_sealed_columns() -> impl Iterator<Item = (&'static str, &'static str)> {
+    COLUMNS.iter().map(|column| (column.table, column.name))
+}
 
 impl Column {
     /// Whether the table holds sync copies, whose rows are named by their change.

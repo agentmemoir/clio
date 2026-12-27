@@ -108,7 +108,7 @@ pub(crate) fn update_memory_item_sqlite_tx(
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .am("stored row lookup")?;
-    refuse_purged_content(content.as_deref())?;
+    refuse_purged_content(&item.id, content.as_deref())?;
     refuse_reversed_close(item, &valid_from, valid_until.as_deref())?;
     let n = tx
         .execute(
@@ -213,7 +213,7 @@ pub(crate) fn update_memory_item_postgres_tx(
             &[&item.id, &item.bank_id],
         )
         .am("stored row lookup")?;
-    refuse_purged_content(row.get(2))?;
+    refuse_purged_content(&item.id, row.get(2))?;
     refuse_reversed_close(item, row.get(0), row.get::<_, Option<&str>>(1))?;
     let n = tx
         .execute(

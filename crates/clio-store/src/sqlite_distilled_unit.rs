@@ -50,7 +50,7 @@ const SELECT_COLS: &str = "bank_id, item_id, hub_id, source_ids_json, marker, re
 /// collide on the `audit_events.id` primary key.
 static CASCADE_AUDIT_SEQ: AtomicU64 = AtomicU64::new(0);
 
-fn map_row(row: &rusqlite::Row<'_>) -> Result<DistilledUnitRecord, rusqlite::Error> {
+pub(crate) fn map_row(row: &rusqlite::Row<'_>) -> Result<DistilledUnitRecord, rusqlite::Error> {
     let source_raw: String = row.get(3)?;
     let source_ids = decode_source_ids(&source_raw).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, Box::new(e))
@@ -162,12 +162,15 @@ pub(crate) fn get(
     .am("distilled unit get")
 }
 
+/// The read of one bank's records for [`map_row`], ordered by unit id.
+pub(crate) fn select_bank() -> String {
+    format!("SELECT {SELECT_COLS} FROM distilled_units WHERE bank_id = ?1 ORDER BY item_id")
+}
+
 /// List one bank's records ordered by unit id (deterministic).
 pub(crate) fn list(bank_id: &str, conn: &Connection) -> Result<Vec<DistilledUnitRecord>, AmError> {
     let mut stmt = conn
-        .prepare(&format!(
-            "SELECT {SELECT_COLS} FROM distilled_units WHERE bank_id = ?1 ORDER BY item_id"
-        ))
+        .prepare(&select_bank())
         .am("distilled unit list prepare")?;
     let rows = stmt
         .query_map(params![bank_id], map_row)

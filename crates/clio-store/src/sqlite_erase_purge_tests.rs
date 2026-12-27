@@ -326,7 +326,7 @@ fn purge_bank_sweeps_the_subject_and_its_hub_distilled_referrers() {
             source_id: a.clone(),
             target_id: hub.clone(),
             assoc_kind: AssocKind::Explicit,
-            relationship: Some(HUB_DISTILL_EDGE_RELATIONSHIP.into()),
+            relationship: Some(crate::HUB_DISTILL_EDGE_RELATIONSHIP.into()),
             weight: 0.5,
             last_updated_at: T0.into(),
         })

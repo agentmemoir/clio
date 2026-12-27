@@ -120,7 +120,7 @@ impl SqliteStore {
                     &spec.prior_item_id,
                 ));
             }
-            refuse_purged_content(content.as_deref())?;
+            refuse_purged_content(&spec.prior_item_id, content.as_deref())?;
             refuse_close_before_start(&spec.prior_item_id, &prior_valid_from, &spec.timestamp)?;
             let close = close_stamp(&prior_from, &spec.timestamp);
             let n = tx

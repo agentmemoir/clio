@@ -111,3 +111,30 @@ fn dead_letter_subjects_reads_the_owner_where_each_kind_records_it() {
     assert_eq!(dead_letter_subjects(ERASED_SYNC_PAYLOAD), none);
     assert_eq!(dead_letter_subjects("not json"), none);
 }
+
+#[test]
+fn only_readable_content_that_names_no_subject_has_an_unknown_owner() {
+    let unknown = |kind: &str, data: serde_json::Value| {
+        let items_alone = CopyOwner {
+            subjects: Vec::new(),
+            items: vec!["x".to_owned()],
+        };
+        let envelope = envelope(kind, "x", &data);
+        let without = owner_unknown(None, &envelope);
+        assert_eq!(owner_unknown(Some(&items_alone), &envelope), without);
+        without
+    };
+    for kind in ["item", "belief", "task", "failure"] {
+        assert!(unknown(kind, json!({"gist": "text"})), "{kind}");
+        assert!(unknown(kind, json!("text")), "{kind}");
+        assert!(!unknown(kind, json!({})), "{kind}: a close has no content");
+        assert!(!unknown(kind, json!(null)), "{kind}");
+    }
+    assert!(!unknown(
+        "item",
+        json!({"gist": "text", "subject_id": "s1"})
+    ));
+    for kind in ["persona", "tombstone_meta"] {
+        assert!(!unknown(kind, json!({"value": "text"})), "{kind}");
+    }
+}
