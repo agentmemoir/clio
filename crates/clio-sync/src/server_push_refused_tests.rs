@@ -26,7 +26,7 @@
 
 use crate::apply_fixtures::{env, item_value};
 use crate::client::client_tests::paired_key;
-use crate::credential_fixtures::{Scratch, record_as, secret};
+use crate::credential_fixtures::{Scratch, record_as, secret, unique_name};
 use crate::denial_fixtures::FakeDenial;
 use crate::protocol::{
     ENTITY_KIND_ITEM, OP_UPSERT, REASON_ERASED_SUBJECT, REASON_MALFORMED, REASON_MALFORMED_STAMP,
@@ -63,7 +63,7 @@ struct Peer<S> {
 }
 
 fn serve_on<S: Store + SyncStore + 'static>(store: Arc<S>, kms: Arc<dyn DekProvider>) -> Peer<S> {
-    let bank = secret("refused-bank");
+    let bank = unique_name("refused-bank");
     let token = secret("t");
     let scratch = Scratch::new("push-refused");
     scratch.write(&[record_as(

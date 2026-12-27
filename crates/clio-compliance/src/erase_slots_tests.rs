@@ -47,7 +47,7 @@ mod erase_slots_reach_tests;
 mod erase_slots_check_tests;
 
 const REQUEST: &str = "request";
-const SALT: [u8; 16] = [7; 16];
+static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
 
 trait Backend:
     Store + ComplianceStore + DurableRequestStore + LocalEventStore + PeerActionStore
@@ -136,7 +136,7 @@ impl<S: Backend> Case<S> {
             request_id: REQUEST,
             reason_code: None,
             confirm: true,
-            salt: &SALT,
+            salt: &SALT[..],
             timestamp: "2026-01-01T00:00:00Z",
             sink,
         }

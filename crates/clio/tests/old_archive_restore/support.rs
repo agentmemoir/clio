@@ -28,8 +28,8 @@
 //! Keep this module focused on fixtures and measurement, not scenario logic.
 
 use clio::store::{
-    ComplianceStore, DekProvider, KeyPlacement, KeySwapReport, LocalDevKms, PostgresStore,
-    SqliteStore, Store, SwapReport, SwapRequest, place_staged_key, swap_sqlite_store,
+    ComplianceStore, DekProvider, KeyPlacement, KeyStoreHold, KeySwapReport, LocalDevKms,
+    PostgresStore, SqliteStore, Store, SwapReport, SwapRequest, swap_sqlite_store,
 };
 use clio::{
     Actor, Bank, EpistemicKind, ErrorCode, ItemKind, MemoryItem, OpContext, SemanticCategory,
@@ -282,7 +282,18 @@ pub fn restore_key_only(archive: &Archive, target_kms: &Path) -> KeySwapReport {
         .key
         .as_ref()
         .expect("the archive carries a key member");
-    place_staged_key(member.file.path(), target_kms)
+    place_key(member.file.path(), target_kms)
+}
+
+/// Place a staged key member over the live key store, under its hold.
+pub(crate) fn place_key(staged: &Path, target_kms: &Path) -> KeySwapReport {
+    let key = KeyPlacement {
+        staged: staged.to_path_buf(),
+        destination: target_kms.to_path_buf(),
+    };
+    KeyStoreHold::take(&key)
+        .expect("hold the key store's directory")
+        .place()
 }
 
 /// Extract an archive's declared members into `dir`.

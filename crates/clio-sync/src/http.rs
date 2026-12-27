@@ -11,8 +11,8 @@
 //! and the total request deadline the caller supplies.
 //!
 //! ## Owns
-//! - Request framing helpers (`read_request`, route parse, header lookup) and
-//!   the JSON POST exchange (`post_json` / `post_json_status`)
+//! - Request framing helpers (`read_head`, `read_body`, route parse, header
+//!   lookup) and the JSON POST exchange (`post_json` / `post_json_status`)
 //! - The per-request read bounds: head cap, body cap, per-read slice, and
 //!   in-loop deadline enforcement (values named in the constants below)
 //!
@@ -57,7 +57,7 @@ pub(crate) const BODY_CAP_BYTES: usize = 16 * 1024 * 1024;
 
 /// Per-read timeout slice. This is per-read only: it is renewed by every byte
 /// the client sends, so a slow-dripping client never trips it. The total
-/// request deadline passed to `read_request` is the real bound.
+/// request deadline passed to `read_head` and `read_body` is the real bound.
 pub(crate) const READ_SLICE: Duration = Duration::from_secs(5);
 
 /// Largest response body the client will buffer from a peer. The peer declares
@@ -82,7 +82,7 @@ pub(crate) const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_RESPONSE_VALUES: usize =
     2 * crate::server::server_push_decode::MAX_PUSH_VALUES;
 
-/// Why `read_request` did not produce a request. The connection owner maps
+/// Why `read_head` or `read_body` did not produce its part of a request. The connection owner maps
 /// these to refusals: oversize head/body to 413, deadline to 408, and plain
 /// I/O errors to a silent close (as before the bounds existed).
 #[derive(Debug)]
@@ -100,14 +100,17 @@ pub(crate) enum ReadRequestError {
     Io(std::io::Error),
 }
 
-/// One parsed HTTP request line + headers + body.
-pub(crate) struct Request {
+/// One parsed HTTP request line + headers, held between [`read_head`] and
+/// [`read_body`].
+pub(crate) struct RequestHead {
     /// Route parsed from the request path (`None` = unknown route).
     pub route: Option<Route>,
     /// `Authorization` header value, when present.
     pub authorization: Option<String>,
-    /// Request body (JSON payload).
-    pub body: String,
+    /// Body bytes that arrived in the same reads as the head.
+    received: Vec<u8>,
+    /// Declared `Content-Length`; `0` when the head declares none.
+    declared: usize,
 }
 
 /// Routes exposed by the sync server transport.
@@ -162,26 +165,94 @@ pub(crate) use io_mappers::read as io_read;
 use io_mappers::{connect as io_connect, recv as io_recv};
 use io_mappers::{send as io_send, timeout as io_timeout};
 
-/// Read one HTTP request off the stream under the caller's total request
+/// Read one HTTP request head off the stream under the caller's total request
 /// deadline (measured from the first accepted byte toward the response).
+///
+/// The body is not read here, so the caller can judge the head first and read
+/// the body with [`read_body`] only for a request it admits. A peer that closes
+/// before its head is complete yields a head with no route.
 ///
 /// Bounds enforced inside the loop (never only after it): the header block is
 /// refused at `HEAD_CAP_BYTES`, judged on the completed head rather than before
 /// the buffer is extended, so a head that ends inside the cap is served; the
-/// declared `Content-Length` is refused at `BODY_CAP_BYTES` before any body
-/// byte is read; each read waits at most the remaining deadline capped by
-/// `READ_SLICE`, and a deadline that expires mid-read surfaces as
-/// [`ReadRequestError::Deadline`].
+/// declared `Content-Length` is refused at `BODY_CAP_BYTES` before any further
+/// body byte is read.
 ///
 /// # Errors
 /// [`ReadRequestError`] for every bound and I/O failure.
-pub(crate) fn read_request(
+pub(crate) fn read_head(
     stream: &mut Conn,
     deadline: Instant,
-) -> Result<Request, ReadRequestError> {
+) -> Result<RequestHead, ReadRequestError> {
     let mut buf = Vec::new();
+    // The chunk is appended before the head is judged, because the terminator
+    // can sit inside the very read that crosses the cap: a head that ends at or
+    // before the cap must be served, and only a head with no terminator by then
+    // is refused. The buffer therefore overshoots the cap by at most one read,
+    // which is bounded, and a client still cannot grow an unterminated header
+    // block past it.
+    while read_some(stream, deadline, &mut buf)? > 0 {
+        let Some(pos) = find_head_end(&buf) else {
+            // No terminator anywhere inside the cap: the next read would carry
+            // the header block past the bound, so refuse before accepting it.
+            if buf.len() >= HEAD_CAP_BYTES {
+                return Err(ReadRequestError::OversizeHead);
+            }
+            continue;
+        };
+        if pos > HEAD_CAP_BYTES {
+            return Err(ReadRequestError::OversizeHead);
+        }
+        let head = String::from_utf8_lossy(&buf[..pos]).into_owned();
+        if !is_one_way_head(&head) {
+            return Err(ReadRequestError::Malformed);
+        }
+        let declared = content_length(&head).unwrap_or(0);
+        if declared > BODY_CAP_BYTES {
+            return Err(ReadRequestError::OversizeBody);
+        }
+        return Ok(RequestHead {
+            route: parse_route(&head),
+            authorization: header_value(&head, "authorization"),
+            received: buf.split_off(pos + 4),
+            declared,
+        });
+    }
+    Ok(RequestHead {
+        route: None,
+        authorization: None,
+        received: Vec::new(),
+        declared: 0,
+    })
+}
+
+/// Read the body an admitted head declared, under the same total deadline.
+///
+/// The declared length was held to `BODY_CAP_BYTES` with the head. With no
+/// declared length nothing more is read, which leaves at most one read of
+/// undeclared body.
+///
+/// # Errors
+/// [`ReadRequestError::Deadline`] and [`ReadRequestError::Io`].
+pub(crate) fn read_body(
+    stream: &mut Conn,
+    head: RequestHead,
+    deadline: Instant,
+) -> Result<String, ReadRequestError> {
+    let mut body = head.received;
+    while body.len() < head.declared && read_some(stream, deadline, &mut body)? > 0 {}
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+/// Append one read to `buf` and return its length; `0` is the end of the
+/// stream. Each wait is at most the remaining deadline capped by `READ_SLICE`,
+/// and a deadline that expires mid-read is [`ReadRequestError::Deadline`].
+fn read_some(
+    stream: &mut Conn,
+    deadline: Instant,
+    buf: &mut Vec<u8>,
+) -> Result<usize, ReadRequestError> {
     let mut chunk = [0u8; 4096];
-    let mut head_end = None;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
@@ -192,72 +263,19 @@ pub(crate) fn read_request(
         stream
             .set_read_timeout(Some(remaining.min(READ_SLICE)))
             .map_err(ReadRequestError::Io)?;
-        let n = match stream.read(&mut chunk) {
-            Ok(n) => n,
+        match stream.read(&mut chunk) {
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                return Ok(n);
+            }
             // The slice expired without a byte; the loop re-checks the
             // remaining deadline and reports `Deadline` when it is spent.
-            Err(ref e)
+            Err(e)
                 if e.kind() == std::io::ErrorKind::WouldBlock
-                    || e.kind() == std::io::ErrorKind::TimedOut =>
-            {
-                continue;
-            }
+                    || e.kind() == std::io::ErrorKind::TimedOut => {}
             Err(e) => return Err(ReadRequestError::Io(e)),
-        };
-        if n == 0 {
-            break;
-        }
-        // The chunk is appended before the head is judged, because the
-        // terminator can sit inside the very read that crosses the cap: a head
-        // that ends at or before the cap must be served, and only a head with
-        // no terminator by then is refused. The buffer therefore overshoots the
-        // cap by at most one read, which is bounded, and a client still cannot
-        // grow an unterminated header block past it.
-        buf.extend_from_slice(&chunk[..n]);
-        if head_end.is_none() {
-            head_end = find_head_end(&buf);
-        }
-        match head_end {
-            None => {
-                // No terminator anywhere inside the cap: the next read would
-                // carry the header block past the bound, so refuse before
-                // accepting it.
-                if buf.len() >= HEAD_CAP_BYTES {
-                    return Err(ReadRequestError::OversizeHead);
-                }
-            }
-            Some(pos) => {
-                if pos > HEAD_CAP_BYTES {
-                    return Err(ReadRequestError::OversizeHead);
-                }
-                let head = String::from_utf8_lossy(&buf[..pos]);
-                if !is_one_way_head(&head) {
-                    return Err(ReadRequestError::Malformed);
-                }
-                let declared = content_length(&head);
-                // The declared length is checked before any further body byte
-                // is read, so an over-cap declaration costs nothing. With a
-                // declared length this loop breaks on the full body, so the
-                // declared check is the whole body bound; with no declared
-                // length the read stops at the terminator, which leaves at most
-                // one read of undeclared body in the buffer.
-                if declared.is_some_and(|len| len > BODY_CAP_BYTES) {
-                    return Err(ReadRequestError::OversizeBody);
-                }
-                if buf.len() >= pos + 4 + declared.unwrap_or(0) {
-                    break;
-                }
-            }
         }
     }
-    let pos = head_end.unwrap_or(0);
-    let head = String::from_utf8_lossy(&buf[..pos]).to_string();
-    let body = String::from_utf8_lossy(&buf[pos + 4.min(buf.len())..]).to_string();
-    Ok(Request {
-        route: parse_route(&head),
-        authorization: header_value(&head, "authorization"),
-        body,
-    })
 }
 
 fn find_head_end(buf: &[u8]) -> Option<usize> {

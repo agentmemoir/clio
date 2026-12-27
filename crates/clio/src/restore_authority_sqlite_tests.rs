@@ -26,8 +26,11 @@ use super::super::restore_authority_test_support::{
     Scratch, authority, build_sqlite_archive, clean_payload, deployment_salt, empty_key_store,
     journal_denying, key_store_with_slot, sqlite_file,
 };
+use super::sqlite_error;
 use clio_compliance::MemberFacts;
+use clio_types::ErrorCode;
 use std::collections::BTreeSet;
+use std::path::Path;
 
 #[test]
 fn an_archive_without_a_key_member_fails_closed() {
@@ -372,6 +375,32 @@ fn a_plaintext_dead_letter_of_a_denied_subject_refuses_the_archive() {
 }
 
 #[test]
+fn only_a_failure_of_the_member_content_is_corrupt() {
+    use rusqlite::ffi;
+    let code = |result| {
+        let error = rusqlite::Error::SqliteFailure(ffi::Error::new(result), None);
+        sqlite_error(Path::new("member.db"), "items", &error).code()
+    };
+    for host in [
+        ffi::SQLITE_IOERR,
+        ffi::SQLITE_FULL,
+        ffi::SQLITE_NOMEM,
+        ffi::SQLITE_CANTOPEN,
+        ffi::SQLITE_BUSY,
+    ] {
+        assert_eq!(code(host), ErrorCode::Internal, "{host}");
+    }
+    for content in [
+        ffi::SQLITE_ERROR,
+        ffi::SQLITE_CORRUPT,
+        ffi::SQLITE_NOTADB,
+        ffi::SQLITE_TOOBIG,
+    ] {
+        assert_eq!(code(content), ErrorCode::ArchiveCorrupt, "{content}");
+    }
+}
+
+#[test]
 fn a_payload_that_is_not_a_sqlite_database_is_refused() {
     let scratch = Scratch::new("payload-not-sqlite");
     let salt = deployment_salt(&scratch);
@@ -380,7 +409,8 @@ fn a_payload_that_is_not_a_sqlite_database_is_refused() {
     let key = empty_key_store(&scratch);
     let built = build_sqlite_archive(&scratch, &payload, Some(&key), Some(authority(&salt)), None);
 
-    assert!(classify_archive(&salt, &built.path, &built.manifest).is_err());
+    let refusal = classify_archive(&salt, &built.path, &built.manifest).expect_err("refused");
+    assert_eq!(refusal.code(), ErrorCode::ArchiveCorrupt, "{refusal}");
 }
 
 #[test]

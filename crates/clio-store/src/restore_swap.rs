@@ -29,12 +29,11 @@
 //!
 //! # The fixed order
 //!
-//! `close every connection`, `stage`, `verify`, `remove sidecars`, `rename`,
-//! `fsync`, `swap the key`. The restore takes the store's cross-process lock
-//! exclusively before all of it and releases it after the post-rename
-//! measurement, so no other process can open the store mid-swap. The sidecars
-//! are removed **before** the rename on
-//! purpose: SQLite replays a sidecar it finds beside a database, so a crash
+//! `close every connection`, `stage`, `verify`, `hold the key directory`,
+//! `remove sidecars`, `rename`, `fsync`, `swap the key`. The restore takes the
+//! store's cross-process lock exclusively before all of it and releases it
+//! after the post-rename measurement, so no other process can open the store
+//! mid-swap. The sidecars are removed **before** the rename on purpose: SQLite replays a sidecar it finds beside a database, so a crash
 //! between the two would otherwise leave the old log to be applied to the new
 //! file. A connection left open is the same hazard reached by another route,
 //! because SQLite resolves sidecar names rather than descriptors: the store
@@ -53,7 +52,7 @@
 //! accepts that risk rather than removing it.
 
 use crate::migrate::map_db_err;
-use crate::restore_key_swap::place_staged_key;
+use crate::restore_key_swap::KeyStoreHold;
 use crate::restore_payload_place::{hold_payload, misplaced_report, place_held_payload};
 use clio_types::{AmError, ErrorCode};
 use std::io::Read;
@@ -154,9 +153,9 @@ enum FaultPoint {
 /// # Errors
 /// The staged payload is not beside the target, another process holds the
 /// store's lock, this process still holds an open handle on a file being
-/// replaced, the staged payload is not a valid
-/// database, a sidecar cannot be removed, or the rename fails. Nothing is
-/// replaced on any of those paths.
+/// replaced, the staged payload is not a valid database, the hold on the key
+/// store's directory cannot be taken, a sidecar cannot be removed, or the
+/// rename fails. Nothing is replaced on any of those paths.
 ///
 /// A failure *after* the rename is reported through [`SwapReport::failed_step`]
 /// rather than returned, because by then the store really has been replaced and
@@ -200,6 +199,7 @@ fn swap_with_stop(request: &SwapRequest, stop: FaultPoint) -> Result<SwapReport,
     if let Some(key) = &request.key {
         refuse_not_a_key_store(&key.staged)?;
     }
+    let key_hold = request.key.as_ref().map(KeyStoreHold::take).transpose()?;
     let sidecars_removed = remove_sidecars(&request.target)?;
     #[cfg(test)]
     if stop == FaultPoint::AfterSidecars {
@@ -219,7 +219,7 @@ fn swap_with_stop(request: &SwapRequest, stop: FaultPoint) -> Result<SwapReport,
             failure,
         ));
     }
-    let (key_replaced, key_failure) = replace_key(request.key.as_ref());
+    let (key_replaced, key_failure) = replace_key(key_hold.as_ref());
     // The store has already been replaced, so a failure to measure it is
     // reported rather than returned. Returning it would discard the whole
     // report, and with it the pre-restore snapshot id, which is the operator's
@@ -417,11 +417,11 @@ fn canonical_parent(path: &Path) -> Result<PathBuf, AmError> {
 /// Replace the live key store with the staged one, reporting a failure instead
 /// of returning it: the database swap has already happened, so the outcome is
 /// a partial restore that the caller must report, never a plain error.
-fn replace_key(key: Option<&KeyPlacement>) -> (bool, Option<String>) {
+fn replace_key(key: Option<&KeyStoreHold>) -> (bool, Option<String>) {
     let Some(key) = key else {
         return (false, None);
     };
-    let report = place_staged_key(&key.staged, &key.destination);
+    let report = key.place();
     (report.replaced, report.failure)
 }
 

@@ -27,7 +27,7 @@ use crate::apply::apply_freshness::test_engine;
 use crate::apply::{ApplyEngine, ApplyOutcome, apply_mutation};
 use crate::apply_fixtures::fixture;
 use crate::copy_owner_fixtures::{STAMP, Subject};
-use crate::credential_fixtures::secret;
+use crate::credential_fixtures::unique_name;
 use crate::protocol::SyncMutation;
 use clio_store::shared_slot_test_support::on_shared_slot;
 use clio_store::{
@@ -57,7 +57,7 @@ pub(crate) struct Node<'a> {
 impl Node<'_> {
     /// `subject` in a new bank that has the key row `row` for it.
     pub(crate) fn bank(&self, subject: &str, row: OwnRow) -> Subject {
-        let bank = secret("bank");
+        let bank = unique_name("bank");
         if matches!(row, OwnRow::None) {
             (self.sql)(&on_shared_slot(&[&bank], subject));
         } else {

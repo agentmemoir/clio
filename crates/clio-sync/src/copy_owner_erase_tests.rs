@@ -28,7 +28,7 @@ use crate::apply::apply_freshness::test_engine;
 use crate::apply_fixtures::{edge, fixture, item, run_apply};
 use crate::client::client_tests::paired_key;
 use crate::copy_owner_fixtures::{CHANGES, STAMP, Subject, store_copy};
-use crate::credential_fixtures::secret;
+use crate::credential_fixtures::unique_name;
 use crate::protocol::{
     ENTITY_KIND_ASSOC, ENTITY_KIND_TRIPLE, SyncContent, decode_watermark, encode_cursor,
     encode_watermark, join_watermark_body,
@@ -189,7 +189,7 @@ fn an_erasure_drops_the_entity_of_every_push_watermark(
     sql: impl Fn(&str),
 ) {
     for on_shared in [true, false] {
-        let (bank, id) = (secret("bank"), secret("subject"));
+        let (bank, id) = (unique_name("bank"), unique_name("subject"));
         if on_shared {
             sql(&on_shared_slot(&[&bank], &id));
         }
