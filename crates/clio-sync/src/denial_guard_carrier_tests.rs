@@ -28,7 +28,7 @@ use crate::apply::apply_freshness::test_engine;
 use crate::apply_fixtures::item;
 use crate::bank_marker_fixtures::{Node, OwnRow, on_postgres, on_sqlite};
 use crate::copy_owner_fixtures::STAMP;
-use crate::credential_fixtures::secret;
+use crate::credential_fixtures::unique_name;
 use crate::denial::{DenialCarrier, denial_mutation};
 use crate::denial_carrier::record_carrier_proof;
 use crate::denial_fixtures::FakeDenial;
@@ -119,7 +119,7 @@ fn an_authority_without_a_fingerprint_records_nothing() {
 /// A pulled carrier stops the pull and records nothing until the operator trusts
 /// the peer. Once it is recorded, a pulled change of its subject stops the pull.
 fn a_pulled_carrier_needs_a_trusted_peer(node: &Node<'_>) {
-    let subject = secret("subject");
+    let subject = unique_name("subject");
     let covered = node.bank(&subject, OwnRow::Live);
     let bank = covered.bank.as_str();
     let carrier = DenialCarrier::new("request-1", &[bank]);

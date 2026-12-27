@@ -36,7 +36,7 @@
 //! - Request byte reading under those bounds (see `http_read`)
 //! - Origin validation (see `http_guard`)
 //! - Reading the credential store and resolving a presented secret (`http_auth`)
-//! - Slot counting and release (see `conn_pool`)
+//! - The connection caps, and slot counting and release (see `conn_pool`)
 //!
 //! ## Boundary
 //!
@@ -47,7 +47,7 @@
 //! Keep this module focused on the Streamable HTTP transport.
 
 pub use self::http_start_guard::has_credential_source;
-use crate::conn_pool::{ConnPool, PoolFull, charged_address};
+use crate::conn_pool::new_pool;
 use crate::http::http_start_guard::{BindRefusal, bind_refusal, serves_untrusted_network};
 use crate::http_auth::CredentialStore;
 use crate::http_auth_throttle::AuthThrottle;
@@ -57,6 +57,7 @@ use crate::http_post::{PostBody, PostContext, PostRoute, scoped_state};
 use crate::http_read::{ReadBound, read_body, read_head};
 use crate::protocol::McpHandler;
 use crate::runtime::McpState;
+use clio_sync::conn_pool::{PoolFull, charged_address};
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -215,7 +216,7 @@ where
     let mut handler = McpHandler::new(state);
     handler.set_network_trusted(!serves_untrusted_network(&cfg));
     let handler = Arc::new(handler);
-    let pool = Arc::new(ConnPool::default());
+    let pool = new_pool();
     let throttle = Arc::new(AuthThrottle::default());
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
@@ -261,7 +262,7 @@ where
 /// just drop the connection.
 fn refuse_over_cap(stream: &mut TcpStream, full: PoolFull) {
     let _ = stream.set_write_timeout(Some(REFUSAL_WRITE_SLICE));
-    let _ = write_simple(stream, 503, &full.message());
+    let _ = write_simple(stream, 503, &format!("{full}; retry later"));
 }
 
 fn handle_conn<P>(

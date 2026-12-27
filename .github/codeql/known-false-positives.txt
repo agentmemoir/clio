@@ -12,5 +12,6 @@ rust/hard-coded-cryptographic-value crates/clio-store/src/belief_store.rs
 rust/hard-coded-cryptographic-value crates/clio-store/src/erase_hash.rs
 rust/hard-coded-cryptographic-value crates/clio-store/src/item_persist.rs
 rust/hard-coded-cryptographic-value crates/clio-store/src/persona_store.rs
+rust/hard-coded-cryptographic-value crates/clio-store/src/push_watermark.rs
 rust/hard-coded-cryptographic-value crates/clio-sync/src/keyed_roles.rs
 rust/hard-coded-cryptographic-value crates/clio-sync/src/protocol.rs

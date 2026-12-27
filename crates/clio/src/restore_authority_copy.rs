@@ -109,7 +109,7 @@ fn copy_unescape(value: &[u8]) -> Result<String, ClassifyRefusal> {
     }
     String::from_utf8(out).map_err(|error| {
         ClassifyRefusal::Io(AmError::new(
-            ErrorCode::Internal,
+            ErrorCode::ArchiveCorrupt,
             format!("a dump table value is not UTF-8: {error}"),
         ))
     })

@@ -5,10 +5,11 @@
 //!
 //! This module is responsible for the test fixtures shared by the sync
 //! credential suites: a scratch store file that removes itself, record
-//! builders, and generated (never pinned) secrets.
+//! builders, generated (never pinned) secrets, and unique names.
 //!
 //! ## Owns
 //! - `Scratch`: one unique store path per call, removed on drop
+//! - `unique_name`: a bank, subject or other name that is no credential
 //! - `record`: the one record shape and the one secret generator
 //!   the credential tests build from
 //! - `record_as`: the same record under an explicit actor, for the suites that
@@ -41,7 +42,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Store files written so far in this test binary, so no two tests share one.
+/// Names made so far in this test binary, so no two tests share one.
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// One scratch store file, removed on drop of the guard.
@@ -52,15 +53,7 @@ pub(crate) struct Scratch {
 impl Scratch {
     /// A unique scratch path for `name`; nothing is written yet.
     pub(crate) fn new(name: &str) -> Self {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "am-sync-cred-{name}-{}-{nanos}-{sequence}.json",
-            std::process::id()
-        ));
+        let path = std::env::temp_dir().join(format!("am-sync-cred-{}.json", unique_name(name)));
         Self { path }
     }
 
@@ -131,6 +124,18 @@ pub(crate) fn scoped_store(name: &str, secret: &str, banks: &[&str]) -> Scratch 
     let scratch = Scratch::new(name);
     scratch.write(&[record("scoped-client", secret, banks)]);
     scratch
+}
+
+/// A name that is no credential: a bank, a subject, a marker. It has its own
+/// generator, because `CodeQL` reads the result of a call named like a secret as
+/// sensitive data.
+pub(crate) fn unique_name(tag: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    format!("{tag}-{}-{nanos}-{sequence}", std::process::id())
 }
 
 /// A secret the test generates itself, so no fixture pins one.

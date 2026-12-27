@@ -309,7 +309,7 @@ clio backup verify <id>
 The verify reports a digest per member and `consistency:"point-in-time"`. When every member passes, it also runs the check of the [guarded restore](#guarded-restore-drill) on the archive and reports the result as `restore_guard`:
 
 - `pass`: the restore guard accepts what the archive carries.
-- `refused`: a restore refuses the archive, because it has a member the guard cannot classify, or because it carries a usable key of a denied subject. The verify fails with exit code 1, and `reason` holds the reason the restore gives.
+- `refused`: a restore refuses the archive, because it has a member the guard cannot classify or cannot read (`reason` then names the content, for example a value that is not text), or because it carries a usable key of a denied subject. The verify fails with exit code 1, and `reason` holds the reason the restore gives.
 - `not_checked`: the guard could not compare the members on this host, for example because the erasure journal is missing or the archive records no erasure authority. The verify keeps the result of its other checks. A restore on this host can refuse the archive, so read `reason` before you depend on it.
 
 The denials are those the erasure journal holds when the verify runs. An erasure after that can change a `pass` to `refused`. The verify does not check the restore target or the custody record, and it creates no journal and no salt.

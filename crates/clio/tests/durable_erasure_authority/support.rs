@@ -53,9 +53,11 @@ pub const CONTROL_SUBJECT: &str = "subject-control";
 /// The denied subject's only item.
 pub const DENIED_ITEM: &str = "item-denied";
 
-/// The deployment salt every scenario hashes subject identities with.
+/// The deployment salt every scenario hashes subject identities with: made at
+/// run time, and the same for every call in one test process.
 pub fn salt() -> Vec<u8> {
-    b"durable-erasure-authority-salt-v1".to_vec()
+    static SALT: std::sync::LazyLock<[u8; 32]> = std::sync::LazyLock::new(rand::random);
+    SALT.to_vec()
 }
 
 /// The deployment-wide identity of `subject` under [`salt`], as both the

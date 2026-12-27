@@ -5,7 +5,8 @@
 //!
 //! This module is responsible for the sync server's connection lifecycle: the
 //! non-blocking accept loop with its 50 ms `WouldBlock` sleep, bounded pool
-//! slot acquisition with a readable 503 refusal above the cap, the total
+//! slot acquisition with a readable 503 refusal above a cap, the read order
+//! (head, then credential, then body), the total
 //! request deadline (default [`DEFAULT_REQUEST_DEADLINE_SECS`], deployment
 //! raise/lower knob `SyncServerOptions::deadline_secs`), and the refusal
 //! writers that map read-bound failures to statuses (413 oversize head/body,
@@ -14,6 +15,7 @@
 //! ## Owns
 //! - The accept loop (`serve_loop`), per-connection handling, and the pool
 //!   slot hand-off (one worker thread per accepted connection)
+//! - Which peer addresses the per-address connection cap counts
 //! - Refusal status mapping and wording: 413 head/body cap, 408 deadline,
 //!   503 connection limit; refusal messages name the bound and its value
 //! - The response writers shared with the route handlers (`write_json`,
@@ -23,7 +25,7 @@
 //!
 //! ## Does not own
 //! - The bound constants and their in-loop enforcement (`http`)
-//! - The pool accounting and cap value (`conn_pool`)
+//! - The pool accounting and cap values (`conn_pool`)
 //! - Route semantics: push/pull/status handlers and auth of banks (`server`)
 //! - The request's credential check is enforced here but resolution lives in
 //!   `credential` and the material in `ServeOptions` (`server`)
@@ -48,7 +50,7 @@
 //!
 //! # Why the write side is shut down
 //!
-//! Every response here is written and then the socket is dropped, and for two
+//! Every response here is written and then the socket is dropped, and for some
 //! refusal paths — the connection cap and the head cap — the request was never
 //! fully read, so the peer's bytes are still sitting unread in the receive
 //! queue. Closing a socket in that state is an *abortive* close: RFC 9293
@@ -70,17 +72,23 @@
 //! the close back into a graceful one. Measured on this host over 20 repetitions
 //! of a request-then-refuse exchange: a bare close delivered the body 10 times
 //! out of 20, and a write-side shutdown delivered it 20 times out of 20.
+//!
+//! A request refused on its head runs on its own worker, not in the accept loop,
+//! and its peer may still be sending a body. That path also discards what
+//! arrives for a short bounded time (`refuse_unread`), so the peer finishes its
+//! send and reads the refusal.
 
-use crate::conn_pool::{ConnectionPool, MAX_CONNECTIONS};
+use crate::conn_pool::{ConnectionPool, PoolFull, PoolSlot, charged_address};
 use crate::credential::authorize_current_request;
 use crate::http::{
-    BODY_CAP_BYTES, HEAD_CAP_BYTES, READ_SLICE, ReadRequestError, Route, io_read, read_request,
+    BODY_CAP_BYTES, HEAD_CAP_BYTES, READ_SLICE, ReadRequestError, Route, io_read, read_body,
+    read_head,
 };
 use crate::server::{ServeOptions, handle_pull, handle_push, handle_status};
 use crate::tls::{Conn, accept};
 use clio_types::{AmError, ErrorCode};
-use std::io::Write;
-use std::net::{TcpListener, TcpStream};
+use std::io::{ErrorKind, Read, Write};
+use std::net::{IpAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -97,6 +105,9 @@ pub(crate) const DEFAULT_REQUEST_DEADLINE_SECS: u64 = 30;
 /// its own bound.
 const REFUSAL_WRITE_SLICE: Duration = Duration::from_secs(2);
 
+/// Longest a worker keeps discarding what a peer refused on its head still sends.
+const REFUSAL_LINGER: Duration = Duration::from_secs(1);
+
 /// Shared accept-loop context: the listener, stop flag, serve options, TTL,
 /// and the bounded connection pool.
 pub(crate) struct ServeContext {
@@ -111,7 +122,7 @@ pub(crate) struct ServeContext {
     /// When serving started (TTL anchor).
     pub(crate) started: Instant,
     /// Bounded connection pool; a full pool refuses with 503.
-    pub(crate) pool: Arc<ConnectionPool>,
+    pub(crate) pool: ConnectionPool,
 }
 
 /// Refusal body: `ok: false` with a code string and a message that names the
@@ -138,29 +149,34 @@ fn deadline_message(secs: u64) -> String {
     format!("request deadline exceeded ({secs} s per request)")
 }
 
-fn connection_limit_message() -> String {
-    format!("connection limit reached ({MAX_CONNECTIONS})")
+/// Take a slot for a connection from `peer`. A loopback peer (a reverse proxy or
+/// port forward on this machine) may stand for many clients, so only the total
+/// cap counts it.
+fn take_slot(pool: &ConnectionPool, peer: IpAddr) -> Result<PoolSlot, PoolFull> {
+    let counted = (!peer.to_canonical().is_loopback()).then(|| charged_address(peer));
+    pool.try_acquire_for(counted)
 }
 
-/// Refuse a connection accepted above the connection cap with a readable 503
+/// Refuse a connection accepted above a connection cap with a readable 503
 /// and close. This runs in the accept loop, before any per-connection write
 /// timeout exists, so the write is bounded here: a peer that never reads its
 /// refusal must not stall accepting. The refusal is best-effort by decision —
 /// a failed timeout setup or a failed write just drops the connection — so
 /// both results are deliberately discarded.
-fn refuse_over_cap(stream: TcpStream) -> Result<(), AmError> {
+fn refuse_over_cap(stream: TcpStream, full: PoolFull) -> Result<(), AmError> {
     let _ = stream.set_write_timeout(Some(REFUSAL_WRITE_SLICE));
     write_json(
         Conn::Plain(stream),
         503,
-        &refusal_body("service_unavailable", &connection_limit_message()),
+        &refusal_body("service_unavailable", &full.to_string()),
     )
 }
 
 /// Accept loop: non-blocking accept with a 50 ms `WouldBlock` sleep; the stop
 /// flag is polled at the top of every iteration. Each accepted connection
-/// takes one pool slot and runs on its own worker thread; when the pool is
-/// full the connection is refused with a readable 503 and closed.
+/// takes one pool slot and runs on its own worker thread; when the pool or the
+/// peer address's share of it is full the connection is refused with a readable
+/// 503 and closed.
 pub(crate) fn serve_loop(ctx: &ServeContext) {
     loop {
         if ctx.stop.load(Ordering::SeqCst)
@@ -169,7 +185,7 @@ pub(crate) fn serve_loop(ctx: &ServeContext) {
             return;
         }
         match ctx.listener.accept() {
-            Ok((stream, _)) => {
+            Ok((stream, peer)) => {
                 // The accepted stream inherits the listener's non-blocking
                 // mode on some platforms; every read below relies on blocking
                 // behavior with timeouts, so this setup failure is a broken
@@ -177,8 +193,8 @@ pub(crate) fn serve_loop(ctx: &ServeContext) {
                 stream
                     .set_nonblocking(false)
                     .expect("accepted stream must return to blocking mode");
-                match ctx.pool.try_acquire() {
-                    Some(slot) => {
+                match take_slot(&ctx.pool, peer.ip()) {
+                    Ok(slot) => {
                         let options = Arc::clone(&ctx.options);
                         std::thread::Builder::new()
                             .name("clio-sync-conn".into())
@@ -190,9 +206,9 @@ pub(crate) fn serve_loop(ctx: &ServeContext) {
                     }
                     // A TLS peer cannot read a plain refusal, and a handshake
                     // here would stall the accept loop, so it is closed unanswered.
-                    None if ctx.options.tls.is_some() => drop(stream),
-                    None => {
-                        let _ = refuse_over_cap(stream);
+                    Err(_) if ctx.options.tls.is_some() => drop(stream),
+                    Err(full) => {
+                        let _ = refuse_over_cap(stream, full);
                     }
                 }
             }
@@ -223,81 +239,96 @@ fn handle_connection(options: &ServeOptions, stream: TcpStream) -> Result<(), Am
         Some(config) => accept(config, stream, deadline)
             .map_err(|_| AmError::new(ErrorCode::Internal, "sync TLS handshake failed"))?,
     };
-    let request = match read_request(&mut stream, deadline) {
-        Ok(request) => request,
-        Err(ReadRequestError::OversizeHead) => {
-            return write_json(
-                stream,
-                413,
-                &refusal_body("payload_too_large", &head_cap_message()),
-            );
-        }
-        Err(ReadRequestError::OversizeBody) => {
-            return write_json(
-                stream,
-                413,
-                &refusal_body("payload_too_large", &body_cap_message()),
-            );
-        }
-        Err(ReadRequestError::Malformed) => {
-            return write_json(
-                stream,
-                400,
-                &refusal_body("bad_request", "malformed request head"),
-            );
-        }
-        Err(ReadRequestError::Deadline) => {
-            return write_json(
-                stream,
-                408,
-                &refusal_body("request_timeout", &deadline_message(options.deadline_secs)),
-            );
-        }
-        // Pure I/O errors close the connection silently, as before the
-        // bounds existed: there is no meaningful response to send.
-        Err(ReadRequestError::Io(e)) => return Err(io_read(e)),
+    let head = match read_head(&mut stream, deadline) {
+        Ok(head) => head,
+        Err(e) => return refuse_read(options, stream, e),
     };
-    // One deadline check, here: receiving is bounded by the loop in
-    // `read_request`, and this catches a request whose read finished so close
-    // to the deadline that the work has already spent. There is deliberately no
-    // check after the handler runs — a push whose apply overruns finishes and
-    // is answered with its normal acknowledgement, not refused after the fact.
-    if Instant::now() >= deadline {
-        return write_json(
-            stream,
-            408,
-            &refusal_body("request_timeout", &deadline_message(options.deadline_secs)),
-        );
-    }
-    let Some(route) = request.route else {
-        return write_json(
+    let Some(route) = head.route else {
+        return refuse_unread(
             stream,
             404,
             &serde_json::json!({ "ok": false, "code": "not_found", "message": "unknown route" }),
         );
     };
-    // Credentials are resolved here, after route resolution and before
-    // dispatch: the store is read as it is now, and the handlers read the
-    // scope this request was bound to. No other path reaches a handler.
-    let auth = match authorize_current_request(
+    // Credentials are resolved here, after route resolution and before the body
+    // is read: the store is read as it is now, and the handlers read the scope
+    // this request was bound to. No other path reaches a handler, and a peer
+    // without a credential never makes the server buffer a body.
+    let Ok(auth) = authorize_current_request(
         options.token_file.as_deref(),
         options.dev_mode,
-        request.authorization.as_deref(),
-    ) {
-        Ok(auth) => auth,
-        Err(_status) => {
-            return write_json(
-                stream,
-                401,
-                &serde_json::json!({ "ok": false, "code": "forbidden", "message": "unauthorized" }),
-            );
-        }
+        head.authorization.as_deref(),
+    ) else {
+        return refuse_unread(
+            stream,
+            401,
+            &serde_json::json!({ "ok": false, "code": "forbidden", "message": "unauthorized" }),
+        );
     };
+    let body = match read_body(&mut stream, head, deadline) {
+        Ok(body) => body,
+        Err(e) => return refuse_read(options, stream, e),
+    };
+    // One deadline check, here: receiving is bounded by the loop in `http`, and
+    // this catches a request whose read finished so close to the deadline that
+    // the work has already spent. There is deliberately no check after the
+    // handler runs — a push whose apply overruns finishes and is answered with
+    // its normal acknowledgement, not refused after the fact.
+    if Instant::now() >= deadline {
+        return refuse_read(options, stream, ReadRequestError::Deadline);
+    }
     match route {
-        Route::Push => handle_push(options, stream, &request.body, &auth),
-        Route::Pull => handle_pull(options, stream, &request.body, &auth),
+        Route::Push => handle_push(options, stream, &body, &auth),
+        Route::Pull => handle_pull(options, stream, &body, &auth),
         Route::Status => handle_status(options, stream, &auth),
     }
+}
+
+/// Answer a request whose head or body could not be read.
+fn refuse_read(
+    options: &ServeOptions,
+    stream: Conn,
+    error: ReadRequestError,
+) -> Result<(), AmError> {
+    let (status, code, message) = match error {
+        ReadRequestError::OversizeHead => (413, "payload_too_large", head_cap_message()),
+        ReadRequestError::OversizeBody => (413, "payload_too_large", body_cap_message()),
+        ReadRequestError::Malformed => (400, "bad_request", "malformed request head".to_owned()),
+        ReadRequestError::Deadline => (
+            408,
+            "request_timeout",
+            deadline_message(options.deadline_secs),
+        ),
+        // Pure I/O errors close the connection silently, as before the
+        // bounds existed: there is no meaningful response to send.
+        ReadRequestError::Io(e) => return Err(io_read(e)),
+    };
+    write_json(stream, status, &refusal_body(code, &message))
+}
+
+/// Refuse a request on its head alone, then discard what the peer is still
+/// sending for at most `REFUSAL_LINGER` and `BODY_CAP_BYTES`. A client sends its
+/// whole body before it reads the answer, and a close with unread bytes resets
+/// the connection, so without this its send would fail and the refusal be lost.
+fn refuse_unread(mut stream: Conn, status: u16, body: &serde_json::Value) -> Result<(), AmError> {
+    respond(&mut stream, status, body)?;
+    let until = Instant::now() + REFUSAL_LINGER;
+    let mut chunk = [0u8; 8192];
+    let mut left = BODY_CAP_BYTES;
+    while left > 0 {
+        let wait = until.saturating_duration_since(Instant::now());
+        if wait.is_zero() || stream.set_read_timeout(Some(wait)).is_err() {
+            break;
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => left = left.saturating_sub(n),
+            // A TLS stream also answers this for a record that is not complete.
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+            Err(_) => break,
+        }
+    }
+    Ok(())
 }
 
 /// Write one JSON response with a `Connection: close` head.
@@ -311,6 +342,11 @@ pub(crate) fn write_json(
     status: u16,
     body: &serde_json::Value,
 ) -> Result<(), AmError> {
+    respond(&mut stream, status, body)
+}
+
+/// [`write_json`] on a stream the caller keeps.
+fn respond(stream: &mut Conn, status: u16, body: &serde_json::Value) -> Result<(), AmError> {
     // Serializing a `serde_json::Value` cannot fail.
     let payload = serde_json::to_vec(body).expect("serialize response");
     let status_text = if status == 200 { "OK" } else { "Error" };
