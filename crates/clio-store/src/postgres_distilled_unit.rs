@@ -185,19 +185,6 @@ pub(crate) fn select_bank() -> String {
     format!("SELECT {SELECT_COLS} FROM distilled_units WHERE bank_id = $1 ORDER BY item_id")
 }
 
-/// List one bank's records ordered by unit id (deterministic). Transaction
-/// variant: a `postgres::Transaction` does not deref to the client, so the
-/// cascade reads its rows through the open transaction.
-pub(crate) fn list_tx(
-    tx: &mut postgres::Transaction<'_>,
-    bank_id: &str,
-) -> Result<Vec<DistilledUnitRecord>, AmError> {
-    let rows = tx
-        .query(&select_bank(), &[&bank_id])
-        .am("distilled unit list tx pg")?;
-    rows.iter().map(map_row).collect()
-}
-
 /// List one bank's records ordered by unit id (deterministic).
 pub(crate) fn list(
     client: &mut Client,

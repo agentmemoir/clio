@@ -27,6 +27,7 @@
 //! Keep this module focused on SQLite derivation-record persistence.
 
 use crate::distilled_evidence::{decode_evidence, encode_evidence};
+use crate::distilled_referrer_rows::units_claiming_sqlite;
 use crate::distilled_referrers::removed_detail;
 use crate::distilled_revision::{revision_prior_id, snapshot_projection, validate_revision};
 use crate::distilled_unit::{
@@ -400,10 +401,7 @@ pub(crate) fn cascade_source_removed_tx(
     discarded_at: &str,
     actor: &str,
 ) -> Result<(), AmError> {
-    for mut record in list(bank_id, tx)? {
-        if !record.claim_ids().contains(removed_id) {
-            continue;
-        }
+    for mut record in units_claiming_sqlite(tx, bank_id, removed_id)? {
         let claim_before = record.claim_ids().len();
         record.source_ids.retain(|id| id != removed_id);
         // The current revision's evidence list follows the claim set: a source

@@ -163,7 +163,7 @@ async fn blocking_adapter_memtree_round_trip() {
         created_at: "100".into(),
         updated_at: "100".into(),
     };
-    async_store.upsert_memtree_node(node).await.unwrap();
+    async_store.upsert_memtree_node(node, 0).await.unwrap();
     let got = async_store
         .get_memtree_node("b".into(), "mt1".into())
         .await

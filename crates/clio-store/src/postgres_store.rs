@@ -247,11 +247,14 @@ impl Store for PostgresStore {
     fn upsert_memtree_node(
         &self,
         node: &crate::memtree_model::MemTreeNodeRecord,
-    ) -> Result<(), AmError> {
+        seen_erasures: i64,
+    ) -> Result<bool, AmError> {
         let kms = self.kms();
         let mut node = node.clone();
         node.summary_gist = seal_gist(kms.as_ref(), &node)?;
-        self.with_client(|client| crate::postgres_memtree::upsert(client, &node))
+        self.with_client(|client| {
+            crate::memtree_erasures::upsert_postgres(client, &node, seen_erasures)
+        })
     }
 
     fn get_memtree_node(

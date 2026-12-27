@@ -21,7 +21,7 @@
 //! Keep this module focused on MemTree types and read-side bank tree access.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Default max children per internal node (MemForest-aligned).
@@ -114,6 +114,16 @@ pub struct BankMemTree {
     /// durable write of their new `parent_id`; emptied at the start of every
     /// attach, so it holds at most one attach's moves.
     pub(crate) reparented: Vec<String>,
+    /// Both halves of every split since the maintenance hook last took this set.
+    /// Each lost its summary, and an ancestor chain does not name the half the new
+    /// leaf is not in. A write path can attach before the hook runs, so attaches
+    /// add up here.
+    pub(crate) split: HashSet<String>,
+    /// The count of erasures of the bank the placed items were last checked
+    /// against; `None` before the first check.
+    pub(crate) seen_erasures: Option<i64>,
+    /// Items placed since that check: one of them can have been erased before it.
+    pub(crate) unchecked: HashSet<String>,
     pub(crate) seq: AtomicU64,
 }
 
@@ -128,6 +138,9 @@ impl BankMemTree {
             nodes: HashMap::new(),
             placement: HashMap::new(),
             reparented: Vec::new(),
+            split: HashSet::new(),
+            seen_erasures: None,
+            unchecked: HashSet::new(),
             seq: AtomicU64::new(1),
         }
     }

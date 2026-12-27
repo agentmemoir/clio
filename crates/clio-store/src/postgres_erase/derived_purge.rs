@@ -104,20 +104,20 @@ pub(crate) fn purge_bank(
         let edges = delete_item_edges(tx, bank_id, &row.item_id)?;
         out.edges += edges.len();
         sync.add(bank_id, KIND_ASSOC, edges);
-        out.memtree += purge_memtree(tx, bank_id, &row.item_id)?;
         let purged = purge_item_triples(tx, bank_id, &row.item_id)?;
         out.triples += purged.rows;
         sync.add(bank_id, KIND_TRIPLE, purged.ids);
     }
     for item_id in &derived {
-        let (v, e, m, t) = purge_derived_item(tx, bank_id, item_id)?;
+        let (v, e, t) = purge_derived_item(tx, bank_id, item_id)?;
         out.vectors += v;
         out.edges += e.len();
         sync.add(bank_id, KIND_ASSOC, e);
-        out.memtree += m;
         out.triples += t.rows;
         sync.add(bank_id, KIND_TRIPLE, t.ids);
     }
+    let cleared: Vec<&String> = erased_ids.iter().chain(&derived).collect();
+    out.memtree = crate::memtree_erasures::purge_postgres(tx, bank_id, &cleared)?;
     let subject_id = sync.subject_id.clone();
     let beliefs = purge_beliefs(tx, bank_id, &subject_id)?;
     sync.add(bank_id, KIND_BELIEF, beliefs);
@@ -214,58 +214,12 @@ fn purge_beliefs(
     Ok(ids)
 }
 
-/// Delete the subject's MemTree leaf nodes and dirty their ancestor chain.
-fn purge_memtree(
-    tx: &mut postgres::Transaction<'_>,
-    bank_id: &str,
-    item_id: &str,
-) -> Result<usize, AmError> {
-    let Some(row) = tx
-        .query_opt(
-            "SELECT id, parent_id FROM memtree_nodes WHERE bank_id = $1 AND item_id = $2",
-            &[&bank_id, &item_id],
-        )
-        .am("erase memtree leaf")?
-    else {
-        return Ok(0);
-    };
-    let node_id: String = row.get(0);
-    let mut parent: Option<String> = row.get(1);
-    tx.execute("DELETE FROM memtree_nodes WHERE id = $1", &[&node_id])
-        .am("erase memtree delete")?;
-    let mut purged = 1usize;
-    let mut hops = 0usize;
-    while let Some(pid) = parent.take() {
-        hops += 1;
-        if hops > 64 {
-            break;
-        }
-        let updated = tx
-            .execute(
-                "UPDATE memtree_nodes SET dirty = 1, summary_gist = NULL,
-                        generation = generation + 1
-                 WHERE id = $1 AND bank_id = $2",
-                &[&pid, &bank_id],
-            )
-            .am("erase memtree dirty")?;
-        if updated == 0 {
-            break;
-        }
-        purged += updated.try_into().unwrap_or(0usize);
-        parent = tx
-            .query_opt("SELECT parent_id FROM memtree_nodes WHERE id = $1", &[&pid])
-            .am("erase memtree parent")?
-            .and_then(|r| r.get::<_, Option<String>>(0));
-    }
-    Ok(purged)
-}
-
 /// Purge a derived item's index rows, its SPO triple rows, and its sealed content.
 fn purge_derived_item(
     tx: &mut postgres::Transaction<'_>,
     bank_id: &str,
     item_id: &str,
-) -> Result<(usize, Vec<String>, usize, PurgedTriples), AmError> {
+) -> Result<(usize, Vec<String>, PurgedTriples), AmError> {
     // The item row is locked before its index row, as in an item update.
     tx.execute(
         "UPDATE items SET content_tsv = NULL, content_ciphertext = NULL
@@ -287,9 +241,8 @@ fn purge_derived_item(
     )
     .am("erase derived outbox")?;
     let edges = delete_item_edges(tx, bank_id, item_id)?;
-    let memtree = purge_memtree(tx, bank_id, item_id)?;
     let triples = purge_item_triples(tx, bank_id, item_id)?;
-    Ok((vectors, edges, memtree, triples))
+    Ok((vectors, edges, triples))
 }
 
 #[cfg(test)]

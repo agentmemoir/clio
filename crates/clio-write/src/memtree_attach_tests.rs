@@ -9,6 +9,7 @@
 //! ## Owns
 //! - The children a split re-parents, and the two halves a new root takes
 //! - That those moves belong to one attach and the next attach forgets them
+//! - That a split node drops the summary of the children it no longer holds
 //!
 //! ## Does not own
 //! - The rows those moves become (`memtree_hook_tests`)
@@ -155,4 +156,25 @@ fn a_split_that_grows_the_root_records_both_halves() {
             "the child the split moved, {child}, is pending"
         );
     }
+}
+
+/// The summary was built from the children that moved, and dropping one of them
+/// later clears only the nodes above it.
+#[test]
+fn a_split_node_drops_its_summary() {
+    let mut tree = tree_of(&["a", "b", "c"]);
+    let root_id = tree.root_id().expect("a root").to_owned();
+    let root = tree.nodes.get_mut(&root_id).expect("root");
+    root.summary_gist = Some("a | b | c".into());
+    let generation = root.generation;
+
+    tree.attach_leaf(leaf("d", "40")).expect("attach d");
+
+    let split = tree.get(&root_id).expect("the split node stays");
+    assert_ne!(tree.root_id(), Some(root_id.as_str()), "the root split");
+    assert_eq!(split.summary_gist, None);
+    assert!(
+        split.generation > generation,
+        "a running refresh is refused"
+    );
 }
