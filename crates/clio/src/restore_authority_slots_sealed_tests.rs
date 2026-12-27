@@ -21,9 +21,10 @@
 //!
 //! Test-only. Never compiled into production builds.
 
+use super::super::restore_authority_sqlite::{DEAD_LETTER_TABLE, JOURNAL_TABLE, OWNER_COLUMN};
 use super::super::restore_authority_test_support::Scratch;
 use super::restore_authority_slots_tests::{Contents, OF_A, OF_B, SHARED_IN_B, assert_verdicts};
-use super::{SEALED_COLUMNS, sealed_slot};
+use super::sealed_slot;
 use clio_compliance::AuthorityRefusal;
 
 const DENIED: Result<(), AuthorityRefusal> = Err(AuthorityRefusal::DeniedSubject);
@@ -71,24 +72,42 @@ fn a_change_that_names_no_subject_is_refused_in_its_bank() {
     assert_verdicts(letter("{}"), &[(OF_A, Ok(()))]);
 }
 
-/// Every sealed column of a table of the store that has a subject is read.
+/// A sealed value of a table without a subject column can be all the archive holds of
+/// a subject. Its slot names the bank and the subject, so a denial of that pair
+/// refuses an archive without a key member, and a denial of another bank does not.
 #[test]
-fn the_sealed_columns_exist_in_the_store() {
+fn sealed_content_alone_counts_for_the_pair_its_slot_names() {
+    for table in ["sync_mutations", "triples"] {
+        let contents = Contents {
+            keyless: true,
+            slot_table: None,
+            sealed_alone: Some((table, "a")),
+            ..Contents::default()
+        };
+        let refused = Err(AuthorityRefusal::UnprovenReference);
+        assert_verdicts(contents, &[(OF_A, refused), (OF_B, Ok(()))]);
+    }
+}
+
+/// The two tables this check reads as sync copies are every table of the store
+/// with an owner column.
+#[test]
+fn every_table_with_an_owner_column_is_read_as_a_sync_copy() {
     let kms = std::sync::Arc::new(clio_store::LocalDevKms::new());
-    let scratch = Scratch::new("sealed-columns");
+    let scratch = Scratch::new("owner-columns");
     let path = scratch.join("store.db");
     drop(clio_store::SqliteStore::open(&path, kms).expect("store"));
     let connection = rusqlite::Connection::open(&path).expect("open");
-    for (table, column) in SEALED_COLUMNS {
-        let found: bool = connection
-            .query_row(
-                "SELECT COUNT(*) = 1 FROM pragma_table_info(?1) WHERE name = ?2",
-                [table, column],
-                |row| row.get(0),
-            )
-            .expect("read the columns");
-        assert!(found, "{table}.{column}");
-    }
+    let tables: String = connection
+        .query_row(
+            "SELECT group_concat(name) FROM (SELECT m.name AS name
+             FROM sqlite_master AS m, pragma_table_info(m.name) AS c
+             WHERE m.type = 'table' AND c.name = ?1 ORDER BY m.name)",
+            [OWNER_COLUMN],
+            |row| row.get(0),
+        )
+        .expect("read the tables");
+    assert_eq!(tables, format!("{DEAD_LETTER_TABLE},{JOURNAL_TABLE}"));
 }
 
 #[test]

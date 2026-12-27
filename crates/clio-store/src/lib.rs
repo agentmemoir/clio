@@ -97,7 +97,9 @@ mod erase_key;
 mod erase_ledger;
 mod erase_notes;
 mod erase_sync_copies;
-pub use erase_sync_copies::{ERASED_SYNC_PAYLOAD, dead_letter_subjects, owner_unknown};
+pub use erase_sync_copies::{
+    ERASED_SYNC_PAYLOAD, OWNERLESS_KINDS, dead_letter_subjects, owner_unknown,
+};
 mod erased_row_guard;
 mod erasure_denial;
 mod erasure_plan;
@@ -186,6 +188,7 @@ mod schema_converge;
 mod schema_reshape;
 mod sealed_copies;
 mod slot_move;
+pub use slot_move::subject_sealed_columns;
 mod snapshot_keys;
 mod snapshot_slots;
 mod space_reconcile;

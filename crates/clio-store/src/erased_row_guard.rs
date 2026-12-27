@@ -63,7 +63,7 @@ pub(crate) fn holds_live_item_sqlite(
     {
         return Err(shredded_subject_err(&subject));
     }
-    refuse_purged_content(content.as_deref())?;
+    refuse_purged_content(item_id, content.as_deref())?;
     Ok(true)
 }
 
@@ -100,10 +100,14 @@ pub(crate) fn holds_live_item_postgres(
     let Some(row) = row else {
         return Ok(false);
     };
-    refuse_purged_content(row.get(0))?;
+    refuse_purged_content(item_id, row.get(0))?;
     Ok(true)
 }
 
 #[cfg(test)]
 #[path = "erased_row_guard_tests.rs"]
 mod erased_row_guard_tests;
+
+#[cfg(test)]
+#[path = "erased_row_guard_race_tests.rs"]
+mod erased_row_guard_race_tests;

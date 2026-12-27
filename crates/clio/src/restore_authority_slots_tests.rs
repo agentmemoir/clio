@@ -76,6 +76,9 @@ pub(super) struct Contents {
     /// A dead letter with an owner that names items alone: the bank that keeps it,
     /// and the readable content of its item change.
     pub(super) unnamed_letter: Option<(&'static str, &'static str)>,
+    /// A value sealed under the own slot of a bank: its table, which has no
+    /// subject column, and the bank.
+    pub(super) sealed_alone: Option<(&'static str, &'static str)>,
 }
 
 impl Default for Contents {
@@ -94,6 +97,7 @@ impl Default for Contents {
             slot_table: Some(&["bank_id", "subject_id", "slot"]),
             sealed_shared: &[],
             unnamed_letter: None,
+            sealed_alone: None,
         }
     }
 }
@@ -117,9 +121,16 @@ fn row(cells: &[Option<&str>]) -> Row {
 impl Contents {
     /// The payload tables.
     fn tables(&self) -> Vec<Table> {
-        let sealed = format!(
-            r#"{{"subject_id":"{SUBJECT}","key_version":1,"nonce_b64":"AAAA","ciphertext_b64":"AAAA"}}"#
-        );
+        let sealed_under = |slot: &str| {
+            format!(
+                r#"{{"subject_id":"{slot}","key_version":1,"nonce_b64":"AAAA","ciphertext_b64":"AAAA"}}"#
+            )
+        };
+        let sealed = sealed_under(SUBJECT);
+        let alone = |wanted| {
+            let found = self.sealed_alone.filter(|(table, _)| *table == wanted);
+            found.map(|(_, bank)| (bank, sealed_under(&own_slot(bank))))
+        };
         let items = self.items.iter().map(|bank| {
             let sealed = self.sealed_shared.contains(bank).then_some(&*sealed);
             row(&[Some(bank), Some(SUBJECT), sealed])
@@ -145,7 +156,12 @@ impl Contents {
         let journal = self
             .journal
             .iter()
-            .map(|bank| row(&[Some(bank), None, Some("item"), Some("sealed")]));
+            .map(|bank| row(&[Some(bank), None, Some("item"), Some("sealed")]))
+            .chain(alone("sync_mutations").map(|(bank, sealed)| {
+                let owner = r#"{"subjects":[],"items":["never-stored"]}"#;
+                row(&[Some(bank), Some(owner), Some("item"), Some(&sealed)])
+            }));
+        let triples = alone("triples").map(|(bank, sealed)| row(&[Some(bank), Some(&sealed)]));
         let mut tables = vec![
             (
                 "items",
@@ -161,6 +177,11 @@ impl Contents {
                 "sync_mutations",
                 &["bank_id", "copy_owner", "entity_kind", "content_sealed"][..],
                 journal.collect::<Vec<_>>(),
+            ),
+            (
+                "triples",
+                &["bank_id", "object_ciphertext"][..],
+                triples.into_iter().collect::<Vec<_>>(),
             ),
         ];
         if let Some(columns) = self.slot_table {

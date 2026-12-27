@@ -427,22 +427,5 @@ impl IndexStore for PostgresStore {
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::dek::LocalDevKms;
-    use crate::index_queue_tests::run_queue_version_suite;
-    use crate::migrate::IntoAmError;
-    use crate::postgres::PostgresStore;
-    use std::sync::Arc;
-
-    #[test]
-    fn postgres_queue_version_contract() {
-        let _guard = crate::lock_pg_test();
-        let url = crate::db_url::postgres_url_from_env();
-        let store = PostgresStore::open(url.as_str(), Arc::new(LocalDevKms::new())).unwrap();
-        run_queue_version_suite(&store, &|sql| {
-            store
-                .with_client(|client| client.batch_execute(sql).am("set times"))
-                .unwrap();
-        });
-    }
-}
+#[path = "postgres_index_tests.rs"]
+mod postgres_index_tests;

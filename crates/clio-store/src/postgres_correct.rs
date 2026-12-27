@@ -109,7 +109,7 @@ impl PostgresStore {
                     &spec.prior_item_id,
                 ));
             }
-            refuse_purged_content(row.get(5))?;
+            refuse_purged_content(&spec.prior_item_id, row.get(5))?;
             refuse_close_before_start(&spec.prior_item_id, row.get(4), &spec.timestamp)?;
             let close = close_stamp(&prior_from, &spec.timestamp);
             let n = tx

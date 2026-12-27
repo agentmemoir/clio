@@ -25,9 +25,7 @@
 //! Keep this module focused on the Postgres side of one archive.
 
 use super::restore_authority_copy::{copy_rows, each_row};
-use super::restore_authority_slots::{
-    KeySlots, Rows, SEALED_COLUMNS, holds_content, sealed_slot, unowned_bank,
-};
+use super::restore_authority_slots::{KeySlots, Rows, holds_content, sealed_slot, unowned_bank};
 use super::restore_authority_sqlite::{
     CONTENT_COLUMN, DEAD_LETTER_TABLE, ENVELOPE_COLUMN, JOURNAL_TABLE, KIND_COLUMN, OWNER_COLUMN,
 };
@@ -148,9 +146,7 @@ pub(super) fn classify_dump_sealed(
     slots: &KeySlots,
 ) -> Result<Vec<MemberFacts>, ClassifyRefusal> {
     let mut sealed = Rows::new();
-    for (_, column) in SEALED_COLUMNS
-        .iter()
-        .filter(|(name, _)| *name == table.table)
+    for (_, column) in clio_store::subject_sealed_columns().filter(|(name, _)| *name == table.table)
     {
         let columns = [BANK_COLUMN, SUBJECT_ID_COLUMN, column];
         let indexes = columns.map(|column| position(table, column));

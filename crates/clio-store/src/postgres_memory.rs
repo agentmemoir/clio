@@ -86,7 +86,7 @@ fn map_item_row(
     let updated_at: String = row.get(17);
     let cipher = cipher
         .filter(|s| !s.is_empty())
-        .ok_or_else(missing_ciphertext)?;
+        .ok_or_else(|| missing_ciphertext(&id))?;
     let dual = open_dual(kms, &id, &cipher)?;
     Ok(Some(MemoryItem {
         id,

@@ -184,6 +184,9 @@ pub fn owner_unknown(owner: Option<&CopyOwner>, envelope_json: &str) -> bool {
     }
 }
 
+/// The kinds of change that belong to no subject.
+pub const OWNERLESS_KINDS: [&str; 2] = ["persona", "tombstone_meta"];
+
 /// Whether an envelope holds readable content of a record that belongs to a subject
 /// and does not say to which one. The close of an item carries no content, and a
 /// persona or tombstone change and a triple have no subject to miss here.
@@ -191,8 +194,8 @@ fn names_no_subject(kind: Option<&str>, envelope: &Value) -> bool {
     let Some(kind) = kind else {
         return false;
     };
-    let ownerless = ["persona", "tombstone_meta", KIND_TRIPLE].contains(&kind);
-    !ownerless
+    kind != KIND_TRIPLE
+        && !OWNERLESS_KINDS.contains(&kind)
         && plain_data(envelope).is_some_and(|data| {
             let empty = data.is_null() || data.as_object().is_some_and(serde_json::Map::is_empty);
             !empty && plain_owners(kind, data).is_empty()

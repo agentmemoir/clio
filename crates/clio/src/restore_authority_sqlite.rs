@@ -26,7 +26,7 @@
 //!
 //! Keep this module focused on the SQLite side of one archive.
 
-use super::restore_authority_slots::{KeySlots, Rows, SEALED_COLUMNS, sealed_slot, unowned_bank};
+use super::restore_authority_slots::{KeySlots, Rows, sealed_slot, unowned_bank};
 use super::{
     BANK_COLUMN, ClassifyRefusal, KEY_COLUMN, KEY_SLOTS_TABLE, SLOT_COLUMN,
     SUBJECT_BANK_KEYS_TABLE, SUBJECT_ID_COLUMN, TOMBSTONE_HASH_COLUMN, TOMBSTONE_TABLE,
@@ -91,7 +91,7 @@ pub(super) fn classify_sqlite_payload(
     let journal = sqlite_rows(payload, JOURNAL_TABLE, journal, &content)?;
     facts.extend(slots.unowned_facts(journal.into_iter().filter_map(unowned_bank).collect()));
     let mut sealed = Rows::new();
-    for (table, column) in SEALED_COLUMNS {
+    for (table, column) in clio_store::subject_sealed_columns() {
         let columns = [BANK_COLUMN, SUBJECT_ID_COLUMN, column];
         each_sqlite_row(payload, table, columns, "", |[bank, subject, value]| {
             sealed.insert([bank, subject, value.as_deref().and_then(sealed_slot)]);

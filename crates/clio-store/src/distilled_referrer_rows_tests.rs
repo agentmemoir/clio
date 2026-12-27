@@ -32,6 +32,7 @@ use crate::sqlite::SqliteStore;
 use crate::store::Store;
 use crate::subject_slot::subject_slot_fixtures::{LATER, SlotStore};
 use crate::test_unique::unique;
+use clio_types::ErrorCode;
 
 /// The correction of `prior` with the content it has now.
 fn correction(store: &dyn Store, bank: &str, prior: &str) -> CorrectionSpec {
@@ -152,7 +153,8 @@ fn postgres_a_correction_waits_for_an_erasure_of_its_bank() {
     lock_unit_writes(&mut held, &[bank.as_str()].into()).unwrap();
 
     store.sql("SET lock_timeout = '200ms'");
-    store.correct_item(&spec).expect_err("the bank is locked");
+    let waited = store.correct_item(&spec).expect_err("the bank is locked");
+    assert_eq!(waited.code, ErrorCode::StorageBusy, "{waited}");
     held.commit().unwrap();
     store.correct_item(&spec).expect("the bank is free");
 }

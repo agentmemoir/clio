@@ -42,7 +42,12 @@ fn vector(bank: &str, item: &str) -> VectorSlot {
 
 /// Both index writes of `item` are refused with `code` and leave no row.
 fn assert_not_indexed(store: &(impl Store + IndexStore), bank: &str, item: &str, code: ErrorCode) {
-    let refused = |wrote: Result<(), AmError>| wrote.expect_err("refused").code;
+    let refused = |wrote: Result<(), AmError>| {
+        let refusal = wrote.expect_err("refused");
+        let named = refusal.message.contains(item) || code == ErrorCode::ErasedSubject;
+        assert!(named, "the refusal names the item: {refusal}");
+        refusal.code
+    };
     let lexical = store.put_lexical_doc(bank, item, "text read before the erasure");
     assert_eq!(refused(lexical), code);
     assert_eq!(refused(store.upsert_vector(&vector(bank, item))), code);
@@ -88,6 +93,7 @@ fn check_opaque_write(store: &(impl Store + BatchStore + ComplianceStore)) {
     let write = opaque_write(&bank, &purged.id, &purged.subject_id, &body);
     let refused = store.apply_batch(&[write]).expect_err("refused");
     assert_eq!(refused.code, ErrorCode::UnreadableContent, "{refused}");
+    assert!(refused.message.contains(&purged.id), "{refused}");
     let after = store.inspect_content_ciphertext(&bank, &purged.id).unwrap();
     assert_eq!(after, before, "the item stays empty");
 }

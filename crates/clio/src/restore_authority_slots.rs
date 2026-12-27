@@ -11,12 +11,12 @@
 //! - `KeySlots`: the usable slots and the slot each bank and subject uses
 //! - `KeySlots::facts`, `KeySlots::slot_facts`, `KeySlots::sealed_facts`, and
 //!   `KeySlots::plain_content_facts`
-//! - `SEALED_COLUMNS`: the columns whose values name the slot they depend on
 //! - The `subject_bank_keys` rows the archive may trust: only a row whose slot
 //!   is its subject's shared slot, or a name that holds its bank and subject
 //!   under any tag, ties that slot to the pair
 //!
 //! ## Does not own
+//! - The columns that hold sealed content (`clio_store::subject_sealed_columns`)
 //! - Reading the archive (`restore_authority_sqlite` and
 //!   `restore_authority_dump` own that)
 //! - The rule that matches a fact against a denial (`clio-compliance` owns
@@ -31,8 +31,8 @@
 
 use clio_compliance::MemberFacts;
 use clio_store::{
-    CiphertextEnvelope, CopyOwner, ERASED_SYNC_PAYLOAD, REFUSED_SYNC_PAYLOAD, dead_letter_subjects,
-    owner_unknown, sha256_hex,
+    CiphertextEnvelope, CopyOwner, ERASED_SYNC_PAYLOAD, OWNERLESS_KINDS, REFUSED_SYNC_PAYLOAD,
+    dead_letter_subjects, owner_unknown, sha256_hex,
 };
 use clio_types::subject_bank_slot_pair;
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,6 +54,8 @@ pub(super) struct KeySlots {
     /// The subjects a usable slot can hold the key of, or `None` when the
     /// archive carries no key member.
     readable: Option<BTreeSet<String>>,
+    /// The bank-slot tag of the archive's key store.
+    tag: Option<String>,
     /// The slot of its own that a bank has for a subject hash.
     own: BTreeMap<(String, String), String>,
     /// How many `subject_bank_keys` rows of an archive with a key member name
@@ -101,6 +103,7 @@ impl KeySlots {
         Self {
             live: live.map(|names| names.iter().map(|name| sha256_hex(salt, name)).collect()),
             readable: live.map(|names| names.iter().flat_map(hashes).collect()),
+            tag: tag.map(str::to_owned),
             own,
             untrusted,
         }
@@ -172,14 +175,21 @@ impl KeySlots {
     /// sealed before that row can still depend on another one.
     ///
     /// `rows` are the bank id, the subject id, and the slot of each sealed value. A
-    /// table without a subject column gives no subject, and then the slot names it.
+    /// table without a subject column gives no subject, and then the slot names it
+    /// ([`slot_owners`]): a slot of a bank and subject counts for that pair.
     /// A slot without a usable key adds nothing, because its content is unreadable.
     pub(super) fn sealed_facts(&self, salt: &[u8], rows: Rows<3>) -> Vec<MemberFacts> {
         rows.into_iter()
-            .filter_map(|[bank, subject, slot]| {
-                let slot = slot?;
-                let subject_hash = sha256_hex(salt, subject.as_ref().unwrap_or(&slot));
-                Some(self.fact(&sha256_hex(salt, &slot), (bank, subject_hash)))
+            .filter_map(|[bank, subject, slot]| Some((bank, subject, slot?)))
+            .flat_map(|(bank, subject, slot)| {
+                let owners = match subject {
+                    Some(subject) => vec![(None, sha256_hex(salt, &subject))],
+                    None => slot_owners(salt, self.tag.as_deref(), &slot),
+                };
+                let slot = sha256_hex(salt, &slot);
+                owners.into_iter().map(move |(of, subject_hash)| {
+                    self.fact(&slot, (of.or_else(|| bank.clone()), subject_hash))
+                })
             })
             .filter(|fact| !matches!(fact, MemberFacts::Reference { .. }))
             .collect()
@@ -264,19 +274,6 @@ fn names_own_slot(tag: Option<&str>, bank: &str, subject: &str, slot: &str) -> b
     slot == subject || subject_bank_slot_pair(tag, slot) == Some((bank, subject))
 }
 
-/// Every column that holds content sealed for a subject, with its table.
-pub(super) const SEALED_COLUMNS: [(&str, &str); 9] = [
-    ("items", "content_ciphertext"),
-    ("beliefs", "proposition_ciphertext"),
-    ("beliefs", "context_cipher"),
-    ("task_records", "definition_cipher"),
-    ("task_records", "steps_cipher"),
-    ("failure_records", "what_failed_cipher"),
-    ("failure_records", "lesson_cipher"),
-    ("triples", "object_ciphertext"),
-    ("sync_mutations", "content_sealed"),
-];
-
 /// The key slot a stored value names, or `None` for one that is no envelope of
 /// this server.
 pub(super) fn sealed_slot(value: &str) -> Option<String> {
@@ -301,7 +298,7 @@ fn known_owner(column: Option<&str>, kind: Option<&str>) -> Option<CopyOwner> {
 /// persona or tombstone change has no subject to record.
 pub(super) fn unowned_bank([bank, owner, kind]: [Option<String>; 3]) -> Option<String> {
     let kind = kind?;
-    let ownerless = ["persona", "tombstone_meta"].contains(&kind.as_str());
+    let ownerless = OWNERLESS_KINDS.contains(&kind.as_str());
     bank.filter(|_| !ownerless && known_owner(owner.as_deref(), Some(&kind)).is_none())
 }
 
