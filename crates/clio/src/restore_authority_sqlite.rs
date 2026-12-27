@@ -344,10 +344,29 @@ mod restore_authority_sqlite_tests;
 #[path = "restore_authority_sqlite_slot_name_tests.rs"]
 mod restore_authority_sqlite_slot_name_tests;
 
-/// The refusal for a SQLite read failure, naming the table it was reading.
+/// The refusal for a SQLite read failure, naming the table it was reading. A
+/// failure of what the member holds is [`ErrorCode::ArchiveCorrupt`]; every
+/// other one is a failure of this host and is [`ErrorCode::Internal`].
 fn sqlite_error(path: &Path, table: &str, error: &rusqlite::Error) -> ClassifyRefusal {
+    use rusqlite::{Error, ffi::ErrorCode as Sqlite};
+    // The SQL is constant, so a generic SQL error comes from the member's schema.
+    let content = matches!(
+        error,
+        Error::InvalidColumnType(..)
+            | Error::FromSqlConversionFailure(..)
+            | Error::Utf8Error(..)
+            | Error::SqlInputError { .. }
+    ) || matches!(
+        error.sqlite_error_code(),
+        Some(Sqlite::DatabaseCorrupt | Sqlite::NotADatabase | Sqlite::TooBig | Sqlite::Unknown)
+    );
+    let code = if content {
+        ErrorCode::ArchiveCorrupt
+    } else {
+        ErrorCode::Internal
+    };
     ClassifyRefusal::Io(AmError::new(
-        ErrorCode::Internal,
+        code,
         format!("reading table {table:?} from {}: {error}", path.display()),
     ))
 }

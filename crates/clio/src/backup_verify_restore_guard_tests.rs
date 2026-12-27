@@ -20,9 +20,12 @@
 
 use super::*;
 use crate::backup_cli_fixtures::{
-    Scratch, archive_with_wrong_digest, populated_store, run_in, run_json_in, snapshot,
+    Scratch, archive_with_wrong_digest, ensure_journal, populated_store, run_in, run_json_in,
+    seed_copy_custody, snapshot,
 };
+use crate::backup_cli_fixtures_handmade::hand_built_archive;
 use crate::restore_authority::ClassifyRefusal;
+use crate::restore_authority::restore_authority_test_support as archives;
 use clio_types::AmError;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -81,6 +84,69 @@ fn a_live_key_of_a_subject_denied_after_the_backup_fails_the_verify() {
     let reason = AuthorityRefusal::DeniedSubject.to_string();
     let line = format!("FAIL restore guard · {reason} · {DENIALS}");
     assert!(text.contains(&line), "{text}");
+}
+
+/// Verify fails `id` on the restore guard alone, for content it cannot read.
+fn assert_refused_as_unreadable(scratch: &Scratch, id: &str, case: &str) {
+    let (code, report) = verify(scratch, id);
+    assert_eq!(code, ExitCode::from(1), "{case}: {report}");
+    assert_eq!(report["ok"], false, "{case}: {report}");
+    assert_eq!(
+        report["failed"],
+        json!(["restore guard"]),
+        "{case}: {report}"
+    );
+    let guard = &report["restore_guard"];
+    assert_eq!(guard["result"], "refused", "{case}: {report}");
+}
+
+#[test]
+fn a_sqlite_value_that_is_not_text_is_refused_by_verify_and_restore() {
+    for (case, value) in [
+        ("blob", "x'00ff'"),
+        ("not-utf8", "CAST(x'ff' AS TEXT)"),
+        ("number", "7"),
+    ] {
+        let scratch = Scratch::new(&format!("guard-value-{case}"));
+        let store = scratch.join("clio.db");
+        populated_store(&store, 1, 0);
+        rusqlite::Connection::open(&store)
+            .expect("open the store")
+            .execute_batch(&format!(
+                "CREATE TABLE odd (subject_id); INSERT INTO odd VALUES ({value})"
+            ))
+            .expect("plant the value");
+        let id = "clio-20260927T000000Z-value001";
+        let (id, _) = hand_built_archive(&scratch, &store, id, false, |_| {});
+
+        assert_refused_as_unreadable(&scratch, &id, case);
+        let (code, _, err) = run_json_in(&scratch, &["restore", &id, "--yes"]);
+        assert_eq!(code, ExitCode::from(2), "{case}: {err}");
+        assert!(err.contains("archive_corrupt"), "{case}: {err}");
+    }
+}
+
+/// A Postgres archive is read from its dump members, so no server is needed.
+#[test]
+fn a_postgres_value_that_is_not_text_is_refused_by_verify() {
+    let scratch = Scratch::new("guard-value-postgres");
+    ensure_journal(&scratch);
+    let salt = clio_compliance::tombstone_salt_at(&journal(&scratch)).expect("the salt");
+    let staging = archives::Scratch::new("guard-value-postgres");
+    let built = archives::build_postgres_archive(
+        &staging,
+        &[("items", &["bank_id", "subject_id"], b"demo\t\xff\n")],
+        None,
+        &salt,
+    );
+    let id = "clio-20260927T000000Z-value002";
+    let backups = scratch.join("backups");
+    std::fs::create_dir_all(&backups).expect("create the backup directory");
+    let archive = backups.join(clio_backup::archive_file_name(id));
+    std::fs::copy(&built.path, &archive).expect("place the archive");
+    seed_copy_custody(&scratch, id, &archive);
+
+    assert_refused_as_unreadable(&scratch, id, "postgres");
 }
 
 /// The archive is sound, and only this host cannot compare it, so the verdict
