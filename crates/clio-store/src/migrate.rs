@@ -280,6 +280,30 @@ pub(crate) fn refuse_close_before_start(
     }
 }
 
+/// The `valid_until` a close at `close` leaves on a row: the earlier of the
+/// stored end and the close.
+///
+/// A stated end that is already behind the close stays, spelled as stored.
+/// So does any stored end when the close is dated before the row began, since
+/// that close would end the row before its start. Stamps are compared as
+/// instants: a released row may hold the offset or bare date its caller gave.
+pub(crate) fn closed_valid_until<'a>(
+    valid_from: &str,
+    stored: Option<&'a str>,
+    close: &'a str,
+) -> &'a str {
+    let Some(end) = stored else { return close };
+    let (Some(kept), Some(at)) = (valid_instant(end), valid_instant(close)) else {
+        return close;
+    };
+    let before_start = valid_instant(valid_from).is_some_and(|from| at < from);
+    if kept <= at || before_start {
+        end
+    } else {
+        close
+    }
+}
+
 /// [`stamp_instant`], with the bare date a released row may hold read as its
 /// midnight UTC.
 fn valid_instant(raw: &str) -> Option<i64> {
@@ -361,6 +385,10 @@ mod canonical_tests;
 #[cfg(test)]
 #[path = "migrate_reason_tests.rs"]
 mod reason_tests;
+
+#[cfg(test)]
+#[path = "migrate_close_end_tests.rs"]
+mod close_end_tests;
 
 #[cfg(test)]
 #[path = "migrate_compliance_slots_tests.rs"]

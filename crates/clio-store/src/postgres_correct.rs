@@ -25,7 +25,7 @@
 use crate::audit_model::{CorrectionOutcome, CorrectionSpec};
 use crate::distilled_source_guard::share_unit_writes;
 use crate::item_persist::{refuse_purged_content, require_actor, seal_dual};
-use crate::migrate::{IntoAmError, close_stamp, refuse_close_before_start};
+use crate::migrate::{IntoAmError, close_stamp, closed_valid_until, refuse_close_before_start};
 use crate::postgres::PostgresStore;
 use crate::postgres_subject_slot::record_subject_key_postgres;
 use clio_types::{AmError, ErrorCode, MemoryItem};
@@ -75,7 +75,8 @@ impl PostgresStore {
             let prior = tx
                 .query_opt(
                     "SELECT discarded_at, tx_until, subject_id, tx_from, valid_from, \
-                     content_ciphertext FROM items WHERE id = $1 AND bank_id = $2 FOR UPDATE",
+                     content_ciphertext, valid_until FROM items \
+                     WHERE id = $1 AND bank_id = $2 FOR UPDATE",
                     &[&spec.prior_item_id, &spec.bank_id],
                 )
                 .am("correct prior lookup")?;
@@ -111,18 +112,21 @@ impl PostgresStore {
             }
             refuse_purged_content(&spec.prior_item_id, row.get(5))?;
             refuse_close_before_start(&spec.prior_item_id, row.get(4), &spec.timestamp)?;
+            let stored: Option<String> = row.get(6);
+            let end = closed_valid_until(row.get(4), stored.as_deref(), &spec.timestamp);
             let close = close_stamp(&prior_from, &spec.timestamp);
             let n = tx
                 .execute(
                     "UPDATE items
-                     SET valid_until = $1, tx_until = $2, superseded_by_id = $3, updated_at = $1
+                     SET valid_until = $1, tx_until = $2, superseded_by_id = $3, updated_at = $6
                      WHERE id = $4 AND bank_id = $5 AND tx_until IS NULL",
                     &[
-                        &spec.timestamp,
+                        &end,
                         &close,
                         &spec.new_item.id,
                         &spec.prior_item_id,
                         &spec.bank_id,
+                        &spec.timestamp,
                     ],
                 )
                 .am("correct prior close")?;

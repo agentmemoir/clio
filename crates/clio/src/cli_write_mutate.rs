@@ -335,3 +335,7 @@ mod confirm_tests;
 #[cfg(test)]
 #[path = "cli_write_mutate_text_tests.rs"]
 mod text_tests;
+
+#[cfg(test)]
+#[path = "cli_write_mutate_close_tests.rs"]
+mod close_tests;
