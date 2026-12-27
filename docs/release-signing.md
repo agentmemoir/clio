@@ -1,6 +1,6 @@
 # Release signing
 
-Each release publishes `checksums.txt` beside the archives and `install.sh`, plus `checksums.txt.sig`, a detached RSA signature over `checksums.txt` made with the release signing key. The installer carries the public half of that key and verifies the signature before it downloads an archive, so a swapped archive or a swapped manifest is refused.
+Each release publishes `checksums.txt` beside the archives, the MCPB bundle `clio.mcpb`, the MCP Registry metadata `server.json`, and `install.sh`. It lists the hashes of the archives, the bundle and the metadata. The release also publishes `checksums.txt.sig`, a detached RSA signature over `checksums.txt` made with the release signing key. The installer carries the public half of that key and verifies the signature before it downloads an archive, so a swapped archive or a swapped manifest is refused.
 
 The public key in `scripts/install.sh` has the SHA-256 fingerprint `53965554709bbc2b207954acfe9a8e4a8a30890b93a8d7e8c8b8d58e3c50f91e`, computed over its DER SubjectPublicKeyInfo: `openssl pkey -pubin -in install-key.pub.pem -outform DER | sha256sum`. The `release.yml` signing step pins the same value and fails the release when the key in the published installer hashes to anything else.
 
