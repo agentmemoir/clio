@@ -12,6 +12,7 @@
 //! - `sqlite_unreadable_context_reads_none_and_succeeds`
 //! - `belief_store` helper unit tests (validation, ids, seal/open, stats)
 //! - The write lock of the belief append
+//! - The lookup by proposition and the listing of one bank
 //! - `correct_belief_context` assertions: value swap, fail-closed inputs, and
 //!   audit-row reconstruction fields
 //!
@@ -390,6 +391,28 @@ fn sqlite_belief_context_correction_fails_closed() {
     assert_eq!(value["prior_context_present"], serde_json::json!(false));
     assert!(value.get("prior_context_cipher").is_none());
     assert_eq!(value["context_present"], serde_json::json!(true));
+}
+
+#[test]
+fn a_belief_is_found_and_listed_only_in_its_bank() {
+    let store = SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).unwrap();
+    let (bank, other, id) = (
+        unique("bank-find"),
+        unique("bank-other"),
+        unique("bel-find"),
+    );
+    let b = mk_belief(&id, &bank, &unique("subj-find"));
+    let key = clio_types::proposition_key(&b.proposition);
+    let found = |bank: &str| store.find_belief_by_proposition(bank, &key).unwrap();
+    assert!(found(&bank).is_none(), "no belief is stored yet");
+    store.create_belief(&b, "agent").unwrap();
+    let stored = found(&bank).expect("belief");
+    assert_eq!(stored.id, id);
+    assert!(found(&other).is_none());
+    assert_eq!(store.list_beliefs(&bank).unwrap(), [stored]);
+    assert_eq!(store.list_beliefs(&other).unwrap().len(), 0);
+    let err = store.list_beliefs("").unwrap_err();
+    assert_eq!(err.code, ErrorCode::MissingBank);
 }
 
 #[path = "sqlite_belief_context_tests_stamp_tests.rs"]
