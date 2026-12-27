@@ -113,16 +113,47 @@ pub fn member_name(ordinal: usize, table: &str) -> Result<String, AmError> {
     Ok(name)
 }
 
-/// Tables added since a release. An archive that release made does not carry
-/// them, and a restore of it leaves them empty.
-const TABLES_ADDED_SINCE_A_RELEASE: &[&str] = &["subject_bank_keys"];
+/// Tables added since a release, one group for each release that added them,
+/// oldest first. An archive from before a group carries no table of it or of a
+/// later group, and a restore of it leaves those tables empty: the source store
+/// had no rows in them. Any other archive that lacks one of these tables matches
+/// no release.
+const TABLES_ADDED_SINCE_A_RELEASE: &[&[&str]] = &[
+    // v0.2.0: local events, subject requests and copies, exports, peer denials
+    // and the reserved erasure slots.
+    &[
+        "archive_experiments",
+        "copy_inventory",
+        "durable_requests",
+        "erasure_adapters",
+        "export_destinations",
+        "local_erasure_journal",
+        "local_events",
+        "peer_actions",
+        "restore_guards",
+        "subject_family_links",
+    ],
+    // After v0.3.2: a bank's own key of a subject.
+    &["subject_bank_keys"],
+];
+
+/// Whether `table` is newer than the archive: the archive carries no table
+/// that was added together with it or later.
+fn added_after_the_archive(table: &str, archive: &[&str]) -> bool {
+    let groups = TABLES_ADDED_SINCE_A_RELEASE;
+    let Some(first) = groups.iter().position(|group| group.contains(&table)) else {
+        return false;
+    };
+    let since = groups[first..].concat();
+    !since.iter().any(|added| archive.contains(added))
+}
 
 /// Compare the archive's table set with the target's discovered set.
 ///
 /// Both sides are `(table name, ordered column names)` pairs. Three rules:
 /// a table the archive carries and the target does not refuses, a table the
-/// target has and the archive does not refuses unless a release lacks that
-/// table, and a target table that is missing a column the archive records
+/// target has and the archive does not refuses unless the table is newer than
+/// the archive, and a target table that is missing a column the archive records
 /// refuses. A target column the archive does not record is fine: the load
 /// names its columns explicitly, so an added, defaulted target column cannot
 /// shift a positional load.
@@ -161,7 +192,7 @@ pub fn compare_table_sets(
         }
     }
     for name in &target_names {
-        if !archive_names.contains(name) && !TABLES_ADDED_SINCE_A_RELEASE.contains(name) {
+        if !archive_names.contains(name) && !added_after_the_archive(name, &archive_names) {
             return refused(format!(
                 "the archive's table set does not match the target: the target has {name:?}, \
                  the archive does not (archive: {archive_names:?}; target: {target_names:?})"

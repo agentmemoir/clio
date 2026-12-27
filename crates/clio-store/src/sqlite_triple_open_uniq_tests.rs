@@ -431,6 +431,7 @@ fn sqlite_legacy_duplicate_open_edges_fail_with_named_diagnostic() {
     assert!(msg.contains("operator-confirmed"), "{msg}");
     // Operator-confirmed repair: close the extra open edge (never DELETE), retry.
     let conn = rusqlite::Connection::open(&path).expect("repair connection");
+    crate::mark_sqlite(&conn).expect("mark the connection");
     conn.execute(
         "UPDATE triples SET valid_until = '2024-02-01', tx_until = '2024-02-01' \
          WHERE id = 'dup-1' AND bank_id = ?1",

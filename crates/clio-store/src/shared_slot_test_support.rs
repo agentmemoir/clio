@@ -42,8 +42,8 @@ pub fn as_released(subject: &str) -> String {
 #[must_use]
 pub fn on_shared_slot(banks: &[&str], subject: &str) -> String {
     let mut sql = format!(
-        "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at, store_format)
-         VALUES ('{subject}', 'local:{subject}:v1', 'active', 't0', 't0', 2)
+        "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at)
+         VALUES ('{subject}', 'local:{subject}:v1', 'active', 't0', 't0')
          ON CONFLICT (subject_id) DO NOTHING;"
     );
     for bank in banks {

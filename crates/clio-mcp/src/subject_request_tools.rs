@@ -183,7 +183,7 @@ pub(crate) fn unfinished_as_failure(mut envelope: Value) -> Value {
         fields.insert(
             "message".to_owned(),
             json!(format!(
-                "the erasure is not finished ({reason}); run the same request again"
+                "the erasure is not finished ({reason}); remove the cause and run it again"
             )),
         );
     }

@@ -8,13 +8,14 @@
 //! slot of one bank, on both backends.
 //!
 //! ## Owns
-//! - The scenarios of a denied, an allowed, and an unknown slot of a bank
+//! - The scenarios of a denied and an allowed slot of a bank
 //! - The round trip of a store with slots of both kinds
 //! - A backup made after an erasure that destroyed no key
 //! - The store, deployment, and Postgres helpers of these scenarios
 //!
 //! ## Does not own
 //! - The released-format scenario (see `bank_slots_released`)
+//! - The slots an archive names in no row (see `bank_slot_names`)
 //! - The shared CLI fixtures (see `guard_fixtures`)
 //! - The archive assembly (see `support` and `support_pg`)
 //!
@@ -102,9 +103,11 @@ impl Site {
 
     pub(crate) fn execute(&self, sql: &str) {
         match &self.database {
-            Database::Sqlite(path) => rusqlite::Connection::open(path)
-                .and_then(|connection| connection.execute_batch(sql))
-                .expect("run the statement"),
+            Database::Sqlite(path) => {
+                let connection = rusqlite::Connection::open(path).expect("open the store");
+                clio::store::mark_sqlite(&connection).expect("mark the connection");
+                connection.execute_batch(sql).expect("run the statement");
+            }
             Database::Postgres(schema) => schema.execute(sql).expect("run the statement"),
         }
     }
@@ -123,7 +126,7 @@ impl Site {
     }
 
     /// Create the key slot of `bank` for `subject`, without a row that names it.
-    fn make_slot(&self, bank: &str, subject: &str) -> String {
+    pub(crate) fn make_slot(&self, bank: &str, subject: &str) -> String {
         let kms = LocalDevKms::open_persistent(&self.kms).expect("open the key store");
         let slot = subject_bank_slot(&kms, bank, subject).expect("name the slot");
         kms.ensure_dek(&slot).expect("create the key");
@@ -139,7 +142,7 @@ impl Site {
         ));
     }
 
-    fn erase(&self, journal: &Path, bank: &str, subject: &str) {
+    pub(crate) fn erase(&self, journal: &Path, bank: &str, subject: &str) {
         let outcome = self
             .try_erase(&self.kms, journal, bank, subject)
             .expect("run the erasure");
@@ -212,7 +215,7 @@ pub(crate) fn deployment(tag: &str) -> (Scratch, PathBuf, PathBuf) {
 
 /// `backup verify` passes the archive, or fails it for `refusal`, the reason a
 /// restore refuses it.
-fn assert_verify(
+pub(crate) fn assert_verify(
     site: &Site,
     backups: &Path,
     journal: &Path,
@@ -324,39 +327,6 @@ fn sqlite_erasure_that_destroys_no_key_leaves_a_later_backup_restorable() {
 #[test]
 fn postgres_erasure_that_destroys_no_key_leaves_a_later_backup_restorable() {
     on_postgres(an_erasure_that_destroys_no_key_leaves_a_later_backup_restorable);
-}
-
-/// A slot made for a bank and subject that no row names is an unknown member.
-fn a_slot_of_a_bank_without_a_row_is_refused(pg: Option<&str>) {
-    let (scratch, backups, journal) = deployment("bank-slots-no-row");
-    let source = Site::new(&scratch, "source", pg);
-    source.make_slot(A, SUBJECT);
-    source.write(B, "control");
-    let archive = source.archive(&backups, &journal);
-    let unknown = "an archive member cannot be classified";
-    assert_verify(&source, &backups, &journal, &archive, Some(unknown));
-    let target = Site::new(&scratch, "target", pg);
-
-    let output = run_restore(
-        &journal,
-        &target.kms,
-        &backups,
-        target.target(),
-        &[&archive.id],
-    );
-
-    assert_refused(&output, "cannot be classified");
-    assert_eq!(target.read(B, "control"), Readback::Absent);
-}
-
-#[test]
-fn sqlite_slot_of_a_bank_without_a_row_is_refused() {
-    a_slot_of_a_bank_without_a_row_is_refused(None);
-}
-
-#[test]
-fn postgres_slot_of_a_bank_without_a_row_is_refused() {
-    on_postgres(a_slot_of_a_bank_without_a_row_is_refused);
 }
 
 /// A backup taken after the erasure of one bank round-trips: every other value

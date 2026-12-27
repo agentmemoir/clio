@@ -145,8 +145,8 @@ pub(crate) fn shred_shared_key(store: &impl SlotStore, subject: &str) {
          WHERE slot = '{subject}'"
     ));
     store.sql(&format!(
-        "INSERT INTO subject_keys (subject_id, dek_ref, status, shredded_at, created_at, store_format)
-         VALUES ('{subject}', 'gone', 'shredded', 't1', 't0', 2)
+        "INSERT INTO subject_keys (subject_id, dek_ref, status, shredded_at, created_at)
+         VALUES ('{subject}', 'gone', 'shredded', 't1', 't0')
          ON CONFLICT (subject_id) DO UPDATE SET status = 'shredded', shredded_at = 't1'"
     ));
 }

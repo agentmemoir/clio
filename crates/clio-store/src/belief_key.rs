@@ -87,11 +87,14 @@ pub(crate) fn lookup_key(
     proposition: &str,
     has_beliefs: impl FnOnce() -> Result<bool, AmError>,
 ) -> Result<Option<String>, AmError> {
-    match kms.blind_index_key() {
-        Ok(key) => Ok(Some(keyed(&key, proposition))),
-        Err(err) if has_beliefs()? => Err(err),
-        Err(_) => Ok(None),
-    }
+    let key = match kms.blind_index_key() {
+        Ok(key) => key,
+        Err(_) if !has_beliefs()? => return Ok(None),
+        // A first write stores its key before its belief, so a read taken after
+        // a belief was seen finds the key of a write that landed in between.
+        Err(_) => kms.blind_index_key()?,
+    };
+    Ok(Some(keyed(&key, proposition)))
 }
 
 /// Rewrite every identity key an earlier build stored as text into the keyed
@@ -163,3 +166,7 @@ mod belief_key_tests;
 #[cfg(test)]
 #[path = "belief_key_pg_tests.rs"]
 mod belief_key_pg_tests;
+
+#[cfg(test)]
+#[path = "belief_key_race_tests.rs"]
+mod belief_key_race_tests;

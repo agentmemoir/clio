@@ -83,7 +83,7 @@ pub(crate) fn bootstrap_schema(client: &mut Client) -> Result<(EmbeddingSpace, b
     let migrate = format!("{SQL_CORE}\n{SQL_VECTORS_POSTGRES}\n{SQL_COMPLIANCE_SLOTS}");
     client.batch_execute(&migrate).am("migrate postgres")?;
     crate::refused_push::blank_released_refusals_pg(client)?;
-    crate::bank_registration::install_postgres_triggers(client)?;
+    install_triggers(client)?;
     // The vector table is created for the recorded space, so an existing
     // database keeps its width and a fresh one gets the documented default
     // recorded (and can then adopt the configured space with nothing to purge).
@@ -106,6 +106,29 @@ pub(crate) fn bootstrap_schema(client: &mut Client) -> Result<(EmbeddingSpace, b
         )
         .am("stamp postgres bootstrap version")?;
     Ok((space, space_was_absent))
+}
+
+/// Install the triggers of an open, all or none: the bank catalog and the
+/// store gate. One transaction, so a failure midway leaves the store with the
+/// trigger set of its last completed open, never with one half of the pair.
+///
+/// # Errors
+/// The transaction cannot be opened or committed, or one trigger install fails.
+pub(crate) fn install_triggers(client: &mut Client) -> Result<(), AmError> {
+    client
+        .batch_execute("BEGIN")
+        .am("postgres triggers begin")?;
+    let installed = crate::bank_registration::install_postgres_triggers(client)
+        .and_then(|()| crate::store_gate::install_postgres(client));
+    match installed {
+        Ok(()) => client
+            .batch_execute("COMMIT")
+            .am("postgres triggers commit"),
+        Err(err) => {
+            let _ = client.batch_execute("ROLLBACK");
+            Err(err)
+        }
+    }
 }
 
 fn settings_exist(client: &mut Client) -> Result<bool, AmError> {

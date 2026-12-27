@@ -233,6 +233,7 @@ mod sqlite_triple_read;
 mod sqlite_vfs;
 mod sqlite_window;
 mod store;
+mod store_gate;
 mod store_lock;
 mod store_lock_pids;
 mod subject_slot;
@@ -406,3 +407,6 @@ pub use pg_probe::probe as probe_postgres;
 /// Give one test a private Postgres schema: the harness for assertions over a
 /// store-global view (a drain report, coverage counts) on the shared database.
 pub use pg_scoped_schema::ScopedSchema;
+/// Let a test write to a store over a `SQLite` connection of its own.
+#[cfg(any(test, feature = "test-support"))]
+pub use store_gate::mark_sqlite;

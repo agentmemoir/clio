@@ -20,7 +20,7 @@
 
 use super::{
     converge_context_columns_sqlite, converge_copy_owner_sqlite, converge_distilled_state_sqlite,
-    converge_lineage_columns_sqlite, converge_store_format_sqlite,
+    converge_lineage_columns_sqlite,
 };
 
 fn columns(conn: &rusqlite::Connection, table: &str) -> Vec<String> {
@@ -282,52 +282,4 @@ fn adds_the_copy_owner_to_both_sync_tables_and_is_idempotent() {
         .query_row("SELECT copy_owner FROM sync_mutations", [], |r| r.get(0))
         .expect("the pre-existing row");
     assert_eq!(owner, None, "an existing row is of unknown owner");
-}
-
-/// The insert a release from before the per-bank keys runs for every write of
-/// subject content and for every erasure. It names no store format.
-const RELEASED_KEY_INSERT: &str =
-    "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, updated_at)
-     VALUES ('person', 'ref', 'active', 't0', 't0')
-     ON CONFLICT(subject_id) DO UPDATE SET updated_at = excluded.updated_at";
-
-#[test]
-fn a_released_database_gets_the_store_format_column_and_its_rows_stay() {
-    let conn = rusqlite::Connection::open_in_memory().unwrap();
-    conn.execute_batch(
-        "CREATE TABLE subject_keys (subject_id text PRIMARY KEY, dek_ref text NOT NULL,
-           status text NOT NULL, shredded_at text, created_at text NOT NULL, updated_at text);",
-    )
-    .unwrap();
-    conn.execute_batch(RELEASED_KEY_INSERT).unwrap();
-    for _ in 0..2 {
-        converge_store_format_sqlite(&conn).unwrap();
-    }
-    assert!(columns(&conn, "subject_keys").contains(&"store_format".to_owned()));
-    let rows: i64 = conn
-        .query_row("SELECT COUNT(*) FROM subject_keys", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(rows, 1);
-}
-
-#[test]
-fn an_opened_store_refuses_a_key_row_without_a_store_format() {
-    let store =
-        crate::sqlite::SqliteStore::open_in_memory(crate::erase_test_support::local_kms()).unwrap();
-    store
-        .with_conn(|conn| {
-            // The row exists already, so the refusal does not depend on a conflict.
-            conn.execute_batch(
-                "INSERT INTO subject_keys (subject_id, dek_ref, status, created_at, store_format)
-                 VALUES ('person', 'ref', 'active', 't0', 2)",
-            )
-            .unwrap();
-            let refused = conn.execute_batch(RELEASED_KEY_INSERT).unwrap_err();
-            assert!(
-                refused.to_string().contains("newer Clio release"),
-                "{refused}"
-            );
-            Ok(())
-        })
-        .unwrap();
 }
