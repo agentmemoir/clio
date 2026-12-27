@@ -36,6 +36,7 @@ use crate::sqlite::SqliteStore;
 pub(crate) use crate::sqlite_persona::tx_write::{
     put_preference_state_tx_audited, put_stable_entry_tx_audited,
 };
+use crate::subject_slot::begin_subject_write;
 use clio_types::{AmError, PersonaDocument, PersonaPreference, PersonaStableEntry};
 use rusqlite::{OptionalExtension, params};
 
@@ -92,7 +93,7 @@ impl PersonaStore for SqliteStore {
             entry.context.as_deref(),
         )?;
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("persona stable begin")?;
+            let tx = begin_subject_write(conn, "persona stable begin")?;
             // The shared tx helper emits the audit row with the same
             // stats the batch executor records.
             put_stable_entry_tx_audited(
@@ -120,7 +121,7 @@ impl PersonaStore for SqliteStore {
             pref.context.as_deref(),
         )?;
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("persona preference begin")?;
+            let tx = begin_subject_write(conn, "persona preference begin")?;
             // The shared tx helper emits the audit row (a supplied
             // context is the explicit replacement act; the detail keeps
             // presence/length/hash statistics only and never retains the

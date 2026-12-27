@@ -24,6 +24,7 @@ use crate::migrate::{
 };
 use crate::sqlite::SqliteStore;
 use crate::sqlite_triple_invalidate::invalidate_item_tx;
+use crate::subject_slot::begin_subject_write;
 use crate::triple_map::{filter_triples, map_triple_row, query_where_clause};
 use clio_types::{AmError, ErrorCode, TripleEndOutcome, TripleQuery, TripleRecord};
 use rusqlite::{OptionalExtension, params, params_from_iter};
@@ -269,7 +270,7 @@ impl SqliteStore {
         }
         let ts = now_iso();
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("triple_end begin")?;
+            let tx = begin_subject_write(conn, "triple_end begin")?;
             let mut stmt = tx
                 .prepare(
                     "SELECT id, object_ciphertext, tx_from, valid_from, valid_until FROM triples
@@ -364,7 +365,7 @@ impl SqliteStore {
             ));
         }
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("invalidate begin")?;
+            let tx = begin_subject_write(conn, "invalidate begin")?;
             let outcome = invalidate_item_tx(
                 &tx,
                 bank_id,
