@@ -40,7 +40,7 @@
 //! assert outcomes, never precise durations; every client-side wait carries a
 //! generous safety deadline.
 
-use crate::conn_pool::MAX_CONNECTIONS;
+use crate::conn_pool::{MAX_CONNECTIONS, MAX_CONNECTIONS_PER_PEER};
 use crate::http::{BODY_CAP_BYTES, HEAD_CAP_BYTES, READ_SLICE};
 use crate::server::server_tests::{
     exchange_until, raw_exchange, serve, status_of, status_request, wait_closed,
@@ -402,6 +402,7 @@ fn resource_bounds_are_pinned_to_the_recorded_values() {
     assert_eq!(BODY_CAP_BYTES, 16 * 1024 * 1024, "16 MiB body cap");
     assert_eq!(READ_SLICE, Duration::from_secs(5), "5 s per-read slice");
     assert_eq!(MAX_CONNECTIONS, 8, "8 connection slots");
+    assert_eq!(MAX_CONNECTIONS_PER_PEER, 4, "4 slots per counted address");
     assert_eq!(
         DEFAULT_REQUEST_DEADLINE_SECS, 30,
         "30 s total request deadline"

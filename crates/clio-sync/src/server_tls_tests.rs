@@ -8,7 +8,8 @@
 //! refuse the serve call before it binds.
 //!
 //! ## Owns
-//! - A status route answered over TLS through `sync_serve`
+//! - A status route answered over TLS through `sync_serve`, and a refusal that
+//!   reaches a client still sending its body
 //! - The plain request a TLS server never answers
 //! - The start-time refusal of unusable TLS files
 //!
@@ -68,6 +69,22 @@ fn a_tls_server_answers_an_https_client() {
     .expect("status over TLS");
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["device_id"], "srv-tls", "{body}");
+    server.stop();
+}
+
+#[test]
+fn a_tls_client_sending_a_large_body_reads_the_refusal() {
+    let server = serve_tls(localhost_tls()).expect("serve over TLS");
+    let port = server.addr().rsplit_once(':').expect("host:port").1;
+    let (status, body) = post_json_status(
+        &format!("https://localhost:{port}"),
+        Some(&fixture("private_ca.pem")),
+        "/sync/none",
+        None,
+        &serde_json::json!({ "filler": "f".repeat(1024 * 1024) }),
+    )
+    .expect("the refusal reaches the client");
+    assert_eq!(status, 404, "{body}");
     server.stop();
 }
 
