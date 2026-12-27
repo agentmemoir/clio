@@ -364,12 +364,8 @@ mod copy_owner_close_tests;
 
 #[cfg(test)]
 #[path = "copy_owner_erase_tests.rs"]
-mod copy_owner_erase_tests;
-
-#[cfg(test)]
-#[path = "copy_owner_erased_name_tests.rs"]
-mod copy_owner_erased_name_tests;
+pub(crate) mod copy_owner_erase_tests;
 
 #[cfg(test)]
 #[path = "copy_owner_tests.rs"]
-mod copy_owner_tests;
+pub(crate) mod copy_owner_tests;

@@ -112,7 +112,7 @@ fn a_triple_without_a_subject_is_no_ones_or_of_unknown_owner() {
 }
 
 /// A journal row as a build before the owner column stored it.
-pub(super) fn earlier_row(
+pub(crate) fn earlier_row(
     store: &(impl Store + SyncStore),
     kms: &dyn DekProvider,
     subject: &Subject,
@@ -128,7 +128,7 @@ pub(super) fn earlier_row(
 }
 
 /// A dead letter as a build before the owner column stored it.
-pub(super) fn earlier_letter(bank: &str, id: &str, envelope_json: String) -> SyncDeadLetterRow {
+pub(crate) fn earlier_letter(bank: &str, id: &str, envelope_json: String) -> SyncDeadLetterRow {
     SyncDeadLetterRow {
         sync_mutation_id: id.into(),
         bank_id: bank.into(),

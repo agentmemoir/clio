@@ -121,3 +121,7 @@ fn settle(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "copy_text_name_tests.rs"]
+mod copy_text_name_tests;

@@ -21,13 +21,13 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::copy_owner_erase_tests::{on_postgres, readable};
-use super::copy_owner_tests::{earlier_letter, earlier_row};
-use super::{record_copy_owners, record_owners_before_erasure};
 use crate::apply::apply_freshness::test_engine;
 use crate::apply::quarantine;
 use crate::apply_fixtures::{fixture, item};
 use crate::client::client_tests::paired_key;
+use crate::copy_owner::copy_owner_erase_tests::{on_postgres, readable};
+use crate::copy_owner::copy_owner_tests::{earlier_letter, earlier_row};
+use crate::copy_owner::{record_copy_owners, record_owners_before_erasure};
 use crate::copy_owner_fixtures::{STAMP, Subject, store_copy, wire};
 use crate::journal_row::journal_row;
 use crate::protocol::ENTITY_KIND_BELIEF;
