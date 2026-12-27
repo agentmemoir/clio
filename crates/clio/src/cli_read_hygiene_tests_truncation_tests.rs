@@ -53,9 +53,10 @@ fn audit_text_names_the_skipped_unreadable_items() {
     assert_eq!(
         render_audit(&json!({
             "bank": "demo", "scanned": 1, "total_candidates": 0,
-            "unreadable": 2, "candidates": []
+            "unreadable": 2, "incomplete": true, "candidates": []
         })),
-        "hygiene audit (bank demo): scanned 1 active item, 0 candidates (2 unreadable items skipped)"
+        "hygiene audit (bank demo): scanned 1 active item, 0 candidates \
+         (2 unreadable items skipped) (partial scan)"
     );
 }
 

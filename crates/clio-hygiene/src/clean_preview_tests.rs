@@ -23,9 +23,10 @@
 //!
 //! Keep this module focused on `hygiene_clean` preview tests.
 
-use crate::clean::clean_test_support::{args, ctx, item, store, target};
+use crate::clean::clean_test_support::{args, ctx, faulty_store, item, store, target};
 use crate::clean::{CleanAction, clean};
 use clio_store::{ComplianceStore, HygieneStore, Store, SubjectEraseSpec};
+use clio_types::ErrorCode;
 
 #[test]
 fn an_apply_suggested_preview_counts_each_suggestion() {
@@ -278,4 +279,44 @@ fn preview_and_confirm_agree_over_one_discarded_and_one_archived_target() {
     // Neither mode wrote: no archive marker change, no durable log row.
     let rows = s.list_hygiene_logs(Some(bank), 50, 0).unwrap();
     assert!(rows.is_empty(), "{rows:?}");
+}
+
+#[test]
+fn a_discarded_item_that_cannot_be_opened_is_settled_unless_the_backend_fails() {
+    let bank = "bank-preview-faults";
+    for (code, settled) in [(ErrorCode::Forbidden, true), (ErrorCode::Internal, false)] {
+        let s = faulty_store("itm-1", code);
+        let s_ref = &*s as &dyn Store;
+        s_ref
+            .create_memory_item(&item("itm-1", bank, "removed note"), "actor")
+            .unwrap();
+        s_ref
+            .discard_item(
+                bank,
+                "itm-1",
+                "removed earlier",
+                "2026-09-19T00:00:00Z",
+                "actor",
+            )
+            .unwrap();
+
+        let outcome = clean(&args(
+            &s,
+            &ctx(bank),
+            &[target("itm-1")],
+            CleanAction::Flag,
+            false,
+        ));
+
+        match outcome {
+            Ok(outcome) => {
+                assert!(settled, "{code:?}: {outcome:?}");
+                assert_eq!(outcome.skipped, vec!["itm-1".to_owned()]);
+            }
+            Err(refused) => {
+                assert!(!settled, "{code:?}: {refused}");
+                assert_eq!(refused.code, code);
+            }
+        }
+    }
 }

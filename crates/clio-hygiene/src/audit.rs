@@ -62,7 +62,7 @@ use crate::detect::{NoiseSignals, detect_noise, masked_preview};
 use crate::scoring::{ScoreInput, score_noise};
 use clio_config::ranking::HygieneWeights;
 use clio_store::{InspectValidity, ItemInspectFilter, Store, is_unreadable_content};
-use clio_types::{AmError, ramp_factor};
+use clio_types::{AmError, ErrorCode, ramp_factor};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::num::NonZeroUsize;
@@ -103,17 +103,18 @@ pub struct AuditReport {
     pub bank: String,
     /// Active items read and scored.
     pub scanned: usize,
-    /// Active rows skipped because their content cannot be opened (erased,
-    /// purged by an erasure, or damaged). Absent from the payload when zero.
+    /// Active rows skipped because their content is erased, purged by an
+    /// erasure, or unreadable. Absent from the payload when zero.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unreadable: Option<NonZeroUsize>,
     /// Total candidates at or above `min_score` (before pagination).
     pub total_candidates: usize,
     /// Ranked candidates for the requested page.
     pub candidates: Vec<NoiseCandidate>,
-    /// True when the bank held more active items than the scan budget: the
-    /// report covers only the first `max_scan` items (stable scan order) and
-    /// candidates may be incomplete. Read-only either way — audit never mutates.
+    /// True when the report does not cover every active item, so candidates
+    /// may be incomplete: the bank held more than the scan budget (the first
+    /// `max_scan` items in stable scan order are covered), or rows are
+    /// `unreadable`. Read-only either way — audit never mutates.
     pub incomplete: bool,
 }
 
@@ -143,20 +144,17 @@ pub struct AuditArgs<'a> {
 /// Validate audit inputs (bank scope, score floor, page bounds).
 fn validate_audit_args(args: &AuditArgs<'_>) -> Result<(), AmError> {
     if args.bank.trim().is_empty() {
-        return Err(AmError::new(
-            clio_types::ErrorCode::MissingBank,
-            "bank is required",
-        ));
+        return Err(AmError::new(ErrorCode::MissingBank, "bank is required"));
     }
     if !(0.0..=1.0).contains(&args.min_score) {
         return Err(AmError::new(
-            clio_types::ErrorCode::OutOfRange,
+            ErrorCode::OutOfRange,
             "min_score must be in [0, 1]",
         ));
     }
     if args.limit == 0 || args.limit > SCAN_PAGE {
         return Err(AmError::new(
-            clio_types::ErrorCode::OutOfRange,
+            ErrorCode::OutOfRange,
             format!(
                 "hygiene_audit limit must be in 1..={SCAN_PAGE}, got {}",
                 args.limit
@@ -208,12 +206,15 @@ pub fn hygiene_audit(args: &AuditArgs<'_>) -> Result<AuditReport, AmError> {
         let item = match args.store.get_memory_item(args.bank, &row.item_id) {
             Ok(item) => item.ok_or_else(|| {
                 AmError::new(
-                    clio_types::ErrorCode::Internal,
+                    ErrorCode::Internal,
                     format!("scanned item `{}` vanished mid-audit", row.item_id),
                 )
             })?,
-            // A row whose content cannot be opened is counted, not scored.
-            Err(error) if is_unreadable_content(&error) => continue,
+            // A row whose content cannot be opened is counted, not scored. A
+            // missing key stays an error: its message leads to the fix.
+            Err(error) if is_unreadable_content(&error) && error.code != ErrorCode::Forbidden => {
+                continue;
+            }
             Err(error) => return Err(error),
         };
         let text = item_text(item.snapshot.as_ref(), item.gist.as_deref());
@@ -269,13 +270,14 @@ pub fn hygiene_audit(args: &AuditArgs<'_>) -> Result<AuditReport, AmError> {
         .skip(args.offset)
         .take(args.limit)
         .collect();
+    let unreadable = NonZeroUsize::new(rows.len() - texts.len());
     Ok(AuditReport {
         bank: args.bank.to_owned(),
         scanned: texts.len(),
-        unreadable: NonZeroUsize::new(rows.len() - texts.len()),
+        unreadable,
         total_candidates: total,
         candidates: page,
-        incomplete,
+        incomplete: incomplete || unreadable.is_some(),
     })
 }
 
