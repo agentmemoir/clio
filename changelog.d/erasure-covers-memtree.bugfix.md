@@ -1,1 +1,0 @@
-A memory tree held by a running server no longer stores a summary of an item after that item was erased, also when another process ran the erasure, and discarding an item no longer fails when one derived note of its bank cannot be read.

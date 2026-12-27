@@ -4,6 +4,39 @@ All notable changes to Clio. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-27
+
+### Added
+
+- Each release now attaches `clio.mcpb`, an MCPB bundle that starts `clio mcp stdio` on Apple Silicon Macs and on x86_64 and aarch64 Linux, and a `server.json` with its SHA-256 for the MCP Registry. The signed `checksums.txt` covers both files.
+
+### Changed
+
+- The repository holds MCP Registry metadata for Clio in `server.json`.
+
+### Fixed
+
+- An erasure or a retry no longer stops at a copy row it cannot read or at another request that cannot be decoded, and `subject_request_copy` refuses an unknown required action. An unfinished erasure keeps the code of its error, such as `storage_busy`, and says whether to run it again or to use a new request id. An erasure with a peer or an action of the request that is still open is now reported as unfinished (`ok: false`, exit code 1) instead of as a success. A finished erasure, or another saved change of a request, whose status cannot be read is a success with `report_unread_reason`.
+- The clio-mcp skill installs with npx skills again: its SKILL.md frontmatter is valid YAML, so the skill is no longer skipped. [Issue #1224](https://github.com/agentmemoir/clio/issues/1224)
+- The compliance inventory now names the keys of dead-letter payloads, as well as journal payloads, in the sync state and store file rows. [Issue #1198](https://github.com/agentmemoir/clio/issues/1198)
+- The hygiene audit now completes after an erasure: it skips rows whose content is erased or cannot be read, reports how many in `unreadable` and marks the report `incomplete`, so `stats` leaves the affected counts out. A hygiene clean over such a discarded item skips it instead of failing. A missing key still fails the audit.
+- With PostgreSQL, a stored row that lacks a value Clio needs, such as an item without a `subject_id`, now fails the call with a configuration-corrupt error instead of crashing it and every later call in the same process. An association edge to an item without a `subject_id` is now refused. [Issue #1183](https://github.com/agentmemoir/clio/issues/1183)
+- On a filesystem without hard links, two Clio processes that create the key store at the same time now both use the first store, and a new key file gets its name only when it is complete.
+- `clio backup restore` now stops before it replaces the database when it cannot lock the directory of the key store. Before, it replaced the database and kept the old key store.
+- `clio backup restore` to a PostgreSQL store now exits with code 2, as for a SQLite store, when it refuses because another Clio process uses the key store or its directory. Before, it exited with code 1.
+- `clio backup verify` now fails an archive that `clio backup restore` refuses because a member holds content that cannot be read, such as a value that is not text or a damaged database, instead of reporting `not_checked` with exit code 0. Both commands now report such content as `archive_corrupt` instead of `internal`. [Issue #1213](https://github.com/agentmemoir/clio/issues/1213)
+- `clio recall --as-of` (and the `as_of` argument of the recall and compose tools) now finds an item that was invalidated or corrected later, when it was true on the chosen time axis at that instant, instead of returning nothing for it. Recall without `--as-of` still leaves closed items out. [Issue #1206](https://github.com/agentmemoir/clio/issues/1206)
+
+### Security
+
+- A memory tree held by a running server no longer stores a summary of an item after that item was erased, also when another process ran the erasure, and discarding an item no longer fails when one derived note of its bank cannot be read.
+- `memtree_query` and `memtree_get` on a running server now follow the erasures the store records, also when another process ran the erasure.
+- A repeat of an erasure now also clears the notes about deleted beliefs in a bank that held only beliefs of the subject, and the notes about a derived item that an earlier version purged. An erasure of a belief under its proposition name now also clears every sync journal row and dead letter of that belief that this node can open. The copies of a belief that an earlier version erased under that name are cleared at the first open of the store after the upgrade, or at the next sync when a client sealed them. A belief whose proposition is the id of another, erased belief no longer removes the record of that erasure. A note written about an item after its erasure keeps no text: the action is still recorded, `validate` with `attest` on such an item is now refused with `erased_subject`, and so is a graph link to an item whose content an erasure purged. After you upgrade, repeat each earlier erasure, with a new request id, in every bank that it removed records from, to clear the notes and memory tree summaries that an earlier version left.
+- A restore now refuses a backup that still holds a sync copy of a belief whose proposition name was erased later, also when only the sync key can open that copy. It can miss a sealed copy that release 0.4.0 or earlier stored, so a backup whose only trace of the erased belief is such a copy, for example a backup made by 0.4.0, can still pass. On a node that has the erasure only from a sync peer, it can miss a sealed copy whichever release stored it. A restore also refuses a backup without a key store when the erasure of a key that several banks share reaches content the backup holds in any of them. An erasure of a belief under its proposition name now also clears a copy that sync stores while the erasure starts. An audit row about a graph link that an erasure removed no longer keeps the text of the link.
+- An erasure now also covers the ways an item derived from the erased one could stay or come back: a corrected copy of it is cleared too, an import and an index rebuild no longer write content or index rows to an item that was cleared, one unit record that cannot be read no longer stops the erasure, and a refused sync change that names no subject is cleared, also when it arrives after the erasure. The refusal of a write to a cleared item now names the item. `clio backup restore` now also refuses an archive whose content is still sealed under a usable key of an erased subject.
+- The sync server now checks the credential of a request before it reads the body, and it serves at most 4 connections at once for one client address (an IPv6 client counts by its /64 prefix). Loopback peers count only against the limit of 8 connections. A client over its share gets a 503, or a closed connection when the server uses TLS.
+- `ErasedSubject` errors no longer include the subject id or the name of its key slot.
+
 ## [0.4.0] - 2026-12-27
 
 ### Added
