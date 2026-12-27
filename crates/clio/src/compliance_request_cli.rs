@@ -275,13 +275,13 @@ pub(crate) fn render_request(payload: &Value) -> String {
         .get("request_outcome")
         .and_then(Value::as_str)
         .unwrap_or("?");
-    let stopped = payload
-        .get("unfinished_reason")
-        .and_then(Value::as_str)
-        .map_or_default(|reason| format!("; unfinished_reason={reason}"));
+    let reasons: String = ["unfinished_reason", "report_unread_reason"]
+        .iter()
+        .filter_map(|key| Some(format!("; {key}={}", payload.get(key)?.as_str()?)))
+        .collect();
     format!(
         "request {id}: state={state}; technical_completion={completion}; \
-         pending_operator_actions={pending}; request_outcome={outcome}{stopped}"
+         pending_operator_actions={pending}; request_outcome={outcome}{reasons}"
     )
 }
 

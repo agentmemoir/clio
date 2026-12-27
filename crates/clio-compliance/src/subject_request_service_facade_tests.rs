@@ -35,7 +35,9 @@ use crate::subject_request::{
     RequestActionState, RequestCommand, RequestKind, RequestScope, RequestState,
     VerificationResult,
 };
-use crate::subject_request_service::{apply_command, close, open, peer_disposition, retry_erasure};
+use crate::subject_request_service::{
+    apply_command, close, open, peer_disposition, report, retry_erasure,
+};
 use crate::subject_request_service_fixtures::{
     ctx, env, persist, record, retry_args, scope, store,
 };
@@ -48,7 +50,7 @@ use clio_types::{Actor, Bank, ErrorCode, OpContext};
 fn open_records_the_operator_verification_and_deadline() {
     let store = store();
     let request_id = unique("req-open");
-    let report = open(
+    open(
         &env(&store),
         &ctx("bank-a"),
         &request_id,
@@ -61,6 +63,7 @@ fn open_records_the_operator_verification_and_deadline() {
         Some("2026-03-01T00:00:00Z".to_owned()),
     )
     .expect("the request opens");
+    let report = report(&env(&store), &ctx("bank-a"), &request_id).expect("the status reads");
     assert_eq!(
         report.verification,
         Some(VerificationResult::Verified),
@@ -91,7 +94,7 @@ fn a_replayed_open_ignores_the_incoming_terms() {
         Some("2026-03-01T00:00:00Z".to_owned()),
     )
     .expect("the first open records the terms");
-    let report = open(
+    open(
         &env(&store),
         &ctx("bank-a"),
         &request_id,
@@ -104,6 +107,7 @@ fn a_replayed_open_ignores_the_incoming_terms() {
         None,
     )
     .expect("the replay succeeds");
+    let report = report(&env(&store), &ctx("bank-a"), &request_id).expect("the status reads");
     assert_eq!(report.verification, Some(VerificationResult::Verified));
     assert_eq!(report.deadline.as_deref(), Some("2026-03-01T00:00:00Z"));
 }

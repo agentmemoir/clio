@@ -89,8 +89,9 @@ fn start(state: &McpState, args: &Value) -> Result<Value, AmError> {
     }
     let peer_refs: Vec<&str> = peers.iter().map(String::as_str).collect();
     let bank_refs: Vec<&str> = banks.iter().map(String::as_str).collect();
-    let report = svc::open(
-        &env(state),
+    let env = env(state);
+    svc::open(
+        &env,
         &ctx,
         request_id,
         kind,
@@ -101,6 +102,7 @@ fn start(state: &McpState, args: &Value) -> Result<Value, AmError> {
         verification,
         deadline,
     )?;
+    let report = svc::report(&env, &ctx, request_id)?;
     Ok(serde_json::to_value(&report).expect("serialize request report"))
 }
 
@@ -152,8 +154,8 @@ fn retry(state: &McpState, args: &Value) -> Result<Value, AmError> {
 
 /// Fold one erasure retry report into the flat tool result: the request status
 /// fields plus the pending action id, the effect counts the retry moved, the
-/// banks whose key is destroyed and, for a run that stopped, the error that
-/// stopped it.
+/// banks whose key is destroyed, the error that stopped a run with its code, and
+/// the error of a report that could not be read.
 pub(crate) fn retry_value(retry: &svc::RetryReport) -> Value {
     let mut value = serde_json::to_value(&retry.report).expect("serialize request report");
     if let Value::Object(map) = &mut value {
@@ -163,13 +165,17 @@ pub(crate) fn retry_value(retry: &svc::RetryReport) -> Value {
         map.insert("erased_banks".to_owned(), json!(retry.erased_banks));
         if let Some(reason) = &retry.unfinished_reason {
             map.insert("unfinished_reason".to_owned(), json!(reason));
+            map.insert("code".to_owned(), json!(retry.unfinished_code));
+        }
+        if let Some(reason) = &retry.report_unread_reason {
+            map.insert("report_unread_reason".to_owned(), json!(reason));
         }
     }
     value
 }
 
-/// Re-shape the envelope of an erasure that stopped as `ok:false`. Its report
-/// fields stay, so the destroyed keys and the request state remain visible. A
+/// Re-shape the envelope of an erasure that stopped as `ok:false`. Its message
+/// says what its code asks for. Its code and report fields stay, so the destroyed keys and the request state remain visible. A
 /// caller that checks `ok`, or the exit code of the CLI, never reads an
 /// unfinished erasure as done.
 pub(crate) fn unfinished_as_failure(mut envelope: Value) -> Value {
@@ -178,13 +184,20 @@ pub(crate) fn unfinished_as_failure(mut envelope: Value) -> Value {
         .and_then(Value::as_str)
         .map(str::to_owned);
     if let (Some(reason), Value::Object(fields)) = (reason, &mut envelope) {
+        let advice = match fields.get("code").and_then(Value::as_str) {
+            // The reason itself asks for a new request.
+            Some("invalid_argument") => "",
+            Some("storage_busy") => "; run it again",
+            Some("forbidden") => {
+                "; if another bank started to hold the subject, use a new request id, \
+                 otherwise remove the cause and run it again"
+            }
+            _ => "; remove the cause and run it again",
+        };
         fields.insert("ok".to_owned(), Value::Bool(false));
-        fields.insert("code".to_owned(), json!(ErrorCode::Internal));
         fields.insert(
             "message".to_owned(),
-            json!(format!(
-                "the erasure is not finished ({reason}); remove the cause and run it again"
-            )),
+            json!(format!("the erasure is not finished ({reason}){advice}")),
         );
     }
     envelope
@@ -419,3 +432,7 @@ pub(crate) mod subject_request_tools_scenario_tests;
 #[cfg(test)]
 #[path = "subject_request_tools_grant_tests.rs"]
 mod subject_request_tools_grant_tests;
+
+#[cfg(test)]
+#[path = "subject_request_tools_retry_tests.rs"]
+mod subject_request_tools_retry_tests;

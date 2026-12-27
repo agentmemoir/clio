@@ -1,0 +1,1 @@
+An erasure or a retry no longer stops at a copy row it cannot read, and `subject_request_copy` refuses an unknown required action. An unfinished erasure keeps the code of its error, such as `storage_busy`, and says whether to run it again or to use a new request id. A finished erasure whose status cannot be read is a success with `report_unread_reason`.

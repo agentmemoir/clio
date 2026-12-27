@@ -250,6 +250,7 @@ fn a_failed_slot<S: Backend>(case: &Case<S>) {
     };
     let stopped = case.erase(&banks, &first).unwrap();
     assert_eq!(stopped.status, "PROCESSING");
+    assert_eq!(stopped.unfinished_code, Some(ErrorCode::Forbidden));
     let reason = stopped.unfinished_reason.unwrap();
     assert!(reason.contains("changed the key slot"), "{reason}");
     assert_eq!(erased(&first.seen), ["bank-a"]);

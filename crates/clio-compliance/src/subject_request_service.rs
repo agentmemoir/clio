@@ -42,7 +42,7 @@ use crate::subject_request::{
     VerificationResult,
 };
 use crate::subject_request_events::{ClosureBlock, accept_closure};
-use crate::subject_request_report::{read_retry, report_of, report_retry};
+use crate::subject_request_report::{read_retry, record_report, report_of, report_retry};
 use crate::subject_request_scope_gate::{require_open_bank, require_scope_bank};
 use crate::subject_request_store_wiring::{
     closure_inputs, copy_row_closure_facts, erase_from_durable_store, peer_row_closure_facts,
@@ -75,7 +75,7 @@ pub struct SubjectRequestEnv<'a> {
     pub audit: &'a dyn Store,
 }
 
-/// Open a request, or replay its stored result, then report it.
+/// Open a request, or find the stored one that the same call opened.
 ///
 /// The operator's verification decision and optional deadline are recorded on
 /// a new request; a replayed id keeps its stored terms. A foreign-bank scope
@@ -93,7 +93,7 @@ pub fn open(
     peer_banks: &[&str],
     verification: Option<VerificationResult>,
     deadline: Option<String>,
-) -> Result<RequestStatusReport, AmError> {
+) -> Result<(), AmError> {
     require_open_bank(env.audit, env.durable, scope, request_id, ctx)?;
     let mut ledger = reload_ledger(env.durable)?;
     let outcome = ledger.register_with_terms(
@@ -116,7 +116,7 @@ pub fn open(
         ledger.apply(request_id, &RequestCommand::Begin)?;
         save_record(env, &ledger, request_id, Some(&record))?;
     }
-    report_of(env, &load_record(env, request_id)?)
+    Ok(())
 }
 
 /// Report the separated status of one stored request of the caller's bank.
@@ -232,6 +232,8 @@ pub fn close(
 /// `effects_before`/`effects_after` are committed erasure tombstones of
 /// `live_banks` read around the retry; `action_id` names the action while it was pending.
 /// A failure after a key is destroyed is a report with an `unfinished_reason`.
+/// A status that cannot be read never stops the erasure: it is the
+/// `report_unread_reason` of the report.
 pub fn retry_erasure(
     env: &SubjectRequestEnv<'_>,
     ctx: &OpContext,
@@ -241,7 +243,8 @@ pub fn retry_erasure(
 ) -> Result<RetryReport, AmError> {
     authorize(ctx.actor)?;
     let record = scoped(env, ctx, request_id, "subject_request_retry")?;
-    let before = read_retry(env, &record, args, live_banks)?;
+    let status = report_of(env, &record).unwrap_or_else(|_| record_report(&record));
+    let before = read_retry(env, status, args, live_banks)?;
     let outcome = erase_from_durable_store(
         env.durable,
         env.events,
@@ -250,8 +253,9 @@ pub fn retry_erasure(
         args,
         live_banks,
     )?;
-    let after =
-        load_record(env, request_id).and_then(|record| read_retry(env, &record, args, live_banks));
+    let after = load_record(env, request_id)
+        .and_then(|record| report_of(env, &record))
+        .and_then(|status| read_retry(env, status, args, live_banks));
     report_retry(before, outcome, after)
 }
 
