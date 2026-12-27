@@ -394,10 +394,11 @@ fn a_postgres_archive_is_refused_over_a_sqlite_target_naming_both_backends() {
     );
 }
 
-/// A create holds the key store while it copies rows and keys; a restore that
-/// meets that hold refuses before it loads anything.
+/// A create holds the key store while it copies rows and keys, and a run that
+/// creates a file beside it can hold the directory. A restore that meets either
+/// hold refuses before it loads anything, with the exit code of a refusal.
 #[test]
-fn a_restore_does_not_load_while_the_key_store_is_held() {
+fn a_restore_does_not_load_while_the_key_store_or_its_directory_is_held() {
     let _guard = lock_pg_test();
     let base = base_url();
     let a = ScopedSchema::new(&base);
@@ -409,16 +410,23 @@ fn a_restore_does_not_load_while_the_key_store_is_held() {
     seed(&b, &kms_b, 0);
     let id = snapshot(&scratch, &a, &kms_a);
 
-    let _held = clio_store::StoreHold::acquire(&kms_b).expect("hold the key store");
-    let (code, _, err) = run_json_in_with(
-        &scratch,
-        &["restore", &id, "--yes"],
-        &[
-            ("CLIO_DATABASE_URL", b.url()),
-            ("CLIO_KMS_FILE", &kms_b.display().to_string()),
-        ],
-    );
-    assert_ne!(code, ExitCode::SUCCESS, "{err}");
-    let state_b = clio_store::postgres_target_state(b.url()).expect("measure B");
-    assert_eq!(state_b.count_of("items"), Some(0), "nothing was loaded");
+    let refused = |held: &str| {
+        let (code, _, err) = run_json_in_with(
+            &scratch,
+            &["restore", &id, "--yes"],
+            &[
+                ("CLIO_DATABASE_URL", b.url()),
+                ("CLIO_KMS_FILE", &kms_b.display().to_string()),
+            ],
+        );
+        assert_eq!(code, ExitCode::from(2), "{held}: {err}");
+        let state_b = clio_store::postgres_target_state(b.url()).expect("measure B");
+        assert_eq!(state_b.count_of("items"), Some(0), "{held}: nothing loaded");
+    };
+
+    let key_store = clio_store::StoreHold::acquire(&kms_b).expect("hold the key store");
+    refused("the key store");
+    drop(key_store);
+    let _directory = clio_config::hold_directory_names(&kms_b).expect("hold the directory");
+    refused("the directory");
 }
