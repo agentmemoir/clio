@@ -131,7 +131,8 @@ pub(crate) fn letter_blanked(store: &impl SyncStore, bank: &str, id: &str) -> bo
 /// An erasure blanks a copy its owner names, in any bank, and keeps a copy
 /// known to be another's or no one's. A triple copy whose owner is unknown goes
 /// too: a dead letter in every bank, a journal row only in a bank where the
-/// erasure destroyed or blanked something.
+/// erasure destroyed or blanked something. So does the dead letter of a link
+/// whose items have no known subject.
 pub(crate) fn an_erasure_takes_owned_and_unknown_copies(
     store: &(impl SlotStore + ComplianceStore),
 ) {
@@ -161,7 +162,7 @@ pub(crate) fn an_erasure_takes_owned_and_unknown_copies(
             true,
             true,
         ),
-        (&copies, "of-item", "assoc_edge", &of_item, false, false),
+        (&copies, "of-item", "assoc_edge", &of_item, false, true),
         (&copies, "unknown", "triple", &None, true, true),
         (&untouched, "unknown", "triple", &None, false, true),
         (&untouched, "other", "belief", &other, false, false),

@@ -3,8 +3,8 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for the check of a sync copy that was sealed
-//! before the slot of its subject changed and stored after it.
+//! This module is responsible for the check of a sync copy that was read or
+//! sealed before its subject was erased or moved and stored after it.
 //!
 //! ## Owns
 //! - `LateCopy`: a journal row or a dead letter the caller just stored
@@ -21,20 +21,24 @@
 //!
 //! Keep this module focused on copies that arrive late.
 
-use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, READ_ROW};
+use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, CopyOwner, READ_ROW};
 use crate::dek::{CiphertextEnvelope, DekProvider};
 use crate::migrate::IntoAmError;
 use crate::postgres_subject_slot::{slot_in_use_postgres, subject_is_shredded_postgres_tx};
 use crate::subject_slot::{slot_in_use_sqlite, subject_is_shredded_sqlite};
 use crate::sync_store::{SyncDeadLetterRow, SyncJournalRow};
 use clio_types::{AmError, subject_bank_key_slot};
+use std::collections::BTreeSet;
 
 /// A sync copy the caller's transaction just stored.
 pub(crate) struct LateCopy<'a> {
     bank_id: &'a str,
     mutation_id: &'a str,
-    /// The content, unless a client sealed it.
     content: Option<&'a str>,
+    /// Whether a client sealed `content`.
+    client_sealed: bool,
+    /// The data subjects the copy records as its owner, in one lock order.
+    owners: BTreeSet<&'a str>,
     /// Blanks the copy while it holds `content`.
     blank: String,
 }
@@ -44,10 +48,9 @@ impl<'a> LateCopy<'a> {
         Self {
             bank_id: &row.bank_id,
             mutation_id: &row.sync_mutation_id,
-            content: row
-                .content_sealed
-                .as_deref()
-                .filter(|_| !row.client_encrypted),
+            content: row.content_sealed.as_deref(),
+            client_sealed: row.client_encrypted,
+            owners: owners(row.copy_owner.as_ref()),
             blank: format!("{BLANK_JOURNAL} {READ_ROW}"),
         }
     }
@@ -59,6 +62,8 @@ impl<'a> LateCopy<'a> {
             bank_id: &row.bank_id,
             mutation_id: &row.sync_mutation_id,
             content: Some(&row.envelope_json),
+            client_sealed: false,
+            owners: owners(row.copy_owner.as_ref()),
             blank: format!(
                 "{BLANK_DEAD_LETTER} \
                  WHERE bank_id = $1 AND sync_mutation_id = $2 AND envelope_json = $3"
@@ -72,6 +77,7 @@ impl<'a> LateCopy<'a> {
     fn sealing_subject(&self, kms: &dyn DekProvider) -> Result<Option<(String, bool)>, AmError> {
         let Some(envelope) = self
             .content
+            .filter(|_| !self.client_sealed)
             .and_then(|raw| CiphertextEnvelope::from_storage_string(raw).ok())
         else {
             return Ok(None);
@@ -83,11 +89,26 @@ impl<'a> LateCopy<'a> {
         });
         Ok(Some(own.map_or((slot, true), |subject| (subject, false))))
     }
+
+    /// The subjects whose erasure blanks the copy: its owners and the one its key
+    /// belongs to.
+    fn subjects<'s>(&'s self, sealed: Option<&'s (String, bool)>) -> BTreeSet<&'s str> {
+        let sealing = sealed.map(|(subject, _)| subject.as_str());
+        self.owners.iter().copied().chain(sealing).collect()
+    }
 }
 
-/// Recheck `copy` against a change of its slot after it was sealed. An erasure
-/// could not see the copy, so it is blanked. A bank that moved off the shared slot
-/// gets the copy under the slot it has now.
+fn owners(owner: Option<&CopyOwner>) -> BTreeSet<&str> {
+    owner
+        .into_iter()
+        .flat_map(|owner| &owner.subjects)
+        .map(String::as_str)
+        .collect()
+}
+
+/// Recheck `copy` against an erasure of its owner, or a change of its slot after
+/// it was sealed. An erasure could not see the copy, so it is blanked. A bank
+/// that moved off the shared slot gets the copy under the slot it has now.
 ///
 /// # Errors
 /// Storage failures, or a key store that cannot be read.
@@ -96,22 +117,41 @@ pub(crate) fn recheck_sqlite(
     kms: &dyn DekProvider,
     copy: &LateCopy<'_>,
 ) -> Result<(), AmError> {
-    let Some((subject, shared)) = copy.sealing_subject(kms)? else {
-        return Ok(());
-    };
-    if subject_is_shredded_sqlite(tx, copy.bank_id, &subject)? {
+    let sealed = copy.sealing_subject(kms)?;
+    let mut erased = false;
+    for subject in copy.subjects(sealed.as_ref()) {
+        erased |= subject_is_shredded_sqlite(tx, copy.bank_id, subject)?;
+    }
+    if erased {
         tx.execute(
             &copy.blank,
             rusqlite::params![copy.bank_id, copy.mutation_id, copy.content],
         )
         .am("late sync copy blank")?;
-    } else if shared {
+    } else if let Some((subject, true)) = sealed {
         let (slot, _) = slot_in_use_sqlite(tx, copy.bank_id, &subject)?;
         if slot != subject {
             crate::slot_move::move_sqlite(tx, kms, copy.bank_id, &subject, &slot)?;
         }
     }
     Ok(())
+}
+
+/// Whether a subject of `copy` is erased. It locks the key rows it reads until
+/// the caller commits.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn owner_erased_postgres(
+    tx: &mut postgres::Transaction<'_>,
+    copy: &LateCopy<'_>,
+    sealed: Option<&(String, bool)>,
+) -> Result<bool, AmError> {
+    let mut erased = false;
+    for subject in copy.subjects(sealed) {
+        erased |= subject_is_shredded_postgres_tx(tx, copy.bank_id, subject)?;
+    }
+    Ok(erased)
 }
 
 /// The Postgres twin of [`recheck_sqlite`]. The subject write lock it takes
@@ -124,16 +164,14 @@ pub(crate) fn recheck_postgres(
     kms: &dyn DekProvider,
     copy: &LateCopy<'_>,
 ) -> Result<(), AmError> {
-    let Some((subject, shared)) = copy.sealing_subject(kms)? else {
-        return Ok(());
-    };
-    if subject_is_shredded_postgres_tx(tx, copy.bank_id, &subject)? {
+    let sealed = copy.sealing_subject(kms)?;
+    if owner_erased_postgres(tx, copy, sealed.as_ref())? {
         tx.execute(
             &copy.blank,
             &[&copy.bank_id, &copy.mutation_id, &copy.content],
         )
         .am("late sync copy blank")?;
-    } else if shared {
+    } else if let Some((subject, true)) = sealed {
         let slot = slot_in_use_postgres(tx, copy.bank_id, &subject)?;
         if slot != subject {
             crate::slot_move::move_postgres(tx, kms, copy.bank_id, &subject, &slot)?;

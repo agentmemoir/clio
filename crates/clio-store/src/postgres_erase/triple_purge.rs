@@ -81,12 +81,15 @@ pub(crate) fn owned_copy_banks(
     let erasure = SyncErasure::new(subject_id);
     let owned_by = erasure.owner_match();
     let mut held = owned_journal_rows(client, banks)?;
+    // An owner that does not parse leaves the copy of anyone, so it is erasable
+    // content for this subject as much as one the owner names.
     held.retain(|row| {
-        CopyOwner::decode(row.get(2)).is_some_and(|owner| owned_by(row.get(1), &owner))
+        CopyOwner::decode(row.get(2)).is_none_or(|owner| owned_by(row.get(1), &owner))
     });
     let mut quarantined = dead_letters(client, banks)?;
     quarantined.retain(|row| {
         erasure.names_envelope(row.get(1), row.get(2))
+            || CopyOwner::unreadable(row.get(3))
             || CopyOwner::decode(row.get(3)).is_some_and(|owner| owned_by(row.get(1), &owner))
     });
     Ok(held
@@ -155,9 +158,12 @@ pub(crate) fn purge_sync_copies(
             .am("erase sync journal")?;
     }
     let owned_by = erasure.owner_match();
+    let mut unreadable = Vec::new();
     for row in owned_journal_rows(tx, &erasure.banks)? {
         let (mutation_id, bank_id): (String, String) = (row.get(0), row.get(1));
-        if CopyOwner::decode(row.get(2)).is_some_and(|owner| owned_by(&bank_id, &owner)) {
+        if CopyOwner::unreadable(row.get(2)) {
+            unreadable.push((mutation_id, bank_id));
+        } else if CopyOwner::decode(row.get(2)).is_some_and(|owner| owned_by(&bank_id, &owner)) {
             purged += tx
                 .execute(
                     &format!("{BLANK_JOURNAL} WHERE bank_id = $1 AND sync_mutation_id = $2"),
@@ -175,7 +181,7 @@ pub(crate) fn purge_sync_copies(
             || owner
                 .as_ref()
                 .is_some_and(|owner| owned_by(&bank_id, owner));
-        if named || (owner.is_none() && owner_unknown(&envelope)) {
+        if named || CopyOwner::unreadable(row.get(3)) || owner_unknown(owner.as_ref(), &envelope) {
             purged += tx
                 .execute(
                     &format!("{BLANK_DEAD_LETTER} WHERE bank_id = $1 AND sync_mutation_id = $2"),
@@ -194,6 +200,16 @@ pub(crate) fn purge_sync_copies(
                 &[bank_id],
             )
             .am("erase unknown sync journal")?;
+    }
+    for (mutation_id, bank_id) in unreadable {
+        if banks.contains(&bank_id) {
+            purged += tx
+                .execute(
+                    &format!("{BLANK_JOURNAL} WHERE bank_id = $1 AND sync_mutation_id = $2"),
+                    &[&bank_id, &mutation_id],
+                )
+                .am("erase unreadable owner journal")?;
+        }
     }
     purge_push_watermarks(tx, &erasure.banks)?;
     Ok(usize::try_from(purged).unwrap_or(usize::MAX))

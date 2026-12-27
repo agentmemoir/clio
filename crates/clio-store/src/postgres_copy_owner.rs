@@ -21,7 +21,9 @@
 //!
 //! Keep this module focused on the Postgres copy-owner statements.
 
-use crate::copy_owner::{BLANK_JOURNAL, CopyOwnerStore, CopyTable, OwnedCopy, READ_ROW};
+use crate::copy_owner::{
+    BLANK_JOURNAL, CopyOwnerStore, CopyTable, OwnedCopy, READ_ROW, RECORDS_ERASURE,
+};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::postgres_subject_slot::subject_is_shredded_postgres_tx;
@@ -144,6 +146,34 @@ impl CopyOwnerStore for PostgresStore {
                 .am("copy owner write")?;
             }
             tx.commit().am("copy owner commit")
+        })
+    }
+
+    fn records_erasure(&self) -> Result<bool, AmError> {
+        self.with_client(|client| {
+            Ok(client
+                .query_one(RECORDS_ERASURE, &[])
+                .am("erasure record read")?
+                .get(0))
+        })
+    }
+
+    fn blank_unowned_copy(
+        &self,
+        table: CopyTable,
+        bank_id: &str,
+        sync_mutation_id: &str,
+    ) -> Result<(), AmError> {
+        let sql = format!(
+            "{} WHERE bank_id = $1 AND sync_mutation_id = $2 AND {}",
+            table.blank(),
+            table.unowned().1
+        );
+        self.with_client(|client| {
+            client
+                .execute(&sql, &[&bank_id, &sync_mutation_id])
+                .am("unowned copy blank")
+                .map(|_| ())
         })
     }
 

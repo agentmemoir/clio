@@ -10,7 +10,8 @@
 //! ## Owns
 //! - [`CopyOwner`] and its column encoding (`copy_owner` on `sync_mutations`
 //!   and `sync_dead_letter`)
-//! - [`CopyOwnerStore`], the lookups and the recording of an owner
+//! - [`CopyOwnerStore`], the lookups, the recording of an owner, and the
+//!   blanking of a copy that can get none
 //! - The statements that blank one stored copy, shared by every purge
 //!
 //! ## Does not own
@@ -25,6 +26,7 @@
 //!
 //! Keep this module focused on the owner of a stored sync copy.
 
+use crate::erase_sync_copies::KIND_ASSOC;
 use crate::sync_store::{SyncDeadLetterRow, SyncJournalRow};
 use clio_types::AmError;
 use serde::{Deserialize, Serialize};
@@ -51,6 +53,21 @@ impl CopyOwner {
     #[must_use]
     pub fn decode(column: Option<&str>) -> Option<Self> {
         column.and_then(|raw| serde_json::from_str(raw).ok())
+    }
+
+    /// Whether a copy records an owner that does not parse. No later pass
+    /// records another one for it, so an erasure takes it as a copy of anyone.
+    pub(crate) fn unreadable(column: Option<&str>) -> bool {
+        column.is_some() && Self::decode(column).is_none()
+    }
+
+    /// Whether the copy of a `kind` change still has no known owner with this one
+    /// recorded, for an erasure and for a restore alike: a graph link names items,
+    /// and an item not stored here gives no subject. Another kind that names items
+    /// alone, such as the close of an item never stored here, has a known owner.
+    #[must_use]
+    pub fn is_link_without_subject(&self, kind: Option<&str>) -> bool {
+        kind == Some(KIND_ASSOC) && self.subjects.is_empty()
     }
 }
 
@@ -100,6 +117,14 @@ pub(crate) const BLANK_JOURNAL: &str = r#"UPDATE sync_mutations
     SET content_sealed = '{"erased":true}', encrypted = 0, copy_owner = NULL,
       entity_id = CASE WHEN entity_kind IN ('assoc_edge', 'persona', 'task', 'failure')
         THEN '' ELSE entity_id END "#;
+
+/// Whether the store records an erasure of any subject, in any bank: a
+/// tombstone, or a key row marked shredded, which an erasure commits with its
+/// purge and before its tombstones.
+pub(crate) const RECORDS_ERASURE: &str = "SELECT
+    EXISTS (SELECT 1 FROM compliance_tombstones)
+    OR EXISTS (SELECT 1 FROM subject_keys WHERE shredded_at IS NOT NULL)
+    OR EXISTS (SELECT 1 FROM subject_bank_keys WHERE shredded_at IS NOT NULL)";
 
 /// The one journal row a reader found, for [`BLANK_JOURNAL`], while it still holds
 /// the content the reader saw.
@@ -199,6 +224,23 @@ pub trait CopyOwnerStore {
     /// # Errors
     /// Storage failures.
     fn record_copy_owners(&self, table: CopyTable, copies: &[OwnedCopy]) -> Result<(), AmError>;
+
+    /// Whether the store records an erasure of any subject, in any bank.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn records_erasure(&self) -> Result<bool, AmError>;
+
+    /// Blank one copy while it still holds content and names no owner.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn blank_unowned_copy(
+        &self,
+        table: CopyTable,
+        bank_id: &str,
+        sync_mutation_id: &str,
+    ) -> Result<(), AmError>;
 
     /// Blank a journal row that no longer opens because its key is destroyed,
     /// while the row still holds the content `row` was read with. An erasure

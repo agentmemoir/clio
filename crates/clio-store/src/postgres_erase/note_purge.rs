@@ -13,6 +13,7 @@
 //!   keep their text
 //! - The relationship text inside the explicit edge ids of those rows and of
 //!   sync conflict rows
+//! - The ids in sync conflict rows that name a record the bank no longer stores
 //!
 //! ## Does not own
 //! - Which rows keep their text (`erase_notes`)
@@ -26,7 +27,8 @@
 
 use crate::assoc::cut_explicit_id;
 use crate::erase_notes::{
-    BankNotes, ERASED_NOTE, Stored, holds_text, name_trigger_remedy, notes_by_bank,
+    BLANK_LOST_CONFLICTS, BankNotes, ERASED_NOTE, Stored, holds_text, name_trigger_remedy,
+    notes_by_bank,
 };
 use crate::erase_sync_copies::{KIND_ASSOC, SyncErasure};
 use crate::migrate::IntoAmError;
@@ -123,7 +125,7 @@ fn purge_details(
 }
 
 /// A sync conflict names a contested edge by its id, which carries the
-/// relationship text.
+/// relationship text, and a contested task or failure by the id its caller chose.
 fn purge_conflict_ids(
     tx: &mut Transaction<'_>,
     bank: &str,
@@ -148,6 +150,8 @@ fn purge_conflict_ids(
             .am("erase conflict update")?;
         }
     }
+    tx.execute(BLANK_LOST_CONFLICTS, &[&bank])
+        .am("erase lost conflicts")?;
     Ok(())
 }
 

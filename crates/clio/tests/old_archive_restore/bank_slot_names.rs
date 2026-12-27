@@ -13,6 +13,7 @@
 //! - The scenario of an upgraded store with a subject id shaped like such a slot
 //! - The scenario of a sync copy with no recorded owner after the erasure of one
 //!   bank
+//! - The scenario of sync copies that name an item no store ever held
 //!
 //! ## Does not own
 //! - The store fixture (see `bank_slots`)
@@ -31,7 +32,9 @@ use crate::support::{Archive, Readback, Scratch};
 use clio::store::shared_slot_test_support::{RELEASED_SCHEMA, as_released, on_shared_slot};
 use clio::store::{DekProvider, LocalDevKms};
 use clio_compliance::record_denial;
+use clio_sync::prelude::{ApplyEngine, ApplyOutcome, SyncContent, SyncMutation, apply_mutation};
 use clio_types::subject_bank_key_slot;
+use serde_json::{Value, json};
 use std::path::PathBuf;
 
 /// One scenario: its directories, its journal, and a source store that holds a
@@ -219,4 +222,82 @@ fn sqlite_unowned_copy_after_the_erasure_of_one_bank_blocks_a_new_backup() {
 #[test]
 fn postgres_unowned_copy_after_the_erasure_of_one_bank_blocks_a_new_backup() {
     on_postgres(an_unowned_copy_after_the_erasure_of_one_bank_blocks_a_new_backup);
+}
+
+/// Bank A receives one change from a peer, as a sync server applies it.
+fn receive(site: &Site, id: &str, kind: &str, op: &str, content: Value) -> ApplyOutcome {
+    let store = site.open();
+    let kms = LocalDevKms::open_persistent(&site.kms).expect("open the key store");
+    let change = SyncMutation {
+        sync_mutation_id: id.into(),
+        bank: A.into(),
+        entity_kind: kind.into(),
+        entity_id: format!("{id}-never-stored"),
+        op: op.into(),
+        transaction_time: "2026-09-17T10:00:00Z".into(),
+        device_id: "peer".into(),
+        content: SyncContent::Plain(content),
+        content_hash: format!("hash-{id}"),
+        admission_receipt: None,
+    };
+    let engine = ApplyEngine {
+        store: store.as_ref(),
+        sync: store.as_ref(),
+        device_id: "server".into(),
+        kms: Some(&kms),
+        clock: &|| 1_789_639_200,
+        max_envelope_skew_secs: 0,
+    };
+    let envelope = serde_json::to_string(&change).expect("serialize the change");
+    apply_mutation(&engine, &change, &envelope).expect("apply the change")
+}
+
+/// An item written and closed between two pushes reaches a peer as its close
+/// alone, which names the item and no subject. Such a copy holds no content, so
+/// after the erasure of one bank a new backup restores with it, applied or
+/// refused. A refused link that the erasure found is blanked, and one that comes
+/// after it blocks the next backup.
+fn the_close_of_an_item_never_stored_leaves_a_new_backup_restorable(pg: Option<&str>) {
+    let case = Case::new("slot-names-closes", pg);
+    let source = &case.source;
+    for bank in [A, B] {
+        source.write(bank, SUBJECT);
+    }
+    let link = |id: &str| {
+        let content = json!({
+            "id": id, "bank_id": A, "source_id": "end-1", "target_id": "end-2",
+            "assoc_kind": "explicit", "relationship": "text", "weight": 1.0,
+            "last_updated_at": "2026-09-17T10:00:00Z",
+        });
+        let outcome = receive(source, id, "assoc_edge", "upsert", content);
+        assert!(matches!(outcome, ApplyOutcome::DeadLettered { .. }));
+    };
+    for op in ["discard", "invalidate"] {
+        let outcome = receive(source, op, "item", op, json!({}));
+        assert_eq!(outcome, ApplyOutcome::Applied, "{op}");
+    }
+    let refused = receive(source, "archive", "item", "archive", json!({}));
+    assert!(matches!(refused, ApplyOutcome::DeadLettered { .. }));
+    link("before");
+
+    source.erase(&case.journal, A, SUBJECT);
+    let assert_backup = |name, refusal: Option<&str>| {
+        let archive = case.archive();
+        assert_verify(source, &case.backups, &case.journal, &archive, refusal);
+        case.assert_restore(name, &archive, refusal.is_none());
+    };
+    assert_backup("closes", None);
+    link("after");
+    let denied = "usable key material for a currently denied subject";
+    assert_backup("link", Some(denied));
+}
+
+#[test]
+fn sqlite_close_of_an_item_never_stored_leaves_a_new_backup_restorable() {
+    the_close_of_an_item_never_stored_leaves_a_new_backup_restorable(None);
+}
+
+#[test]
+fn postgres_close_of_an_item_never_stored_leaves_a_new_backup_restorable() {
+    on_postgres(the_close_of_an_item_never_stored_leaves_a_new_backup_restorable);
 }

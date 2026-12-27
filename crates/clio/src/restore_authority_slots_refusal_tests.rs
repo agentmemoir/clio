@@ -19,10 +19,14 @@
 //!
 //! Keep this module focused on what an archive claims about its key slots.
 
+use super::super::classify_archive;
+use super::super::restore_authority_test_support::{
+    Scratch, authority, build_postgres_archive, build_sqlite_archive, deployment_salt, sqlite_file,
+};
 use super::restore_authority_slots_tests::{
     Contents, OF_A, OF_B, SHARED_IN_A, SHARED_IN_B, SUBJECT, assert_verdicts,
 };
-use clio_compliance::AuthorityRefusal;
+use clio_compliance::{AuthorityRefusal, MemberFacts};
 
 /// A `subject_bank_keys` row may name only the subject's shared slot or a slot
 /// of its own bank and subject. A row that names the live shared
@@ -259,4 +263,82 @@ fn the_rows_of_an_archive_without_a_key_member_are_read_as_before() {
             (OF_B, Ok(())),
         ],
     );
+}
+
+/// A graph link that gives no subject does not tell whose it is, so it counts as
+/// one without an owner, as it does for an erasure. A copy of another kind that
+/// names items alone, the close of an item that was never stored here, does not.
+#[test]
+fn a_graph_link_alone_has_no_known_owner_when_it_names_no_subject() {
+    let columns = ["bank_id", "entity_kind", "content_sealed", "copy_owner"];
+    let letter_columns = ["bank_id", "envelope_json", "copy_owner"];
+    for (kind, owner, unknown) in [
+        ("assoc_edge", r#"{"subjects":[],"items":["i-1"]}"#, true),
+        ("assoc_edge", r#"{"subjects":[],"items":[]}"#, true),
+        ("assoc_edge", r#"{"subjects":["x"],"items":["i-1"]}"#, false),
+        ("item", r#"{"subjects":[],"items":["i-1"]}"#, false),
+        ("task", r#"{"subjects":[],"items":["i-1"]}"#, false),
+        ("triple", r#"{"subjects":[],"items":[]}"#, false),
+        ("item", r#"{"subjects":1}"#, true),
+    ] {
+        let scratch = Scratch::new("slots-items-alone");
+        let salt = deployment_salt(&scratch);
+        let envelope = format!(r#"{{"entity_kind":"{kind}","content":{{"mode":"cipher"}}}}"#);
+        let journal = ["journal-bank", kind, "sealed", owner];
+        let letter = ["letter-bank", &envelope, owner];
+        let payload = scratch.join("store.db");
+        sqlite_file(
+            &payload,
+            &[
+                &format!("CREATE TABLE sync_mutations ({})", columns.join(", ")),
+                &format!(
+                    "INSERT INTO sync_mutations VALUES ('{}')",
+                    journal.join("', '")
+                ),
+                &format!(
+                    "CREATE TABLE sync_dead_letter ({})",
+                    letter_columns.join(", ")
+                ),
+                &format!(
+                    "INSERT INTO sync_dead_letter VALUES ('{}')",
+                    letter.join("', '")
+                ),
+            ],
+        );
+        let sqlite = build_sqlite_archive(&scratch, &payload, None, Some(authority(&salt)), None);
+        let dump = Scratch::new("slots-items-alone-dump");
+        let postgres = build_postgres_archive(
+            &dump,
+            &[
+                (
+                    "sync_dead_letter",
+                    &letter_columns,
+                    (letter.join("\t") + "\n").as_bytes(),
+                ),
+                (
+                    "sync_mutations",
+                    &columns,
+                    (journal.join("\t") + "\n").as_bytes(),
+                ),
+            ],
+            None,
+            &salt,
+        );
+        for built in [sqlite, postgres] {
+            let members = classify_archive(&salt, &built.path, &built.manifest)
+                .expect("classify")
+                .members;
+            for bank in ["journal-bank", "letter-bank"] {
+                let fact = MemberFacts::UnownedCopy {
+                    bank: bank.into(),
+                    subjects: None,
+                };
+                assert_eq!(
+                    members.contains(&fact),
+                    unknown,
+                    "{kind} {owner} {bank}: {members:?}"
+                );
+            }
+        }
+    }
 }
