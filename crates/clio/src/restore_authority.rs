@@ -430,7 +430,7 @@ impl Drop for Scratch {
 
 #[cfg(test)]
 #[path = "restore_authority_test_support.rs"]
-mod restore_authority_test_support;
+pub(crate) mod restore_authority_test_support;
 
 #[cfg(test)]
 #[path = "restore_authority_tests.rs"]
