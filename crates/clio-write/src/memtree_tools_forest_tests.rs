@@ -7,7 +7,8 @@
 //! the store records, also the ones the tree in memory was not told of.
 //!
 //! ## Owns
-//! - `memtree_query` and `memtree_get` after an erasure that ran through the store
+//! - `memtree_query` and `memtree_get` after an erasure that ran through the store,
+//!   which the reads pass to `memtree_tools_forest`
 //! - The nodes of other items, stored or not, that stay answered
 //!
 //! ## Does not own
@@ -19,10 +20,10 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::memtree_tools_tests::{BANK, item};
 use crate::maintenance::{LeafIndex, MaintenanceHook, MaintenanceSignal};
 use crate::memtree::{MemForest, MemTreeNode, MemTreeQueryFilter};
 use crate::memtree_maint::{MemTreeMaint, SharedMemForest};
+use crate::memtree_tools::memtree_tools_tests::{BANK, item};
 use crate::memtree_tools::{memtree_get, memtree_query};
 use clio_store::{ComplianceStore, LocalDevKms, SqliteStore, Store, SubjectEraseSpec};
 use clio_types::{ErrorCode, ToolResult};

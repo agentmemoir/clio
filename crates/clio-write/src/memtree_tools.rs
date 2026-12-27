@@ -400,9 +400,5 @@ pub fn memtree_query(
 mod memtree_tools_tests;
 
 #[cfg(test)]
-#[path = "memtree_tools_erase_tests.rs"]
-mod memtree_tools_erase_tests;
-
-#[cfg(test)]
 #[path = "memtree_tools_status_tests.rs"]
 mod memtree_tools_status_tests;

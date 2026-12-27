@@ -76,3 +76,7 @@ pub(super) fn withhold_summary(forest: &SharedMemForest, node: &mut MemTreeNode)
         held.generation = held.generation.saturating_add(1);
     }
 }
+
+#[cfg(test)]
+#[path = "memtree_tools_forest_tests.rs"]
+mod memtree_tools_forest_tests;
