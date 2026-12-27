@@ -265,21 +265,27 @@ fn the_rows_of_an_archive_without_a_key_member_are_read_as_before() {
     );
 }
 
-/// A copy that names items and no subject does not tell whose it is, so it counts
-/// as one without an owner. One that is no one's does not.
+/// A graph link that gives no subject does not tell whose it is, so it counts as
+/// one without an owner, as it does for an erasure. A copy of another kind that
+/// names items alone, the close of an item that was never stored here, does not.
 #[test]
-fn a_sync_copy_that_names_items_alone_has_no_known_owner() {
+fn a_graph_link_alone_has_no_known_owner_when_it_names_no_subject() {
     let columns = ["bank_id", "entity_kind", "content_sealed", "copy_owner"];
     let letter_columns = ["bank_id", "envelope_json", "copy_owner"];
-    for (owner, unknown) in [
-        (r#"{"subjects":[],"items":["i-1"]}"#, true),
-        (r#"{"subjects":[],"items":[]}"#, false),
-        (r#"{"subjects":["another"],"items":["i-1"]}"#, false),
+    for (kind, owner, unknown) in [
+        ("assoc_edge", r#"{"subjects":[],"items":["i-1"]}"#, true),
+        ("assoc_edge", r#"{"subjects":[],"items":[]}"#, true),
+        ("assoc_edge", r#"{"subjects":["x"],"items":["i-1"]}"#, false),
+        ("item", r#"{"subjects":[],"items":["i-1"]}"#, false),
+        ("task", r#"{"subjects":[],"items":["i-1"]}"#, false),
+        ("triple", r#"{"subjects":[],"items":[]}"#, false),
+        ("item", r#"{"subjects":1}"#, true),
     ] {
         let scratch = Scratch::new("slots-items-alone");
         let salt = deployment_salt(&scratch);
-        let journal = ["journal-bank", "assoc_edge", "sealed", owner];
-        let letter = ["letter-bank", "sealed", owner];
+        let envelope = format!(r#"{{"entity_kind":"{kind}","content":{{"mode":"cipher"}}}}"#);
+        let journal = ["journal-bank", kind, "sealed", owner];
+        let letter = ["letter-bank", &envelope, owner];
         let payload = scratch.join("store.db");
         sqlite_file(
             &payload,
@@ -330,7 +336,7 @@ fn a_sync_copy_that_names_items_alone_has_no_known_owner() {
                 assert_eq!(
                     members.contains(&fact),
                     unknown,
-                    "{owner} {bank}: {members:?}"
+                    "{kind} {owner} {bank}: {members:?}"
                 );
             }
         }
