@@ -7,7 +7,8 @@
 //! and for turning the subject columns of its dump tables into membership facts.
 //!
 //! ## Owns
-//! - `read_dump_meta`, `table_named`, `dump_slot_rows`, and `classify_dump_table`
+//! - `read_dump_meta`, `table_named`, `dump_slot_rows`, and
+//!   `classify_dump_table`
 //!
 //! ## Does not own
 //! - The archive's classification as a whole (`restore_authority` owns that)
