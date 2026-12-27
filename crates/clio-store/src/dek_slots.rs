@@ -114,7 +114,7 @@ impl SlotStore {
         subject_id: &str,
     ) -> Result<(u32, Zeroizing<[u8; KEY_LEN]>), AmError> {
         if let Some(slot) = self.lookup(subject_id)? {
-            return active_key(slot, subject_id);
+            return active_key(slot);
         }
         let mut bytes = zeroize::Zeroizing::new([0u8; KEY_LEN]);
         rand::rng().fill_bytes(&mut *bytes);
@@ -123,7 +123,7 @@ impl SlotStore {
         // The insert is conflict-safe, so a row always exists now: either ours
         // or the one a concurrent writer stored (or shredded) first.
         let stored = require_stored_slot(self.lookup(subject_id)?, subject_id)?;
-        active_key(stored, subject_id)
+        active_key(stored)
     }
 
     /// True when the subject's key was crypto-shredded. Reads only: an unknown
@@ -189,10 +189,10 @@ pub(crate) fn lock_store(state: &Mutex<SlotStore>) -> MutexGuard<'_, SlotStore> 
 }
 
 /// The active key of a live slot, or the shredded error.
-fn active_key(slot: KeySlot, subject_id: &str) -> Result<(u32, Zeroizing<[u8; KEY_LEN]>), AmError> {
+fn active_key(slot: KeySlot) -> Result<(u32, Zeroizing<[u8; KEY_LEN]>), AmError> {
     match slot {
         KeySlot::Active { version, key } => Ok((version, key.bytes)),
-        KeySlot::Destroyed { .. } => Err(destroyed_error(subject_id)),
+        KeySlot::Destroyed { .. } => Err(destroyed_error()),
     }
 }
 
@@ -222,10 +222,10 @@ pub(crate) fn blind_index_key_missing() -> AmError {
 }
 
 /// The shared crypto-shred error for a destroyed subject.
-fn destroyed_error(subject_id: &str) -> AmError {
+fn destroyed_error() -> AmError {
     AmError::new(
         ErrorCode::ErasedSubject,
-        format!("DEK for subject `{subject_id}` has been destroyed"),
+        "DEK for the subject has been destroyed",
     )
 }
 

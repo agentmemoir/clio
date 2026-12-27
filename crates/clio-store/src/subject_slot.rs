@@ -82,13 +82,13 @@ pub(crate) fn subject_slot_sqlite(
     subject_id: &str,
 ) -> Result<String, AmError> {
     let row = own_row(conn, bank_id, subject_id)?;
-    live_own_slot(row, subject_id).map(|slot| slot.unwrap_or_else(|| subject_id.to_owned()))
+    live_own_slot(row).map(|slot| slot.unwrap_or_else(|| subject_id.to_owned()))
 }
 
 /// The slot of the pair's own row, or a refusal when the row is shredded.
-fn live_own_slot(row: Option<(String, bool)>, subject_id: &str) -> Result<Option<String>, AmError> {
+fn live_own_slot(row: Option<(String, bool)>) -> Result<Option<String>, AmError> {
     match row {
-        Some((_, true)) => Err(shredded_subject_err(subject_id)),
+        Some((_, true)) => Err(shredded_subject_err()),
         row => Ok(row.map(|(slot, _)| slot)),
     }
 }
@@ -136,7 +136,7 @@ pub(crate) fn live_subject_slot_sqlite(
     subject_id: &str,
 ) -> Result<String, AmError> {
     if subject_is_shredded_sqlite(conn, bank_id, subject_id)? {
-        return Err(shredded_subject_err(subject_id));
+        return Err(shredded_subject_err());
     }
     subject_slot_sqlite(conn, bank_id, subject_id)
 }
@@ -156,7 +156,7 @@ impl SqliteStore {
         bank_id: &str,
         subject_id: &str,
     ) -> Result<SubjectKey, AmError> {
-        if let Some(slot) = live_own_slot(own_row(tx, bank_id, subject_id)?, subject_id)? {
+        if let Some(slot) = live_own_slot(own_row(tx, bank_id, subject_id)?)? {
             let dek_ref = self.kms().ensure_dek(&slot)?;
             return Ok(SubjectKey { slot, dek_ref });
         }
@@ -254,7 +254,7 @@ pub(crate) fn record_subject_key_sqlite(
         )
         .am("subject_keys upsert")?
     };
-    check_subject_reactivation(rows as u64, subject_id)
+    check_subject_reactivation(rows as u64)
 }
 
 /// Return whether `subject_id` has been crypto-shredded in `bank_id`.

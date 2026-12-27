@@ -98,7 +98,7 @@ pub(crate) fn update_memory_item_sqlite_tx(
         return Err(crate::item_persist::subject_immutable_err(&item.id));
     }
     if crate::subject_slot::subject_is_shredded_sqlite(tx, &item.bank_id, &stored)? {
-        return Err(crate::item_persist::shredded_subject_err(&stored));
+        return Err(crate::item_persist::shredded_subject_err());
     }
     let (valid_from, valid_until, content): (String, Option<String>, Option<String>) = tx
         .query_row(
@@ -202,7 +202,7 @@ pub(crate) fn update_memory_item_postgres_tx(
         return Err(crate::item_persist::subject_immutable_err(&item.id));
     }
     if subject_is_shredded_postgres_tx(tx, &item.bank_id, &stored)? {
-        return Err(crate::item_persist::shredded_subject_err(&stored));
+        return Err(crate::item_persist::shredded_subject_err());
     }
     // An erasure of another subject purges this row under a row lock only, so
     // the row is locked before its content is read.
