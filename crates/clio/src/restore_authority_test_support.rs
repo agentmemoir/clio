@@ -29,10 +29,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// A scratch directory removed when the guard drops.
-pub(super) struct Scratch(PathBuf);
+pub(crate) struct Scratch(PathBuf);
 
 impl Scratch {
-    pub(super) fn new(label: &str) -> Self {
+    pub(crate) fn new(label: &str) -> Self {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("clock is set")
@@ -58,8 +58,8 @@ impl Drop for Scratch {
 }
 
 /// An archive and the manifest read back from it.
-pub(super) struct Built {
-    pub(super) path: PathBuf,
+pub(crate) struct Built {
+    pub(crate) path: PathBuf,
     pub(super) manifest: clio_backup::BackupManifest,
 }
 
@@ -154,7 +154,7 @@ pub(super) fn build_sqlite_archive(
 /// Assemble a Postgres archive over `tables`: each is a table name, its column
 /// names in dump order, and its `COPY` text. `key` adds a key member, and the
 /// recorded authority is fingerprinted under `salt`.
-pub(super) fn build_postgres_archive(
+pub(crate) fn build_postgres_archive(
     scratch: &Scratch,
     tables: &[(&str, &[&str], &[u8])],
     key: Option<&Path>,

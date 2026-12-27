@@ -23,7 +23,7 @@
 //! Test-only. Never compiled into production builds.
 
 use super::{Conn, ServerTls, accept, client_config, server_config, server_name, split_remote};
-use crate::http::{ReadRequestError, post_json_status, read_request};
+use crate::http::{ReadRequestError, post_json_status, read_body, read_head};
 use crate::server_conn::write_json;
 use clio_types::ErrorCode;
 use rustls::ServerConfig;
@@ -88,9 +88,11 @@ fn serve_once(config: Option<Arc<ServerConfig>>) -> (u16, JoinHandle<Option<Stri
             Some(config) => accept(config, sock, deadline).ok()?,
             None => Conn::Plain(sock),
         };
-        let request = read_request(&mut conn, deadline).ok()?;
+        let head = read_head(&mut conn, deadline).ok()?;
+        let authorization = head.authorization.clone();
+        read_body(&mut conn, head, deadline).ok()?;
         write_json(conn, 200, &json!({ "ok": true })).ok()?;
-        request.authorization
+        authorization
     });
     (port, served)
 }

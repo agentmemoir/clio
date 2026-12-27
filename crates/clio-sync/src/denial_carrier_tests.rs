@@ -25,7 +25,7 @@ use super::REASON_CHANGED_CARRIER;
 use crate::apply::{ApplyOutcome, ApplyResult, apply_mutation_guarded};
 use crate::bank_marker_fixtures::{Node, OwnRow, on_postgres, on_sqlite};
 use crate::copy_owner_fixtures::{STAMP, Subject};
-use crate::credential_fixtures::secret;
+use crate::credential_fixtures::unique_name;
 use crate::denial::{DenialCarrier, denial_mutation};
 use crate::denial_fixtures::FakeDenial;
 use clio_store::DeadLetterStatus;
@@ -65,7 +65,7 @@ fn readable(node: &Node<'_>, subject: &Subject) -> bool {
 /// After the carrier of one bank, the key of that bank can be destroyed
 /// alone: the other bank on the shared slot keeps its values.
 fn a_live_carrier_gives_a_covered_bank_a_slot_of_its_own(node: &Node<'_>) {
-    let subject = secret("subject");
+    let subject = unique_name("subject");
     let covered = node.bank(&subject, OwnRow::None);
     let other = node.bank(&subject, OwnRow::None);
     let slot = |bank: &Subject| {
@@ -76,7 +76,7 @@ fn a_live_carrier_gives_a_covered_bank_a_slot_of_its_own(node: &Node<'_>) {
     assert_eq!([slot(&covered), slot(&other)], [subject.as_str(); 2]);
 
     let denial = FakeDenial::new("fp-1");
-    let empty = secret("empty");
+    let empty = unique_name("empty");
     let result = deliver(
         node,
         &denial,
@@ -98,7 +98,7 @@ fn a_live_carrier_gives_a_covered_bank_a_slot_of_its_own(node: &Node<'_>) {
 
 /// A carrier that says the shared slot is destroyed moves nothing.
 fn a_carrier_of_the_shared_slot_moves_no_bank(node: &Node<'_>) {
-    let subject = secret("subject");
+    let subject = unique_name("subject");
     let covered = node.bank(&subject, OwnRow::None);
     let denial = FakeDenial::new("fp-1");
     deliver(node, &denial, "req-1", &subject, &[&covered.bank], false);
@@ -117,11 +117,11 @@ fn a_retry_with_other_content_is_refused(node: &Node<'_>) {
         (false, true, false),
         (true, true, true),
     ] {
-        let subject = secret("subject");
+        let subject = unique_name("subject");
         let covered = node.bank(&subject, OwnRow::Live);
-        let added = secret("added");
+        let added = unique_name("added");
         let denial = FakeDenial::new("fp-1");
-        let request = secret("request");
+        let request = unique_name("request");
         let first = [covered.bank.as_str()];
         let retry = if more_banks {
             vec![first[0], &added]

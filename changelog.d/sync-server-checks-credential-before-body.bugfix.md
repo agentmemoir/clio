@@ -1,0 +1,1 @@
+The sync server now checks the credential of a request before it reads the body, and it serves at most 4 connections at once for one client address (an IPv6 client counts by its /64 prefix). Loopback peers count only against the limit of 8 connections. A client over its share gets a 503, or a closed connection when the server uses TLS.

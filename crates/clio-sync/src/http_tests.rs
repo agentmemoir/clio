@@ -9,7 +9,7 @@
 //! non-200 status), plus unit coverage for the read-bound error variants.
 //!
 //! ## Owns
-//! - Unit coverage for `http` (`read_request` and `post_json`)
+//! - Unit coverage for `http` (`read_head`, `read_body`, and `post_json`)
 //! - The read-bound error variants (`ReadRequestError`) reachable over a socket
 //!
 //! ## Does not own
@@ -26,7 +26,7 @@
 //! Keep this module focused on HTTP framing and POST-client tests.
 
 use super::io_mappers::bad_shape as io_bad_shape;
-use super::{content_length, header_value, parse_route, read_request};
+use super::{content_length, header_value, parse_route, read_body, read_head};
 use crate::http::{BODY_CAP_BYTES, HEAD_CAP_BYTES, ReadRequestError};
 use crate::tls::Conn;
 use std::io::Write;
@@ -64,7 +64,7 @@ fn io_error_mappers_produce_internal_errors() {
 }
 
 #[test]
-fn read_request_parses_route_auth_and_body() {
+fn a_request_is_read_as_route_auth_and_body() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let addr = listener.local_addr().expect("addr").to_string();
     thread::spawn(move || {
@@ -75,14 +75,15 @@ fn read_request_parses_route_auth_and_body() {
         client.flush().expect("flush");
     });
     let mut stream = Conn::from(listener.accept().expect("accept").0);
-    let request = read_request(&mut stream, far_deadline()).expect("read request");
-    assert!(matches!(request.route, Some(super::Route::Push)));
-    assert_eq!(request.authorization.as_deref(), Some("Bearer t1"));
-    assert_eq!(request.body, "{}");
+    let head = read_head(&mut stream, far_deadline()).expect("read head");
+    assert!(matches!(head.route, Some(super::Route::Push)));
+    assert_eq!(head.authorization.as_deref(), Some("Bearer t1"));
+    let body = read_body(&mut stream, head, far_deadline()).expect("read body");
+    assert_eq!(body, "{}");
 }
 
 #[test]
-fn read_request_assembles_a_body_split_across_reads() {
+fn read_body_assembles_a_body_split_across_reads() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let addr = listener.local_addr().expect("addr").to_string();
     thread::spawn(move || {
@@ -96,13 +97,14 @@ fn read_request_assembles_a_body_split_across_reads() {
         client.flush().expect("flush");
     });
     let mut stream = Conn::from(listener.accept().expect("accept").0);
-    let request = read_request(&mut stream, far_deadline()).expect("read request");
-    assert!(matches!(request.route, Some(super::Route::Pull)));
-    assert_eq!(request.body, "hello");
+    let head = read_head(&mut stream, far_deadline()).expect("read head");
+    assert!(matches!(head.route, Some(super::Route::Pull)));
+    let body = read_body(&mut stream, head, far_deadline()).expect("read body");
+    assert_eq!(body, "hello");
 }
 
 #[test]
-fn read_request_refuses_a_header_block_over_the_head_cap() {
+fn read_head_refuses_a_header_block_over_the_head_cap() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let addr = listener.local_addr().expect("addr").to_string();
     thread::spawn(move || {
@@ -118,7 +120,7 @@ fn read_request_refuses_a_header_block_over_the_head_cap() {
     let mut stream = Conn::from(listener.accept().expect("accept").0);
     assert!(
         matches!(
-            read_request(&mut stream, far_deadline()),
+            read_head(&mut stream, far_deadline()),
             Err(ReadRequestError::OversizeHead)
         ),
         "a header block over the head cap must be refused in the loop"
@@ -126,7 +128,7 @@ fn read_request_refuses_a_header_block_over_the_head_cap() {
 }
 
 #[test]
-fn read_request_refuses_a_declared_body_over_the_body_cap() {
+fn read_head_refuses_a_declared_body_over_the_body_cap() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let addr = listener.local_addr().expect("addr").to_string();
     thread::spawn(move || {
@@ -144,7 +146,7 @@ fn read_request_refuses_a_declared_body_over_the_body_cap() {
     let mut stream = Conn::from(listener.accept().expect("accept").0);
     assert!(
         matches!(
-            read_request(&mut stream, far_deadline()),
+            read_head(&mut stream, far_deadline()),
             Err(ReadRequestError::OversizeBody)
         ),
         "a declared body over the cap must be refused before body reads"
@@ -152,7 +154,7 @@ fn read_request_refuses_a_declared_body_over_the_body_cap() {
 }
 
 #[test]
-fn read_request_refuses_an_already_expired_deadline() {
+fn read_head_refuses_an_already_expired_deadline() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let addr = listener.local_addr().expect("addr").to_string();
     // The client sends nothing and closes: a past deadline must be reported
@@ -168,7 +170,7 @@ fn read_request_refuses_an_already_expired_deadline() {
         .expect("a past instant");
     assert!(
         matches!(
-            read_request(&mut stream, expired),
+            read_head(&mut stream, expired),
             Err(ReadRequestError::Deadline)
         ),
         "an expired deadline must surface as the Deadline variant"
@@ -198,7 +200,7 @@ fn framing_helpers_parse_lines_and_headers() {
 }
 
 #[test]
-fn read_request_refuses_a_head_two_readers_could_read_differently() {
+fn read_head_refuses_a_head_two_readers_could_read_differently() {
     for lines in [
         "Content-Length: 0\r\nContent-Length: 4\r\n",
         "Content-Length: abc\r\n",
@@ -222,7 +224,7 @@ fn read_request_refuses_a_head_two_readers_could_read_differently() {
             .shutdown(std::net::Shutdown::Write)
             .expect("half close");
         assert!(
-            read_request(&mut stream, far_deadline()).is_err(),
+            read_head(&mut stream, far_deadline()).is_err(),
             "must refuse {lines:?}"
         );
     }
