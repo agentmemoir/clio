@@ -340,7 +340,7 @@ fn postgres_shared_derivative_summary_drops_the_erased_gist_after_the_retry() {
         &args,
         &live,
     )
-    .expect_err("the outcome failure leaves the action pending");
+    .expect("the outcome failure leaves the action pending");
     assert!(
         fixture
             .store

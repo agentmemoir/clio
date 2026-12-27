@@ -73,6 +73,11 @@ impl PostgresStore {
         // schema opens without DDL that could conflict with an existing writer.
         let (space, space_was_absent) = with_bootstrap_lock(&mut client, |client| {
             let state = bootstrap_schema(client)?;
+            // Dead letters an earlier release keyed by mutation id alone, in
+            // this database or in an archive restored into it, get the bank in
+            // their key, after the bootstrap blanked the refusals that name a
+            // bank the sender chose.
+            crate::dead_letter_key::converge_pg(client)?;
             // Timestamps a previous build stored as epoch millis are rewritten into
             // the canonical form the item time columns are compared in. A database
             // with nothing to fix runs one filtered read, so the pass runs on every

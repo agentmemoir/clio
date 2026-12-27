@@ -116,19 +116,21 @@ impl DekProvider for LostSession {
 }
 
 /// One seeded bank and subject, and the key store that ends the session.
-struct Fixture {
+pub(crate) struct Fixture {
     schema: ScopedSchema,
     kms: Arc<LostSession>,
-    bank: String,
-    subject: String,
+    pub(crate) bank: String,
+    /// A second bank, which is on the shared slot.
+    pub(crate) other_bank: String,
+    pub(crate) subject: String,
     /// The slot the bank uses for the subject.
     slot: String,
-    dir: FixtureDir,
+    pub(crate) dir: FixtureDir,
 }
 
 impl Fixture {
     /// The shared test database and its lock, or `None` when the run opted out.
-    fn database() -> Option<(PgTestGuard, String)> {
+    pub(crate) fn database() -> Option<(PgTestGuard, String)> {
         let guard = lock_pg_test();
         let url = pg_checked_url();
         let probed = probe_postgres(&url)
@@ -137,7 +139,7 @@ impl Fixture {
         pg_gate_or_panic("erasure lost-session Postgres tests", probed)
     }
 
-    fn new(base_url: &str, own_slot: bool, refuses: bool) -> Self {
+    pub(crate) fn new(base_url: &str, own_slot: bool, refuses: bool) -> Self {
         let subject = unique("subject");
         let fixture = Self {
             schema: ScopedSchema::new(base_url),
@@ -149,6 +151,7 @@ impl Fixture {
                 armed: AtomicBool::new(true),
             }),
             bank: unique("bank"),
+            other_bank: unique("other-bank"),
             slot: if own_slot {
                 unique("own-slot")
             } else {
@@ -168,7 +171,7 @@ impl Fixture {
                 ))
                 .expect("give the bank its own slot");
         }
-        let banks = [fixture.bank.clone(), unique("other-bank")];
+        let banks = [fixture.bank.clone(), fixture.other_bank.clone()];
         // The other bank keeps the shared slot open in the own-slot case.
         let on_shared = if own_slot { &banks[1..] } else { &banks[..] };
         let on_shared: Vec<&str> = on_shared.iter().map(String::as_str).collect();
@@ -187,10 +190,22 @@ impl Fixture {
         fixture
     }
 
-    fn open(&self, app: &str) -> PostgresStore {
+    pub(crate) fn open(&self, app: &str) -> PostgresStore {
         let url = format!("{}&application_name={app}", self.schema.url());
         PostgresStore::open(&url, Arc::clone(&self.kms) as Arc<dyn DekProvider>)
             .expect("open the store")
+    }
+
+    /// The store whose session ends at the first destroy.
+    pub(crate) fn open_lost(&self) -> PostgresStore {
+        self.open(&self.kms.app)
+    }
+
+    /// Whether the key of the subject's slot, or of the shared one, is destroyed.
+    pub(crate) fn key_lost(&self) -> bool {
+        [&self.slot, &self.subject]
+            .into_iter()
+            .any(|slot| self.kms.dek_destroyed(slot).expect("read the key store"))
     }
 
     fn erase(&self, store: &PostgresStore, sink: &EraseVecSink) -> Result<EraseOutcome, AmError> {
@@ -223,7 +238,7 @@ fn postgres_a_session_lost_after_the_destroy_reports_processing() {
         let fixture = Fixture::new(&url, own_slot, false);
         let sink = EraseVecSink::default();
         let lost = fixture
-            .erase(&fixture.open(&fixture.kms.app), &sink)
+            .erase(&fixture.open_lost(), &sink)
             .expect("a destroyed key is never a plain failure");
         assert_eq!(lost.status, "PROCESSING", "own slot: {own_slot}");
         assert_eq!(sink.events().len(), 1);
@@ -251,7 +266,7 @@ fn postgres_a_session_lost_at_a_refused_destroy_reports_the_error() {
     let fixture = Fixture::new(&url, false, true);
     let sink = EraseVecSink::default();
     let err = fixture
-        .erase(&fixture.open(&fixture.kms.app), &sink)
+        .erase(&fixture.open_lost(), &sink)
         .expect_err("a live key is not PROCESSING");
     assert_eq!(err.message, "refused destroy");
     assert!(!fixture.kms.dek_destroyed(&fixture.slot).unwrap());

@@ -209,8 +209,8 @@ pub(crate) fn purge_sync_persona_copies(
         if envelope_entity_kind(&envelope).as_deref() == Some("persona") {
             purged += tx
                 .execute(
-                    &format!("{BLANK_DEAD_LETTER} WHERE sync_mutation_id = ?1"),
-                    params![id],
+                    &format!("{BLANK_DEAD_LETTER} WHERE bank_id = ?1 AND sync_mutation_id = ?2"),
+                    params![bank_id, id],
                 )
                 .am("erase sync dead letter blank")?;
         }

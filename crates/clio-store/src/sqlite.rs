@@ -233,6 +233,10 @@ impl SqliteStore {
         crate::journal_seal::reseal_sqlite(&tx, kms.as_ref())?;
         // Pushes an earlier release refused and stored whole lose their content.
         crate::refused_push::blank_released_refusals_sqlite(&tx)?;
+        // Dead letters an earlier release keyed by mutation id alone get the
+        // bank in their key, after the pass above blanked the refusals that name
+        // a bank the sender chose.
+        crate::dead_letter_key::converge_sqlite(&tx)?;
         tx.commit().am("timestamp backfill commit")?;
         // Once the move is committed, the old generated subjects' key rows and
         // key-store slots, which name the proposition, are removed.

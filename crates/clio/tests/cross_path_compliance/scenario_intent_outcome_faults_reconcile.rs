@@ -149,8 +149,13 @@ fn drive_failed_erasure_outcome(
         inner: &store,
         fault: Fault::Outcome,
     };
-    erase_confirmed_request(&store, &events, &store, request_id, &args, &live)
-        .expect_err("the outcome fault is reported");
+    let run = erase_confirmed_request(&store, &events, &store, request_id, &args, &live)
+        .expect("an outcome fault after the effect is no error");
+    assert_eq!(run.status, "PROCESSING");
+    let reason = run
+        .unfinished_reason
+        .expect("the outcome fault is reported");
+    assert!(reason.contains(INJECTED_OUTCOME_FAILURE), "{reason}");
     let action = store
         .pending_actions()
         .expect("pending")
@@ -180,8 +185,9 @@ fn drive_failed_erasure_outcome(
     let live = store
         .erase_bank_set(BANK, DENIED_SUBJECT)
         .expect("live banks");
-    erase_confirmed_request(&store, &events, &store, request_id, &args, &live)
-        .expect_err("the repeat cannot settle");
+    let repeat = erase_confirmed_request(&store, &events, &store, request_id, &args, &live)
+        .expect("the key is destroyed, so the repeat is no error");
+    assert_eq!(repeat.status, "PROCESSING", "the repeat cannot settle");
     assert_eq!(
         store
             .read_tombstones(BANK, request_id)

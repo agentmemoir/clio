@@ -33,34 +33,50 @@ use clio_sync::prelude::ack_skip;
 use clio_types::{AmError, ErrorCode};
 use serde_json::{Value, json};
 
-/// Resolve and gate the bank one ack-skip would change.
+/// The bank whose dead letter one ack-skip changes, or `None` when no bank
+/// holds an open one for `id`.
 ///
-/// The dead-letter row's own bank decides the scope, so a bound caller may
-/// acknowledge only a row its grant reaches. The id is located in the granted
-/// banks, and that bank passes [`McpState::require_sync_bank`]; an id no
-/// granted bank holds is refused, because the row may sit in a bank this
-/// credential does not cover. An unbound local caller holds the store and
-/// keeps the ungated path.
+/// Two banks can hold one mutation id, and a discard in one must not drop the
+/// change of the other, so an id several banks hold needs `bank`. A bound caller
+/// sees only the banks its grant reaches; an id none of them holds is refused,
+/// because the row may sit in a bank this credential does not cover. An unbound
+/// local caller holds the store and keeps the ungated path.
 ///
 /// # Errors
 /// [`ErrorCode::Forbidden`] when no granted bank holds the mutation, or when
-/// the bank fails the per-bank gate.
-fn require_ack_bank(state: &McpState, id: &str) -> Result<(), AmError> {
+/// the bank fails the per-bank gate. [`ErrorCode::InvalidArgument`] when several
+/// banks hold it and the call names none.
+fn ack_bank(state: &McpState, id: &str, bank: Option<&str>) -> Result<Option<String>, AmError> {
+    let mut banks = state.sync.dead_letter_open_banks(id)?;
+    banks.retain(|held| bank.is_none_or(|named| named == held));
     let Some(principal) = &state.principal else {
-        return Ok(());
+        return one_bank(banks);
     };
-    for bank in &principal.banks {
-        state.require_sync_bank(bank)?;
-        if state.sync.dead_letter_open_in_bank(bank, id)? {
-            return Ok(());
-        }
-    }
-    Err(AmError::new(ErrorCode::Forbidden, BANK_SCOPE_REFUSAL))
+    banks.retain(|held| principal.covers_bank(held));
+    let Some(bank) = one_bank(banks)? else {
+        return Err(AmError::new(ErrorCode::Forbidden, BANK_SCOPE_REFUSAL));
+    };
+    state.require_sync_bank(&bank)?;
+    Ok(Some(bank))
 }
 
-/// `sync_ack_skip(sync_mutation_id, confirm?, reason?)`: operator ack-skip of
-/// one permanently rejected mutation. Without `confirm=true` the call is a
-/// dry-run shape (`{acked: false, would_ack: id}`); with it, the dead-letter
+/// The only bank of `banks`, or a refusal that lists them.
+fn one_bank(mut banks: Vec<String>) -> Result<Option<String>, AmError> {
+    if banks.len() > 1 {
+        return Err(AmError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "several banks hold an open dead letter with this mutation id: {}; pass `bank`",
+                banks.join(", ")
+            ),
+        ));
+    }
+    Ok(banks.pop())
+}
+
+/// `sync_ack_skip(sync_mutation_id, bank?, confirm?, reason?)`: operator
+/// ack-skip of one permanently rejected mutation. Without `confirm=true` the call
+/// is a dry-run shape (`{acked: false, would_ack: id}`); with it, the dead-letter
 /// is acknowledged and the pull cursor may advance past the id. The mutation's
 /// bank passes the per-bank gate before the row changes.
 #[inline(never)]
@@ -70,13 +86,17 @@ pub(crate) fn ack_skip_tool(state: &McpState, args: &Value) -> Result<Value, AmE
     if !confirm {
         return Ok(json!({ "acked": false, "would_ack": id }));
     }
-    // The mutation's own bank is the scope this write reaches, so it passes
-    // the same per-bank gate as a transfer before the dead letter changes.
-    require_ack_bank(state, &id)?;
-    // Acknowledging a dead letter is a local store write: it needs neither an
-    // endpoint, a token, nor keys, so none is read from the call.
-    let cfg = client_cfg(state, None, None);
-    let acked = ack_skip(&cfg, &id, &state.resolve_timestamp(args)?)?;
+    let acked = match ack_bank(state, &id, opt_str(args, "bank"))? {
+        // Acknowledging a dead letter is a local store write: it needs neither an
+        // endpoint, a token, nor keys, so none is read from the call.
+        Some(bank) => ack_skip(
+            &client_cfg(state, None, None),
+            &bank,
+            &id,
+            &state.resolve_timestamp(args)?,
+        )?,
+        None => false,
+    };
     Ok(json!({
         "acked": acked,
         "sync_mutation_id": id,

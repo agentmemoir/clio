@@ -19,7 +19,7 @@ sync_status({})
 sync_key_status({})
 ```
 
-`sync_push` and `sync_pull` need a `remote` endpoint and a `token`. `sync_serve` starts a peer listener. `sync_ack_skip` accepts one dead-lettered mutation and acts only when the call confirms, so it reports a dry run by default.
+`sync_push` and `sync_pull` need a `remote` endpoint and a `token`. `sync_serve` starts a peer listener. `sync_ack_skip` accepts one dead-lettered mutation and acts only when the call confirms, so it reports a dry run by default. When several banks hold the id, name one in `bank`.
 
 ## Exact arguments
 

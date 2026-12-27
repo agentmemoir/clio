@@ -5,8 +5,8 @@
 //!
 //! This module tests the MCP `sync_ack_skip` tool (`sync_ack.rs`): the dry-run
 //! and confirmed shapes, the missing-id refusal, the gate that refuses a
-//! mutation whose own bank is outside the credential's grant, and the
-//! acknowledgement of one inside it.
+//! mutation whose own bank is outside the credential's grant, the
+//! acknowledgement of one inside it, and the choice between several banks.
 //!
 //! ## Owns
 //! - The ack-skip result shapes over an in-memory sqlite fixture
@@ -96,7 +96,9 @@ fn ack_skip_refuses_a_mutation_whose_bank_is_outside_the_grant() {
     assert_eq!(out["ok"], Value::Bool(false), "{out}");
     assert_eq!(out["code"], "forbidden", "{out}");
     assert_eq!(
-        st.sync.dead_letter_status("m-foreign").expect("status"),
+        st.sync
+            .dead_letter_status("b-foreign", "m-foreign")
+            .expect("status"),
         Some(DeadLetterStatus::Open),
         "a refused ack leaves the dead letter open"
     );
@@ -116,7 +118,9 @@ fn ack_skip_acks_a_mutation_inside_the_grant() {
     assert_eq!(out["ok"], Value::Bool(true), "{out}");
     assert_eq!(out["acked"], Value::Bool(true), "{out}");
     assert_eq!(
-        st.sync.dead_letter_status("m-inside").expect("status"),
+        st.sync
+            .dead_letter_status("b-allowed", "m-inside")
+            .expect("status"),
         Some(DeadLetterStatus::AckedSkip),
         "the granted dead letter is acked"
     );
@@ -138,4 +142,50 @@ fn ack_skip_acks_a_mutation_behind_many_open_dead_letters() {
     );
     assert_eq!(out["ok"], Value::Bool(true), "{out}");
     assert_eq!(out["acked"], Value::Bool(true), "{out}");
+}
+/// Two banks can hold one mutation id. A call that names no bank is refused and
+/// changes neither; a call that names one changes that one.
+#[test]
+fn ack_skip_changes_only_the_named_bank_of_a_shared_id() {
+    for st in [state(), bound(&["b-one", "b-two"]).into()] {
+        for bank in ["b-one", "b-two", "b-foreign"] {
+            open_dead_letter(&st, "m-shared", bank);
+        }
+        let status = |bank: &str| {
+            st.sync
+                .dead_letter_status(bank, "m-shared")
+                .expect("status")
+        };
+        let ack = |args: Value| dispatch(&st, "sync_ack_skip", &args);
+        let refused = ack(json!({ "sync_mutation_id": "m-shared", "confirm": true }));
+        assert_eq!(refused["code"], "invalid_argument", "{refused}");
+        let message = refused["message"].as_str().expect("message");
+        assert!(message.contains("b-one, b-two"), "{message}");
+        assert_eq!(
+            message.contains("b-foreign"),
+            st.principal.is_none(),
+            "a bound caller learns no bank outside its grant: {message}"
+        );
+        for bank in ["b-one", "b-two", "b-foreign"] {
+            assert_eq!(status(bank), Some(DeadLetterStatus::Open), "{bank}");
+        }
+
+        let named = json!({ "sync_mutation_id": "m-shared", "bank": "b-two", "confirm": true });
+        assert_eq!(ack(named.clone())["acked"], Value::Bool(true));
+        assert_eq!(status("b-one"), Some(DeadLetterStatus::Open));
+        assert_eq!(status("b-two"), Some(DeadLetterStatus::AckedSkip));
+        assert_eq!(status("b-foreign"), Some(DeadLetterStatus::Open));
+
+        let again = ack(named);
+        let foreign =
+            ack(json!({ "sync_mutation_id": "m-shared", "bank": "b-foreign", "confirm": true }));
+        if st.principal.is_some() {
+            assert_eq!(again["code"], "forbidden", "{again}");
+            assert_eq!(foreign["code"], "forbidden", "{foreign}");
+            assert_eq!(status("b-foreign"), Some(DeadLetterStatus::Open));
+        } else {
+            assert_eq!(again["acked"], Value::Bool(false), "{again}");
+            assert_eq!(foreign["acked"], Value::Bool(true), "{foreign}");
+        }
+    }
 }

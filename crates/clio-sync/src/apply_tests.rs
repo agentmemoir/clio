@@ -170,7 +170,7 @@ fn t24_09_malformed_envelope_dead_letters_then_ack_skip_once() {
     assert_eq!(open[0].reason_code, "malformed");
     assert!(
         store
-            .dead_letter_ack_skip("m-bad", "2026-01-01T00:00:00Z")
+            .dead_letter_ack_skip("b-dlq", "m-bad", "2026-01-01T00:00:00Z")
             .unwrap()
     );
     let dlq = store
@@ -179,7 +179,32 @@ fn t24_09_malformed_envelope_dead_letters_then_ack_skip_once() {
     assert!(dlq.is_empty(), "{dlq:?}");
     assert!(
         !store
-            .dead_letter_ack_skip("m-bad", "2026-01-01T00:00:00Z")
+            .dead_letter_ack_skip("b-dlq", "m-bad", "2026-01-01T00:00:00Z")
             .unwrap()
     );
+}
+
+/// Two banks can send one mutation id. A discard in one bank is not a discard of
+/// the change the other bank sends.
+#[test]
+fn a_discard_in_one_bank_keeps_the_same_id_of_another_bank() {
+    let (store, _kms) = fixture();
+    let change = |bank| upsert("m-shared", bank, "2026-01-01T00:00:00Z", "dev-a", "g");
+    let mut malformed = change("b-poison");
+    malformed.transaction_time = String::new();
+    apply_at_epoch(&store, None, &malformed, 0);
+    assert!(
+        store
+            .dead_letter_ack_skip("b-poison", "m-shared", "2026-01-01T00:00:00Z")
+            .unwrap()
+    );
+    assert_eq!(
+        apply(&store, None, &change("b-poison")),
+        ApplyOutcome::Duplicate
+    );
+    assert_eq!(
+        apply(&store, None, &change("b-valid")),
+        ApplyOutcome::Applied
+    );
+    assert!(store.get_memory_item("b-valid", "i-1").unwrap().is_some());
 }

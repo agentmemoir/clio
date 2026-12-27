@@ -25,10 +25,24 @@
 use std::fmt::Write as _;
 
 /// The statements that take a store back to the format of the last release, which
-/// has no table for the key of a bank and records no owner of a sync copy.
+/// has no table for the key of a bank, records no owner of a sync copy, keys a
+/// dead letter by its mutation id alone, and has none of the settings that later
+/// upgrade steps write.
 pub const RELEASED_SCHEMA: &str = "DROP TABLE subject_bank_keys;
      ALTER TABLE sync_mutations DROP COLUMN copy_owner;
-     ALTER TABLE sync_dead_letter DROP COLUMN copy_owner;";
+     CREATE TABLE released_letters AS SELECT * FROM sync_dead_letter;
+     DROP TABLE sync_dead_letter;
+     CREATE TABLE sync_dead_letter (
+       sync_mutation_id text PRIMARY KEY, bank_id text NOT NULL, reason_code text NOT NULL,
+       detail text NOT NULL, envelope_json text NOT NULL,
+       status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'acked_skip')),
+       first_seen text NOT NULL, last_error text, updated_at text);
+     INSERT INTO sync_dead_letter
+       SELECT sync_mutation_id, bank_id, reason_code, detail, envelope_json, status, first_seen,
+         last_error, updated_at FROM released_letters;
+     DROP TABLE released_letters;
+     DELETE FROM schema_settings
+       WHERE key IN ('dead_letters_keyed_by_bank', 'postgres_bootstrap_version');";
 
 /// The statement that takes back the key rows `on_shared_slot` made, after the
 /// writes, as a released store has none.

@@ -7,12 +7,13 @@
 //! report: its technical-completion field, its operator outcome, its pending
 //! operator actions from the record, its copy rows, and its durable pending
 //! local-event actions, its derived peer slots, and the retry report that wraps
-//! the fold.
+//! the fold, also when the store cannot be read after a key is destroyed.
 //!
 //! ## Owns
 //! - `TechnicalCompletion`, `RequestOutcome`, `PendingOperatorAction`,
 //!   `RequestStatusReport`, and `RetryReport`
 //! - `report_of`, its pending-event fold, and its state-to-field helpers
+//! - `read_retry` and `report_retry`, the reads around one erasure retry
 //!
 //! ## Does not own
 //! - The request-verb sequencing over the stores (`subject_request_service.rs`)
@@ -28,7 +29,9 @@
 //! Keep this module focused on folding one record into its report.
 
 use crate::copy_disposition::CopyRequiredAction;
-use crate::erasure_retry::request_id_of;
+use crate::erase::{EraseArgs, EraseOutcome};
+use crate::erasure_retry::{STATUS_COMPLETED, erasure_action_id, request_id_of};
+use crate::erasure_step_probe::{committed_effects, erased_banks};
 use crate::subject_peer::derived_peer_states;
 use crate::subject_request::{
     FinalOutcome, PeerEnablement, PeerState, RequestActionKind, RequestActionState, RequestKind,
@@ -39,7 +42,7 @@ use crate::subject_request_service::SubjectRequestEnv;
 use crate::subject_request_store_wiring::copy_row_disposition;
 use clio_types::AmError;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Whether the technical work of a request is done, separate from its outcome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,6 +179,81 @@ pub(crate) fn report_of(
         verification: record.verification,
         deadline: record.deadline.clone(),
         exception: record.exception.clone(),
+    })
+}
+
+/// Read what a retry over `banks` reports, with both effect counts as they are now.
+///
+/// # Errors
+/// Storage or key-store failures.
+pub(crate) fn read_retry(
+    env: &SubjectRequestEnv<'_>,
+    record: &SubjectRequestRecord,
+    args: &EraseArgs<'_>,
+    banks: &[String],
+) -> Result<RetryReport, AmError> {
+    let action = erasure_action_id(&record.request_id);
+    let pending = env.events.pending_actions()?;
+    let effects = committed_effects(args.store, banks, &record.request_id)?;
+    Ok(RetryReport {
+        report: report_of(env, record)?,
+        action_id: pending.into_iter().find(|id| *id == action),
+        effects_before: effects,
+        effects_after: effects,
+        erased_banks: erased_banks(args.store, banks, args.subject_id)?,
+        unfinished_reason: None,
+    })
+}
+
+/// The report of a retry that ended with `outcome`, from the reads around it.
+///
+/// When the read `after` failed and a key is destroyed, the answer is `before`
+/// with what `outcome` changed, and the failure is its `unfinished_reason` when
+/// the run gave none, because an error would deny that loss.
+///
+/// # Errors
+/// The failure of the read `after` when no key is known to be destroyed.
+pub(crate) fn report_retry(
+    before: RetryReport,
+    outcome: EraseOutcome,
+    after: Result<RetryReport, AmError>,
+) -> Result<RetryReport, AmError> {
+    let err = match after {
+        Ok(after) => {
+            return Ok(RetryReport {
+                action_id: before.action_id,
+                effects_before: before.effects_before,
+                unfinished_reason: outcome.unfinished_reason,
+                ..after
+            });
+        }
+        Err(err) => err,
+    };
+    let erased: BTreeSet<String> = before
+        .erased_banks
+        .into_iter()
+        .chain(outcome.erased_banks)
+        .collect();
+    if erased.is_empty() && outcome.unfinished_reason.is_none() {
+        return Err(err);
+    }
+    let mut report = before.report;
+    let action_id = erasure_action_id(&report.request_id);
+    let pending = &mut report.pending_operator_actions;
+    pending.retain(|action| action.action_id != action_id);
+    if outcome.status != STATUS_COMPLETED {
+        pending.push(PendingOperatorAction {
+            action_id,
+            kind: None,
+        });
+    }
+    Ok(RetryReport {
+        report,
+        action_id: before.action_id,
+        effects_before: before.effects_before,
+        effects_after: before.effects_before + outcome.tombstones_written,
+        erased_banks: erased.into_iter().collect(),
+        unfinished_reason: outcome.unfinished_reason.or_else(|| Some(err.to_string())),
     })
 }
 

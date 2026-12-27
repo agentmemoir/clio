@@ -334,8 +334,8 @@ fn t24_07_client_encryption_server_blind_keyless_dead_letters() {
         .unwrap()[0]
         .sync_mutation_id
         .clone();
-    assert!(ack_skip(&cfg_c, &poison, "2026-01-01T00:00:00Z").expect("ack skip"));
-    assert!(!ack_skip(&cfg_c, &poison, "2026-01-01T00:00:00Z").expect("second ack"));
+    assert!(ack_skip(&cfg_c, "bc", &poison, "2026-01-01T00:00:00Z").expect("ack skip"));
+    assert!(!ack_skip(&cfg_c, "bc", &poison, "2026-01-01T00:00:00Z").expect("second ack"));
     server.stop();
 }
 
@@ -425,7 +425,7 @@ fn p_dlq_blocks_pull_cursor_until_key_or_ack_context() {
         .unwrap()[0]
         .sync_mutation_id
         .clone();
-    assert!(ack_skip(&cfg_b, &poison, "2026-01-01T00:00:00Z").expect("ack skip"));
+    assert!(ack_skip(&cfg_b, "b1", &poison, "2026-01-01T00:00:00Z").expect("ack skip"));
     // After ack_skip the re-pull treats the acked id as a duplicate: the row
     // never re-opens and the cursor advances past it.
     pull(&cfg_b, &["b1".to_owned()]).expect("re-pull after ack");

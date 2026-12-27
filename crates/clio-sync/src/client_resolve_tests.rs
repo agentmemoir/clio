@@ -320,7 +320,13 @@ fn a_row_whose_payload_lacks_its_identifier_is_refused() {
     );
     // The cursor froze, so the operator decides what happens to the row.
     assert!(
-        ack_skip(&cfg_b, &dlq[0].sync_mutation_id, "2026-01-02T00:00:00Z").expect("ack"),
+        ack_skip(
+            &cfg_b,
+            "br",
+            &dlq[0].sync_mutation_id,
+            "2026-01-02T00:00:00Z"
+        )
+        .expect("ack"),
         "the operator can discard the row"
     );
     assert!(

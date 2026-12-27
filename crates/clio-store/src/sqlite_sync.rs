@@ -117,13 +117,19 @@ impl SyncStore for SqliteStore {
 
     fn dead_letter_status(
         &self,
+        bank_id: &str,
         sync_mutation_id: &str,
     ) -> Result<Option<DeadLetterStatus>, AmError> {
-        state::dead_letter_status_sqlite(self, sync_mutation_id)
+        state::dead_letter_status_sqlite(self, bank_id, sync_mutation_id)
     }
 
-    fn dead_letter_ack_skip(&self, sync_mutation_id: &str, at: &str) -> Result<bool, AmError> {
-        state::dead_letter_ack_skip_sqlite(self, sync_mutation_id, at)
+    fn dead_letter_ack_skip(
+        &self,
+        bank_id: &str,
+        sync_mutation_id: &str,
+        at: &str,
+    ) -> Result<bool, AmError> {
+        state::dead_letter_ack_skip_sqlite(self, bank_id, sync_mutation_id, at)
     }
 
     fn dead_letter_list(
@@ -135,12 +141,8 @@ impl SyncStore for SqliteStore {
         state::dead_letter_list_sqlite(self, bank_id, status, limit)
     }
 
-    fn dead_letter_open_in_bank(
-        &self,
-        bank_id: &str,
-        sync_mutation_id: &str,
-    ) -> Result<bool, AmError> {
-        state::dead_letter_open_in_bank_sqlite(self, bank_id, sync_mutation_id)
+    fn dead_letter_open_banks(&self, sync_mutation_id: &str) -> Result<Vec<String>, AmError> {
+        state::dead_letter_open_banks_sqlite(self, sync_mutation_id)
     }
 
     fn dead_letter_count(&self, bank_id: &str, status: DeadLetterStatus) -> Result<i64, AmError> {

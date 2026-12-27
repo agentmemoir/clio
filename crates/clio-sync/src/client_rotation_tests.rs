@@ -208,7 +208,7 @@ fn a_key_id_less_row_is_refused_and_the_cursor_freezes() {
     // The deliberate recovery path still works: ack-skip lets the cursor
     // advance past the refused row on the next pull.
     let poison = letters[0].sync_mutation_id.clone();
-    assert!(ack_skip(&cfg_b, &poison, "2026-01-01T00:00:00Z").expect("ack skip"));
+    assert!(ack_skip(&cfg_b, "bt", &poison, "2026-01-01T00:00:00Z").expect("ack skip"));
     pull(&cfg_b, &["bt".to_owned()]).expect("pull after ack");
     let report = sync_status(&cfg_b, &["bt".to_owned()]).expect("status");
     assert!(
@@ -288,7 +288,7 @@ fn a_row_sealed_under_an_absent_key_is_refused_and_the_cursor_freezes() {
     // The deliberate recovery path still works: ack-skip lets the cursor
     // advance past the refused row on the next pull.
     let poison = letters[0].sync_mutation_id.clone();
-    assert!(ack_skip(&cfg_b, &poison, "2026-01-01T00:00:00Z").expect("ack skip"));
+    assert!(ack_skip(&cfg_b, "bu", &poison, "2026-01-01T00:00:00Z").expect("ack skip"));
     pull(&cfg_b, &["bu".to_owned()]).expect("pull after ack");
     let report = sync_status(&cfg_b, &["bu".to_owned()]).expect("status");
     assert!(

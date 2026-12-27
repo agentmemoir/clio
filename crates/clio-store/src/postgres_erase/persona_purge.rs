@@ -187,8 +187,8 @@ pub(crate) fn purge_sync_persona_copies(
     for id in ids {
         purged += tx
             .execute(
-                &format!("{BLANK_DEAD_LETTER} WHERE sync_mutation_id = $1"),
-                &[&id],
+                &format!("{BLANK_DEAD_LETTER} WHERE bank_id = $1 AND sync_mutation_id = $2"),
+                &[&bank_id, &id],
             )
             .am("erase sync dead letter blank")?
             .try_into()

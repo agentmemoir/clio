@@ -149,7 +149,7 @@ fn a_retry_with_other_content_is_refused(node: &Node<'_>) {
         assert_eq!(letters[0].reason_code, REASON_CHANGED_CARRIER);
 
         node.sync
-            .dead_letter_ack_skip(&letters[0].sync_mutation_id, STAMP)
+            .dead_letter_ack_skip(&covered.bank, &letters[0].sync_mutation_id, STAMP)
             .expect("skip");
         let skipped = send(&retry, retry_live);
         assert_eq!(skipped.outcome, ApplyOutcome::Duplicate);

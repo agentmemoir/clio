@@ -143,8 +143,8 @@ pub(crate) fn purge_sync_copies(
         if named || unreadable || owner_unknown(owner.as_ref(), &envelope) {
             purged += tx
                 .execute(
-                    &format!("{BLANK_DEAD_LETTER} WHERE sync_mutation_id = ?1"),
-                    params![mutation_id],
+                    &format!("{BLANK_DEAD_LETTER} WHERE bank_id = ?1 AND sync_mutation_id = ?2"),
+                    params![bank_id, mutation_id],
                 )
                 .am("erase dead letter blank")?;
         }
