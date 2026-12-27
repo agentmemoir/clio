@@ -22,7 +22,10 @@ use crate::journal_seal::BATCH;
 use crate::journal_seal::journal_seal_tests::{open_row, sealed_row, slot_of};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
-use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{connect, open_behind};
+use crate::postgres_memory::lock_subject_write_tx;
+use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{
+    connect, is_waited_for, open_behind, session_of,
+};
 use crate::postgres_subject_slot::postgres_subject_slot_tests::on_postgres;
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::subject_slot_fixtures::{
@@ -357,16 +360,8 @@ fn postgres_open_sweeps_marked_rows_in_groups() {
             &[&subjects, &MOVED],
         )
         .unwrap();
-    // The sweep locks the rows one at a time, in the order its scan gives.
-    let last: String = client
-        .query(&super::candidates(), &[])
-        .unwrap()
-        .iter()
-        .map(|row| row.get(0))
-        .rfind(|subject: &String| subjects.contains(subject))
-        .unwrap();
-
-    let (_store, locks) = open_behind(&last, &kms);
+    // The sweep locks the rows one at a time, in byte order.
+    let (_store, locks) = open_behind(subjects.iter().max().unwrap(), &kms);
     assert!(locks <= i64::try_from(BATCH).unwrap(), "{locks} locks");
     let left: i64 = client
         .query_one(
@@ -376,4 +371,65 @@ fn postgres_open_sweeps_marked_rows_in_groups() {
         .unwrap()
         .get(0);
     assert_eq!(left, 0, "every marked row swept");
+}
+
+/// A write of several subjects locks them in byte order, so a sweep that waits
+/// for one of them holds none that sorts after it.
+#[test]
+fn postgres_sweep_locks_the_subjects_of_a_group_in_byte_order() {
+    let _guard = crate::lock_pg_test();
+    let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
+    let url = crate::db_url::postgres_url_from_env();
+    let store = PostgresStore::open(url.as_str(), Arc::clone(&kms)).unwrap();
+    let run = unique("belief:order");
+    // Byte order puts the upper case letter first; a language order does not.
+    let subjects: Vec<String> = ["B", "a"]
+        .iter()
+        .flat_map(|letter| {
+            (0..8)
+                .map(|n| format!("{run}-{letter}{n}"))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let (mut client, mut other) = (connect(), connect());
+    client
+        .execute(
+            "INSERT INTO subject_keys (subject_id, dek_ref, created_at) \
+             SELECT s, $2, '2026-01-01T00:00:00Z' FROM unnest($1::text[]) AS s",
+            &[&subjects, &MOVED],
+        )
+        .unwrap();
+    let scanned: Vec<String> = client
+        .query(&super::candidates(), &[])
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .filter(|subject| subjects.contains(subject))
+        .collect();
+    // A subject the scan gives right after one that byte order puts after it.
+    let blocked = &scanned
+        .windows(2)
+        .find(|pair| pair[1] < pair[0])
+        .expect("the scan gives byte order by itself")[1];
+    let after: Vec<&String> = subjects.iter().filter(|s| *s > blocked).collect();
+
+    let mut held = other.transaction().unwrap();
+    let holder = session_of(&mut held);
+    lock_subject_write_tx(&mut held, blocked).unwrap();
+    std::thread::scope(|scope| {
+        let sweep = scope.spawn(|| store.with_client(|c| super::sweep_postgres(c, kms.as_ref())));
+        let waited = is_waited_for(holder, || sweep.is_finished());
+        let free: bool = client
+            .query_one(
+                "SELECT bool_and(pg_try_advisory_xact_lock(hashtext('subject-key:' || s))) \
+                 FROM unnest($1::text[]) AS s",
+                &[&after],
+            )
+            .unwrap()
+            .get(0);
+        held.rollback().unwrap();
+        sweep.join().unwrap().unwrap();
+        assert!(waited, "the sweep did not wait for the held subject");
+        assert!(free, "the sweep locked a later subject first");
+    });
 }

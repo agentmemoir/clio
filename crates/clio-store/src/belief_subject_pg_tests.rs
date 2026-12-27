@@ -166,9 +166,15 @@ fn postgres_a_group_of_beliefs_reads_its_key_rows_once() {
     let count = |text: &str| statements.iter().filter(|s| s.contains(text)).count();
     let groups = count("COMMIT");
     let locks = count("pg_advisory_xact_lock");
-    assert!(locks <= BATCH + groups, "{locks} locks: {statements:?}");
+    assert!(
+        (BATCH + 1..=BATCH + groups).contains(&locks),
+        "{locks} locks: {statements:?}"
+    );
     let reads = count("FOR UPDATE");
-    assert!(reads <= BATCH + 2 * groups, "{reads} reads: {statements:?}");
+    assert!(
+        (BATCH + 2..=BATCH + 2 * groups).contains(&reads),
+        "{reads} reads: {statements:?}"
+    );
 }
 
 /// The subjects erased before the move are locked too, in groups of their own.

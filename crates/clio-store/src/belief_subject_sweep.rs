@@ -126,7 +126,8 @@ pub(crate) fn sweep_sqlite(
 
 /// The Postgres twin of [`sweep_sqlite`], in one transaction for every
 /// [`BATCH`] marked rows. Each subject is locked the way an erasure or a write
-/// locks it before its row is checked.
+/// locks it before its row is checked, and the subjects of a group in byte
+/// order, the order every write of several subjects takes.
 ///
 /// # Errors
 /// Storage failures, or a key store that cannot be written.
@@ -134,7 +135,7 @@ pub(crate) fn sweep_postgres(
     client: &mut postgres::Client,
     kms: &dyn DekProvider,
 ) -> Result<usize, AmError> {
-    let found: Vec<String> = client
+    let mut found: Vec<String> = client
         .query(&candidates(), &[])
         .am("belief name sweep scan")?
         .iter()
@@ -143,6 +144,7 @@ pub(crate) fn sweep_postgres(
     if found.is_empty() {
         return Ok(0);
     }
+    found.sort_unstable();
     let sealed = sealed_slots(
         client
             .query(&journal_scan(), &[])
