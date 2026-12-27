@@ -21,7 +21,9 @@ use crate::erase_test_support::spec;
 use crate::journal_seal::BATCH;
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
-use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{connect, open_behind};
+use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{
+    connect, open_behind, statements_of,
+};
 use crate::test_unique::unique;
 use clio_types::proposition_key;
 use std::sync::Arc;
@@ -144,6 +146,29 @@ fn postgres_open_moves_generated_beliefs_in_groups() {
         .unwrap()
         .get(0);
     assert_eq!(left, 0, "every belief moved");
+}
+
+/// The move locks and reads the key rows of a group once. Only the write of the
+/// new key row locks and reads again, once for each belief.
+#[test]
+fn postgres_a_group_of_beliefs_reads_its_key_rows_once() {
+    let _guard = crate::lock_pg_test();
+    let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
+    let bank = unique("pg-bank-gen-once");
+    let store = open(&kms);
+    for _ in 0..BATCH {
+        store.create_belief(&generated(&bank), "agent").unwrap();
+    }
+    let statements = statements_of(|client| {
+        let moved = super::move_generated_subjects_postgres(client, kms.as_ref()).unwrap();
+        assert_eq!(moved, BATCH);
+    });
+    let count = |text: &str| statements.iter().filter(|s| s.contains(text)).count();
+    let groups = count("COMMIT");
+    let locks = count("pg_advisory_xact_lock");
+    assert!(locks <= BATCH + groups, "{locks} locks: {statements:?}");
+    let reads = count("FOR UPDATE");
+    assert!(reads <= BATCH + 2 * groups, "{reads} reads: {statements:?}");
 }
 
 /// The subjects erased before the move are locked too, in groups of their own.
