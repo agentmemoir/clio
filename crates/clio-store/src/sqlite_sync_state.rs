@@ -26,7 +26,7 @@
 //! Keep this module focused on SQLite sync state persistence.
 
 use crate::bank_slot::subject_key_destroyed;
-use crate::copy_owner::{CopyOwner, REOPENED_OWNER, REOPENED_TEXT};
+use crate::copy_owner::{REOPENED_OWNER, REOPENED_TEXT, encoded};
 use crate::migrate::{IntoAmError, now_iso8601};
 use crate::sqlite::SqliteStore;
 use crate::sqlite_sync_rows::{read_conflict_row, read_dlq_row, read_journal_row};
@@ -283,7 +283,7 @@ pub(crate) fn dead_letter_open_sqlite(
                 row.last_error,
                 now,
                 crate::ERASED_SYNC_PAYLOAD,
-                row.copy_owner.as_ref().map(CopyOwner::encode),
+                encoded(row.copy_owner.as_ref(), store.kms().as_ref())?,
             ],
         )
         .am("sync dlq upsert")?;

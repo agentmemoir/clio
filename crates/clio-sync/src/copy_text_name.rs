@@ -116,7 +116,10 @@ fn settle(
         }
     }
     if erasing == Some(text) {
-        let owner = owner.with_text_name(text);
+        let owner = CopyOwner {
+            text_name: Some(text.to_owned()),
+            ..owner
+        };
         sync.settle_belief_copy(table, bank_id, id, Some(&owner))?;
     }
     Ok(())

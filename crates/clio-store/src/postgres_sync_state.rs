@@ -27,7 +27,7 @@
 //! Keep this module focused on Postgres sync state persistence.
 
 use crate::bank_slot::subject_key_destroyed;
-use crate::copy_owner::{CopyOwner, REOPENED_OWNER, REOPENED_TEXT};
+use crate::copy_owner::{REOPENED_OWNER, REOPENED_TEXT, encoded};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::postgres_sync_rows::{limit_i64, read_conflict_row, read_dlq_row, read_journal_row};
@@ -283,7 +283,7 @@ pub(crate) fn dead_letter_open_pg(
                 &row.last_error,
                 &now,
                 &crate::ERASED_SYNC_PAYLOAD,
-                &row.copy_owner.as_ref().map(CopyOwner::encode),
+                &encoded(row.copy_owner.as_ref(), store.kms().as_ref())?,
             ],
         )
         .am("sync dlq open")?;

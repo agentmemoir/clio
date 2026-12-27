@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - The check whether a stored item is erased, for SQLite and Postgres
+//! - The row about a link that is no longer stored
 //! - The detail of a row about such an item
 //!
 //! ## Does not own
@@ -25,6 +26,7 @@
 //! The row a write leaves is the one an erasure leaves when it runs second, so
 //! the order of the two does not matter.
 
+use crate::assoc::cut_explicit_id;
 use crate::erase_notes::{ERASED_NOTE, NOTE_KEYS};
 use crate::migrate::IntoAmError;
 use crate::postgres_memory::lock_subject_write_tx;
@@ -33,6 +35,9 @@ use crate::subject_slot::subject_is_shredded_sqlite;
 use clio_types::AmError;
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
+
+/// The detail key under which an audit row about a link quotes its relationship.
+const QUOTED: &str = "relationship";
 
 /// Whether `bank_id` stores `item_id` and its content is purged or its subject
 /// erased. An id no item has gives `false`: an erasure keeps the row.
@@ -110,6 +115,64 @@ pub(crate) fn detail_without_notes(detail: &Value) -> Value {
         }
     }
     Value::Object(keys)
+}
+
+/// Whether an audit row about the link `item_id` quotes its relationship while
+/// `bank_id` no longer stores the link. An erasure of an endpoint removes the link
+/// and can run between the link and its audit row.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn quotes_lost_link_sqlite(
+    conn: &rusqlite::Connection,
+    bank_id: &str,
+    item_id: Option<&str>,
+    detail: &Value,
+) -> Result<bool, AmError> {
+    if detail.get(QUOTED).is_none() {
+        return Ok(false);
+    }
+    conn.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM assoc_edges WHERE bank_id = ?1 AND id = ?2)",
+        rusqlite::params![bank_id, item_id],
+        |row| row.get(0),
+    )
+    .am("audited link lookup")
+}
+
+/// [`quotes_lost_link_sqlite`] on Postgres. The link stays locked to the end of the
+/// transaction, so an erasure that removes it waits, and then finds the audit row.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn quotes_lost_link_postgres(
+    tx: &mut postgres::Transaction<'_>,
+    bank_id: &str,
+    item_id: Option<&str>,
+    detail: &Value,
+) -> Result<bool, AmError> {
+    if detail.get(QUOTED).is_none() {
+        return Ok(false);
+    }
+    Ok(tx
+        .query_opt(
+            "SELECT 1 FROM assoc_edges WHERE bank_id = $1 AND id = $2 FOR SHARE",
+            &[&bank_id, &item_id],
+        )
+        .am("audited link lookup pg")?
+        .is_none())
+}
+
+/// The item id and the detail of an audit row about a lost link, as an erasure
+/// leaves them: the id of a link ends with its relationship.
+pub(crate) fn lost_link_audit<'a>(
+    item_id: Option<&'a str>,
+    detail: &Value,
+) -> (Option<&'a str>, Value) {
+    (
+        item_id.map(|id| cut_explicit_id(id).unwrap_or(id)),
+        detail_without_notes(detail),
+    )
 }
 
 #[cfg(test)]

@@ -141,6 +141,7 @@ fn a_sealed_row_records_the_owner_of_the_opened_change() {
     let expected = clio_store::CopyOwner {
         subjects: vec!["s1".into()],
         items: vec!["i-1".into()],
+        ..clio_store::CopyOwner::default()
     };
     assert_eq!(owner(&opened, &sealed), Some(expected));
     assert_eq!(owner(&sealed, &sealed), None, "this node could not open it");

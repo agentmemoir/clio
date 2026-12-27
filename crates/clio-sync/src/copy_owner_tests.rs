@@ -50,6 +50,7 @@ fn expected(subject: &Subject, change: &str) -> Option<CopyOwner> {
     Some(CopyOwner {
         subjects: vec![subject.id.clone()],
         items: items.iter().map(|id| subject.name(id)).collect(),
+        ..CopyOwner::default()
     })
 }
 

@@ -23,7 +23,7 @@
 //!
 //! Keep this module focused on the sequence of slots.
 
-use crate::erase::{EraseArgs, EraseOutcome, authorize, erase_slot, propagate, validate};
+use crate::erase::{EraseArgs, EraseOutcome, authorize, deny, erase_slot, propagate, validate};
 use crate::erasure_retry::STATUS_COMPLETED;
 use crate::erasure_step_probe::{ErasureStepStatus, probe_slot};
 use clio_store::{DeniedSlot, ErasurePlan, SubjectBankSlot, sha256_hex};
@@ -112,14 +112,10 @@ pub(crate) fn erase_covered(
     if let Err(err) = checked {
         return unfinished(args, None, key_lost(args, &plan), err);
     }
+    let text_mark = plan.text_mark.as_deref();
     let mut lost = plan.shared_destroyed;
     if plan.close_shared {
-        crate::erasure_journal::record_denial(
-            args.journal_path,
-            &sha256_hex(args.salt, args.subject_id),
-            None,
-            banks,
-        )?;
+        deny(args, text_mark, None, banks)?;
         let closed =
             args.store
                 .close_shared_slot(args.subject_id, banks, args.timestamp, &mut lost);
@@ -147,7 +143,7 @@ pub(crate) fn erase_covered(
                     slot: &held.slot,
                     request_bank,
                 };
-                erase_slot(&args, denied, &on_slot, confirmed)
+                erase_slot(&args, denied, text_mark, &on_slot, confirmed)
             }
             Err(err) => Err(err),
         };

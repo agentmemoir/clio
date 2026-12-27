@@ -73,6 +73,8 @@ impl CopyBanks {
 pub(crate) struct SyncErasure {
     /// The erased data subject.
     pub(crate) subject_id: String,
+    /// The mark a copy that holds this subject as a text name carries.
+    pub(crate) text_mark: Option<String>,
     /// The banks whose copies the purge may touch.
     pub(crate) banks: CopyBanks,
     /// `(bank_id, entity_kind, entity_id)` of every erased record.
@@ -83,6 +85,7 @@ impl SyncErasure {
     pub(crate) fn new(subject_id: &str) -> Self {
         Self {
             subject_id: subject_id.to_owned(),
+            text_mark: None,
             banks: CopyBanks::All,
             entities: Vec::new(),
         }
@@ -115,10 +118,10 @@ impl SyncErasure {
             .filter(|(_, kind, _)| *kind == KIND_ITEM)
             .map(|(bank_id, _, id)| (bank_id.as_str(), id.as_str()))
             .collect();
-        let mark = crate::copy_owner::text_name_mark(&self.subject_id);
         move |bank_id, owner| {
             owner.subjects.contains(&self.subject_id)
-                || mark
+                || self
+                    .text_mark
                     .as_ref()
                     .is_some_and(|mark| owner.subjects.contains(mark))
                 || owner.items.iter().any(|id| items.contains(&(bank_id, id)))

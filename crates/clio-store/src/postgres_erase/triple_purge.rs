@@ -26,7 +26,8 @@
 //! ordering should require `postgres_erase`.
 
 use crate::compliance_store::PurgedTriples;
-use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, CopyOwner};
+use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, CopyOwner, HOLDS_MARK, lookup_mark};
+use crate::dek::DekProvider;
 use crate::erase_sync_copies::{CopyBanks, SyncErasure, UNKNOWN_JOURNAL, owner_unknown};
 use crate::migrate::IntoAmError;
 use crate::push_watermark::without_entity;
@@ -71,14 +72,32 @@ pub(crate) fn purge_item_triples(
     })
 }
 
+/// The erasure of `subject_id` before it destroyed a record. See
+/// `crate::sqlite_erase_triples::sync_erasure`.
+pub(crate) fn sync_erasure(
+    client: &mut impl GenericClient,
+    kms: &dyn DekProvider,
+    subject_id: &str,
+) -> Result<SyncErasure, AmError> {
+    let holds_mark = || {
+        let row = client.query_one(HOLDS_MARK, &[]).am("stored mark read")?;
+        Ok(row.get(0))
+    };
+    Ok(SyncErasure {
+        text_mark: lookup_mark(kms, subject_id, holds_mark)?,
+        ..SyncErasure::new(subject_id)
+    })
+}
+
 /// The banks among `banks` with a sync copy that is the subject's. See
 /// `crate::sqlite_erase_triples::owned_copy_banks`.
 pub(crate) fn owned_copy_banks(
     client: &mut impl GenericClient,
+    kms: &dyn DekProvider,
     banks: &CopyBanks,
     subject_id: &str,
 ) -> Result<BTreeSet<String>, AmError> {
-    let erasure = SyncErasure::new(subject_id);
+    let erasure = sync_erasure(client, kms, subject_id)?;
     let owned_by = erasure.owner_match();
     let mut held = owned_journal_rows(client, banks)?;
     // An owner that does not parse leaves the copy of anyone, so it is erasable
