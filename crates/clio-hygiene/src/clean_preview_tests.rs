@@ -28,6 +28,72 @@ use crate::clean::{CleanAction, clean};
 use clio_store::{ComplianceStore, HygieneStore, Store, SubjectEraseSpec};
 
 #[test]
+fn an_apply_suggested_preview_counts_each_suggestion() {
+    let s = store();
+    let bank = "bank-preview-suggested";
+    let s_ref = &*s as &dyn Store;
+    let targets: Vec<_> = ["flag", "archive", "discard", "keep"]
+        .into_iter()
+        .map(|suggested| {
+            s_ref
+                .create_memory_item(&item(suggested, bank, "scratch note"), "actor")
+                .unwrap();
+            let mut target = target(suggested);
+            target.suggested_action = Some(suggested.to_owned());
+            target
+        })
+        .collect();
+    let outcome = clean(&args(
+        &s,
+        &ctx(bank),
+        &targets,
+        CleanAction::ApplySuggested,
+        false,
+    ))
+    .unwrap();
+    assert_eq!(outcome.would_flag, 1, "{outcome:?}");
+    assert_eq!(outcome.would_archive, 1, "{outcome:?}");
+    assert_eq!(outcome.would_discard, 1, "{outcome:?}");
+    assert_eq!(outcome.skipped, vec!["keep".to_owned()], "{outcome:?}");
+}
+
+#[test]
+fn a_preview_counts_a_missing_item_so_the_confirmed_run_reports_it() {
+    let s = store();
+    let outcome = clean(&args(
+        &s,
+        &ctx("bank-preview-missing"),
+        &[target("itm-none")],
+        CleanAction::Flag,
+        false,
+    ))
+    .unwrap();
+    assert_eq!(outcome.would_flag, 1, "{outcome:?}");
+    assert!(outcome.skipped.is_empty(), "{outcome:?}");
+}
+
+#[test]
+fn a_preview_refuses_a_target_it_cannot_resolve() {
+    let s = store();
+    let mut unmapped = target("itm-1");
+    unmapped.suggested_action = Some("rewrite".to_owned());
+    for (target, action) in [
+        (target(" "), CleanAction::Flag),
+        (unmapped, CleanAction::ApplySuggested),
+    ] {
+        let refused = clean(&args(
+            &s,
+            &ctx("bank-preview-refused"),
+            &[target],
+            action,
+            false,
+        ))
+        .unwrap_err();
+        assert_eq!(refused.code, clio_types::ErrorCode::InvalidArgument);
+    }
+}
+
+#[test]
 fn a_discarded_item_of_an_erased_subject_is_skipped_as_settled() {
     let s = store();
     let bank = "bank-preview-erased";
