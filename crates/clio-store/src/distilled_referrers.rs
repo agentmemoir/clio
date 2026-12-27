@@ -3,27 +3,30 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for naming every distilled-unit item built from a
-//! set of erased items.
+//! This module is responsible for naming every item built from a set of erased
+//! items: the distilled-unit items, and the corrected copies of such an item.
 //!
 //! ## Owns
 //! - The rule that ties each revision of a unit to the items it was built from:
 //!   its edges, its evidence list, and the sources a discard removed from it
 //! - The detail of the audit row that keeps such a removed source
-//! - The walk from an erased item to the units built from it, and to the units
+//! - The rule that a unit whose record does not decode counts as built from every
+//!   erased item, and a corrected copy as built from the item it replaces
+//! - The walk from an erased item to the items built from it, and to the items
 //!   built from those
 //!
 //! ## Does not own
-//! - The reads of the rows and the purge of the items found
-//!   (`sqlite_erase_purge`, `postgres_erase::derived_purge`)
+//! - The reads of the rows (`distilled_referrer_rows`)
+//! - The purge of the items found (`sqlite_erase_purge`,
+//!   `postgres_erase::derived_purge`)
 //! - The write of the edges (`distilled_source_guard`)
 //!
 //! ## Boundary
 //!
-//! Changes to what makes a unit built from an item should normally require
+//! Changes to what makes an item built from another one should normally require
 //! changes here.
 //!
-//! Keep this module focused on finding the units of an erasure.
+//! Keep this module focused on finding the derived items of an erasure.
 
 use crate::distilled_revision::revision_item_id;
 use crate::distilled_unit::DistilledUnitRecord;
@@ -32,22 +35,33 @@ use std::collections::{BTreeMap, BTreeSet};
 /// A source a discard removed from a unit, and the revision that was current then.
 type RemovedSource = (String, Option<u32>);
 
-/// The rows of one bank that tie its units to the items they were built from.
+/// The rows of one bank that tie its items to the items they were built from.
+#[derive(Default)]
 pub(crate) struct UnitLinks {
     /// Each `HUB_DISTILL_EDGE_RELATIONSHIP` edge: the unit item, the quoted item.
     pub(crate) edges: Vec<(String, String)>,
-    /// Every unit record.
+    /// Every unit record that decodes.
     pub(crate) records: Vec<DistilledUnitRecord>,
+    /// The unit id of every record that does not decode.
+    pub(crate) unreadable: Vec<String>,
     /// Each `hub_distill_source_removed` audit row: the unit id, the detail. A
     /// discard takes the source out of the record, but the unit keeps its text.
     pub(crate) removed: Vec<(String, String)>,
+    /// Each item stored as the correction of another: the copy, the item it
+    /// replaces. A new revision of a unit is stored as one too.
+    pub(crate) corrected: Vec<(String, String)>,
 }
 
 impl UnitLinks {
-    /// The unit items built from one of `erased`, from such a unit, and so on, in
-    /// id order and without `erased`. Each revision of a unit counts for itself,
-    /// see [`revision_sources`]. A link runs only from the quoted item to the unit,
-    /// so an item that an erased unit quotes is not named.
+    /// The items built from one of `erased`, from such an item, and so on, in id
+    /// order and without `erased`. Each revision of a unit counts for itself, see
+    /// [`revision_sources`]. A link runs only from the quoted item to the unit, and
+    /// from a corrected item to its copy, so an item that an erased unit quotes is
+    /// not named.
+    ///
+    /// Nothing says what a unit was built from when its record does not decode, so
+    /// it counts as built from any erased item, and its later revisions follow it as
+    /// its copies.
     pub(crate) fn built_from(self, erased: &[String]) -> Vec<String> {
         let mut built: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (unit, source) in self.edges {
@@ -60,14 +74,27 @@ impl UnitLinks {
                 .or_default()
                 .extend(removed_source(&detail));
         }
+        let mut revisions = BTreeSet::new();
         for record in self.records {
             let removed = removed.remove(&record.item_id).unwrap_or_default();
             for revision in 1..=record.revision {
                 let unit = revision_item_id(&record.item_id, revision);
+                revisions.insert(unit.clone());
                 for source in revision_sources(&record, revision, &removed) {
                     built.entry(source).or_default().push(unit.clone());
                 }
             }
+        }
+        for (copy, prior) in self.corrected {
+            if !revisions.contains(&copy) {
+                built.entry(prior).or_default().push(copy);
+            }
+        }
+        if let Some(any) = erased.first() {
+            built
+                .entry(any.clone())
+                .or_default()
+                .extend(self.unreadable);
         }
         let mut seen: BTreeSet<String> = erased.iter().cloned().collect();
         let mut next = erased.to_vec();
@@ -159,8 +186,7 @@ mod tests {
     fn edges_are_followed_from_the_quoted_item_to_the_unit_only() {
         let edges = || UnitLinks {
             edges: vec![pair("u1", "a"), pair("u1", "b"), pair("u2", "u1")],
-            records: Vec::new(),
-            removed: Vec::new(),
+            ..UnitLinks::default()
         };
         assert_eq!(built_from(edges(), "a"), ["u1", "u2"]);
         assert_eq!(built_from(edges(), "u1"), ["u2"]);
@@ -171,10 +197,31 @@ mod tests {
     fn units_that_quote_each_other_end_the_walk() {
         let links = UnitLinks {
             edges: vec![pair("u1", "u2"), pair("u2", "u1"), pair("u1", "a")],
-            records: Vec::new(),
-            removed: Vec::new(),
+            ..UnitLinks::default()
         };
         assert_eq!(built_from(links, "a"), ["u1", "u2"]);
+    }
+
+    #[test]
+    fn a_corrected_copy_follows_the_item_it_replaces() {
+        let links = || UnitLinks {
+            edges: vec![pair("u", "a")],
+            corrected: vec![pair("copy", "u"), pair("again", "copy"), pair("x", "y")],
+            ..UnitLinks::default()
+        };
+        assert_eq!(built_from(links(), "a"), ["again", "copy", "u"]);
+        assert_eq!(built_from(links(), "copy"), ["again"]);
+    }
+
+    #[test]
+    fn a_unit_with_an_unreadable_record_goes_with_every_erased_item() {
+        let links = || UnitLinks {
+            unreadable: vec!["u".to_owned()],
+            corrected: vec![pair("u:v2", "u")],
+            ..UnitLinks::default()
+        };
+        assert_eq!(built_from(links(), "any"), ["u", "u:v2"]);
+        assert_eq!(links().built_from(&[]), [""; 0]);
     }
 
     /// A unit at revision 3. Revision 1 has an evidence list only when `listed`.
@@ -195,9 +242,10 @@ mod tests {
 
     fn revisions_of(unit: DistilledUnitRecord, removed: &str, erased: &str) -> Vec<String> {
         let links = UnitLinks {
-            edges: Vec::new(),
             records: vec![unit],
             removed: vec![pair("u", removed)],
+            corrected: vec![pair("u:v2", "u"), pair("u:v3", "u:v2")],
+            ..UnitLinks::default()
         };
         built_from(links, erased)
     }

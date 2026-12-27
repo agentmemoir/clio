@@ -7,8 +7,8 @@
 //! and for turning the subject columns of its dump tables into membership facts.
 //!
 //! ## Owns
-//! - `read_dump_meta`, `table_named`, `dump_slot_rows`, and
-//!   `classify_dump_table`
+//! - `read_dump_meta`, `table_named`, `dump_slot_rows`,
+//!   `classify_dump_table`, and `classify_dump_sealed`
 //!
 //! ## Does not own
 //! - The archive's classification as a whole (`restore_authority` owns that)
@@ -25,7 +25,7 @@
 //! Keep this module focused on the Postgres side of one archive.
 
 use super::restore_authority_copy::{copy_rows, each_row};
-use super::restore_authority_slots::{KeySlots, Rows, holds_content, unowned_bank};
+use super::restore_authority_slots::{KeySlots, Rows, holds_content, sealed_slot, unowned_bank};
 use super::restore_authority_sqlite::{
     CONTENT_COLUMN, DEAD_LETTER_TABLE, ENVELOPE_COLUMN, JOURNAL_TABLE, KIND_COLUMN, OWNER_COLUMN,
 };
@@ -135,6 +135,27 @@ pub(super) fn classify_dump_table(
         })
         .collect();
     Ok(slots.facts(references))
+}
+
+/// The facts of the sealed columns of one dump table, each read from the slot its
+/// own envelope names ([`KeySlots::sealed_facts`]). A table without one gives none.
+pub(super) fn classify_dump_sealed(
+    salt: &[u8],
+    table: &clio_backup::dump_meta::DumpTable,
+    extracted: &ExtractedArchive,
+    slots: &KeySlots,
+) -> Result<Vec<MemberFacts>, ClassifyRefusal> {
+    let mut sealed = Rows::new();
+    for (_, column) in clio_store::subject_sealed_columns().filter(|(name, _)| *name == table.table)
+    {
+        let columns = [BANK_COLUMN, SUBJECT_ID_COLUMN, column];
+        let indexes = columns.map(|column| position(table, column));
+        let member = open_table(table, extracted)?;
+        each_row(member, indexes, |[bank, subject, value]| {
+            sealed.insert([bank, subject, value.as_deref().and_then(sealed_slot)]);
+        })?;
+    }
+    Ok(slots.sealed_facts(salt, sealed))
 }
 
 /// Where the dump table declares `column`, if it does.

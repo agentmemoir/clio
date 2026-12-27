@@ -22,6 +22,7 @@
 //!
 //! Keep this module focused on SQLite index SQL.
 
+use crate::erased_row_guard::{holds_live_item_sqlite, item_not_found};
 use crate::index_store::{
     IndexStore, domain_predicate, encode_lexical_document, encode_lexical_query, fts5_query,
     require_bank,
@@ -31,6 +32,7 @@ use crate::model::{IndexCoverage, IndexJob, KnnHit, SearchHit};
 use crate::sqlite::SqliteStore;
 use crate::sqlite_index_queue;
 use crate::sqlite_knn::knn_in_bank;
+use crate::subject_slot::begin_subject_write;
 use crate::vector_backend;
 use clio_types::{AmError, ErrorCode, SearchDomain};
 use rusqlite::params;
@@ -58,19 +60,9 @@ impl IndexStore for SqliteStore {
         // plaintext never reaches the FTS table.
         let encoded = encode_lexical_document(self.kms().as_ref(), text)?;
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("lexical upsert begin")?;
-            let exists: i64 = tx
-                .query_row(
-                    "SELECT COUNT(*) FROM items WHERE id = ?1 AND bank_id = ?2",
-                    params![item_id, bank_id],
-                    |r| r.get(0),
-                )
-                .am("lexical item lookup")?;
-            if exists == 0 {
-                return Err(AmError::new(
-                    ErrorCode::ItemNotFound,
-                    format!("item `{item_id}` not found in bank `{bank_id}`"),
-                ));
+            let tx = begin_subject_write(conn, "lexical upsert begin")?;
+            if !holds_live_item_sqlite(&tx, bank_id, item_id)? {
+                return Err(item_not_found(bank_id, item_id));
             }
             tx.execute(
                 "DELETE FROM items_fts WHERE item_id = ?1 AND bank_id = ?2",

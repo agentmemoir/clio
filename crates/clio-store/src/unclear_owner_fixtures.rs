@@ -12,6 +12,7 @@
 //! - A copy that can get no owner: when the store records an erasure, and that
 //!   only such a copy is blanked on request
 //! - Dead letters of a graph link with no known subject
+//! - Dead letters whose readable content names no subject
 //!
 //! ## Does not own
 //! - Copies whose owner is recorded or missing (`copy_owner_fixtures`)
@@ -212,5 +213,60 @@ pub(crate) fn a_refused_link_with_no_known_subject_is_blanked_by_any_covering_er
         assert_eq!(letter_blanked(store, &bank, id), *goes, "{bank} {id}");
         assert_eq!(letter_blanked(store, &covered, id), *goes, "{covered} {id}");
         assert!(!letter_blanked(store, &apart, id), "{apart} {id}");
+    }
+}
+
+/// A refused change of an item, a belief, or a task names its subject in its
+/// content. One that does not say whose it is can belong to anyone, so every
+/// erasure that covers its bank takes it, also when an owner is recorded without a
+/// subject. The close of an item carries no content and stays.
+pub(crate) fn a_refused_change_that_names_no_subject_is_blanked_by_any_covering_erasure(
+    store: &(impl SlotStore + ComplianceStore),
+) {
+    let (bank, subject) = (unique("unnamed-content"), unique("subject"));
+    store
+        .create_memory_item(&memory_item(&bank, &unique("item"), &subject), "tester")
+        .expect("item");
+    let items_alone = || {
+        Some(CopyOwner {
+            subjects: Vec::new(),
+            items: vec![unique("never-stored")],
+        })
+    };
+    let text = serde_json::json!({"gist": "text of someone"});
+    let nested = serde_json::json!({"item": {"gist": "text of someone"}});
+    let other = serde_json::json!({"gist": "text", "subject_id": "another"});
+    let cases = [
+        ("item", "item", &text, None, true),
+        ("item-owner", "item", &text, items_alone(), true),
+        ("belief", "belief", &text, None, true),
+        ("task", "task", &nested, None, true),
+        ("named", "item", &other, None, false),
+        ("recorded", "item", &text, Some(owned_by("another")), false),
+        (
+            "closed",
+            "item",
+            &serde_json::json!({}),
+            items_alone(),
+            false,
+        ),
+    ];
+    for (id, kind, data, owner, _) in &cases {
+        let mut letter = dead_letter(&bank, id, kind, owner.clone());
+        letter.envelope_json = serde_json::json!({
+            "entity_kind": kind,
+            "entity_id": format!("entity-{id}"),
+            "content": {"mode": "plain", "data": data},
+        })
+        .to_string();
+        store.dead_letter_open(&letter).expect("dead letter");
+    }
+
+    store
+        .erase_subject(&spec(&bank, &subject, &unique("request")))
+        .expect("erase");
+
+    for (id, _, _, _, goes) in &cases {
+        assert_eq!(letter_blanked(store, &bank, id), *goes, "{id}");
     }
 }

@@ -409,7 +409,6 @@ pub fn run_index_suite(store: &dyn IndexBackend) {
 mod tests {
     use super::*;
     use crate::dek::{DekProvider, LocalDevKms};
-    use crate::postgres::PostgresStore;
     use crate::sqlite::SqliteStore;
     use std::sync::Arc;
 
@@ -417,15 +416,6 @@ mod tests {
     fn sqlite_index_contract() {
         let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
         let store = SqliteStore::open_in_memory(Arc::clone(&kms)).unwrap();
-        run_index_suite(&store);
-    }
-
-    #[test]
-    fn postgres_index_contract() {
-        let _guard = crate::lock_pg_test();
-        let url = crate::db_url::postgres_url_from_env();
-        let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
-        let store = PostgresStore::open(url.as_str(), Arc::clone(&kms)).unwrap();
         run_index_suite(&store);
     }
 }

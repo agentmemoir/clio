@@ -10,13 +10,12 @@
 //! ## Owns
 //! - Postgres item selection for erasure
 //! - The Postgres derived-row purge (vectors, tsvector, assoc edges, MemTree)
-//! - The reads that name the hub-distilled referrers, and their purge
+//! - The purge of the items built from an erased one
 //!
 //! ## Does not own
 //! - The SPO triple-row purge and its sync-derived copies
 //!   (`postgres_erase::triple_purge`)
-//!
-//! ## Does not own
+//! - The reads that name those items (`distilled_referrer_rows`)
 //! - The erasure transaction orchestration and tombstone writes (`postgres_erase`)
 //! - The persona-context purge (`postgres_erase::persona_purge`)
 //! - SQLite parity (see `sqlite_erase_purge`)
@@ -29,13 +28,11 @@
 //! Keep this module focused on the Postgres erasure purge SQL.
 
 use crate::compliance_store::{BankPurge, EraseRow, PurgedTriples};
-use crate::distilled_referrers::UnitLinks;
-use crate::distilled_unit::HUB_DISTILL_EDGE_RELATIONSHIP;
+use crate::distilled_referrer_rows::distilled_referrers_postgres;
 use crate::erase_sync_copies::{
     KIND_ASSOC, KIND_BELIEF, KIND_FAILURE, KIND_ITEM, KIND_TASK, KIND_TRIPLE, SyncErasure,
 };
 use crate::migrate::IntoAmError;
-use crate::postgres_distilled_unit::list_tx;
 use crate::postgres_erase::triple_purge::purge_item_triples;
 use clio_types::AmError;
 
@@ -71,7 +68,7 @@ pub(crate) fn purge_bank(
     sync: &mut SyncErasure,
 ) -> Result<BankPurge, AmError> {
     let erased_ids: Vec<String> = items.iter().map(|r| r.item_id.clone()).collect();
-    let derived = distilled_referrers(tx, bank_id, &erased_ids)?;
+    let derived = distilled_referrers_postgres(tx, bank_id, &erased_ids)?;
     let mut out = BankPurge {
         derived_items: derived.clone(),
         ..BankPurge::default()
@@ -261,38 +258,6 @@ fn purge_memtree(
             .and_then(|r| r.get::<_, Option<String>>(0));
     }
     Ok(purged)
-}
-
-/// The hub-distilled items built from an erased item, see
-/// [`UnitLinks::built_from`]. Every unit found is purged: Clio keeps no retention
-/// path for an affirmatively anonymized derivative.
-fn distilled_referrers(
-    tx: &mut postgres::Transaction<'_>,
-    bank_id: &str,
-    item_ids: &[String],
-) -> Result<Vec<String>, AmError> {
-    let mut pairs = |sql: &str, matched: &str| {
-        let rows = tx
-            .query(sql, &[&bank_id, &matched])
-            .am("erase derived query")?;
-        Ok(rows.iter().map(|row| (row.get(0), row.get(1))).collect())
-    };
-    let edges = pairs(
-        "SELECT source_id, target_id FROM assoc_edges WHERE bank_id = $1 AND relationship = $2",
-        HUB_DISTILL_EDGE_RELATIONSHIP,
-    )?;
-    let removed = pairs(
-        "SELECT item_id, detail_json FROM audit_events
-         WHERE bank_id = $1 AND operation = $2
-           AND item_id IN (SELECT item_id FROM distilled_units WHERE bank_id = $1)",
-        "hub_distill_source_removed",
-    )?;
-    let links = UnitLinks {
-        edges,
-        records: list_tx(tx, bank_id)?,
-        removed,
-    };
-    Ok(links.built_from(item_ids))
 }
 
 /// Purge a derived item's index rows, its SPO triple rows, and its sealed content.
