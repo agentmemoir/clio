@@ -356,10 +356,7 @@ impl DekProvider for LocalDevKms {
             Some(KeySlot::Destroyed { .. }) => {
                 return Err(AmError::new(
                     ErrorCode::ErasedSubject,
-                    format!(
-                        "DEK for subject `{}` has been destroyed",
-                        envelope.subject_id
-                    ),
+                    "DEK for the subject has been destroyed",
                 ));
             }
             Some(KeySlot::Active { version, key }) => (key, version),

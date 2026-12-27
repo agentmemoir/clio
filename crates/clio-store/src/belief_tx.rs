@@ -170,7 +170,7 @@ pub(crate) fn append_confidence_sqlite_tx(
         return Err(belief_not_found(belief_id));
     };
     if subject_is_shredded_sqlite(tx, bank_id, &subject)? {
-        return Err(crate::item_persist::shredded_subject_err(&subject));
+        return Err(crate::item_persist::shredded_subject_err());
     }
     if let Some(cipher) = context_cipher {
         tx.execute(
@@ -327,7 +327,7 @@ pub(crate) fn append_confidence_postgres_tx(
         return Err(belief_not_found(belief_id));
     };
     if subject_is_shredded_postgres_tx(tx, bank_id, &subject)? {
-        return Err(crate::item_persist::shredded_subject_err(&subject));
+        return Err(crate::item_persist::shredded_subject_err());
     }
     if let Some(cipher) = context_cipher {
         tx.execute(

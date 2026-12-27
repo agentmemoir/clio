@@ -31,6 +31,7 @@
 //! Keep this module focused on target resolution and previewing.
 
 use crate::clean::{CleanAction, CleanArgs, CleanOutcome, CleanTarget};
+use clio_store::is_unreadable_content;
 use clio_types::{AmError, ErrorCode};
 
 /// The preview branch: count the actionable targets and write nothing.
@@ -87,7 +88,12 @@ pub(crate) fn target_already_settled(args: &CleanArgs<'_>, item_id: &str) -> Res
     }
     // A discarded row keeps its memory row; a missing one has none. Missing
     // items stay reportable: the confirmed path surfaces them as failures.
-    Ok(args.store.get_memory_item(bank, item_id)?.is_some())
+    // A row whose content cannot be opened still exists.
+    match args.store.get_memory_item(bank, item_id) {
+        Ok(item) => Ok(item.is_some()),
+        Err(error) if is_unreadable_content(&error) => Ok(true),
+        Err(error) => Err(error),
+    }
 }
 
 /// Resolve the per-target action (`apply_suggested` needs an audit

@@ -66,7 +66,7 @@ fn each_content_shape_is_skippable_with_its_own_message() {
         (ErrorCode::Forbidden, "no DEK for subject `s`"),
         (
             ErrorCode::ErasedSubject,
-            "DEK for subject `s` has been destroyed",
+            "DEK for the subject has been destroyed",
         ),
     ] {
         let err = AmError::new(code, message);

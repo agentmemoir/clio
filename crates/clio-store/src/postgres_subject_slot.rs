@@ -92,7 +92,7 @@ pub(crate) fn subject_slot_postgres(
     subject_id: &str,
 ) -> Result<String, AmError> {
     match own_row(tx, bank_id, subject_id)? {
-        Some((_, true)) => Err(shredded_subject_err(subject_id)),
+        Some((_, true)) => Err(shredded_subject_err()),
         Some((slot, false)) => Ok(slot),
         None => Ok(subject_id.to_owned()),
     }
@@ -110,7 +110,7 @@ pub(crate) fn live_subject_slot_postgres(
     subject_id: &str,
 ) -> Result<String, AmError> {
     if subject_is_shredded_postgres_tx(tx, bank_id, subject_id)? {
-        return Err(shredded_subject_err(subject_id));
+        return Err(shredded_subject_err());
     }
     subject_slot_postgres(tx, bank_id, subject_id)
 }
@@ -166,7 +166,7 @@ pub(crate) fn record_subject_key_postgres(
         )
         .am("subject_keys upsert")?
     };
-    check_subject_reactivation(rows, subject_id)
+    check_subject_reactivation(rows)
 }
 
 /// Return whether `subject_id` has been crypto-shredded in `bank_id`.
@@ -231,7 +231,7 @@ impl PostgresStore {
         subject_id: &str,
     ) -> Result<SubjectKey, AmError> {
         match own_row(tx, bank_id, subject_id)? {
-            Some((_, true)) => return Err(shredded_subject_err(subject_id)),
+            Some((_, true)) => return Err(shredded_subject_err()),
             Some((slot, false)) => {
                 let dek_ref = self.kms().ensure_dek(&slot)?;
                 return Ok(SubjectKey { slot, dek_ref });

@@ -108,7 +108,7 @@ fn sqlite_a_refused_destroy_leaves_the_subject_closed_and_the_request_retryable(
         .create_memory_item(&memory_item(&bank, &refused_item, &subject), "tester")
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::ErasedSubject);
-    assert_eq!(refused, shredded_subject_err(&subject));
+    assert_eq!(refused, shredded_subject_err());
 
     // The provider accepts the destroy now: the same request completes.
     let outcome = store

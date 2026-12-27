@@ -3,11 +3,11 @@
 //
 //! # Responsibility
 //!
-//! This module tests the audit text view's truncated-page note: the printed
-//! row count, the truncation word, and the next-page flag.
+//! This module tests the audit text view's notes about rows it does not print:
+//! the truncated page and the skipped unreadable items.
 //!
 //! ## Owns
-//! - Text-view truncation tests for `hygiene audit`
+//! - Text-view truncation and skipped-item tests for `hygiene audit`
 //!
 //! ## Does not own
 //! - The implementation under test (`cli_read_hygiene`)
@@ -45,6 +45,18 @@ fn render_audit_names_a_truncated_page_and_a_full_page_stays_plain() {
             "candidates": [{"item_id": "itm-1", "noise_score": 0.9}]
         })),
         "hygiene audit (bank demo): scanned 1 active item, 1 candidate\n  0.90  -  itm-1  "
+    );
+}
+
+#[test]
+fn audit_text_names_the_skipped_unreadable_items() {
+    assert_eq!(
+        render_audit(&json!({
+            "bank": "demo", "scanned": 1, "total_candidates": 0,
+            "unreadable": 2, "incomplete": true, "candidates": []
+        })),
+        "hygiene audit (bank demo): scanned 1 active item, 0 candidates \
+         (2 unreadable items skipped) (partial scan)"
     );
 }
 

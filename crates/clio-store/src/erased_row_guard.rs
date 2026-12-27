@@ -61,7 +61,7 @@ pub(crate) fn holds_live_item_sqlite(
     if let Some(subject) = subject
         && subject_is_shredded_sqlite(tx, bank_id, &subject)?
     {
-        return Err(shredded_subject_err(&subject));
+        return Err(shredded_subject_err());
     }
     refuse_purged_content(item_id, content.as_deref())?;
     Ok(true)
@@ -89,7 +89,7 @@ pub(crate) fn holds_live_item_postgres(
     if let Some(subject) = subject
         && subject_is_shredded_postgres_tx(tx, bank_id, &subject)?
     {
-        return Err(shredded_subject_err(&subject));
+        return Err(shredded_subject_err());
     }
     let row = tx
         .query_opt(
