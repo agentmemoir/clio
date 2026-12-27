@@ -4,17 +4,19 @@
 //! # Responsibility
 //!
 //! This module is responsible for replacing the key store with a staged key,
-//! with or without a database swap: the validation, the sidecar rule, the
-//! copy-then-swap fallback, and the outcome the caller reports.
+//! with or without a database swap: the hold, the validation, the sidecar rule,
+//! the copy-then-swap fallback, and the outcome the caller reports.
 //!
 //! ## Owns
-//! - `place_staged_key` and the `KeySwapReport` it returns
+//! - `KeyStoreHold`, taken before a restore replaces anything, and the
+//!   `KeySwapReport` its placement returns
 //! - The check that the entry renamed into place is the staged file held open
 //! - The staged-then-swapped sequence for a key that does not already sit
 //!   beside its destination
 //!
 //! ## Does not own
 //! - The SQLite store swap that calls it (see `restore_swap`)
+//! - The lock file behind the hold (see `clio-config`'s `place_new`)
 //! - The archive the staged key came from (see `clio-backup`)
 //!
 //! ## Boundary
@@ -24,7 +26,8 @@
 //!
 //! Keep this module focused on replacing one key store.
 
-use crate::restore_swap::{refuse_not_a_key_store, remove_sidecars};
+use crate::restore_swap::{KeyPlacement, refuse_not_a_key_store, remove_sidecars};
+use clio_types::AmError;
 use std::fs::File;
 use std::io::{Seek, SeekFrom};
 use std::path::Path;
@@ -46,8 +49,39 @@ impl KeySwapReport {
     }
 }
 
+/// One key placement with the hold on its directory's names.
+///
+/// A run that creates a key store there waits for this hold where the kernel
+/// cannot keep it from replacing the restored one. Only this type places a key
+/// store, so a restore has to take the hold first. It takes it before it
+/// replaces the database: a hold that cannot be taken then refuses the whole
+/// restore, not only its last step.
+#[derive(Debug)]
+pub struct KeyStoreHold<'a> {
+    key: &'a KeyPlacement,
+    _names: clio_config::auth_tokens_lock::ExclusiveHold,
+}
+
+impl<'a> KeyStoreHold<'a> {
+    /// Take the hold for `key`, waiting a bounded time for another run.
+    ///
+    /// # Errors
+    /// The destination's directory does not exist, the lock file cannot be
+    /// opened or locked, or another run keeps the hold.
+    pub fn take(key: &'a KeyPlacement) -> Result<Self, AmError> {
+        let names = clio_config::hold_directory_names(&key.destination)?;
+        Ok(Self { key, _names: names })
+    }
+
+    /// Replace the live key store with the staged one, under this hold.
+    #[must_use]
+    pub fn place(&self) -> KeySwapReport {
+        place_staged_key(&self.key.staged, &self.key.destination)
+    }
+}
+
 /// Replace the live key store with the staged one, with or without a database
-/// swap.
+/// swap. The caller has the hold on the destination's directory.
 ///
 /// This is the key step of a restore that does not rename a database file: the
 /// row load and the key swap are separate concerns, and the key member travels
@@ -58,7 +92,7 @@ impl KeySwapReport {
 /// the destination. The staged copy removes itself on every failure path, and a
 /// failure is reported, not returned: the caller decides whether it is a
 /// partial restore.
-pub fn place_staged_key(staged: &Path, destination: &Path) -> KeySwapReport {
+fn place_staged_key(staged: &Path, destination: &Path) -> KeySwapReport {
     let unreplaced = |reason: String| KeySwapReport {
         replaced: false,
         failure: Some(format!(
@@ -81,13 +115,6 @@ pub fn place_staged_key(staged: &Path, destination: &Path) -> KeySwapReport {
     if let Err(error) = refuse_not_a_key_store(staged) {
         return unreplaced(error.message);
     }
-    // A run that creates a key store here waits for this hold where the kernel
-    // cannot keep it from replacing the restored one, so the hold covers the
-    // sidecars and the rename, direct or from a copy.
-    let _lock = match clio_config::hold_directory_names(destination) {
-        Ok(lock) => lock,
-        Err(error) => return unreplaced(error.to_string()),
-    };
     // The same rule as the store, on the one file it would otherwise skip: the
     // key store is a SQLite database too, and SQLite replays a journal it finds
     // beside a database by name. A hot journal left by the old key store would

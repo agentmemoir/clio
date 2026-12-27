@@ -204,8 +204,9 @@ fn counts_incoming(meta: &DumpMeta) -> Counts {
 /// reported, never discarded.
 ///
 /// # Errors
-/// The pre-restore snapshot fails, the store half's restore refuses or fails,
-/// or the measurement after the commit fails.
+/// The pre-restore snapshot fails, a hold on the key store cannot be taken, the
+/// store half's restore refuses or fails, or the measurement after the commit
+/// fails.
 pub(crate) fn place_postgres(
     plan: Plan,
     placement: RestorePlacement<'_>,
@@ -259,14 +260,20 @@ pub(crate) fn place_postgres(
     };
     // Held exclusively across the load and the key swap, so a `backup create`
     // cannot copy rows from one side of this restore and keys from the other.
-    let keys_hold = plan
+    // The hold the key swap needs is taken here too: after the load commits, a
+    // hold that cannot be taken would leave new rows beside the old keys.
+    let key_hold = plan
         .key
         .as_ref()
-        // With no directory, the swap below fails and reports it.
-        .filter(|key| crate::backup_create_postgres::has_directory(&key.destination))
-        .map(|key| clio_store::ExclusiveHold::acquire(&key.destination))
+        .map(|key| {
+            // This lock creates a missing directory; the second hold refuses it.
+            let store = crate::backup_create_postgres::has_directory(&key.destination)
+                .then(|| clio_store::ExclusiveHold::acquire(&key.destination))
+                .transpose()?;
+            clio_store::KeyStoreHold::take(key).map(|names| (store, names))
+        })
         .transpose();
-    let _keys = match keys_hold {
+    let key_hold = match key_hold {
         Ok(hold) => hold,
         Err(error) => {
             placement.refuse(guard);
@@ -287,10 +294,7 @@ pub(crate) fn place_postgres(
             ));
         }
     };
-    let key_swap = plan
-        .key
-        .as_ref()
-        .map(|key| clio_store::place_staged_key(&key.staged, &key.destination));
+    let key_swap = key_hold.as_ref().map(|(_, names)| names.place());
     let key_replaced = key_swap.as_ref().map(|report| report.replaced);
     let key_failure = key_swap.as_ref().and_then(|report| report.failure.clone());
     let counts_after = Counts::of_rows(&restored.table_counts, &restored.banks);

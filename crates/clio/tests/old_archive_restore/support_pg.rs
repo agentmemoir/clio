@@ -23,11 +23,11 @@
 //!
 //! Keep this module focused on the Postgres fixtures.
 
-use crate::support::{Archive, extract_into, key_source, publish};
+use crate::support::{Archive, extract_into, key_source, place_key, publish};
 use clio::AmError;
 use clio::store::{
     PgTable, PostgresRestoreReport, PostgresRestoreRequest, RestoreTable, ScopedSchema,
-    place_staged_key, postgres_target_state, restore_postgres,
+    postgres_target_state, restore_postgres,
 };
 use clio_backup::dump_meta::{
     DUMP_FORMAT_VERSION, DUMP_KIND, DUMP_META_MEMBER, DumpColumn, DumpMeta, DumpTable,
@@ -212,7 +212,7 @@ pub fn restore_pg(
     })
     .expect("load the postgres archive");
     if with_key && let Some(member) = &extracted.key {
-        place_staged_key(member.file.path(), target_kms);
+        place_key(member.file.path(), target_kms);
     }
     report
 }

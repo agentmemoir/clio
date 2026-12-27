@@ -407,19 +407,25 @@ fn a_bare_relative_target_restores_beside_the_run_directory() {
 
 #[test]
 fn a_partial_restore_reports_both_ids_and_exits_three() {
+    use std::os::unix::fs::PermissionsExt;
     let scratch = Scratch::new("restore-partial");
     let id = snapshot(&scratch, 3);
     // The live key store is gone and the resolver points into a directory that
-    // does not exist: the database swap succeeds, the key rename cannot.
+    // takes no new entry. Its lock file is already there, so the hold is taken
+    // and the database swap succeeds, but the key rename cannot.
     std::fs::remove_file(key_store_path(&store_path(&scratch))).expect("remove the live key store");
-    let missing = scratch.join("missing").join("live.kms.json");
-    let missing_str = missing.display().to_string();
+    let sealed = scratch.join("sealed");
+    std::fs::create_dir(&sealed).expect("create the key directory");
+    std::fs::write(sealed.join(".clio-publish.lock"), b"").expect("create the lock file");
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o500)).expect("seal it");
+    let sealed_key = sealed.join("live.kms.json").display().to_string();
 
     let (code, payload, err) = run_json_in_with(
         &scratch,
         &["restore", &id, "--yes"],
-        &[("CLIO_KMS_FILE", missing_str.as_str())],
+        &[("CLIO_KMS_FILE", sealed_key.as_str())],
     );
+    std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o700)).expect("unseal it");
 
     assert_eq!(code, ExitCode::from(EXIT_PARTIAL), "{err}");
     assert_eq!(payload["ok"], json!(false), "{payload}");
