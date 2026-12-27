@@ -289,7 +289,8 @@ enum ResumeOutcome {
 /// work must stay pending until the purge commits. Only a preflight refusal
 /// with the probes showing no effect at all settles denied. A resumed step's
 /// error leaves the action pending, so a hard effect error never becomes a
-/// denial. Only a run that finds nothing settles, because it closes the request.
+/// denial. Only a run that finds nothing for a request that names one subject
+/// settles, because it closes the request.
 fn resume_erasure_action(
     durable: &dyn DurableRequestStore,
     events: &dyn LocalEventStore,
@@ -350,12 +351,17 @@ fn resume_erasure_action(
         // resume naming the purged subject still settles it.
         return Ok(ResumeOutcome::Pending);
     }
+    // An earlier attempt of a whole-bank request can have erased another subject.
+    let one_subject = matches!(record.scope, RequestScope::Subject { .. });
+    let run = || {
+        let peers = env.peers;
+        let ran = run_erasure_steps(durable, events, peers, &args, &banks, &steps, one_subject);
+        settled_or_pending(ran, one_subject)
+    };
     if steps.only_refresh_remains() {
         // The whole effect committed: run the derived refresh it still owes,
         // touched by no destructive step, then settle from the record's slots.
-        return Ok(settled_or_pending(run_erasure_steps(
-            durable, events, env.peers, &args, &banks, &steps,
-        )));
+        return Ok(run());
     }
     if steps.sql_work_done() {
         // The purge committed: this request's tombstones are written inside the
@@ -388,9 +394,7 @@ fn resume_erasure_action(
     // purge itself — runs through the flow, and the action stays pending until
     // that work settles: a completion is never settled over uncommitted store
     // work, and the purge stays retryable instead of leaving the pending set.
-    Ok(settled_or_pending(run_erasure_steps(
-        durable, events, env.peers, &args, &banks, &steps,
-    )))
+    Ok(run())
 }
 
 /// Refuse a resume whose subject the durable record is not scoped to.
@@ -416,10 +420,10 @@ fn refuse_a_foreign_subject(
 }
 
 /// Whether one resumed run settled the action or left work outstanding.
-fn settled_or_pending(outcome: Result<EraseOutcome, AmError>) -> ResumeOutcome {
+fn settled_or_pending(outcome: Result<EraseOutcome, AmError>, one_subject: bool) -> ResumeOutcome {
     match outcome.map(|outcome| outcome.status == STATUS_COMPLETED) {
         Ok(true) => ResumeOutcome::Settled,
-        Err(err) if err.code == ErrorCode::NotFound => ResumeOutcome::Settled,
+        Err(err) if one_subject && err.code == ErrorCode::NotFound => ResumeOutcome::Settled,
         _ => ResumeOutcome::Pending,
     }
 }

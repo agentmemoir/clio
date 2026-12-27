@@ -160,7 +160,7 @@ fn an_error_after_a_key_loss_is_unfinished_and_keeps_the_request_open() {
         shared_destroyed: true,
     };
     let banks = [attempt.bank.clone()];
-    let outcome = run_erasure_steps(&store, &store, &store, &args, &banks, &steps).unwrap();
+    let outcome = run_erasure_steps(&store, &store, &store, &args, &banks, &steps, true).unwrap();
     assert_eq!(outcome.status, STATUS_PROCESSING);
     assert_eq!(outcome.unfinished_code, Some(ErrorCode::NotFound));
     let record = row_to_record(&load_row(&store, &attempt.request_id)).unwrap();

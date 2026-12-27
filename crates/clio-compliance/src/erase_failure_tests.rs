@@ -392,7 +392,8 @@ fn a_stop_after_an_earlier_key_loss_keeps_the_code_of_its_error() {
     };
     let db = SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).expect("open");
     let banks = ["mock-bank".to_owned()];
-    let stopped = run_erasure_steps(&db, &db, &db, &args, &banks, &steps).expect("an outcome");
+    let stopped =
+        run_erasure_steps(&db, &db, &db, &args, &banks, &steps, true).expect("an outcome");
     assert_eq!(stopped.status, "PROCESSING");
     assert_eq!(stopped.unfinished_code, Some(ErrorCode::StorageBusy));
 }

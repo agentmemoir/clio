@@ -4,7 +4,8 @@
 //! # Responsibility
 //!
 //! This module is responsible for the coverage of a not-found erasure: it closes
-//! its request, and no later use of the request id erases anything.
+//! its request, and no later use of the request id erases anything. A whole-bank
+//! request that an earlier attempt used stays open.
 //!
 //! ## Owns
 //! - The scenarios, written once for both backends, and their SQLite runs
@@ -31,17 +32,23 @@ use crate::erasure_retry::{
     OUTCOME_COMPLETED, erase_confirmed_request, erasure_action_id, find_action,
 };
 use crate::export_subject_scenarios_tests::FaultEvents;
-use crate::subject_request::{PeerEnablement, RequestKind, RequestState, SubjectRequestRecord};
-use crate::subject_request_service::{SubjectRequestEnv, open, peer_retry, retry_erasure};
+use crate::subject_peer::begin_denial;
+use crate::subject_request::{
+    PeerEnablement, PeerState, RequestKind, RequestScope, RequestState, SubjectRequestRecord,
+};
+use crate::subject_request_events::ProtectedAction;
+use crate::subject_request_service::{
+    SubjectRequestEnv, open, peer_disposition, peer_retry, report, retry_erasure,
+};
 use crate::subject_request_store_wiring::erasure_retry_tests::{Attempt, persisted};
 use crate::subject_request_store_wiring::row_to_record;
 use crate::subject_request_store_wiring::subject_request_store_wiring_tests::{
-    persist, started_record, wiring_item,
+    open_sqlite, persist, started_record, wiring_item,
 };
 use crate::test_unique::unique;
 use clio_store::{
-    ComplianceStore, CopyInventoryStore, DurableRequestStore, LocalEventState, LocalEventStore,
-    PeerActionStore, Store,
+    ComplianceStore, CopyInventoryStore, DurableRequestStore, LocalEventIntent, LocalEventState,
+    LocalEventStore, PeerActionDisposition, PeerActionStore, Store,
 };
 use clio_types::{AmError, ErrorCode};
 
@@ -104,6 +111,16 @@ fn assert_closed(attempt: &Attempt, store: &impl Backend) {
     assert!(!attempt.journal.exists(), "nothing is denied");
 }
 
+fn service_env(store: &impl Backend) -> SubjectRequestEnv<'_> {
+    SubjectRequestEnv {
+        durable: store,
+        events: store,
+        peers: store,
+        copies: store,
+        audit: store,
+    }
+}
+
 fn write_later(attempt: &Attempt, store: &impl Backend) {
     store
         .create_memory_item(&wiring_item(&attempt.bank, &attempt.subject), "tester")
@@ -126,13 +143,7 @@ pub(crate) fn not_found_closes_the_request(attempt: &mut Attempt, store: &impl B
     assert_closed(attempt, store);
 
     write_later(attempt, store);
-    let env = SubjectRequestEnv {
-        durable: store,
-        events: store,
-        peers: store,
-        copies: store,
-        audit: store,
-    };
+    let env = service_env(store);
     let (ctx, sink) = (attempt.ctx(), EraseVecSink::default());
     let id = attempt.request_id.clone();
     let replayed = open(
@@ -184,6 +195,135 @@ pub(crate) fn a_half_closed_request_is_closed_by_a_retry(attempt: &Attempt, stor
     assert_eq!(refused.code, ErrorCode::Forbidden);
     assert_closed(attempt, store);
     assert_content_kept(attempt, store);
+}
+
+/// A started request for the whole bank of `attempt`.
+fn start_whole_bank(attempt: &mut Attempt, store: &impl Backend) {
+    attempt.scope = RequestScope::Bank {
+        bank_id: attempt.bank.clone(),
+    };
+    persist(store, &started_record(&attempt.request_id, &attempt.scope));
+}
+
+/// A whole-bank request destroyed the key of one subject, and its purge record
+/// did not commit. A retry for an absent subject leaves it open, so the retry
+/// for the first subject completes. `fault` stops the purge record and `clear`
+/// removes the fault.
+pub(crate) fn an_unfinished_whole_bank_request_stays_open(
+    attempt: &mut Attempt,
+    store: &impl Backend,
+    fault: impl FnOnce(),
+    clear: impl FnOnce(),
+) {
+    start_whole_bank(attempt, store);
+    write_later(attempt, store);
+    fault();
+    let stopped = erase(attempt, store).expect("a lost key is unfinished work");
+    assert_eq!(stopped.status, "PROCESSING");
+    let (bank, first) = (attempt.bank.clone(), attempt.subject.clone());
+    assert!(store.subject_dek_destroyed(&bank, &first).unwrap());
+    let recorded = store.read_tombstones(&bank, &attempt.request_id).unwrap();
+    assert_eq!(recorded.len(), 0);
+    clear();
+
+    attempt.subject = unique("absent");
+    let missing = erase(attempt, store).expect_err("nothing to erase");
+    assert_eq!(missing.code, ErrorCode::NotFound);
+    assert_open(attempt, store);
+
+    attempt.subject = first;
+    let done = erase(attempt, store).expect("the first erasure can still finish");
+    assert_eq!(done.status, "COMPLETED");
+}
+
+/// The request is in progress and its one action is pending.
+fn assert_open(attempt: &Attempt, store: &impl Backend) {
+    assert_eq!(state(attempt, store), RequestState::InProgress);
+    let action = erasure_action_id(&attempt.request_id);
+    assert_eq!(store.pending_actions().expect("pending"), [action]);
+}
+
+/// Reconciliation cannot tell what an earlier attempt of a whole-bank request
+/// did, so a subject that is not found settles nothing.
+pub(crate) fn a_reconciled_whole_bank_request_stays_open(
+    attempt: &mut Attempt,
+    store: &impl Backend,
+) {
+    start_whole_bank(attempt, store);
+    let action = erasure_action_id(&attempt.request_id);
+    let producer = ProtectedAction::Erasure.producer_id();
+    store
+        .record_intent(&LocalEventIntent {
+            action_id: &action,
+            actor: "harness",
+            scope: producer,
+            kind: producer,
+            event_time: "2026-01-01T00:00:00Z",
+        })
+        .expect("the intent of an earlier attempt");
+    let sink = EraseVecSink::default();
+    let env = attempt.env(store, store, &sink);
+    let resume = |_: &SubjectRequestRecord| Some(resume_facts(attempt, vec![attempt.bank.clone()]));
+    let report = reconcile_erasure_actions(store, store, &env, &resume).expect("reconcile");
+    assert_eq!(report.pending, [action]);
+    assert_eq!(report.settled, [""; 0]);
+    assert_open(attempt, store);
+}
+
+#[test]
+fn sqlite_an_unfinished_whole_bank_request_stays_open() {
+    let mut attempt = Attempt::new();
+    let store = open_sqlite(&attempt.store_path());
+    let sql = |sql: &str| store.test_execute(sql).expect("change the fault");
+    an_unfinished_whole_bank_request_stays_open(
+        &mut attempt,
+        &store,
+        || {
+            sql(
+                "CREATE TRIGGER fail_erase_tombstone BEFORE INSERT ON compliance_tombstones
+                 BEGIN SELECT RAISE(ABORT, 'forced tombstone failure'); END",
+            );
+        },
+        || sql("DROP TRIGGER fail_erase_tombstone"),
+    );
+}
+
+#[test]
+fn sqlite_a_reconciled_whole_bank_request_stays_open() {
+    let mut attempt = Attempt::new();
+    let store = open_sqlite(&attempt.store_path());
+    a_reconciled_whole_bank_request_stays_open(&mut attempt, &store);
+}
+
+/// The first attempt of a whole-bank request had nothing before it, so it closes.
+#[test]
+fn the_first_attempt_of_a_whole_bank_request_closes_it() {
+    let mut attempt = Attempt::new();
+    let store = open_sqlite(&attempt.store_path());
+    start_whole_bank(&mut attempt, &store);
+    not_found_closes_the_request(&mut attempt, &store);
+}
+
+/// The close leaves an open peer as it was: the status still shows it, and its
+/// disposition can still be recorded.
+#[test]
+fn a_closed_request_keeps_its_open_peer() {
+    let attempt = Attempt::new();
+    let store = open_sqlite(&attempt.store_path());
+    let mut record = started_record(&attempt.request_id, &attempt.scope);
+    record.peers.insert("peer".into(), PeerState::Pending);
+    persist(&store, &record);
+    begin_denial(&store, &attempt.request_id, "peer").unwrap();
+    erase(&attempt, &store).expect_err("nothing to erase");
+    assert_closed(&attempt, &store);
+
+    let (env, ctx, id) = (service_env(&store), attempt.ctx(), &attempt.request_id);
+    let open = report(&env, &ctx, id).unwrap();
+    assert_eq!(open.peers["peer"], PeerState::Pending);
+    let evidence = PeerActionDisposition::RemovalEvidence;
+    let done = peer_disposition(&env, &ctx, id, "peer", evidence, Some("proof")).unwrap();
+    assert_eq!(done.peers["peer"], PeerState::Disposed);
+    assert_closed(&attempt, &store);
 }
 
 #[test]
