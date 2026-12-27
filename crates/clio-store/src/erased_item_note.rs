@@ -27,7 +27,6 @@
 
 use crate::erase_notes::{ERASED_NOTE, NOTE_KEYS};
 use crate::migrate::IntoAmError;
-use crate::postgres_assoc::endpoint_subjects;
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::postgres_subject_slot::subject_is_shredded_postgres_tx;
 use crate::subject_slot::subject_is_shredded_sqlite;
@@ -75,7 +74,14 @@ pub(crate) fn item_is_erased_postgres(
     bank_id: &str,
     item_id: &str,
 ) -> Result<bool, AmError> {
-    for subject in endpoint_subjects(tx, &[item_id])? {
+    let subject = tx
+        .query_opt(
+            "SELECT subject_id FROM items WHERE id = $1 AND bank_id = $2",
+            &[&item_id, &bank_id],
+        )
+        .am("erased item subject lookup pg")?
+        .and_then(|row| row.get::<_, Option<String>>(0));
+    if let Some(subject) = subject {
         lock_subject_write_tx(tx, &subject)?;
     }
     let row = tx

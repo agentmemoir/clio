@@ -18,6 +18,7 @@
 use crate::dek::{DekProvider, LocalDevKms};
 use crate::persona_store::PersonaStore;
 use crate::persona_store::persona_store_persona_tests::{pref, stable};
+use crate::pg_scoped_schema::ScopedSchema;
 use clio_types::{PersonaPreference, PersonaStableEntry};
 use std::sync::Arc;
 
@@ -319,4 +320,30 @@ fn persona_context_parity_sqlite_vs_postgres() {
             .unwrap();
         assert!(pref.context.is_none(), "shredded context opens to None");
     }
+}
+
+/// The schema allows a NULL preference `trend`. Reads report the row, and the
+/// store keeps working.
+#[test]
+fn persona_a_null_preference_trend_is_reported_and_the_store_keeps_working() {
+    let _guard = crate::lock_pg_test();
+    let scoped = ScopedSchema::new(&crate::db_url::postgres_url_from_env());
+    let pg = scoped.open();
+    let bank = "bank-null-trend";
+    pg.put_preference_state(&pref(bank, "brevity_affinity", 0.5, 0.5, 0.6), "agent")
+        .expect("pref create");
+    scoped
+        .execute("UPDATE persona_preferences SET trend = NULL")
+        .expect("null the trend");
+    let results = [
+        ("get", pg.get_preference(bank, "brevity_affinity").map(drop)),
+        ("document", pg.get_persona_document(bank).map(drop)),
+    ];
+    for (call, result) in results {
+        let err = result.expect_err(call);
+        assert_eq!(err.code, clio_types::ErrorCode::ConfigCorrupt, "{call}");
+        assert!(err.message.contains("persona_preferences.trend"), "{call}");
+    }
+    let other = pg.get_preference(bank, "absent").expect("the next call");
+    assert!(other.is_none());
 }

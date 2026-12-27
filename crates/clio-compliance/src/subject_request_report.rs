@@ -13,6 +13,7 @@
 //! - `TechnicalCompletion`, `RequestOutcome`, `PendingOperatorAction`,
 //!   `RequestStatusReport`, and `RetryReport`
 //! - `report_of`, its pending-event fold, and its state-to-field helpers
+//! - `report_written`, the report after a verb wrote its change
 //! - `read_retry` and `report_retry`, the reads around one erasure retry
 //!
 //! ## Does not own
@@ -38,9 +39,9 @@ use crate::subject_request::{
     RequestScope, RequestState, StateCategory, SubjectRequestRecord, VerificationResult,
 };
 use crate::subject_request_events::ProtectedAction;
-use crate::subject_request_service::SubjectRequestEnv;
+use crate::subject_request_service::{SubjectRequestEnv, load_record};
 use crate::subject_request_store_wiring::copy_row_disposition;
-use clio_types::AmError;
+use clio_types::{AmError, ErrorCode};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -110,6 +111,10 @@ pub struct RequestStatusReport {
     pub deadline: Option<String>,
     /// The approved retention exception, once recorded.
     pub exception: Option<String>,
+    /// The error of the status read after a change that was made. The other
+    /// fields are then what is known without that read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_unread_reason: Option<String>,
 }
 
 /// What one erasure retry did, with the effect counts it moved.
@@ -129,6 +134,9 @@ pub struct RetryReport {
     /// The error that stopped the retry after a key was destroyed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unfinished_reason: Option<String>,
+    /// The code of `unfinished_reason`. It is not serialized.
+    #[serde(skip)]
+    pub unfinished_code: Option<ErrorCode>,
 }
 
 /// Fold one stored record, its copy rows, and its peer rows into a report.
@@ -136,15 +144,8 @@ pub(crate) fn report_of(
     env: &SubjectRequestEnv<'_>,
     record: &SubjectRequestRecord,
 ) -> Result<RequestStatusReport, AmError> {
-    let mut pending: Vec<PendingOperatorAction> = record
-        .actions
-        .iter()
-        .filter(|(_, action)| action.state == RequestActionState::Open)
-        .map(|(id, action)| PendingOperatorAction {
-            action_id: id.clone(),
-            kind: Some(action.kind),
-        })
-        .collect();
+    let mut report = record_report(record);
+    let pending = &mut report.pending_operator_actions;
     let copies = env.copies.load_all()?;
     for row in copies
         .iter()
@@ -166,53 +167,94 @@ pub(crate) fn report_of(
         }
     }
     pending.extend(pending_event_actions(env, &record.request_id)?);
-    Ok(RequestStatusReport {
+    report.peers = derived_peer_states(record, &env.peers.load_for_request(&record.request_id)?);
+    Ok(report)
+}
+
+/// The part of the report that `record` holds itself: no copy row, no pending
+/// event, and the peers as the record froze them.
+pub(crate) fn record_report(record: &SubjectRequestRecord) -> RequestStatusReport {
+    RequestStatusReport {
         request_id: record.request_id.clone(),
         kind: record.kind,
         scope: record.scope.clone(),
         state: record.state.clone(),
         technical_completion: technical_completion(&record.state),
-        pending_operator_actions: pending,
+        pending_operator_actions: record
+            .actions
+            .iter()
+            .filter(|(_, action)| action.state == RequestActionState::Open)
+            .map(|(id, action)| PendingOperatorAction {
+                action_id: id.clone(),
+                kind: Some(action.kind),
+            })
+            .collect(),
         request_outcome: request_outcome(&record.state),
-        peers: derived_peer_states(record, &env.peers.load_for_request(&record.request_id)?),
+        peers: record.peers.clone(),
         peer_enablement: record.peer_enablement,
         verification: record.verification,
         deadline: record.deadline.clone(),
         exception: record.exception.clone(),
+        report_unread_reason: None,
+    }
+}
+
+/// The report of the request after a verb made its change, which left the request
+/// as `written`.
+///
+/// The change is saved, so a read that fails here is no error of the verb: the
+/// report is then only what the record holds, and it names the failure.
+pub(crate) fn report_written(
+    env: &SubjectRequestEnv<'_>,
+    written: SubjectRequestRecord,
+) -> RequestStatusReport {
+    let (record, report) = match load_record(env, &written.request_id) {
+        Ok(stored) => {
+            let report = report_of(env, &stored);
+            (stored, report)
+        }
+        Err(err) => (written, Err(err)),
+    };
+    report.unwrap_or_else(|err| RequestStatusReport {
+        report_unread_reason: Some(err.to_string()),
+        ..record_report(&record)
     })
 }
 
-/// Read what a retry over `banks` reports, with both effect counts as they are now.
+/// Read what a retry over `banks` reports beside `report`, with both effect counts
+/// as they are now.
 ///
 /// # Errors
 /// Storage or key-store failures.
 pub(crate) fn read_retry(
     env: &SubjectRequestEnv<'_>,
-    record: &SubjectRequestRecord,
+    report: RequestStatusReport,
     args: &EraseArgs<'_>,
     banks: &[String],
 ) -> Result<RetryReport, AmError> {
-    let action = erasure_action_id(&record.request_id);
+    let action = erasure_action_id(&report.request_id);
     let pending = env.events.pending_actions()?;
-    let effects = committed_effects(args.store, banks, &record.request_id)?;
+    let effects = committed_effects(args.store, banks, &report.request_id)?;
     Ok(RetryReport {
-        report: report_of(env, record)?,
+        report,
         action_id: pending.into_iter().find(|id| *id == action),
         effects_before: effects,
         effects_after: effects,
         erased_banks: erased_banks(args.store, banks, args.subject_id)?,
         unfinished_reason: None,
+        unfinished_code: None,
     })
 }
 
 /// The report of a retry that ended with `outcome`, from the reads around it.
 ///
-/// When the read `after` failed and a key is destroyed, the answer is `before`
-/// with what `outcome` changed, and the failure is its `unfinished_reason` when
-/// the run gave none, because an error would deny that loss.
+/// When the read `after` failed, the answer is `before` with what `outcome`
+/// changed, and the failure is its `report_unread_reason`: an error would deny
+/// what the run did.
 ///
 /// # Errors
-/// The failure of the read `after` when no key is known to be destroyed.
+/// The failure of the read `after` when the run did not finish and gives no
+/// reason, so an unfinished run never answers as a finished one.
 pub(crate) fn report_retry(
     before: RetryReport,
     outcome: EraseOutcome,
@@ -224,6 +266,7 @@ pub(crate) fn report_retry(
                 action_id: before.action_id,
                 effects_before: before.effects_before,
                 unfinished_reason: outcome.unfinished_reason,
+                unfinished_code: outcome.unfinished_code,
                 ..after
             });
         }
@@ -234,14 +277,16 @@ pub(crate) fn report_retry(
         .into_iter()
         .chain(outcome.erased_banks)
         .collect();
-    if erased.is_empty() && outcome.unfinished_reason.is_none() {
+    let finished = outcome.status == STATUS_COMPLETED;
+    if !finished && outcome.unfinished_reason.is_none() {
         return Err(err);
     }
     let mut report = before.report;
+    report.report_unread_reason = Some(err.to_string());
     let action_id = erasure_action_id(&report.request_id);
     let pending = &mut report.pending_operator_actions;
     pending.retain(|action| action.action_id != action_id);
-    if outcome.status != STATUS_COMPLETED {
+    if !finished {
         pending.push(PendingOperatorAction {
             action_id,
             kind: None,
@@ -253,7 +298,8 @@ pub(crate) fn report_retry(
         effects_before: before.effects_before,
         effects_after: before.effects_before + outcome.tombstones_written,
         erased_banks: erased.into_iter().collect(),
-        unfinished_reason: outcome.unfinished_reason.or_else(|| Some(err.to_string())),
+        unfinished_reason: outcome.unfinished_reason,
+        unfinished_code: outcome.unfinished_code,
     })
 }
 
@@ -331,3 +377,7 @@ fn request_action_kind(kind: CopyRequiredAction) -> RequestActionKind {
 #[cfg(test)]
 #[path = "subject_request_service_report_tests.rs"]
 mod subject_request_service_report_tests;
+
+#[cfg(test)]
+#[path = "subject_request_service_unread_tests.rs"]
+mod subject_request_service_unread_tests;

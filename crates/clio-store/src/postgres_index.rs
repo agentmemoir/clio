@@ -28,6 +28,7 @@
 //!
 //! Keep this module focused on Postgres index SQL.
 
+use crate::erased_row_guard::{holds_live_item_postgres, item_not_found};
 use crate::index_store::{
     IndexStore, domain_predicate, encode_lexical_document, encode_lexical_query, require_bank,
 };
@@ -101,22 +102,19 @@ impl IndexStore for PostgresStore {
         // The assembled text is keyed into digests here and nowhere else: the
         // plaintext never reaches `content_tsv`.
         let encoded = encode_lexical_document(self.kms().as_ref(), text)?;
-        let n = self.with_client(|client| {
-            client
-                .execute(
-                    "UPDATE items SET content_tsv = to_tsvector('simple', $3), updated_at = $4
-                     WHERE id = $1 AND bank_id = $2",
-                    &[&item_id, &bank_id, &encoded, &now_iso()],
-                )
-                .am("lexical put")
-        })?;
-        if n == 0 {
-            return Err(AmError::new(
-                ErrorCode::ItemNotFound,
-                format!("item `{item_id}` not found in bank `{bank_id}`"),
-            ));
-        }
-        Ok(())
+        self.with_client(|client| {
+            let mut tx = client.transaction().am("lexical put begin")?;
+            if !holds_live_item_postgres(&mut tx, bank_id, item_id)? {
+                return Err(item_not_found(bank_id, item_id));
+            }
+            tx.execute(
+                "UPDATE items SET content_tsv = to_tsvector('simple', $3), updated_at = $4
+                 WHERE id = $1 AND bank_id = $2",
+                &[&item_id, &bank_id, &encoded, &now_iso()],
+            )
+            .am("lexical put")?;
+            tx.commit().am("lexical put commit")
+        })
     }
 
     fn delete_lexical_doc(&self, bank_id: &str, item_id: &str) -> Result<bool, AmError> {
@@ -429,22 +427,5 @@ impl IndexStore for PostgresStore {
 }
 
 #[cfg(test)]
-mod tests {
-    use crate::dek::LocalDevKms;
-    use crate::index_queue_tests::run_queue_version_suite;
-    use crate::migrate::IntoAmError;
-    use crate::postgres::PostgresStore;
-    use std::sync::Arc;
-
-    #[test]
-    fn postgres_queue_version_contract() {
-        let _guard = crate::lock_pg_test();
-        let url = crate::db_url::postgres_url_from_env();
-        let store = PostgresStore::open(url.as_str(), Arc::new(LocalDevKms::new())).unwrap();
-        run_queue_version_suite(&store, &|sql| {
-            store
-                .with_client(|client| client.batch_execute(sql).am("set times"))
-                .unwrap();
-        });
-    }
-}
+#[path = "postgres_index_tests.rs"]
+mod postgres_index_tests;

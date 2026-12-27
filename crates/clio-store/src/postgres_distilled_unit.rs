@@ -44,7 +44,7 @@ use postgres::Client;
 const SELECT_COLS: &str = "bank_id, item_id, hub_id, source_ids_json, marker, record_version,
                 distilled_at, revision, stale_reason, stale_detail, stale_at, evidence_json";
 
-fn map_row(row: &postgres::Row) -> Result<DistilledUnitRecord, AmError> {
+pub(crate) fn map_row(row: &postgres::Row) -> Result<DistilledUnitRecord, AmError> {
     let source_raw: String = row.get(3);
     // Pre-v3 rows carry the column default '[]' and an empty trail.
     let evidence_raw: String = row.get(11);
@@ -180,6 +180,11 @@ pub(crate) fn get(
     row.map(|r| map_row(&r)).transpose()
 }
 
+/// The read of one bank's records for [`map_row`], ordered by unit id.
+pub(crate) fn select_bank() -> String {
+    format!("SELECT {SELECT_COLS} FROM distilled_units WHERE bank_id = $1 ORDER BY item_id")
+}
+
 /// List one bank's records ordered by unit id (deterministic). Transaction
 /// variant: a `postgres::Transaction` does not deref to the client, so the
 /// cascade reads its rows through the open transaction.
@@ -188,12 +193,7 @@ pub(crate) fn list_tx(
     bank_id: &str,
 ) -> Result<Vec<DistilledUnitRecord>, AmError> {
     let rows = tx
-        .query(
-            &format!(
-                "SELECT {SELECT_COLS} FROM distilled_units WHERE bank_id = $1 ORDER BY item_id"
-            ),
-            &[&bank_id],
-        )
+        .query(&select_bank(), &[&bank_id])
         .am("distilled unit list tx pg")?;
     rows.iter().map(map_row).collect()
 }
@@ -204,12 +204,7 @@ pub(crate) fn list(
     bank_id: &str,
 ) -> Result<Vec<DistilledUnitRecord>, AmError> {
     let rows = client
-        .query(
-            &format!(
-                "SELECT {SELECT_COLS} FROM distilled_units WHERE bank_id = $1 ORDER BY item_id"
-            ),
-            &[&bank_id],
-        )
+        .query(&select_bank(), &[&bank_id])
         .am("distilled unit list pg")?;
     rows.iter().map(map_row).collect()
 }

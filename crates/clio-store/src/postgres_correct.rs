@@ -23,6 +23,7 @@
 //! Keep this module focused on the Postgres discrete correction.
 
 use crate::audit_model::{CorrectionOutcome, CorrectionSpec};
+use crate::distilled_source_guard::share_unit_writes;
 use crate::item_persist::{refuse_purged_content, require_actor, seal_dual};
 use crate::migrate::{IntoAmError, close_stamp, refuse_close_before_start};
 use crate::postgres::PostgresStore;
@@ -68,7 +69,9 @@ impl PostgresStore {
             let key = self.subject_key(&mut tx, &new_item.bank_id, &new_item.subject_id)?;
             let cipher = seal_dual(self.kms().as_ref(), &new_item.id, &key.slot, new_item)?;
             // An erasure of another subject purges this row under a row lock
-            // only, so the row is locked before its content is read.
+            // only, so the row is locked before its content is read. The bank lock
+            // makes that erasure wait for the copy it has to purge too.
+            share_unit_writes(&mut tx, &spec.bank_id)?;
             let prior = tx
                 .query_opt(
                     "SELECT discarded_at, tx_until, subject_id, tx_from, valid_from, \
@@ -106,7 +109,7 @@ impl PostgresStore {
                     &spec.prior_item_id,
                 ));
             }
-            refuse_purged_content(row.get(5))?;
+            refuse_purged_content(&spec.prior_item_id, row.get(5))?;
             refuse_close_before_start(&spec.prior_item_id, row.get(4), &spec.timestamp)?;
             let close = close_stamp(&prior_from, &spec.timestamp);
             let n = tx

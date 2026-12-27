@@ -57,7 +57,9 @@ mod restore_authority_dump;
 #[path = "restore_authority_slots.rs"]
 mod restore_authority_slots;
 
-use restore_authority_dump::{classify_dump_table, dump_slot_rows, read_dump_meta, table_named};
+use restore_authority_dump::{
+    classify_dump_sealed, classify_dump_table, dump_slot_rows, read_dump_meta, table_named,
+};
 use restore_authority_slots::KeySlots;
 use restore_authority_sqlite::{
     classify_key_store, classify_sqlite_payload, key_store_tag, live_slot_names, sqlite_slot_rows,
@@ -324,6 +326,7 @@ pub fn classify_archive(
             )?);
         } else if let Some(table) = meta.as_ref().and_then(|meta| table_named(meta, &name)) {
             members.extend(classify_dump_table(salt, table, &extracted, &slots)?);
+            members.extend(classify_dump_sealed(salt, table, &extracted, &slots)?);
         } else {
             members.push(MemberFacts::Unknown);
         }

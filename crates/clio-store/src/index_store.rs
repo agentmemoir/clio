@@ -324,7 +324,7 @@ mod tests {
 
 #[cfg(test)]
 #[path = "index_store_tests.rs"]
-mod index_store_tests;
+pub(crate) mod index_store_tests;
 
 #[cfg(test)]
 #[path = "index_store_discard_tests.rs"]

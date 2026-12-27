@@ -24,7 +24,7 @@
 
 use super::{CliIo, run_with_state};
 use crate::cli_error::EXIT_OPERATIONAL;
-use crate::cli_read_test_support::{json_of, tokens, unique_subject};
+use crate::cli_read_test_support::{erase_journal_serial, json_of, tokens, unique_subject};
 use clio_compliance::RequestScope;
 use clio_compliance::subject_request_store_wiring::row_to_record;
 use clio_mcp::runtime::{McpOpenOptions, McpState};
@@ -160,6 +160,7 @@ fn load_record(state: &McpState, request_id: &str) -> clio_compliance::SubjectRe
 /// agree across start, status, copy, retry, events, and close.
 #[test]
 fn compliance_cli_lifecycle_verbs_agree_on_one_request() {
+    let _serial = erase_journal_serial();
     let s = state();
     let subject = &unique_subject("cli-lifecycle");
     let request = "req-cli-lifecycle";
@@ -252,6 +253,7 @@ fn compliance_cli_lifecycle_verbs_agree_on_one_request() {
 /// request stays unchanged.
 #[test]
 fn compliance_cli_refusals_leave_the_request_unchanged() {
+    let _serial = erase_journal_serial();
     let s = state();
     let request = "req-cli-refusals";
     let (code, out, err) = start(&s, request, "subject-cli-a");

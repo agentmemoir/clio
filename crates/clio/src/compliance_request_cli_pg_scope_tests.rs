@@ -26,7 +26,7 @@
 
 use super::{CliIo, run_with_state};
 use crate::cli_error::EXIT_OPERATIONAL;
-use crate::cli_read_test_support::{json_of, tokens};
+use crate::cli_read_test_support::{erase_journal_serial, json_of, tokens};
 use clio_compliance::subject_request_store_wiring::{record_to_row, row_to_record};
 use clio_compliance::{PeerState, ProtectedAction};
 use clio_mcp::runtime::{McpOpenOptions, McpState};
@@ -268,6 +268,7 @@ fn gist_readable(state: &McpState, bank: &str, id: &str) -> bool {
 /// second bank starts holding the subject after the request opened.
 #[test]
 fn compliance_cli_pg_partial_bank_scope_refuses_before_effects() {
+    let _serial = erase_journal_serial();
     let fixture = PgFixture::open();
     let s = &fixture.state;
     let subject = unique_subject();
@@ -299,6 +300,7 @@ fn compliance_cli_pg_partial_bank_scope_refuses_before_effects() {
 /// holding the subject, not only the request's own bank.
 #[test]
 fn compliance_cli_pg_owner_erasure_covers_every_holding_bank() {
+    let _serial = erase_journal_serial();
     let fixture = PgFixture::open();
     let s = &fixture.state;
     let subject = unique_subject();
@@ -327,6 +329,7 @@ fn compliance_cli_pg_owner_erasure_covers_every_holding_bank() {
 /// and peer-disposition use the same request.
 #[test]
 fn compliance_cli_pg_authorized_scope_with_offline_peer_stays_pending() {
+    let _serial = erase_journal_serial();
     let fixture = PgFixture::open();
     let s = &fixture.state;
     let subject = unique_subject();
@@ -340,15 +343,11 @@ fn compliance_cli_pg_authorized_scope_with_offline_peer_stays_pending() {
     begin_peer_row(s, request, peer);
 
     let (code, out, err) = retry(s, request, &subject);
-    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
-    let ran = json_of(&out);
+    assert_eq!(code, ExitCode::from(EXIT_OPERATIONAL), "{out}{err}");
+    assert!(err.contains("still open"), "{err}");
     assert!(
-        ran["action_id"].is_null(),
-        "nothing was pending before: {ran}"
-    );
-    assert!(
-        ran["effects_after"].as_u64().unwrap_or(0) >= 1,
-        "the effect ran for the authorized scope: {ran}"
+        s.compliance.subject_dek_destroyed(BANK, &subject).unwrap(),
+        "the effect ran for the authorized scope"
     );
 
     let (code, out, err) = run_json("peer-status", &["--request-id", request], s);

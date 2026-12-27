@@ -5,7 +5,8 @@
 //!
 //! This module is responsible for testing the derived-index rebuild sweep when
 //! the embedder is optional: lexical-only success, dense fail-closed, dry-run
-//! costing, confirmation/bank validation, and dimension drift.
+//! costing, confirmation/bank validation, dimension drift, and an erasure that
+//! lands while the embedder runs.
 //!
 //! ## Owns
 //! - `crate::rebuild::rebuild` Option-embedder paths and its validation errors
@@ -24,7 +25,10 @@ use crate::embed::Embedder;
 use crate::embed_test_support::{FakeEmbedder, fake_vector, leaf, store};
 use crate::rebuild::rebuild;
 use crate::report::{RebuildReport, RebuildTargets};
-use clio_store::{EMBEDDING_DIMS, IndexStore, SqliteStore, Store};
+use clio_store::{
+    AssocEdgeRecord, AssocKind, ComplianceStore, EMBEDDING_DIMS, HUB_DISTILL_EDGE_RELATIONSHIP,
+    IndexStore, SqliteStore, Store, SubjectEraseSpec,
+};
 use clio_types::{AmError, ErrorCode};
 use std::sync::Arc;
 
@@ -217,4 +221,84 @@ fn wrong_dimension_embedder_fails_closed() {
         .code,
         ErrorCode::OutOfRange
     );
+}
+
+/// Erases `subject` while the sweep waits for its vectors.
+struct ErasingEmbedder {
+    store: Arc<SqliteStore>,
+    bank: &'static str,
+    subject: &'static str,
+}
+
+impl Embedder for ErasingEmbedder {
+    fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, AmError> {
+        self.store.erase_subject(&SubjectEraseSpec {
+            bank_id: self.bank,
+            subject_id: self.subject,
+            request_id: "req-1",
+            legal_basis: "GDPR_ART_17",
+            reason_code: "COMPLIANCE_CRYPTO_SHRED",
+            deleted_at: "2026-09-17T11:00:00Z",
+            salt: &[7; 16],
+            slot: None,
+            banks: None,
+        })?;
+        FakeEmbedder::new().embed_batch(texts)
+    }
+
+    fn health(&self) -> Result<(), AmError> {
+        Ok(())
+    }
+
+    fn model_id(&self) -> String {
+        FakeEmbedder::new().model_id()
+    }
+
+    fn dims(&self) -> usize {
+        EMBEDDING_DIMS
+    }
+}
+
+/// The store refuses the vectors of the items the erasure emptied. The sweep counts
+/// them as lost and still indexes the item that stays.
+#[test]
+fn an_erasure_during_the_sweep_leaves_no_index_rows_and_does_not_stop_it() {
+    let store = store();
+    let bank = "reb-erase";
+    for (id, subject) in [("source", "s-1"), ("derived", "s-2"), ("kept", "s-3")] {
+        let mut item = leaf(id, bank, "erasure fixture");
+        item.subject_id = subject.to_owned();
+        store.create_memory_item(&item, "actor").unwrap();
+    }
+    store
+        .put_assoc_edge(&AssocEdgeRecord {
+            id: "edge".into(),
+            bank_id: bank.into(),
+            source_id: "derived".into(),
+            target_id: "source".into(),
+            assoc_kind: AssocKind::Explicit,
+            relationship: Some(HUB_DISTILL_EDGE_RELATIONSHIP.into()),
+            weight: 0.5,
+            last_updated_at: "2026-06-01T00:00:00Z".into(),
+        })
+        .unwrap();
+    let embedder = ErasingEmbedder {
+        store: Arc::clone(&store),
+        bank,
+        subject: "s-1",
+    };
+    let report = run(
+        &store,
+        Some(bank),
+        Some(&embedder),
+        RebuildTargets::Dense,
+        false,
+        true,
+    )
+    .unwrap();
+    assert_eq!(report.dense_applied, 1);
+    assert_eq!((report.erased, report.unreadable), (1, 1));
+    for (id, indexed) in [("source", false), ("derived", false), ("kept", true)] {
+        assert_eq!(store.delete_vector(bank, id).unwrap(), indexed, "{id}");
+    }
 }

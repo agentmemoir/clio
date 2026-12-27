@@ -188,6 +188,36 @@
         "tokens": 30240
       },
       "reason": "sync_ack_skip publishes an optional bank argument. The all preset keeps its record of the initial row, factor, and target. The final ceilings are the live measurement of clio mcp schema-export --tools all at this change: 30240 tokens and 141012 bytes, sha256 a5f6a85f1f7015de403007b12120a57bd400cabfc54132dab84691239f3d5271. No later run recomputes or replaces the final ceilings, and the preset is still checked."
+    },
+    {
+      "decision_id": "mcp-all-preset-erase-retry-reasons-2026-12-27",
+      "date": "2026-12-27",
+      "preset": "all",
+      "initial": {
+        "baseline_row": {
+          "tokens": "client/synthetic-eager-client/turn/1/tokens",
+          "bytes": "client/synthetic-eager-client/turn/1/bytes"
+        },
+        "factor": {
+          "tokens": 70,
+          "bytes": 80
+        },
+        "target": {
+          "tokens": 15183,
+          "bytes": 84505
+        }
+      },
+      "final_target": {
+        "tokens": 30425,
+        "bytes": 141847
+      },
+      "measured_candidate": {
+        "path": "crates/clio-mcp/tests/fixtures/schema_pack.json",
+        "sha256": "700257129ff50178fd2c45ff27103c624a61833cac3c927506854d2cabcae607",
+        "bytes": 141847,
+        "tokens": 30425
+      },
+      "reason": "The erase tools and the subject_request tools publish exception, unfinished_reason and report_unread_reason in their output schema where they return them. The all preset keeps its record of the initial row, factor, and target. The final ceilings are the live measurement of clio mcp schema-export --tools all at this change: 30425 tokens and 141847 bytes, sha256 700257129ff50178fd2c45ff27103c624a61833cac3c927506854d2cabcae607. No later run recomputes or replaces the final ceilings, and the preset is still checked."
     }
   ],
   "targets": [
@@ -264,8 +294,8 @@
       "baseline_row": "client/synthetic-eager-client/turn/1/tokens",
       "baseline_value": 21691,
       "factor": 70,
-      "target": 30240,
-      "headroom": -8549,
+      "target": 30425,
+      "headroom": -8734,
       "label": "Decision"
     },
     {
@@ -275,8 +305,8 @@
       "baseline_row": "client/synthetic-eager-client/turn/1/bytes",
       "baseline_value": 105632,
       "factor": 80,
-      "target": 141012,
-      "headroom": -35380,
+      "target": 141847,
+      "headroom": -36215,
       "label": "Decision"
     }
   ]

@@ -25,9 +25,9 @@
 //!
 //! Keep this module focused on the local event persistence contract.
 
-use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::sqlite::SqliteStore;
+use crate::{migrate::IntoAmError, postgres_required::required};
 use clio_types::{AmError, ErrorCode};
 use rusqlite::OptionalExtension;
 
@@ -400,7 +400,7 @@ impl LocalEventStore for PostgresStore {
             let rows = client
                 .query("SELECT action_id FROM local_events WHERE outcome_state = 'pending' ORDER BY seq", &[])
                 .am("local event pending rows")?;
-            Ok(rows.iter().map(|row| row.get::<_, String>(0)).collect())
+            rows.iter().map(|row| required(row, 0, "local_events")).collect()
         })
     }
 
@@ -416,14 +416,15 @@ impl LocalEventStore for PostgresStore {
                 .am("local event list rows")?;
             rows.iter()
                 .map(|row| {
+                    let state: String = required(row, 6, "local_events")?;
                     Ok(LocalEventView {
-                        action_id: row.get(0),
-                        seq: row.get(1),
-                        actor: row.get(2),
-                        scope: row.get(3),
-                        kind: row.get(4),
-                        event_time: row.get(5),
-                        state: LocalEventState::from_db(&row.get::<_, String>(6))?,
+                        action_id: required(row, 0, "local_events")?,
+                        seq: required(row, 1, "local_events")?,
+                        actor: required(row, 2, "local_events")?,
+                        scope: required(row, 3, "local_events")?,
+                        kind: required(row, 4, "local_events")?,
+                        event_time: required(row, 5, "local_events")?,
+                        state: LocalEventState::from_db(&state)?,
                         result: row.get(7),
                     })
                 })

@@ -67,7 +67,8 @@ impl CopyOwner {
     /// Whether the copy of a `kind` change still has no known owner with this one
     /// recorded, for an erasure and for a restore alike: a graph link names items,
     /// and an item not stored here gives no subject. Another kind that names items
-    /// alone, such as the close of an item never stored here, has a known owner.
+    /// alone, such as the close of an item never stored here, has a known owner,
+    /// unless a dead letter shows content that [`crate::owner_unknown`] cannot place.
     #[must_use]
     pub fn is_link_without_subject(&self, kind: Option<&str>) -> bool {
         kind == Some(KIND_ASSOC) && self.subjects.is_empty()

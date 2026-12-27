@@ -303,8 +303,9 @@ pub fn peer_row_closure_facts(
 /// disposition attributed to another. The row is metadata only.
 ///
 /// # Errors
-/// A non-privileged actor, an owner that names another actor, or a storage
-/// failure, including the store's own reused-id refusal.
+/// A non-privileged actor, an owner that names another actor, a required action
+/// that no report could read back, or a storage failure, including the store's
+/// own reused-id refusal.
 pub fn record_copy_disposition(
     ctx: &OpContext,
     store: &dyn CopyInventoryStore,
@@ -327,6 +328,8 @@ pub fn record_copy_disposition(
             "a copy disposition's owner must name the actor that recorded it",
         ));
     }
+    copy_row_disposition(row)
+        .map_err(|err| AmError::new(ErrorCode::InvalidArgument, err.message))?;
     store.save(row)
 }
 

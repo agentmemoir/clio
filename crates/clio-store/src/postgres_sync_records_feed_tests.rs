@@ -20,6 +20,7 @@
 
 use crate::db_url::postgres_url_from_env;
 use crate::pg_lock::lock_pg_test;
+use crate::pg_scoped_schema::ScopedSchema;
 use crate::sync_store::SyncStore;
 use crate::test_unique::unique;
 use crate::{DekProvider, LocalDevKms, PostgresStore};
@@ -235,4 +236,27 @@ fn pg_sync_record_feeds_and_journal_cover_every_body() {
             .expect("prefs")
             .is_empty()
     );
+}
+
+/// A NULL preference `trend` is allowed by the schema; the feed reports it.
+#[test]
+fn pg_preference_feed_reports_a_null_trend_and_the_store_keeps_working() {
+    let _guard = lock_pg_test();
+    let scoped = ScopedSchema::new(&postgres_url_from_env());
+    let s = scoped.open();
+    scoped
+        .execute(
+            "INSERT INTO persona_preferences
+                 (id, bank_id, attr_key, value, source, admission_score, as_of,
+                  created_at, updated_at)
+             VALUES ('p', 'b', 'k', 0.5, 'user', 0.5, 't0', 't0', 't0')",
+        )
+        .expect("a row with no trend");
+    let feed = || super::feed_persona_prefs_pg(&s, "b", "", 10);
+    let err = feed().map(drop).expect_err("feed");
+    assert_eq!(err.code, clio_types::ErrorCode::ConfigCorrupt);
+    scoped
+        .execute("UPDATE persona_preferences SET trend = 0")
+        .expect("repair");
+    assert_eq!(feed().expect("the next call").len(), 1);
 }
