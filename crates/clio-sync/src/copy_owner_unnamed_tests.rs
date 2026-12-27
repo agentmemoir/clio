@@ -7,8 +7,8 @@
 //! of a record that belongs to a subject and does not say to which one.
 //!
 //! ## Owns
-//! - Such a change keeps no content: left behind and late, sealed and plain, on both
-//!   backends
+//! - Such a change keeps no content: stored before the erasure, left behind and late,
+//!   sealed and plain, on both backends
 //! - The kinds of change that belong to no subject
 //!
 //! ## Does not own
@@ -41,22 +41,65 @@ fn unnamed(subject: &Subject, kind: &str) -> SyncMutation {
     change
 }
 
+/// The kinds of change whose content names a subject.
+const KINDS: [&str; 4] = [
+    ENTITY_KIND_ITEM,
+    ENTITY_KIND_BELIEF,
+    ENTITY_KIND_TASK,
+    ENTITY_KIND_FAILURE,
+];
+
+/// A refused change that was stored before the store recorded any erasure.
+fn the_first_erasure_empties_a_refused_change_that_names_no_subject(
+    store: &(impl Store + SyncStore + ComplianceStore),
+    kms: &dyn DekProvider,
+) {
+    let subject = Subject::seed(store);
+    for kind in KINDS {
+        for sealed in [true, false] {
+            let mut change = unnamed(&subject, kind);
+            change.sync_mutation_id = subject.name(&format!("{kind}, sealed: {sealed}"));
+            store_copy(store, kms, CopyTable::DeadLetter, change, sealed);
+        }
+    }
+    let left = || {
+        let mut copies = readable(store, kms, CopyTable::DeadLetter, &subject.bank);
+        assert_eq!(copies.len(), 2 * KINDS.len(), "the rows themselves stay");
+        copies.retain(|copy| copy.contains(&subject.marker));
+        copies
+    };
+    assert!(!store.records_erasure().expect("read"), "no erasure yet");
+    assert_eq!(left().len(), 2 * KINDS.len());
+
+    subject.erase(store);
+
+    let left = left();
+    assert!(left.is_empty(), "changes left readable: {left:#?}");
+}
+
+#[test]
+fn the_first_erasure_empties_a_refused_change_that_names_no_subject_on_sqlite() {
+    let (store, kms) = fixture();
+    the_first_erasure_empties_a_refused_change_that_names_no_subject(store.as_ref(), kms.as_ref());
+}
+
+#[test]
+fn the_first_erasure_empties_a_refused_change_that_names_no_subject_on_postgres() {
+    on_postgres(|store, kms| {
+        the_first_erasure_empties_a_refused_change_that_names_no_subject(store, kms);
+    });
+}
+
 fn an_erasure_leaves_no_refused_change_that_names_no_subject(
     store: &(impl Store + SyncStore + ComplianceStore),
     kms: &dyn DekProvider,
 ) {
-    let kinds = [
-        ENTITY_KIND_ITEM,
-        ENTITY_KIND_BELIEF,
-        ENTITY_KIND_TASK,
-        ENTITY_KIND_FAILURE,
-    ];
     let letters = |subject: &Subject| {
         let copies = readable(store, kms, CopyTable::DeadLetter, &subject.bank);
         assert_eq!(copies.len(), 1, "the row itself stays");
         copies[0].contains(&subject.marker)
     };
-    for kind in kinds {
+    for kind in KINDS {
         let early = Subject::seed(store);
         store_copy(
             store,
@@ -68,7 +111,7 @@ fn an_erasure_leaves_no_refused_change_that_names_no_subject(
         assert!(letters(&early), "{kind}: no erasure yet");
     }
     let mut left = Vec::new();
-    for (kind, sealed) in kinds
+    for (kind, sealed) in KINDS
         .into_iter()
         .flat_map(|kind| [(kind, true), (kind, false)])
     {

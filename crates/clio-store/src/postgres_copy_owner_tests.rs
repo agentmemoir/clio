@@ -81,6 +81,15 @@ fn pg_a_refused_change_that_names_no_subject_is_blanked_by_any_covering_erasure(
 }
 
 #[test]
+fn pg_a_sealed_refused_change_that_names_no_subject_is_blanked_by_any_covering_erasure() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    unclear::a_sealed_refused_change_that_names_no_subject_is_blanked_by_any_covering_erasure(
+        &schema.open(),
+    );
+}
+
+#[test]
 fn pg_a_relayed_copy_alone_is_erased() {
     let _guard = crate::lock_pg_test();
     let schema = ScopedSchema::new(&base_url());

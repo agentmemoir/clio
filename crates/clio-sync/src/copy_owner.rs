@@ -71,6 +71,9 @@ pub(crate) fn keeps_no_content(
 /// ([`owner_unknown`]), so one that arrives after an erasure keeps no content. A
 /// graph link stays, because the items it names can still arrive.
 ///
+/// The check is store-wide on purpose: an erasure of any subject in any bank counts,
+/// not only one that covers `bank_id`.
+///
 /// # Errors
 /// Storage failures.
 pub(crate) fn unattributable_refusal(

@@ -163,11 +163,13 @@ impl SyncErasure {
 }
 
 /// Whether a dead letter that records `owner` may hold content of any subject: a
-/// graph link with no known subject, a change of another record whose readable
-/// content names no subject while the recorded owner has none, or, when no owner is
-/// recorded, a triple change whose sender did not name one or an envelope this
-/// server sealed whole. Every erasure that covers its bank blanks it, because it is
-/// never served and nothing can say whose it is. A restore reads it the same way.
+/// graph link with no known subject, a change of another record whose content names
+/// no subject while the recorded owner has none, or, when no owner is recorded, a
+/// triple change whose sender did not name one or an envelope this server sealed
+/// whole. Sealed content is not read here: a recorded owner without a subject tells
+/// that the node that opened it found none. Every erasure that covers its bank blanks
+/// such a dead letter, because it is never served and nothing can say whose it is. A
+/// restore reads it the same way.
 #[must_use]
 pub fn owner_unknown(owner: Option<&CopyOwner>, envelope_json: &str) -> bool {
     if [ERASED_SYNC_PAYLOAD, crate::REFUSED_SYNC_PAYLOAD].contains(&envelope_json) {
@@ -179,7 +181,9 @@ pub fn owner_unknown(owner: Option<&CopyOwner>, envelope_json: &str) -> bool {
     let kind = envelope.get("entity_kind").and_then(Value::as_str);
     if let Some(owner) = owner {
         return owner.is_link_without_subject(kind)
-            || (owner.subjects.is_empty() && names_no_subject(kind, &envelope));
+            || (owner.subjects.is_empty()
+                && (names_no_subject(kind, &envelope)
+                    || (kind.is_some_and(names_its_subject) && is_sealed(&envelope))));
     }
     match kind {
         Some(KIND_ASSOC) => true,
@@ -195,15 +199,19 @@ pub fn owner_unknown(owner: Option<&CopyOwner>, envelope_json: &str) -> bool {
 /// The kinds of change that belong to no subject.
 pub const OWNERLESS_KINDS: [&str; 2] = ["persona", "tombstone_meta"];
 
+/// Whether the content of a `kind` change names the subject its record belongs to. A
+/// persona or tombstone change and a triple have no subject to miss.
+fn names_its_subject(kind: &str) -> bool {
+    kind != KIND_TRIPLE && !OWNERLESS_KINDS.contains(&kind)
+}
+
 /// Whether an envelope holds readable content of a record that belongs to a subject
-/// and does not say to which one. The close of an item carries no content, and a
-/// persona or tombstone change and a triple have no subject to miss here.
+/// and does not say to which one. The close of an item carries no content.
 fn names_no_subject(kind: Option<&str>, envelope: &Value) -> bool {
     let Some(kind) = kind else {
         return false;
     };
-    kind != KIND_TRIPLE
-        && !OWNERLESS_KINDS.contains(&kind)
+    names_its_subject(kind)
         && plain_data(envelope).is_some_and(|data| {
             let empty = data.is_null() || data.as_object().is_some_and(serde_json::Map::is_empty);
             !empty && plain_owners(kind, data).is_empty()
@@ -231,6 +239,11 @@ pub fn dead_letter_subjects(envelope_json: &str) -> Vec<String> {
         (Some(kind), Some(data)) => plain_owners(kind, data),
         _ => Vec::new(),
     }
+}
+
+/// Whether an envelope holds client ciphertext.
+fn is_sealed(envelope: &Value) -> bool {
+    envelope["content"]["mode"] == "cipher"
 }
 
 /// The plaintext `content.data` of an envelope, or `None` for client

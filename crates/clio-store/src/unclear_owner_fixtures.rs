@@ -13,6 +13,7 @@
 //!   only such a copy is blanked on request
 //! - Dead letters of a graph link with no known subject
 //! - Dead letters whose readable content names no subject
+//! - Sealed dead letters whose recorded owner has no subject
 //!
 //! ## Does not own
 //! - Copies whose owner is recorded or missing (`copy_owner_fixtures`)
@@ -270,5 +271,42 @@ pub(crate) fn a_refused_change_that_names_no_subject_is_blanked_by_any_covering_
 
     for (id, _, _, _, goes) in &cases {
         assert_eq!(letter_blanked(store, &bank, id), *goes, "{id}");
+    }
+}
+
+/// A sealed refused change with an owner without a subject was opened here and names
+/// no subject, so every erasure that covers its bank takes it. One without a recorded
+/// owner was not opened here and stays, as does a kind that has no subject to name.
+pub(crate) fn a_sealed_refused_change_that_names_no_subject_is_blanked_by_any_covering_erasure(
+    store: &(impl SlotStore + ComplianceStore),
+) {
+    let (bank, subject) = (unique("unnamed-sealed"), unique("subject"));
+    store
+        .create_memory_item(&memory_item(&bank, &unique("item"), &subject), "tester")
+        .expect("item");
+    let no_subject = || Some(CopyOwner::default());
+    let cases = [
+        ("item", no_subject(), true),
+        ("belief", no_subject(), true),
+        ("task", no_subject(), true),
+        ("failure", no_subject(), true),
+        ("triple", no_subject(), false),
+        ("tombstone_meta", no_subject(), false),
+        ("item", Some(owned_by("another")), false),
+        ("item", None, false),
+    ];
+    for (n, (kind, owner, _)) in cases.iter().enumerate() {
+        store
+            .dead_letter_open(&dead_letter(&bank, &n.to_string(), kind, owner.clone()))
+            .expect("dead letter");
+    }
+
+    store
+        .erase_subject(&spec(&bank, &subject, &unique("request")))
+        .expect("erase");
+
+    for (n, (kind, owner, goes)) in cases.iter().enumerate() {
+        let blanked = letter_blanked(store, &bank, &n.to_string());
+        assert_eq!(blanked, *goes, "{kind} {owner:?}");
     }
 }
