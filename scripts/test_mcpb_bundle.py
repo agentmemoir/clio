@@ -26,7 +26,7 @@ from exec_tempdir import exec_tempdir
 
 PLATFORMS = {
     ("Darwin", "arm64"): "aarch64-apple-darwin",
-    ("Darwin", "x86_64"): "aarch64-apple-darwin",
+    ("Darwin", "x86_64"): "aarch64-apple-darwin",  # Rosetta: the arm64 flag is 1
     ("Linux", "x86_64"): "x86_64-unknown-linux-musl",
     ("Linux", "aarch64"): "aarch64-unknown-linux-musl",
 }
@@ -84,12 +84,15 @@ class BundleTests(unittest.TestCase):
         config = manifest["server"]["mcp_config"]
         command = [config["command"], *(arg.replace("${__dirname}", str(root)) for arg in config["args"])]
 
-        def start(system: str, machine: str) -> subprocess.CompletedProcess[str]:
+        def start(system: str, machine: str, arm64: str = "1") -> subprocess.CompletedProcess[str]:
             for path in (root / "server").iterdir():
                 path.chmod(0o600)
             uname = stubs / "uname"
             uname.write_text(f'#!/bin/sh\n[ "$1" = -s ] && echo {system} || echo {machine}\n', encoding="utf-8")
             uname.chmod(0o755)
+            sysctl = stubs / "sysctl"
+            sysctl.write_text(f"#!/bin/sh\necho {arm64}\n", encoding="utf-8")
+            sysctl.chmod(0o755)
             env = {**os.environ, "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}"}
             return subprocess.run(command, env=env, capture_output=True, text=True, check=False)
 
@@ -97,6 +100,9 @@ class BundleTests(unittest.TestCase):
             with self.subTest(system=system, machine=machine):
                 done = start(system, machine)
                 self.assertEqual((done.returncode, done.stdout), (0, f"{target} mcp stdio\n"), done.stderr)
+        intel = start("Darwin", "x86_64", arm64="0")
+        self.assertEqual((intel.returncode, intel.stdout), (1, ""))
+        self.assertIn("Apple Silicon Macs only", intel.stderr)
         refused = start("Linux", "armv7l")
         self.assertEqual((refused.returncode, refused.stdout), (1, ""))
         self.assertIn("no binary for Linux armv7l", refused.stderr)

@@ -4,8 +4,9 @@
 Quick is the check an agent runs after each batch of edits. It picks the tests
 from the changed Rust files, runs them without instrumentation under the `quick`
 nextest profile, and stops at the first failure. It judges no coverage. CI owns
-the full test and coverage verdict, so a failure in a dependent crate shows up
-there and not here.
+the full test and coverage verdict: a pull request runs only the packages that
+hold a selected test, so a failure in a dependent crate shows up in
+coverage-full.yml, which runs the whole workspace on a schedule and on request.
 
     python3 scripts/quick.py --base origin/master            # plan, then run
     python3 scripts/quick.py --base origin/master --plan     # plan only
