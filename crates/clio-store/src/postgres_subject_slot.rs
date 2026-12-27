@@ -12,6 +12,8 @@
 //! - The key row a pair gets at its first write
 //! - `live_subject_slot_postgres`, the slot of a subject no erasure reached
 //! - `lock_subject_writes_tx`, the locks of a write that reaches several subjects
+//! - `lock_read_subjects_tx`, `lock_subject_set_tx` and `locked_row_tx`, the
+//!   locks of subjects a write read from rows, checked again once they are held
 //! - `record_subject_key_postgres`, the key-row write with its erased guard
 //! - `subject_is_shredded_postgres_tx`, the erased marker of a bank and subject
 //! - `slot_in_use_postgres`, the slot of a bank and subject, erased or not
@@ -40,8 +42,12 @@ use crate::postgres::PostgresStore;
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::sealed_copies::holds_sealed_copy_postgres;
 use crate::subject_slot::SubjectKey;
-use clio_types::AmError;
-use postgres::{GenericClient, Transaction};
+use clio_types::{AmError, ErrorCode};
+use postgres::{GenericClient, Row, Transaction};
+use std::collections::BTreeSet;
+
+/// How often a write takes its subject locks again before it gives up.
+const LOCK_ATTEMPTS: usize = 8;
 
 /// The locked row of the pair, when it has one: its slot and erased marker.
 pub(crate) fn own_row(
@@ -130,6 +136,80 @@ pub(crate) fn lock_subject_writes_tx(
         lock_subject_write_tx(tx, subject)?;
     }
     Ok(())
+}
+
+/// [`lock_subject_writes_tx`] for `named`, subjects the caller read from rows
+/// without a lock. A write that commits during the wait can change them, so
+/// `read` reads them again once the locks are held, and may lock rows. While it
+/// finds a subject that is not locked, a savepoint releases the locks and they
+/// are all taken again, in byte order.
+///
+/// # Errors
+/// [`ErrorCode::StorageBusy`] when the subjects change on every attempt, or
+/// storage failures.
+pub(crate) fn lock_read_subjects_tx<T>(
+    tx: &mut Transaction<'_>,
+    mut named: BTreeSet<String>,
+    mut read: impl FnMut(&mut Transaction<'_>) -> Result<(BTreeSet<String>, T), AmError>,
+) -> Result<T, AmError> {
+    for _ in 0..LOCK_ATTEMPTS {
+        let mut held = tx.transaction().am("subject lock savepoint")?;
+        lock_subject_writes_tx(&mut held, named.iter().map(String::as_str).collect())?;
+        let (found, value) = read(&mut held)?;
+        if found.is_subset(&named) {
+            held.commit().am("subject lock keep")?;
+            return Ok(value);
+        }
+        held.rollback().am("subject lock release")?;
+        named = found;
+    }
+    Err(AmError::new(
+        ErrorCode::StorageBusy,
+        "the subjects of the stored rows kept changing; run the write again",
+    ))
+}
+
+/// [`lock_read_subjects_tx`] when the same read names the subjects before and
+/// after the locks.
+///
+/// # Errors
+/// As [`lock_read_subjects_tx`].
+pub(crate) fn lock_subject_set_tx(
+    tx: &mut Transaction<'_>,
+    mut read: impl FnMut(&mut Transaction<'_>) -> Result<BTreeSet<String>, AmError>,
+) -> Result<(), AmError> {
+    let named = read(tx)?;
+    lock_read_subjects_tx(tx, named, |tx| Ok((read(tx)?, ())))
+}
+
+/// The row `id` of `table`, `items` or `beliefs`, read by `select` under the
+/// write lock of the subject the row names. The select takes `(id, bank_id)`,
+/// returns the subject first and may lock the row.
+///
+/// # Errors
+/// As [`lock_read_subjects_tx`].
+pub(crate) fn locked_row_tx(
+    tx: &mut Transaction<'_>,
+    table: &str,
+    bank_id: &str,
+    id: &str,
+    select: &str,
+) -> Result<Option<Row>, AmError> {
+    let subject_of = |row: Option<&Row>| -> BTreeSet<String> {
+        row.and_then(|row| row.get(0)).into_iter().collect()
+    };
+    let unlocked = tx
+        .query_opt(
+            &format!("SELECT subject_id FROM {table} WHERE id = $1 AND bank_id = $2"),
+            &[&id, &bank_id],
+        )
+        .am("row subject lookup pg")?;
+    lock_read_subjects_tx(tx, subject_of(unlocked.as_ref()), |tx| {
+        let row = tx
+            .query_opt(select, &[&id, &bank_id])
+            .am("row under its subject lock pg")?;
+        Ok((subject_of(row.as_ref()), row))
+    })
 }
 
 /// Record `dek_ref` in the key row `bank_id` uses for `subject_id`, and refuse
@@ -306,3 +386,7 @@ pub(crate) mod postgres_subject_slot_tests;
 #[cfg(test)]
 #[path = "postgres_subject_slot_lock_tests.rs"]
 pub(crate) mod postgres_subject_slot_lock_tests;
+
+#[cfg(test)]
+#[path = "postgres_subject_move_tests.rs"]
+mod postgres_subject_move_tests;

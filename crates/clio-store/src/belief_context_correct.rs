@@ -31,8 +31,9 @@ use crate::belief_store::{
 use crate::item_persist::shredded_subject_err;
 use crate::migrate::{IntoAmError, now_iso, now_iso8601};
 use crate::postgres::PostgresStore;
-use crate::postgres_memory::lock_subject_write_tx;
-use crate::postgres_subject_slot::{subject_is_shredded_postgres_tx, subject_slot_postgres};
+use crate::postgres_subject_slot::{
+    locked_row_tx, subject_is_shredded_postgres_tx, subject_slot_postgres,
+};
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::{begin_subject_write, subject_is_shredded_sqlite, subject_slot_sqlite};
 use clio_types::AmError;
@@ -137,24 +138,15 @@ impl PostgresStore {
             let mut tx = client.transaction().am("belief correct begin")?;
             // An erasure holds the subject lock while it rewrites belief rows,
             // so the subject lock is taken before the row lock.
-            let subject: Option<String> = tx
-                .query_opt(
-                    "SELECT subject_id FROM beliefs WHERE id = $1 AND bank_id = $2",
-                    &[&belief_id, &bank_id],
-                )
-                .am("belief correct subject")?
-                .map(|r| r.get(0));
-            if let Some(subject) = subject {
-                lock_subject_write_tx(&mut tx, &subject)?;
-            }
-            let row: Option<(String, Option<String>)> = tx
-                .query_opt(
-                    "SELECT subject_id, context_cipher
-                     FROM beliefs WHERE id = $1 AND bank_id = $2 FOR UPDATE",
-                    &[&belief_id, &bank_id],
-                )
-                .am("belief correct lookup")?
-                .map(|r| (r.get(0), r.get(1)));
+            let row: Option<(String, Option<String>)> = locked_row_tx(
+                &mut tx,
+                "beliefs",
+                bank_id,
+                belief_id,
+                "SELECT subject_id, context_cipher
+                 FROM beliefs WHERE id = $1 AND bank_id = $2 FOR UPDATE",
+            )?
+            .map(|r| (r.get(0), r.get(1)));
             let (subject_id, prior_cipher) =
                 row.ok_or_else(|| crate::belief_tx::belief_not_found(belief_id))?;
             let prior_plain =
