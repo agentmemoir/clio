@@ -22,12 +22,14 @@
 //!
 //! Keep this module focused on verbatim opaque row persistence.
 
+use crate::erased_row_guard::{holds_live_item_postgres, holds_live_item_sqlite};
 use crate::migrate::IntoAmError;
 use crate::model::OpaqueItemRecord;
 use crate::postgres_subject_slot::subject_is_shredded_postgres_tx;
 use clio_types::AmError;
 
-/// Upsert one opaque item row on SQLite, preserving metadata and raw ciphertext.
+/// Upsert one opaque item row on SQLite, preserving metadata and raw ciphertext. A
+/// stored row that an erasure emptied stays empty, and the write is refused.
 pub(crate) fn put_opaque_item_sqlite_tx(
     tx: &rusqlite::Transaction<'_>,
     item: &OpaqueItemRecord,
@@ -39,6 +41,7 @@ pub(crate) fn put_opaque_item_sqlite_tx(
     if crate::subject_slot::subject_is_shredded_sqlite(tx, &item.bank_id, &item.subject_id)? {
         return Err(crate::item_persist::shredded_subject_err(&item.subject_id));
     }
+    holds_live_item_sqlite(tx, &item.bank_id, &item.id)?;
 
     let rows = tx
         .execute(
@@ -105,6 +108,7 @@ pub(crate) fn put_opaque_item_postgres_tx(
     if subject_is_shredded_postgres_tx(tx, &item.bank_id, &item.subject_id)? {
         return Err(crate::item_persist::shredded_subject_err(&item.subject_id));
     }
+    holds_live_item_postgres(tx, &item.bank_id, &item.id)?;
 
     let rows = tx
         .execute(

@@ -9,8 +9,9 @@
 //!
 //! ## Owns
 //! - `KeySlots`: the usable slots and the slot each bank and subject uses
-//! - `KeySlots::facts`, `KeySlots::slot_facts`, and
+//! - `KeySlots::facts`, `KeySlots::slot_facts`, `KeySlots::sealed_facts`, and
 //!   `KeySlots::plain_content_facts`
+//! - `SEALED_COLUMNS`: the columns whose values name the slot they depend on
 //! - The `subject_bank_keys` rows the archive may trust: only a row whose slot
 //!   is its subject's shared slot, or a name that holds its bank and subject
 //!   under any tag, ties that slot to the pair
@@ -30,7 +31,8 @@
 
 use clio_compliance::MemberFacts;
 use clio_store::{
-    CopyOwner, ERASED_SYNC_PAYLOAD, REFUSED_SYNC_PAYLOAD, dead_letter_subjects, sha256_hex,
+    CiphertextEnvelope, CopyOwner, ERASED_SYNC_PAYLOAD, REFUSED_SYNC_PAYLOAD, dead_letter_subjects,
+    owner_unknown, sha256_hex,
 };
 use clio_types::subject_bank_slot_pair;
 use std::collections::{BTreeMap, BTreeSet};
@@ -165,6 +167,24 @@ impl KeySlots {
             .collect()
     }
 
+    /// The facts of sealed content, read from the slot its own envelope names. A
+    /// `subject_bank_keys` row gives the slot of a write made now, and content
+    /// sealed before that row can still depend on another one.
+    ///
+    /// `rows` are the bank id, the subject id, and the slot of each sealed value. A
+    /// table without a subject column gives no subject, and then the slot names it.
+    /// A slot without a usable key adds nothing, because its content is unreadable.
+    pub(super) fn sealed_facts(&self, salt: &[u8], rows: Rows<3>) -> Vec<MemberFacts> {
+        rows.into_iter()
+            .filter_map(|[bank, subject, slot]| {
+                let slot = slot?;
+                let subject_hash = sha256_hex(salt, subject.as_ref().unwrap_or(&slot));
+                Some(self.fact(&sha256_hex(salt, &slot), (bank, subject_hash)))
+            })
+            .filter(|fact| !matches!(fact, MemberFacts::Reference { .. }))
+            .collect()
+    }
+
     /// One [`MemberFacts::PlainContent`] per distinct bank and subject that own
     /// a stored sync copy, by the rules the erasure blanks with: the plaintext
     /// content of a dead-letter envelope ([`dead_letter_subjects`]) and the
@@ -184,7 +204,8 @@ impl KeySlots {
             let change = serde_json::from_str::<serde_json::Value>(&envelope).unwrap_or_default();
             let text = |key: &str| change.get(key).and_then(serde_json::Value::as_str);
             let written_for = text("bank").map(str::to_owned);
-            let owned = known_owner(owner.as_deref(), text("entity_kind"));
+            let owned = CopyOwner::decode(owner.as_deref())
+                .filter(|owner| !owner_unknown(Some(owner), &envelope));
             let mut subjects = dead_letter_subjects(&envelope);
             if owned.is_none() && subjects.is_empty() && holds_content(&envelope) {
                 unowned.extend(bank.iter().chain(&written_for).cloned());
@@ -243,6 +264,26 @@ fn names_own_slot(tag: Option<&str>, bank: &str, subject: &str, slot: &str) -> b
     slot == subject || subject_bank_slot_pair(tag, slot) == Some((bank, subject))
 }
 
+/// Every column that holds content sealed for a subject, with its table.
+pub(super) const SEALED_COLUMNS: [(&str, &str); 9] = [
+    ("items", "content_ciphertext"),
+    ("beliefs", "proposition_ciphertext"),
+    ("beliefs", "context_cipher"),
+    ("task_records", "definition_cipher"),
+    ("task_records", "steps_cipher"),
+    ("failure_records", "what_failed_cipher"),
+    ("failure_records", "lesson_cipher"),
+    ("triples", "object_ciphertext"),
+    ("sync_mutations", "content_sealed"),
+];
+
+/// The key slot a stored value names, or `None` for one that is no envelope of
+/// this server.
+pub(super) fn sealed_slot(value: &str) -> Option<String> {
+    let envelope = CiphertextEnvelope::from_storage_string(value).ok()?;
+    Some(envelope.subject_id)
+}
+
 /// Whether a stored sync payload is more than the marker of a blanked one.
 pub(super) fn holds_content(payload: &str) -> bool {
     !["", ERASED_SYNC_PAYLOAD, REFUSED_SYNC_PAYLOAD].contains(&payload)
@@ -267,6 +308,10 @@ pub(super) fn unowned_bank([bank, owner, kind]: [Option<String>; 3]) -> Option<S
 #[cfg(test)]
 #[path = "restore_authority_slots_tests.rs"]
 mod restore_authority_slots_tests;
+
+#[cfg(test)]
+#[path = "restore_authority_slots_sealed_tests.rs"]
+mod restore_authority_slots_sealed_tests;
 
 #[cfg(test)]
 #[path = "restore_authority_slots_refusal_tests.rs"]

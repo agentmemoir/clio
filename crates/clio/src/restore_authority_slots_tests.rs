@@ -70,6 +70,12 @@ pub(super) struct Contents {
     /// The columns of the `subject_bank_keys` table, or `None` for an archive
     /// without the table.
     pub(super) slot_table: Option<&'static [&'static str]>,
+    /// The banks whose item is sealed under the shared slot. The content of every
+    /// other item is empty.
+    pub(super) sealed_shared: &'static [&'static str],
+    /// A dead letter with an owner that names items alone: the bank that keeps it,
+    /// and the readable content of its item change.
+    pub(super) unnamed_letter: Option<(&'static str, &'static str)>,
 }
 
 impl Default for Contents {
@@ -86,6 +92,8 @@ impl Default for Contents {
             foreign: &[],
             journal: None,
             slot_table: Some(&["bank_id", "subject_id", "slot"]),
+            sealed_shared: &[],
+            unnamed_letter: None,
         }
     }
 }
@@ -109,13 +117,26 @@ fn row(cells: &[Option<&str>]) -> Row {
 impl Contents {
     /// The payload tables.
     fn tables(&self) -> Vec<Table> {
-        let items = self
-            .items
-            .iter()
-            .map(|bank| row(&[Some(bank), Some(SUBJECT)]));
+        let sealed = format!(
+            r#"{{"subject_id":"{SUBJECT}","key_version":1,"nonce_b64":"AAAA","ciphertext_b64":"AAAA"}}"#
+        );
+        let items = self.items.iter().map(|bank| {
+            let sealed = self.sealed_shared.contains(bank).then_some(&*sealed);
+            row(&[Some(bank), Some(SUBJECT), sealed])
+        });
+        let unnamed = self.unnamed_letter.iter().map(|(kept, data)| {
+            row(&[
+                Some(kept),
+                Some(r#"{"subjects":[],"items":["never-stored"]}"#),
+                Some(&format!(
+                    r#"{{"entity_kind":"item","content":{{"mode":"plain","data":{data}}}}}"#
+                )),
+            ])
+        });
         let letters = self.letter.iter().map(|(kept, written_for)| {
             row(&[
                 Some(kept),
+                None,
                 Some(&format!(
                     r#"{{"bank":"{written_for}","entity_kind":"item","content":{{"mode":"plain","data":{{"subject_id":"{SUBJECT}"}}}}}}"#
                 )),
@@ -128,13 +149,13 @@ impl Contents {
         let mut tables = vec![
             (
                 "items",
-                &["bank_id", "subject_id"][..],
+                &["bank_id", "subject_id", "content_ciphertext"][..],
                 items.collect::<Vec<_>>(),
             ),
             (
                 "sync_dead_letter",
-                &["bank_id", "envelope_json"][..],
-                letters.collect::<Vec<_>>(),
+                &["bank_id", "copy_owner", "envelope_json"][..],
+                letters.chain(unnamed).collect::<Vec<_>>(),
             ),
             (
                 "sync_mutations",

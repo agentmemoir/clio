@@ -18,6 +18,7 @@
 use crate::audit_model::{CorrectionOutcome, CorrectionSpec, ItemAuditTrail};
 use crate::distilled_unit::DistilledUnitRecord;
 use crate::embedding_space::EmbeddingSpace;
+use crate::erased_row_guard::holds_live_item_postgres;
 use crate::memtree_seal::{open_gist, seal_gist};
 use crate::migrate::{IntoAmError, now_iso};
 use crate::model::{AssocEdgeRecord, ItemInspectFilter, ItemInspectRow, KnnHit, VectorSlot};
@@ -141,28 +142,29 @@ impl Store for PostgresStore {
         let ts = now_iso();
         let embedding = Vector::from(slot.embedding.clone());
         self.with_client(|client| {
-            client
-                .execute(
-                    "INSERT INTO item_embeddings (
-                        item_id, bank_id, model_id, dims, embedding, created_at, updated_at
-                     ) VALUES ($1, $2, $3, $4, $5, $6, $6)
-                     ON CONFLICT (item_id) DO UPDATE SET
-                       bank_id = EXCLUDED.bank_id,
-                       model_id = EXCLUDED.model_id,
-                       dims = EXCLUDED.dims,
-                       embedding = EXCLUDED.embedding,
-                       updated_at = EXCLUDED.updated_at",
-                    &[
-                        &slot.item_id,
-                        &slot.bank_id,
-                        &slot.model_id,
-                        &(slot.embedding.len() as i32),
-                        &embedding,
-                        &ts,
-                    ],
-                )
-                .am("vector upsert")?;
-            Ok(())
+            let mut tx = client.transaction().am("vector upsert begin")?;
+            holds_live_item_postgres(&mut tx, &slot.bank_id, &slot.item_id)?;
+            tx.execute(
+                "INSERT INTO item_embeddings (
+                    item_id, bank_id, model_id, dims, embedding, created_at, updated_at
+                 ) VALUES ($1, $2, $3, $4, $5, $6, $6)
+                 ON CONFLICT (item_id) DO UPDATE SET
+                   bank_id = EXCLUDED.bank_id,
+                   model_id = EXCLUDED.model_id,
+                   dims = EXCLUDED.dims,
+                   embedding = EXCLUDED.embedding,
+                   updated_at = EXCLUDED.updated_at",
+                &[
+                    &slot.item_id,
+                    &slot.bank_id,
+                    &slot.model_id,
+                    &(slot.embedding.len() as i32),
+                    &embedding,
+                    &ts,
+                ],
+            )
+            .am("vector upsert")?;
+            tx.commit().am("vector upsert commit")
         })
     }
 
