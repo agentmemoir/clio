@@ -31,7 +31,9 @@ use crate::belief_store::{
     belief_audit_detail, belief_context_stats, map_belief_insert, require_nonempty, unique_entry_id,
 };
 use crate::migrate::{IntoAmError, now_iso};
-use crate::postgres_subject_slot::{record_subject_key_postgres, subject_is_shredded_postgres_tx};
+use crate::postgres_subject_slot::{
+    locked_row_tx, record_subject_key_postgres, subject_is_shredded_postgres_tx,
+};
 use crate::subject_slot::{record_subject_key_sqlite, subject_is_shredded_sqlite};
 use clio_types::{AmError, BeliefObject, ConfidenceEntry, ErrorCode};
 use postgres::Transaction as PgTransaction;
@@ -316,18 +318,22 @@ pub(crate) fn append_confidence_postgres_tx(
     let ts = now_iso();
     let entry_id = unique_entry_id(belief_id, &entry.as_of);
     let audit_id = format!("audit-{belief_id}-{entry_id}");
-    let subject: Option<String> = tx
-        .query_opt(
-            "SELECT subject_id FROM beliefs WHERE id = $1 AND bank_id = $2",
-            &[&belief_id, &bank_id],
-        )
-        .am("belief exists")?
+    let subject_sql = "SELECT subject_id FROM beliefs WHERE id = $1 AND bank_id = $2";
+    // Read before the subject lock: an erasure that commits during the wait
+    // deletes the row, and only this subject then shows that it was erased.
+    let named: Option<String> = tx
+        .query_opt(subject_sql, &[&belief_id, &bank_id])
+        .am("belief subject before its lock")?
         .map(|r| r.get(0));
-    let Some(subject) = subject else {
-        return Err(belief_not_found(belief_id));
-    };
-    if subject_is_shredded_postgres_tx(tx, bank_id, &subject)? {
+    let current: Option<String> =
+        locked_row_tx(tx, "beliefs", bank_id, belief_id, subject_sql)?.map(|r| r.get(0));
+    if let Some(subject) = current.as_deref().or(named.as_deref())
+        && subject_is_shredded_postgres_tx(tx, bank_id, subject)?
+    {
         return Err(crate::item_persist::shredded_subject_err());
+    }
+    if current.is_none() {
+        return Err(belief_not_found(belief_id));
     }
     if let Some(cipher) = context_cipher {
         tx.execute(

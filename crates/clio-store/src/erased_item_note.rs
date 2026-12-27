@@ -29,8 +29,7 @@
 use crate::assoc::cut_explicit_id;
 use crate::erase_notes::{ERASED_NOTE, NOTE_KEYS};
 use crate::migrate::IntoAmError;
-use crate::postgres_memory::lock_subject_write_tx;
-use crate::postgres_subject_slot::subject_is_shredded_postgres_tx;
+use crate::postgres_subject_slot::{locked_row_tx, subject_is_shredded_postgres_tx};
 use crate::subject_slot::subject_is_shredded_sqlite;
 use clio_types::AmError;
 use rusqlite::OptionalExtension;
@@ -79,23 +78,14 @@ pub(crate) fn item_is_erased_postgres(
     bank_id: &str,
     item_id: &str,
 ) -> Result<bool, AmError> {
-    let subject = tx
-        .query_opt(
-            "SELECT subject_id FROM items WHERE id = $1 AND bank_id = $2",
-            &[&item_id, &bank_id],
-        )
-        .am("erased item subject lookup pg")?
-        .and_then(|row| row.get::<_, Option<String>>(0));
-    if let Some(subject) = subject {
-        lock_subject_write_tx(tx, &subject)?;
-    }
-    let row = tx
-        .query_opt(
-            "SELECT subject_id, COALESCE(content_ciphertext, '') = '' FROM items
-             WHERE id = $1 AND bank_id = $2 FOR NO KEY UPDATE",
-            &[&item_id, &bank_id],
-        )
-        .am("erased item lookup pg")?;
+    let row = locked_row_tx(
+        tx,
+        "items",
+        bank_id,
+        item_id,
+        "SELECT subject_id, COALESCE(content_ciphertext, '') = '' FROM items
+         WHERE id = $1 AND bank_id = $2 FOR NO KEY UPDATE",
+    )?;
     match row.map(|r| (r.get::<_, Option<String>>(0), r.get(1))) {
         Some((Some(subject), false)) => subject_is_shredded_postgres_tx(tx, bank_id, &subject),
         Some((_, purged)) => Ok(purged),

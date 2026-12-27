@@ -22,7 +22,7 @@
 
 use crate::item_persist::{refuse_purged_content, shredded_subject_err};
 use crate::migrate::IntoAmError;
-use crate::postgres_subject_slot::subject_is_shredded_postgres_tx;
+use crate::postgres_subject_slot::{locked_row_tx, subject_is_shredded_postgres_tx};
 use crate::subject_slot::subject_is_shredded_sqlite;
 use clio_types::{AmError, ErrorCode};
 use rusqlite::OptionalExtension;
@@ -79,28 +79,23 @@ pub(crate) fn holds_live_item_postgres(
     bank_id: &str,
     item_id: &str,
 ) -> Result<bool, AmError> {
-    let subject = tx
-        .query_opt(
-            "SELECT subject_id FROM items WHERE id = $1 AND bank_id = $2",
-            &[&item_id, &bank_id],
-        )
-        .am("stored item subject lookup")?
-        .and_then(|row| row.get::<_, Option<String>>(0));
-    if let Some(subject) = subject
-        && subject_is_shredded_postgres_tx(tx, bank_id, &subject)?
-    {
-        return Err(shredded_subject_err());
-    }
-    let row = tx
-        .query_opt(
-            "SELECT content_ciphertext FROM items WHERE id = $1 AND bank_id = $2 FOR UPDATE",
-            &[&item_id, &bank_id],
-        )
-        .am("stored item lookup")?;
+    let row = locked_row_tx(
+        tx,
+        "items",
+        bank_id,
+        item_id,
+        "SELECT subject_id, content_ciphertext FROM items
+         WHERE id = $1 AND bank_id = $2 FOR UPDATE",
+    )?;
     let Some(row) = row else {
         return Ok(false);
     };
-    refuse_purged_content(item_id, row.get(0))?;
+    if let Some(subject) = row.get::<_, Option<&str>>(0)
+        && subject_is_shredded_postgres_tx(tx, bank_id, subject)?
+    {
+        return Err(shredded_subject_err());
+    }
+    refuse_purged_content(item_id, row.get(1))?;
     Ok(true)
 }
 
@@ -110,4 +105,4 @@ mod erased_row_guard_tests;
 
 #[cfg(test)]
 #[path = "erased_row_guard_race_tests.rs"]
-mod erased_row_guard_race_tests;
+pub(crate) mod erased_row_guard_race_tests;
