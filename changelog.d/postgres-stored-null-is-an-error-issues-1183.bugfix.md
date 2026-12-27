@@ -1,0 +1,1 @@
+With PostgreSQL, a stored row that lacks a value Clio needs, such as an item without a `subject_id`, now fails the call with a configuration-corrupt error instead of crashing it and every later call in the same process. An association edge to an item without a `subject_id` is now refused.

@@ -23,7 +23,7 @@
 
 use super::{CliIo, run_with_state};
 use crate::cli_error::EXIT_OPERATIONAL;
-use crate::cli_read_test_support::{json_of, tokens};
+use crate::cli_read_test_support::{erase_journal_serial, json_of, tokens};
 use clio_compliance::subject_request_store_wiring::{record_to_row, row_to_record};
 use clio_compliance::{PathOwner, PathSlot, PathState, RequestScope};
 use clio_mcp::runtime::{McpOpenOptions, McpState};
@@ -241,6 +241,7 @@ fn seed_done_path(state: &McpState, request_id: &str, path: &str) {
 /// separated fields agree across start, status, copy, retry, events, close.
 #[test]
 fn compliance_cli_pg_lifecycle_verbs_agree_on_one_request() {
+    let _serial = erase_journal_serial();
     let fixture = PgFixture::open();
     let s = &fixture.state;
     let request = "req-cli-pg-lifecycle";
@@ -317,6 +318,7 @@ fn compliance_cli_pg_lifecycle_verbs_agree_on_one_request() {
 /// and the stored request stays unchanged.
 #[test]
 fn compliance_cli_pg_refusals_leave_the_request_unchanged() {
+    let _serial = erase_journal_serial();
     let fixture = PgFixture::open();
     let s = &fixture.state;
     let request = "req-cli-pg-refusals";

@@ -226,10 +226,14 @@ fn a_stopped_erasure_prints_its_reason() {
     let text = super::render_request(&serde_json::json!({
         "request_id": "r1", "state": "InProgress", "technical_completion": "pending",
         "pending_operator_actions": [], "request_outcome": "open",
-        "unfinished_reason": "forbidden: the key is missing"
+        "unfinished_reason": "forbidden: the key is missing",
+        "report_unread_reason": "internal: the read failed"
     }));
     assert!(
-        text.ends_with("request_outcome=open; unfinished_reason=forbidden: the key is missing"),
+        text.ends_with(
+            "request_outcome=open; unfinished_reason=forbidden: the key is missing; \
+             report_unread_reason=internal: the read failed"
+        ),
         "{text}"
     );
 }

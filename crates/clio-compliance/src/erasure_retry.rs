@@ -293,13 +293,10 @@ pub(crate) fn run_erasure_steps(
     } else {
         erase_banks(args, banks)
     };
-    let mut outcome = match ran {
+    let outcome = match ran {
         // A refusal is a decision about this call, and asks for a new request.
         Err(err) if steps.key_lost() && err.code != ErrorCode::Forbidden => {
-            return Ok(EraseOutcome {
-                unfinished_reason: Some(err.to_string()),
-                ..pending_outcome(args)
-            });
+            return Ok(completed_outcome(args, 0).stopped_by(&err));
         }
         ran => ran?,
     };
@@ -307,20 +304,24 @@ pub(crate) fn run_erasure_steps(
         return Ok(outcome);
     }
     let action_id = erasure_action_id(args.request_id);
-    let settled = settle_erasure(durable, events, peers, args.request_id, &action_id);
-    if !matches!(settled, Ok(true)) {
-        outcome.status = STATUS_PROCESSING.into();
-        outcome.unfinished_reason = settled.err().map(|err| err.to_string());
+    match settle_erasure(durable, events, peers, args.request_id, &action_id) {
+        Ok(true) => {}
+        Ok(false) => {
+            return Ok(outcome.stopped_by(&AmError::new(
+                ErrorCode::Forbidden,
+                "the subject is erased here, but the request cannot complete: a peer or an action \
+                 of it is still open, or its erasure was denied",
+            )));
+        }
+        Err(err) => return Ok(outcome.stopped_by(&err)),
     }
     Ok(outcome)
 }
 
-/// The outcome of a retry that finished no step, such as one whose committed
-/// purge names another subject.
+/// The outcome of a retry whose committed purge names another subject.
 ///
 /// The action stays pending with no outcome written, so the counts stay zero.
-/// The processing status and the reason separate it from a completion. A caller
-/// with its own cause replaces the reason.
+/// The processing status and the reason separate it from a completion.
 fn pending_outcome(args: &EraseArgs<'_>) -> EraseOutcome {
     EraseOutcome {
         status: STATUS_PROCESSING.into(),
@@ -329,6 +330,7 @@ fn pending_outcome(args: &EraseArgs<'_>) -> EraseOutcome {
              use a new request id for it"
                 .into(),
         ),
+        unfinished_code: Some(ErrorCode::InvalidArgument),
         ..completed_outcome(args, 0)
     }
 }

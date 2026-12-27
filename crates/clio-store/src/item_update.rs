@@ -41,15 +41,12 @@ fn update_audit_id(item_id: &str, ts: &str) -> String {
 }
 
 /// Fail closed on a stored row whose `subject_id` is NULL (legacy or
-/// hand-written data): the stored subject is the immutability anchor, so it
-/// cannot be compared and the update must not proceed.
-fn null_subject_err(item_id: &str) -> AmError {
+/// hand-written data): an update cannot compare it, and no read or erasure
+/// check can answer for the row.
+pub(crate) fn null_subject_err(item_id: &str) -> AmError {
     AmError::new(
         ErrorCode::ConfigCorrupt,
-        format!(
-            "item `{item_id}` has NULL subject_id; cannot enforce subject \
-             immutability — repair the stored row before updating"
-        ),
+        format!("item `{item_id}` has NULL subject_id; repair the stored row"),
     )
 }
 

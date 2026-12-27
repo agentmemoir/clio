@@ -164,6 +164,7 @@ mod postgres_memory;
 mod postgres_memtree;
 mod postgres_ops;
 mod postgres_persona;
+mod postgres_required;
 mod postgres_restore;
 mod postgres_restore_state;
 mod postgres_store;

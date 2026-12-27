@@ -31,6 +31,7 @@
 
 use crate::erase::{EraseArgs, EraseVecSink, erase_request};
 use crate::erasure_journal::{JournalState, load_journal};
+use crate::erasure_retry::{ErasureSteps, run_erasure_steps};
 use crate::inventory_fixture::{FixtureDir, semantic_item};
 use crate::test_unique::unique;
 use clio_store::{
@@ -112,7 +113,7 @@ impl ComplianceStore for MockEraseStore {
             *self.destroyed.lock().expect("mock") = true;
         }
         Err(clio_types::AmError::new(
-            ErrorCode::Internal,
+            ErrorCode::StorageBusy,
             "injected erase failure",
         ))
     }
@@ -172,6 +173,7 @@ fn partial_shred_reports_processing_and_plain_error_propagates() {
     };
     let out = erase_request(&e).unwrap();
     assert_eq!(out.status, "PROCESSING");
+    assert_eq!(out.unfinished_code, Some(ErrorCode::StorageBusy));
     let reason = out.unfinished_reason.unwrap();
     assert!(reason.contains("injected erase failure"), "{reason}");
     assert_eq!(out.item_count, 0);
@@ -197,7 +199,7 @@ fn partial_shred_reports_processing_and_plain_error_propagates() {
         timestamp: "2026-09-17T11:00:00Z",
         sink: &sink,
     };
-    assert_eq!(erase_request(&e).unwrap_err().code, ErrorCode::Internal);
+    assert_eq!(erase_request(&e).unwrap_err().code, ErrorCode::StorageBusy);
 }
 
 #[test]
@@ -335,7 +337,7 @@ fn the_denial_is_durable_on_disk_before_the_store_is_asked_to_erase() {
         sink: &sink,
     })
     .expect_err("the injected store failure must propagate");
-    assert_eq!(err.code, ErrorCode::Internal, "{}", err.message);
+    assert_eq!(err.code, ErrorCode::StorageBusy, "{}", err.message);
     assert_eq!(err.message, "injected erase failure");
 
     assert!(
@@ -353,4 +355,44 @@ fn the_denial_is_durable_on_disk_before_the_store_is_asked_to_erase() {
         loaded.denies_slot(&expected_hash, None),
         "the durable denial must survive the failed store call"
     );
+}
+
+/// An earlier run destroyed a key and this one cannot erase the slot that is
+/// left. The outcome keeps the code of that error.
+#[test]
+fn a_stop_after_an_earlier_key_loss_keeps_the_code_of_its_error() {
+    let store = MockEraseStore {
+        destroy: false,
+        destroyed: Mutex::new(false),
+        probe: None,
+    };
+    let sink = EraseVecSink::default();
+    let ctx = OpContext::new(Bank::new("mock-bank"), Actor::Harness);
+    let journal_dir = FixtureDir::create(&unique("erase-journal"));
+    let journal = journal_dir.path().join("erasure-journal.json");
+    let args = EraseArgs {
+        store: &store,
+        journal_path: &journal,
+        maint: None,
+        ctx: &ctx,
+        subject_id: "subject-1",
+        legal_basis: "GDPR_ART_17",
+        request_id: "req-busy",
+        reason_code: None,
+        confirm: true,
+        salt: &[7; 16],
+        timestamp: "2026-09-17T11:00:00Z",
+        sink: &sink,
+    };
+    let steps = ErasureSteps {
+        slots: vec![],
+        states: vec![],
+        close_shared: true,
+        shared_destroyed: true,
+    };
+    let db = SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).expect("open");
+    let banks = ["mock-bank".to_owned()];
+    let stopped = run_erasure_steps(&db, &db, &db, &args, &banks, &steps).expect("an outcome");
+    assert_eq!(stopped.status, "PROCESSING");
+    assert_eq!(stopped.unfinished_code, Some(ErrorCode::StorageBusy));
 }

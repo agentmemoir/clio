@@ -32,6 +32,7 @@ use crate::persona_store::{
     preference_row_id, seal_persona_context, seal_persona_value, stable_row_id, unique_persona_id,
 };
 use crate::postgres::PostgresStore;
+use crate::postgres_required::required;
 use clio_types::{AmError, PersonaDocument, PersonaPreference, PersonaStableEntry};
 use postgres::Transaction;
 
@@ -160,38 +161,38 @@ impl PostgresStore {
     ) -> Result<Option<PersonaPreference>, AmError> {
         persona_require_nonempty(bank_id, "bank_id")?;
         persona_require_nonempty(key, "key")?;
-        Ok(self
-            .with_client(|client| {
-                client
-                    .query_opt(
-                        "SELECT attr_key, value::float8, trend::float8, confidence::float8,
-                                source, source_ref, admission_score::float8, as_of, context_cipher
-                         FROM persona_preferences
-                         WHERE bank_id = $1 AND attr_key = $2",
-                        &[&bank_id, &key],
-                    )
-                    .am("persona preference read one")
-            })?
-            .map(|r| {
-                let context_cipher: Option<String> = r.get(8);
-                let key: String = r.get(0);
-                PersonaPreference {
-                    bank_id: bank_id.to_owned(),
-                    key: key.clone(),
-                    value: r.get(1),
-                    trend: r.get(2),
-                    confidence: r.get(3),
-                    source: r.get(4),
-                    source_ref: r.get(5),
-                    admission_score: r.get(6),
-                    as_of: r.get(7),
-                    context: open_persona_context(
-                        self.kms().as_ref(),
-                        &preference_row_id(bank_id, &key),
-                        context_cipher.as_deref(),
-                    ),
-                }
-            }))
+        self.with_client(|client| {
+            client
+                .query_opt(
+                    "SELECT attr_key, value::float8, trend::float8, confidence::float8,
+                            source, source_ref, admission_score::float8, as_of, context_cipher
+                     FROM persona_preferences
+                     WHERE bank_id = $1 AND attr_key = $2",
+                    &[&bank_id, &key],
+                )
+                .am("persona preference read one")
+        })?
+        .map(|r| {
+            let context_cipher: Option<String> = r.get(8);
+            let key: String = r.get(0);
+            Ok(PersonaPreference {
+                bank_id: bank_id.to_owned(),
+                key: key.clone(),
+                value: r.get(1),
+                trend: required(&r, 2, "persona_preferences")?,
+                confidence: r.get(3),
+                source: r.get(4),
+                source_ref: r.get(5),
+                admission_score: r.get(6),
+                as_of: r.get(7),
+                context: open_persona_context(
+                    self.kms().as_ref(),
+                    &preference_row_id(bank_id, &key),
+                    context_cipher.as_deref(),
+                ),
+            })
+        })
+        .transpose()
     }
 
     fn stable_history_impl(
@@ -312,16 +313,15 @@ impl PostgresStore {
                 )
                 .am("persona preference read")
         })?;
-        Ok(rows
-            .into_iter()
+        rows.into_iter()
             .map(|r| {
                 let context_cipher: Option<String> = r.get(8);
                 let key: String = r.get(0);
-                PersonaPreference {
+                Ok(PersonaPreference {
                     bank_id: bank_id.to_owned(),
                     key: key.clone(),
                     value: r.get(1),
-                    trend: r.get(2),
+                    trend: required(&r, 2, "persona_preferences")?,
                     confidence: r.get(3),
                     source: r.get(4),
                     source_ref: r.get(5),
@@ -332,9 +332,9 @@ impl PostgresStore {
                         &preference_row_id(bank_id, &key),
                         context_cipher.as_deref(),
                     ),
-                }
+                })
             })
-            .collect())
+            .collect()
     }
 }
 

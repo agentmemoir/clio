@@ -92,25 +92,25 @@ fn ok_json(output: &Output) -> Value {
     serde_json::from_slice(&output.stdout).expect("clio printed JSON")
 }
 
-/// The first all-bank erasure over an offline peer: the copy stays open, the
-/// action stays pending, and one effect has run.
+/// The first all-bank erasure over an offline peer is reported as unfinished:
+/// the copy and the action stay pending. The caller checks the erased banks.
 fn assert_first_erasure_pending(deployment: &Deployment, request_id: &str) {
-    let first = ok_json(&deployment.retry(request_id));
+    let first = deployment.retry(request_id);
+    let answer = String::from_utf8_lossy(&first.stderr);
+    assert_eq!(first.status.code(), Some(1), "{answer}");
+    assert!(answer.contains("still open"), "{answer}");
+    let status = ok_json(&deployment.verb("request-status", request_id));
     assert_eq!(
-        first["technical_completion"],
+        status["technical_completion"],
         json!("pending"),
-        "an unsettled peer holds closure open: {first}"
+        "an unsettled peer holds closure open: {status}"
     );
     assert!(
-        !first["pending_operator_actions"]
+        !status["pending_operator_actions"]
             .as_array()
             .expect("operator actions")
             .is_empty(),
-        "the erasure action stays pending: {first}"
-    );
-    assert!(
-        first["effects_after"].as_u64().unwrap_or(0) >= 1,
-        "the all-bank effect ran: {first}"
+        "the erasure action stays pending: {status}"
     );
 }
 
