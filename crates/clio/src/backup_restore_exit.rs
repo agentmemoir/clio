@@ -89,7 +89,8 @@ pub(crate) enum RestoreFailure {
     StoreSwapRefused,
     /// The Postgres target could not be reached or read.
     PostgresTargetRefused,
-    /// The Postgres load was refused before truncating the target.
+    /// The Postgres load, or a hold on the key store it needs, was refused
+    /// before truncating the target.
     PostgresLoadRefused,
 
     // Operational failures: the machine could not do it now. Exit 1.
@@ -306,12 +307,17 @@ pub(crate) fn snapshot_failure(error: &AmError) -> RestoreFailure {
     }
 }
 
-/// The condition a Postgres load maps to, from the error's own code. The store
-/// half's `Forbidden` is its deliberate refusal to truncate a target the
-/// connected role does not own, raised before anything is replaced.
+/// The condition a Postgres load, or a hold it needs, maps to, from the error's
+/// own code. The store half's `Forbidden` is its deliberate refusal to truncate
+/// a target the connected role does not own. `InvalidArgument` is a refusal as
+/// it is for a store swap: another run keeps a hold, or the table sets differ.
+/// Both are raised before anything is replaced.
 #[must_use]
 pub(crate) fn postgres_load_failure(error: &AmError) -> RestoreFailure {
-    if error.code == ErrorCode::Forbidden {
+    if matches!(
+        error.code,
+        ErrorCode::Forbidden | ErrorCode::InvalidArgument
+    ) {
         RestoreFailure::PostgresLoadRefused
     } else {
         RestoreFailure::PostgresLoadFailed
