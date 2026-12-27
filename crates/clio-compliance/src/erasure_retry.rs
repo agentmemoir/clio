@@ -18,6 +18,7 @@
 //! - The reconciliation pass over pending actions (`erasure_reconcile.rs`)
 //! - The erasure workflow and its denial-before-key-loss ordering (`erase.rs`)
 //! - The coordination preflight (`subject_bank_coordination.rs`)
+//! - The close of a request whose erasure found nothing (`erasure_not_found.rs`)
 //! - The durable record mapping and closure facts
 //!   (`subject_request_store_wiring.rs`)
 //! - The durable event writer and its SQL (`clio-store`)
@@ -41,9 +42,10 @@
 
 use crate::erase::{EraseArgs, EraseOutcome, authorize};
 use crate::erase_slots::{completed_outcome, erase_banks, refresh_banks};
+use crate::erasure_not_found::{close_not_found, refuse_not_found};
 use crate::subject_bank_coordination::preflight_erase_request;
 use crate::subject_peer::{peer_row_settled, row_of};
-use crate::subject_request::SubjectRequestRecord;
+use crate::subject_request::{RequestScope, SubjectRequestRecord};
 use crate::subject_request_events::ProtectedAction;
 use crate::subject_request_store_wiring::{peer_row_closure_facts, row_to_record};
 use clio_store::{
@@ -113,7 +115,11 @@ pub(crate) use crate::erasure_step_probe::{ErasureSteps, probe_erasure_steps};
 /// outcome: the action stays pending, so a later resume can still complete it.
 /// The error is returned while no key is destroyed; after that, and for a
 /// failed settle, the outcome reports processing with the error as its reason.
-/// Denied outcomes are only for reconciliation's own settle, and only when no
+/// An erasure that finds nothing is no such error when no earlier attempt under
+/// the id can have had an effect: the request names one subject, or this call
+/// wrote the intent. It then closes the request, so no retry of the id erases
+/// content that is written later. That close and
+/// reconciliation's own settle are the only denied outcomes, and only when no
 /// effect was observed.
 ///
 /// # Errors
@@ -149,12 +155,22 @@ pub fn erase_confirmed_request(
         Err(err) if err.code == ErrorCode::Forbidden => return Err(err),
         steps => steps,
     };
-    ensure_erasure_intent(events, &erasure_action_id(request_id), args)?;
+    let first_attempt = match ensure_erasure_intent(events, &erasure_action_id(request_id), args) {
+        Ok(first_attempt) => first_attempt,
+        Err(err) => {
+            // An earlier run can have stopped between the two writes of its close.
+            refuse_not_found(durable, events, request_id)?;
+            return Err(err);
+        }
+    };
     let steps = steps?;
-    run_erasure_steps(durable, events, peers, args, live_banks, &steps)
+    // An earlier attempt of a whole-bank request can have erased another subject.
+    let may_close = first_attempt || matches!(record.scope, RequestScope::Subject { .. });
+    run_erasure_steps(durable, events, peers, args, live_banks, &steps, may_close)
 }
 
 /// Write the action's durable intent unless this action's event already exists.
+/// True when this call wrote it, so no earlier attempt ran under the id.
 ///
 /// An existing event of this erasure's kind that is not denied is the resume
 /// case: the intent is durable, so it is not rewritten. A denied row of this
@@ -171,10 +187,10 @@ fn ensure_erasure_intent(
     events: &dyn LocalEventStore,
     action_id: &str,
     args: &EraseArgs<'_>,
-) -> Result<(), AmError> {
+) -> Result<bool, AmError> {
     let producer = ProtectedAction::Erasure.producer_id();
     if let Some(event) = find_action(events, action_id)? {
-        return resume_intent_row(action_id, producer, &event);
+        return resume_intent_row(action_id, producer, &event).map(|()| false);
     }
     let written = events.record_intent(&LocalEventIntent {
         action_id,
@@ -184,13 +200,13 @@ fn ensure_erasure_intent(
         event_time: args.timestamp,
     });
     match written {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(true),
         // A concurrent caller may have won the write. The re-read row is judged
         // by the direct path's guard, so a denied or foreign winner refuses
         // here exactly as it does there; only a row still absent returns the
         // original write error.
         Err(err) => match find_action(events, action_id)? {
-            Some(event) => resume_intent_row(action_id, producer, &event),
+            Some(event) => resume_intent_row(action_id, producer, &event).map(|()| false),
             None => Err(err),
         },
     }
@@ -226,7 +242,7 @@ fn resume_intent_row(
 }
 
 /// The event row held by an action id, if one exists.
-fn find_action(
+pub(crate) fn find_action(
     events: &dyn LocalEventStore,
     action_id: &str,
 ) -> Result<Option<LocalEventView>, AmError> {
@@ -265,12 +281,17 @@ fn peer_settled(record: &SubjectRequestRecord, peer_id: &str, rows: &[PeerAction
 /// before it, to pass over a finished one. A committed purge whose tombstones name another subject keeps
 /// the run pending with no outcome: the committed evidence binds the retry to
 /// the subject the purge ran for, so neither the refresh nor a destructive
-/// step may run for a subject it does not name. A hard effect error is
-/// returned with no outcome written, and it means no key loss: the workflow
-/// reports `PROCESSING` itself when a failed effect lost the key, and the error
-/// becomes `PROCESSING` here when `steps` show a key lost earlier, unless it is
-/// a refusal, or when the settle fails after the effect. Reconciliation
-/// reuses this run for the steps a restart resumed.
+/// step may run for a subject it does not name. When nothing of the subject is
+/// found, the request is closed before that error is returned, but only with
+/// `may_close`: no earlier attempt under its id can have had an effect. Any
+/// other hard effect error is returned with no outcome written. The workflow reports
+/// `PROCESSING` itself when a failed effect has lost a key, and an error becomes
+/// `PROCESSING` here when `steps` show a key lost earlier, or when the settle
+/// fails after the effect. So an error can follow a key loss in two cases only:
+/// it is a refusal (`Forbidden`), which is returned even after a loss, or
+/// `steps` show no loss and the workflow cannot read the key state, which it
+/// counts as no loss. Reconciliation reuses this run for the steps a restart
+/// resumed.
 pub(crate) fn run_erasure_steps(
     durable: &dyn DurableRequestStore,
     events: &dyn LocalEventStore,
@@ -278,6 +299,7 @@ pub(crate) fn run_erasure_steps(
     args: &EraseArgs<'_>,
     banks: &[String],
     steps: &ErasureSteps,
+    may_close: bool,
 ) -> Result<EraseOutcome, AmError> {
     if steps.names_another_subject() {
         // The committed purge names another subject: settling would report
@@ -298,7 +320,13 @@ pub(crate) fn run_erasure_steps(
         Err(err) if steps.key_lost() && err.code != ErrorCode::Forbidden => {
             return Ok(completed_outcome(args, 0).stopped_by(&err));
         }
-        ran => ran?,
+        Err(err) => {
+            if may_close && err.code == ErrorCode::NotFound {
+                close_not_found(durable, events, args.request_id)?;
+            }
+            return Err(err);
+        }
+        Ok(outcome) => outcome,
     };
     if outcome.status != STATUS_COMPLETED {
         return Ok(outcome);
@@ -397,39 +425,5 @@ fn completion_allowed(record: &SubjectRequestRecord, rows: &[PeerActionRow]) -> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{erasure_action_id, request_id_of, resume_intent_row};
-    use clio_store::{LocalEventIntent, LocalEventStore, SqliteStore};
-    use clio_types::ErrorCode;
-
-    #[test]
-    fn an_action_id_gives_its_request_back() {
-        let action_id = erasure_action_id("a:b");
-        assert_eq!(request_id_of(&action_id), Some("a:b"));
-        assert_eq!(request_id_of("a:b"), None);
-    }
-
-    #[test]
-    fn only_an_open_row_of_the_same_kind_is_resumed() {
-        let store =
-            SqliteStore::open_in_memory(std::sync::Arc::new(clio_store::LocalDevKms::new()))
-                .unwrap();
-        store
-            .record_intent(&LocalEventIntent {
-                action_id: "action",
-                actor: "harness",
-                scope: "erasure",
-                kind: "erasure",
-                event_time: "2026-06-01T00:00:00Z",
-            })
-            .unwrap();
-        let row = || store.list_events().unwrap().remove(0);
-        resume_intent_row("action", "erasure", &row()).unwrap();
-        let foreign = resume_intent_row("action", "export", &row()).unwrap_err();
-        assert_eq!(foreign.code, ErrorCode::Internal);
-
-        store.record_outcome("action", true, "denied").unwrap();
-        let denied = resume_intent_row("action", "erasure", &row()).unwrap_err();
-        assert_eq!(denied.code, ErrorCode::Forbidden);
-    }
-}
+#[path = "erasure_retry_run_tests.rs"]
+mod erasure_retry_run_tests;
