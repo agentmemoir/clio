@@ -153,6 +153,14 @@ fn render_audit(payload: &Value) -> String {
         count_noun(scanned, "active item", "active items"),
         count_noun(total, "candidate", "candidates"),
     );
+    if let Some(unreadable) = payload.get("unreadable").and_then(Value::as_u64) {
+        use std::fmt::Write as _;
+        let _ = write!(
+            summary,
+            " ({} skipped)",
+            count_noun(unreadable, "unreadable item", "unreadable items"),
+        );
+    }
     // Bounded-output contract: never silently truncate the scan. The tool marks
     // a bank larger than the scan budget via `incomplete`; surface it in text.
     if payload.get("incomplete") == Some(&Value::Bool(true)) {

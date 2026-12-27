@@ -25,7 +25,51 @@
 
 use crate::clean::clean_test_support::{args, ctx, item, store, target};
 use crate::clean::{CleanAction, clean};
-use clio_store::{HygieneStore, Store};
+use clio_store::{ComplianceStore, HygieneStore, Store, SubjectEraseSpec};
+
+#[test]
+fn a_discarded_item_of_an_erased_subject_is_skipped_as_settled() {
+    let s = store();
+    let bank = "bank-preview-erased";
+    let s_ref = &*s as &dyn Store;
+    s_ref
+        .create_memory_item(&item("itm-1", bank, "removed note"), "actor")
+        .unwrap();
+    s_ref
+        .discard_item(
+            bank,
+            "itm-1",
+            "removed earlier",
+            "2026-09-19T00:00:00Z",
+            "actor",
+        )
+        .unwrap();
+    s.erase_subject(&SubjectEraseSpec {
+        bank_id: bank,
+        subject_id: "subj-itm-1",
+        request_id: "req-1",
+        legal_basis: "GDPR_ART_17",
+        reason_code: "COMPLIANCE_CRYPTO_SHRED",
+        deleted_at: "2026-09-19T00:00:00Z",
+        salt: b"test-salt",
+        slot: None,
+        banks: None,
+    })
+    .unwrap();
+
+    for confirm in [false, true] {
+        let outcome = clean(&args(
+            &s,
+            &ctx(bank),
+            &[target("itm-1")],
+            CleanAction::Flag,
+            confirm,
+        ))
+        .unwrap();
+        assert_eq!(outcome.skipped, vec!["itm-1".to_owned()], "{outcome:?}");
+        assert!(outcome.failed.is_none(), "{outcome:?}");
+    }
+}
 
 #[test]
 fn t21_02_dry_run_counts_only_and_writes_nothing() {

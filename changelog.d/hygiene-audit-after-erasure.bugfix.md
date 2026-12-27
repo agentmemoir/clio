@@ -1,0 +1,1 @@
+The hygiene audit now completes after an erasure: it skips rows whose content cannot be opened and reports how many in `unreadable`, and a hygiene clean over such a discarded item skips it instead of failing.

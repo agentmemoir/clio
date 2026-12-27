@@ -61,10 +61,11 @@
 use crate::detect::{NoiseSignals, detect_noise, masked_preview};
 use crate::scoring::{ScoreInput, score_noise};
 use clio_config::ranking::HygieneWeights;
-use clio_store::{InspectValidity, ItemInspectFilter, Store};
+use clio_store::{InspectValidity, ItemInspectFilter, Store, is_unreadable_content};
 use clio_types::{AmError, ramp_factor};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::num::NonZeroUsize;
 
 /// Default `min_score`: candidates below the appendix flag band are omitted.
 pub const DEFAULT_MIN_SCORE: f64 = 0.40;
@@ -100,8 +101,12 @@ pub struct NoiseCandidate {
 pub struct AuditReport {
     /// Bank scope scanned.
     pub bank: String,
-    /// Active items scanned.
+    /// Active items read and scored.
     pub scanned: usize,
+    /// Active rows skipped because their content cannot be opened (erased,
+    /// purged by an erasure, or damaged). Absent from the payload when zero.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unreadable: Option<NonZeroUsize>,
     /// Total candidates at or above `min_score` (before pagination).
     pub total_candidates: usize,
     /// Ranked candidates for the requested page.
@@ -200,15 +205,17 @@ pub fn hygiene_audit(args: &AuditArgs<'_>) -> Result<AuditReport, AmError> {
 
     let mut texts: Vec<(String, String, f64, String)> = Vec::new();
     for row in &rows {
-        let item = args
-            .store
-            .get_memory_item(args.bank, &row.item_id)?
-            .ok_or_else(|| {
+        let item = match args.store.get_memory_item(args.bank, &row.item_id) {
+            Ok(item) => item.ok_or_else(|| {
                 AmError::new(
                     clio_types::ErrorCode::Internal,
                     format!("scanned item `{}` vanished mid-audit", row.item_id),
                 )
-            })?;
+            })?,
+            // A row whose content cannot be opened is counted, not scored.
+            Err(error) if is_unreadable_content(&error) => continue,
+            Err(error) => return Err(error),
+        };
         let text = item_text(item.snapshot.as_ref(), item.gist.as_deref());
         let utility = item.admission_score.unwrap_or(0.5).clamp(0.0, 1.0);
         let touch = if !row.updated_at.is_empty() && row.updated_at > row.created_at {
@@ -264,7 +271,8 @@ pub fn hygiene_audit(args: &AuditArgs<'_>) -> Result<AuditReport, AmError> {
         .collect();
     Ok(AuditReport {
         bank: args.bank.to_owned(),
-        scanned: rows.len(),
+        scanned: texts.len(),
+        unreadable: NonZeroUsize::new(rows.len() - texts.len()),
         total_candidates: total,
         candidates: page,
         incomplete,
@@ -412,6 +420,10 @@ fn leap_year(y: i32) -> bool {
 #[cfg(test)]
 #[path = "audit_tests.rs"]
 mod audit_tests;
+
+#[cfg(test)]
+#[path = "audit_erased_tests.rs"]
+mod audit_erased_tests;
 
 #[cfg(test)]
 #[path = "audit_edge_tests.rs"]
