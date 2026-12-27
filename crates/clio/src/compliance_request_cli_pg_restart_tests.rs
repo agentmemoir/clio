@@ -24,7 +24,7 @@
 
 use super::{CliIo, run_with_state};
 use crate::cli_error::EXIT_OPERATIONAL;
-use crate::cli_read_test_support::{json_of, tokens};
+use crate::cli_read_test_support::{erase_journal_serial, json_of, tokens};
 use clio_mcp::runtime::{McpOpenOptions, McpState};
 use clio_store::{
     LocalEventIntent, LocalEventStore, LocalEventView, PgTestGuard, ScopedSchema, lock_pg_test,
@@ -276,6 +276,7 @@ fn fail_start_and_retry(state: &Arc<McpState>, request: &str, item: &str) -> Vec
 /// repeating the protected effect.
 #[test]
 fn compliance_cli_pg_retry_reconciles_a_pending_action_across_a_restart() {
+    let _serial = erase_journal_serial();
     let fixture = PgFixture::open();
     let request = "req-cli-pg-restart";
     let pending;

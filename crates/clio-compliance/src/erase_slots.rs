@@ -24,7 +24,7 @@
 //! Keep this module focused on the sequence of slots.
 
 use crate::erase::{EraseArgs, EraseOutcome, authorize, erase_slot, propagate, validate};
-use crate::erasure_retry::{STATUS_COMPLETED, STATUS_PROCESSING};
+use crate::erasure_retry::STATUS_COMPLETED;
 use crate::erasure_step_probe::{ErasureStepStatus, probe_slot};
 use clio_store::{DeniedSlot, ErasurePlan, SubjectBankSlot, sha256_hex};
 use clio_types::{AmError, Bank, ErrorCode, OpContext};
@@ -174,7 +174,7 @@ fn key_lost(args: &EraseArgs<'_>, plan: &ErasurePlan) -> bool {
     plan.shared_destroyed || plan.slots.iter().any(lost)
 }
 
-/// What a run that stopped at `err` answers: `PROCESSING` with the text of `err`
+/// What a run that stopped at `err` answers: `PROCESSING` with `err` as its cause
 /// once a slot is finished or a key is lost, because an error would deny that loss.
 ///
 /// # Errors
@@ -190,11 +190,7 @@ fn unfinished(
         None if key_lost => completed_outcome(args, 0),
         None => return Err(err),
     };
-    Ok(EraseOutcome {
-        status: STATUS_PROCESSING.into(),
-        unfinished_reason: Some(err.to_string()),
-        ..done
-    })
+    Ok(done.stopped_by(&err))
 }
 
 /// The covered banks on the slot of `held`: its bank alone for a slot of one
@@ -280,6 +276,7 @@ pub(crate) fn completed_outcome(
         derived_items_purged: 0,
         persona_context_rows_purged: 0,
         unfinished_reason: None,
+        unfinished_code: None,
         erased_banks: Vec::new(),
     }
 }

@@ -180,7 +180,8 @@ fn subject_request_bank_scope_arms_on_postgres() {
         json!({"bank": BANK, "request_id": request, "subject_id": subject,
                "legal_basis": "GDPR_ART_17", "confirm": true}),
     );
-    assert_eq!(ran["ok"], json!(true), "{ran}");
+    assert_eq!(ran["ok"], json!(false), "{ran}");
+    assert!(ran["unfinished_reason"].is_string(), "{ran}");
     assert!(ran["action_id"].is_null(), "{ran}");
     assert!(
         ran["effects_after"].as_u64().unwrap_or(0) >= 1,

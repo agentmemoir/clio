@@ -24,11 +24,12 @@
 //! The confirmed erasure writes the deployment-resolved erasure journal, not a
 //! per-test one: the erase boundary refuses a divergent document journal and
 //! this crate forbids `unsafe_code`, so the override cannot be set in-process.
-//! The journal's `ExclusiveHold` serializes parallel writers.
+//! A second writer in the same process is refused, not queued, so each erasing
+//! test holds `erase_journal_serial`.
 
 use super::{CliIo, run_with_state};
 use crate::cli_error::EXIT_OPERATIONAL;
-use crate::cli_read_test_support::{json_of, tokens, unique_subject};
+use crate::cli_read_test_support::{erase_journal_serial, json_of, tokens, unique_subject};
 use clio_compliance::subject_request_store_wiring::{record_to_row, row_to_record};
 use clio_compliance::{PeerState, ProtectedAction};
 use clio_mcp::runtime::{McpOpenOptions, McpState};
@@ -204,6 +205,7 @@ fn gist_readable(state: &McpState, bank: &str, id: &str) -> bool {
 /// the subject after the request opened is outside the confirmed set.
 #[test]
 fn compliance_cli_partial_bank_scope_refuses_before_effects() {
+    let _serial = erase_journal_serial();
     let s = state();
     let subject = &unique_subject("cli-scope-partial");
     let request = "req-cli-partial";
@@ -234,6 +236,7 @@ fn compliance_cli_partial_bank_scope_refuses_before_effects() {
 /// the request's own bank.
 #[test]
 fn compliance_cli_owner_erasure_covers_every_holding_bank() {
+    let _serial = erase_journal_serial();
     let s = state();
     let subject = &unique_subject("cli-scope-every-bank");
     let request = "req-cli-every-bank";
@@ -257,6 +260,7 @@ fn compliance_cli_owner_erasure_covers_every_holding_bank() {
 /// pending; status, retry, and peer-disposition use the same request.
 #[test]
 fn compliance_cli_authorized_scope_with_offline_peer_stays_pending() {
+    let _serial = erase_journal_serial();
     let s = state();
     let subject = &unique_subject("cli-scope-offline-peer");
     let request = "req-cli-offline-peer";
@@ -269,15 +273,11 @@ fn compliance_cli_authorized_scope_with_offline_peer_stays_pending() {
     begin_peer_row(&s, request, peer);
 
     let (code, out, err) = retry(&s, request, subject);
-    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
-    let ran = json_of(&out);
+    assert_eq!(code, ExitCode::from(EXIT_OPERATIONAL), "{out}{err}");
+    assert!(err.contains("still open"), "{err}");
     assert!(
-        ran["action_id"].is_null(),
-        "nothing was pending before: {ran}"
-    );
-    assert!(
-        ran["effects_after"].as_u64().unwrap_or(0) >= 1,
-        "the effect ran for the authorized scope: {ran}"
+        s.compliance.subject_dek_destroyed(BANK, subject).unwrap(),
+        "the effect ran for the authorized scope"
     );
 
     let (code, out, err) = run_json("peer-status", &["--request-id", request], &s);

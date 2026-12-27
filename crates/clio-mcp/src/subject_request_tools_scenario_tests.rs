@@ -388,7 +388,7 @@ fn subject_request_authorized_scope_with_an_offline_peer_stays_pending() {
         json!({"bank": BANK, "request_id": request, "subject_id": subject,
                "legal_basis": "GDPR_ART_17", "confirm": true}),
     );
-    assert_eq!(ran["ok"], json!(true), "{ran}");
+    assert_eq!(ran["ok"], json!(false), "{ran}");
     assert!(
         ran["action_id"].is_null(),
         "nothing was pending before: {ran}"

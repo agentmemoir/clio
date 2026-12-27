@@ -23,11 +23,12 @@
 //! The confirmed erasure writes the deployment-resolved erasure journal, not a
 //! per-test one: the erase boundary refuses a divergent document journal and
 //! this crate forbids `unsafe_code`, so the override cannot be set in-process.
-//! The journal's `ExclusiveHold` serializes parallel writers.
+//! A second writer in the same process is refused, not queued, so each erasing
+//! test holds `erase_journal_serial`.
 
 use super::{CliIo, run_with_state};
 use crate::cli_error::EXIT_OPERATIONAL;
-use crate::cli_read_test_support::{json_of, tokens};
+use crate::cli_read_test_support::{erase_journal_serial, json_of, tokens};
 use clio_mcp::runtime::{McpOpenOptions, McpState};
 use clio_store::{LocalEventIntent, LocalEventStore, LocalEventView};
 use clio_types::{Actor, AmError, ErrorCode};
@@ -239,6 +240,7 @@ fn fail_start_and_retry(state: &Arc<McpState>, request: &str, item: &str) -> Vec
 /// repeating the protected effect.
 #[test]
 fn compliance_cli_retry_reconciles_a_pending_action_across_a_restart() {
+    let _serial = erase_journal_serial();
     let scratch = Scratch::new("restart");
     let db = scratch.path().join("store.db");
     let kms = scratch.path().join("clio.kms.json");

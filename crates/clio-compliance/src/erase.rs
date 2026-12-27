@@ -181,9 +181,24 @@ pub struct EraseOutcome {
     /// The error that stopped a `PROCESSING` run after a key was destroyed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unfinished_reason: Option<String>,
+    /// The code of `unfinished_reason`. It is not serialized.
+    #[serde(skip)]
+    pub unfinished_code: Option<ErrorCode>,
     /// The covered banks whose key this run destroyed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub erased_banks: Vec<String>,
+}
+
+impl EraseOutcome {
+    /// This outcome as unfinished work that `err` stopped.
+    pub(crate) fn stopped_by(self, err: &AmError) -> Self {
+        Self {
+            status: "PROCESSING".into(),
+            unfinished_reason: Some(err.to_string()),
+            unfinished_code: Some(err.code),
+            ..self
+        }
+    }
 }
 
 /// In-process `erase_request(subject_id, legal_basis, request_id, confirm)`.
@@ -282,6 +297,7 @@ pub(crate) fn erase_slot(
                 derived_items_purged: outcome.derived_items_purged,
                 persona_context_rows_purged: outcome.persona_context_rows_purged,
                 unfinished_reason: None,
+                unfinished_code: None,
                 erased_banks: banks.to_vec(),
             })
         }
@@ -323,6 +339,7 @@ pub(crate) fn erase_slot(
                     derived_items_purged: 0,
                     persona_context_rows_purged: 0,
                     unfinished_reason: Some(err.to_string()),
+                    unfinished_code: Some(err.code),
                     erased_banks: banks.to_vec(),
                 })
             } else {
