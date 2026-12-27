@@ -16,7 +16,8 @@ here="$(dirname -- "$0")"
 case "$(uname -s)-$(uname -m)" in
     Darwin-arm64) target=aarch64-apple-darwin ;;
     Darwin-x86_64)
-        if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" != 1 ]; then
+        # sysctl is in /usr/sbin, which a host's PATH may leave out.
+        if [ "$(PATH="$PATH:/usr/sbin" sysctl -n hw.optional.arm64 2>/dev/null || true)" != 1 ]; then
             echo "clio: this bundle runs on Apple Silicon Macs only, and this Mac is an Intel Mac" >&2
             exit 1
         fi
