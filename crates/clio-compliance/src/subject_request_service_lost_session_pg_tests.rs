@@ -50,6 +50,7 @@ fn start(fixture: &Fixture, store: &PostgresStore) {
 }
 
 fn retry(fixture: &Fixture, store: &PostgresStore) -> Result<RetryReport, AmError> {
+    static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
     let env = SubjectRequestEnv {
         durable: store,
         events: store,
@@ -60,7 +61,6 @@ fn retry(fixture: &Fixture, store: &PostgresStore) -> Result<RetryReport, AmErro
     let ctx = ctx(&fixture.bank);
     let sink = EraseVecSink::default();
     let journal = fixture.dir.path().join("erasure-journal.json");
-    static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
     let args = retry_args(
         store,
         &ctx,
