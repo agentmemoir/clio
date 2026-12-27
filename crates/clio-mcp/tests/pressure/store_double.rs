@@ -191,7 +191,7 @@ impl Store for CountingStore {
         query_triples(query: &TripleQuery) -> Result<Vec<TripleRecord>, AmError>;
         get_item_identity(bank_id: &str, item_id: &str) -> Result<Option<ItemIdentity>, AmError>;
         item_is_archived(bank_id: &str, item_id: &str) -> Result<bool, AmError>;
-        item_ids_in_window(bank_id: &str, axis: TimeAxis, start: &str, end: &str, limit: usize) -> Result<Vec<String>, AmError>;
+        item_ids_in_window(bank_id: &str, axis: TimeAxis, start: &str, end: &str, limit: usize, as_of: Option<&str>) -> Result<Vec<String>, AmError>;
         inspect_items(filter: &ItemInspectFilter) -> Result<Vec<ItemInspectRow>, AmError>;
         count_items(filter: &ItemInspectFilter) -> Result<usize, AmError>;
         audit_trail(bank_id: &str, item_id: &str) -> Result<ItemAuditTrail, AmError>;

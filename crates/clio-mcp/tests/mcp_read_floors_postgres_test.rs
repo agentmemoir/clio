@@ -99,6 +99,7 @@ fn raw_ts_rank_cd(state: &McpState, bank: &str, id: &str) -> f64 {
             query: QUERY,
             domains: vec![],
             limit: 10,
+            as_of: None,
         },
     )
     .expect("lexical search")

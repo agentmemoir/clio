@@ -122,6 +122,7 @@ fn lexical_keyword(state: &McpState, bank: &str, id: &str) -> f64 {
             query: QUERY,
             domains: vec![],
             limit: 5,
+            as_of: None,
         },
     )
     .expect("lexical search");

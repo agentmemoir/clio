@@ -237,6 +237,7 @@ fn search_primitives_validate_args() {
             query: &fake_vector("q", EMBEDDING_DIMS),
             domains: vec![],
             limit: 5,
+            as_of: None,
         },
     )
     .unwrap_err();
@@ -248,6 +249,7 @@ fn search_primitives_validate_args() {
             query: "x",
             domains: vec!["bad-domain".into()],
             limit: 5,
+            as_of: None,
         },
     )
     .unwrap_err();
@@ -259,6 +261,7 @@ fn search_primitives_validate_args() {
             query: &fake_vector("q", EMBEDDING_DIMS),
             domains: vec![],
             limit: 0,
+            as_of: None,
         },
     )
     .unwrap_err();

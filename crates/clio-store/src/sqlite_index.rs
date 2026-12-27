@@ -24,8 +24,8 @@
 
 use crate::erased_row_guard::{holds_live_item_sqlite, item_not_found};
 use crate::index_store::{
-    IndexStore, domain_predicate, encode_lexical_document, encode_lexical_query, fts5_query,
-    require_bank,
+    IndexStore, candidate_predicate, domain_predicate, encode_lexical_document,
+    encode_lexical_query, fts5_query, require_bank,
 };
 use crate::migrate::IntoAmError;
 use crate::model::{IndexCoverage, IndexJob, KnnHit, SearchHit};
@@ -34,8 +34,9 @@ use crate::sqlite_index_queue;
 use crate::sqlite_knn::knn_in_bank;
 use crate::subject_slot::begin_subject_write;
 use crate::vector_backend;
-use clio_types::{AmError, ErrorCode, SearchDomain};
-use rusqlite::params;
+use clio_types::{AmError, ErrorCode, SearchDomain, TimeAxis};
+use rusqlite::types::Value;
+use rusqlite::{params, params_from_iter};
 
 impl SqliteStore {
     /// Durable idempotent enqueue used by the item write paths (outbox).
@@ -90,12 +91,13 @@ impl IndexStore for SqliteStore {
         Ok(n > 0)
     }
 
-    fn lexical_search(
+    fn lexical_search_as_of(
         &self,
         bank_id: &str,
         query: &str,
         domains: &[SearchDomain],
         limit: usize,
+        as_of: Option<(TimeAxis, &str)>,
     ) -> Result<Vec<SearchHit>, AmError> {
         require_bank(bank_id)?;
         if query.trim().is_empty() {
@@ -127,6 +129,7 @@ impl IndexStore for SqliteStore {
             return Ok(vec![]);
         }
         let dom = domain_predicate(domains);
+        let visible = candidate_predicate(as_of.map(|(axis, _)| (axis, "?4")));
         // SQL-level domain/visibility filtering already applies the limit, so
         // this leg never needs the dense widening fetch.
         let sql = format!(
@@ -136,16 +139,21 @@ impl IndexStore for SqliteStore {
                         AND items.bank_id = items_fts.bank_id
              WHERE items_fts MATCH ?1
                AND items_fts.bank_id = ?2
-               AND items.discarded_at IS NULL AND items.tx_until IS NULL
-               AND items.archived_at IS NULL
+               AND {visible}
                AND {dom}
              ORDER BY rank
              LIMIT ?3"
         );
+        let mut binds = vec![
+            Value::Text(fts_query),
+            Value::Text(bank_id.to_owned()),
+            Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)),
+        ];
+        binds.extend(as_of.map(|(_, instant)| Value::Text(instant.to_owned())));
         self.with_conn(|conn| {
             let mut stmt = conn.prepare(&sql).am("lexical prepare")?;
             let mapped = stmt
-                .query_map(params![fts_query, bank_id, limit as i64], |r| {
+                .query_map(params_from_iter(binds.iter()), |r| {
                     Ok(SearchHit {
                         item_id: r.get(0)?,
                         score: r.get(1)?,
@@ -160,12 +168,13 @@ impl IndexStore for SqliteStore {
         })
     }
 
-    fn dense_search(
+    fn dense_search_as_of(
         &self,
         bank_id: &str,
         query: &[f32],
         domains: &[SearchDomain],
         limit: usize,
+        as_of: Option<(TimeAxis, &str)>,
     ) -> Result<Vec<KnnHit>, AmError> {
         require_bank(bank_id)?;
         if limit == 0 {
@@ -175,7 +184,7 @@ impl IndexStore for SqliteStore {
         let dom = domain_predicate(domains);
         let mut fetch = limit.max(1);
         loop {
-            let hits = self.with_conn(|conn| knn_in_bank(conn, bank_id, query, fetch))?;
+            let hits = self.with_conn(|conn| knn_in_bank(conn, bank_id, query, fetch, as_of))?;
             let fetched = hits.len();
             let mut out = Vec::new();
             for hit in hits {

@@ -20,7 +20,7 @@
 //! changes here. Changes to backend ranking SQL should not require changes here.
 
 use clio_store::{IndexStore, KnnHit, SearchHit};
-use clio_types::{AmError, ErrorCode, SearchDomain};
+use clio_types::{AmError, ErrorCode, SearchDomain, TimeAxis};
 
 /// Arguments for one dense KNN query (`query_vector, domains?, limit?, bank?`).
 #[derive(Debug, Clone)]
@@ -33,6 +33,8 @@ pub struct DenseSearchArgs<'a> {
     pub domains: Vec<String>,
     /// Max hits (0 fails closed; callers pick their own default).
     pub limit: usize,
+    /// Point in time to search; `None` searches the current belief.
+    pub as_of: Option<(TimeAxis, &'a str)>,
 }
 
 /// Arguments for one lexical search (`query_text, domains?, limit?, bank?`).
@@ -46,6 +48,8 @@ pub struct LexicalSearchArgs<'a> {
     pub domains: Vec<String>,
     /// Max hits.
     pub limit: usize,
+    /// Point in time to search; `None` searches the current belief.
+    pub as_of: Option<(TimeAxis, &'a str)>,
 }
 
 /// Dense cosine KNN scoped to one bank (lower `distance` = closer).
@@ -63,7 +67,7 @@ pub fn dense_search(
             "dense_search limit must be positive",
         ));
     }
-    index.dense_search(args.bank, args.query, &domains, args.limit)
+    index.dense_search_as_of(args.bank, args.query, &domains, args.limit, args.as_of)
 }
 
 /// BM25-style lexical search scoped to one bank (higher `score` = better).
@@ -81,7 +85,7 @@ pub fn lexical_search(
             "lexical_search limit must be positive",
         ));
     }
-    index.lexical_search(args.bank, args.query, &domains, args.limit)
+    index.lexical_search_as_of(args.bank, args.query, &domains, args.limit, args.as_of)
 }
 
 fn parse_domains(raw: &[String]) -> Result<Vec<SearchDomain>, AmError> {
@@ -106,6 +110,7 @@ mod tests {
                 query: &fake_vector("q", EMBEDDING_DIMS),
                 domains: vec!["semantic".into()],
                 limit: 5,
+                as_of: None,
             },
         )
         .unwrap();
@@ -117,6 +122,7 @@ mod tests {
                 query: "exact token",
                 domains: vec!["episodic".into(), "persona".into()],
                 limit: 3,
+                as_of: None,
             },
         )
         .unwrap();

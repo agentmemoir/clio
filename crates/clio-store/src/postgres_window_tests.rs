@@ -157,10 +157,10 @@ fn window_ids_match_between_postgres_and_sqlite() {
         format!("{bank}-open"),
     ];
     let ids_from_sqlite = lite
-        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 100)
+        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 100, None)
         .expect("sqlite valid");
     let ids_from_postgres = pg
-        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 100)
+        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 100, None)
         .expect("pg valid");
     assert_eq!(ids_from_sqlite, ids_from_postgres);
     assert_eq!(ids_from_postgres, valid_expected);
@@ -176,19 +176,19 @@ fn window_ids_match_between_postgres_and_sqlite() {
         format!("{bank}-open"),
     ];
     let tx_ids_from_sqlite = lite
-        .item_ids_in_window(&bank, TimeAxis::Transaction, START, END, 100)
+        .item_ids_in_window(&bank, TimeAxis::Transaction, START, END, 100, None)
         .expect("sqlite tx");
     let tx_ids_from_postgres = pg
-        .item_ids_in_window(&bank, TimeAxis::Transaction, START, END, 100)
+        .item_ids_in_window(&bank, TimeAxis::Transaction, START, END, 100, None)
         .expect("pg tx");
     assert_eq!(tx_ids_from_sqlite, tx_ids_from_postgres);
     assert_eq!(tx_ids_from_postgres, tx_expected);
 
     let capped_from_sqlite = lite
-        .item_ids_in_window(&bank, TimeAxis::Transaction, START, END, 3)
+        .item_ids_in_window(&bank, TimeAxis::Transaction, START, END, 3, None)
         .expect("sqlite capped");
     let capped_from_postgres = pg
-        .item_ids_in_window(&bank, TimeAxis::Transaction, START, END, 3)
+        .item_ids_in_window(&bank, TimeAxis::Transaction, START, END, 3, None)
         .expect("pg capped");
     assert_eq!(capped_from_sqlite, capped_from_postgres);
     assert_eq!(

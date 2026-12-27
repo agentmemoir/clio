@@ -348,7 +348,7 @@ fn inspection_reports_rows_and_windows_in_deterministic_pages() {
     assert_eq!(store.count_items(&filter).expect("count"), 1, "{rows:?}");
 
     let ids = store
-        .item_ids_in_window(&bank, TimeAxis::Valid, T0, T1, 10)
+        .item_ids_in_window(&bank, TimeAxis::Valid, T0, T1, 10, None)
         .expect("window read");
     assert_eq!(ids, vec![id.clone()], "{ids:?}");
     assert!(

@@ -23,7 +23,6 @@
 
 use crate::sqlite::SqliteStore;
 use crate::window_query::MAX_WINDOW_ITEMS;
-use crate::window_query::compile_window;
 use crate::{DekProvider, HygieneStore, LocalDevKms, Store};
 use clio_types::{EpistemicKind, ErrorCode, ItemKind, MemoryItem, SemanticCategory, TimeAxis};
 use serde_json::json;
@@ -121,7 +120,7 @@ fn valid_axis_matches_half_open_overlap() {
         );
     }
     let got = store
-        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 100)
+        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 100, None)
         .expect("window");
     // `late` starts exactly at the exclusive end, `closed-at-start` ends
     // exactly at the inclusive start, and `before` misses the window; only the
@@ -168,7 +167,7 @@ fn transaction_axis_uses_tx_columns() {
         );
     }
     let got = store
-        .item_ids_in_window(&bank, TimeAxis::Transaction, START, END, 100)
+        .item_ids_in_window(&bank, TimeAxis::Transaction, START, END, 100, None)
         .expect("window");
     assert_eq!(
         got,
@@ -198,12 +197,12 @@ fn ordering_is_start_desc_then_id_asc_and_limit_truncates() {
         );
     }
     let all = store
-        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 100)
+        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 100, None)
         .expect("window");
     // `c` starts latest; `a` and `b` tie, so the id breaks the tie ascending.
     assert_eq!(all, vec![c.clone(), a.clone(), b]);
     let capped = store
-        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 2)
+        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 2, None)
         .expect("window");
     assert_eq!(capped, vec![c, a]);
 }
@@ -257,7 +256,7 @@ fn discarded_and_superseded_items_are_not_candidates() {
         ),
     );
     let got = store
-        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 100)
+        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 100, None)
         .expect("window");
     assert_eq!(got, vec![active]);
 }
@@ -292,13 +291,13 @@ fn archived_items_are_not_candidates_and_do_not_consume_limit() {
     let live = vec![format!("{bank}-middle"), format!("{bank}-oldest")];
     // The archived row is absent from the results entirely.
     let all = store
-        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 100)
+        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 100, None)
         .expect("window");
     assert_eq!(all, live);
     // A limit smaller than the seeded count still returns both live items,
     // proving the archived row never consumed a LIMIT slot.
     let capped = store
-        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 2)
+        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 2, None)
         .expect("window");
     assert_eq!(capped, live);
 }
@@ -325,13 +324,13 @@ fn windows_never_cross_banks() {
     }
     assert_eq!(
         store
-            .item_ids_in_window(&bank_a, TimeAxis::Valid, START, END, 100)
+            .item_ids_in_window(&bank_a, TimeAxis::Valid, START, END, 100, None)
             .expect("bank a"),
         vec![item_a]
     );
     assert_eq!(
         store
-            .item_ids_in_window(&bank_b, TimeAxis::Valid, START, END, 100)
+            .item_ids_in_window(&bank_b, TimeAxis::Valid, START, END, 100, None)
             .expect("bank b"),
         vec![item_b]
     );
@@ -343,41 +342,48 @@ fn window_validation_errors() {
     let bank = unique("bank-bad");
 
     let err = store
-        .item_ids_in_window("", TimeAxis::Valid, START, END, 10)
+        .item_ids_in_window("", TimeAxis::Valid, START, END, 10, None)
         .expect_err("empty bank");
     assert_eq!(err.code, ErrorCode::MissingBank);
     assert_eq!(err.message, "item window requires a non-empty bank");
 
     let err = store
-        .item_ids_in_window(&bank, TimeAxis::Valid, "", END, 10)
+        .item_ids_in_window(&bank, TimeAxis::Valid, "", END, 10, None)
         .expect_err("empty start");
     assert_eq!(err.code, ErrorCode::InvalidArgument);
     assert_eq!(err.message, "item window bounds must be non-empty");
 
     let err = store
-        .item_ids_in_window(&bank, TimeAxis::Valid, START, "", 10)
+        .item_ids_in_window(&bank, TimeAxis::Valid, START, "", 10, None)
         .expect_err("empty end");
     assert_eq!(err.code, ErrorCode::InvalidArgument);
 
     let err = store
-        .item_ids_in_window(&bank, TimeAxis::Valid, END, START, 10)
+        .item_ids_in_window(&bank, TimeAxis::Valid, END, START, 10, None)
         .expect_err("reversed bounds");
     assert_eq!(err.code, ErrorCode::InvalidArgument);
     assert_eq!(err.message, "item window start must be before its end");
 
     let err = store
-        .item_ids_in_window(&bank, TimeAxis::Valid, START, START, 10)
+        .item_ids_in_window(&bank, TimeAxis::Valid, START, START, 10, None)
         .expect_err("equal bounds");
     assert_eq!(err.code, ErrorCode::InvalidArgument);
 
     let err = store
-        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 0)
+        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 0, None)
         .expect_err("zero limit");
     assert_eq!(err.code, ErrorCode::InvalidArgument);
     assert_eq!(err.message, "item window limit must be positive");
 
     let err = store
-        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, MAX_WINDOW_ITEMS + 1)
+        .item_ids_in_window(
+            &bank,
+            TimeAxis::Valid,
+            START,
+            END,
+            MAX_WINDOW_ITEMS + 1,
+            None,
+        )
         .expect_err("limit over cap");
     assert_eq!(err.code, ErrorCode::OutOfRange);
     assert_eq!(
@@ -390,31 +396,9 @@ fn window_validation_errors() {
 
     // The cap itself is valid input; this bank simply has no rows.
     let capped = store
-        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, MAX_WINDOW_ITEMS)
+        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, MAX_WINDOW_ITEMS, None)
         .expect("cap allowed");
     assert!(capped.is_empty(), "{capped:?}");
-}
-
-#[test]
-fn compiler_emits_expected_sql_for_both_placeholders() {
-    let compiled = compile_window("bank-a", TimeAxis::Valid, START, END, 7, '?').expect("compile");
-    assert_eq!(
-        compiled.sql,
-        "SELECT id FROM items WHERE bank_id = ?1 AND discarded_at IS NULL AND archived_at IS NULL \
-         AND tx_until IS NULL AND valid_from < ?2 AND (valid_until IS NULL OR valid_until > ?3) \
-         ORDER BY valid_from DESC, id ASC LIMIT ?4"
-    );
-    assert_eq!(compiled.params, ["bank-a", END, START]);
-
-    let compiled =
-        compile_window("bank-a", TimeAxis::Transaction, START, END, 7, '$').expect("compile");
-    assert_eq!(
-        compiled.sql,
-        "SELECT id FROM items WHERE bank_id = $1 AND discarded_at IS NULL AND archived_at IS NULL \
-         AND tx_until IS NULL AND tx_from < $2 AND (tx_until IS NULL OR tx_until > $3) \
-         ORDER BY tx_from DESC, id ASC LIMIT $4"
-    );
-    assert_eq!(compiled.params, ["bank-a", END, START]);
 }
 
 #[test]
@@ -434,7 +418,7 @@ fn window_returns_item_ids_only() {
         ),
     );
     let got = store
-        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 10)
+        .item_ids_in_window(&bank, TimeAxis::Valid, START, END, 10, None)
         .expect("window");
     // The result is exactly the matching item id: no content or scores.
     assert_eq!(got, vec![id]);
