@@ -1,5 +1,6 @@
-# Release: build the three shipped targets, checksum them, attach them to a
-# GitHub release, and publish the installer beside them.
+# Release: build the three shipped targets, bundle them for MCP clients,
+# checksum them, attach them to a GitHub release, and publish the installer
+# beside them.
 #
 # Deliberately not `cargo dist`. That tool would also generate a Homebrew
 # formula and an npm package, and the decision for this project is a single
@@ -315,6 +316,13 @@ jobs:
           pattern: clio-*
           merge-multiple: true
 
+      # One MCPB bundle holds the three binaries, taken from the archives above.
+      # The step also writes dist/server.json, the MCP Registry metadata with the
+      # bundle's hash, which is known only now. Both come before the checksums,
+      # so the signed manifest covers them.
+      - name: Build the MCPB bundle
+        run: python3 scripts/mcpb_bundle.py dist
+
       # The installer fetches this file over HTTPS and refuses a download whose
       # hash is absent from it. That catches a truncated transfer, a corrupted
       # proxy response, and an asset swapped for another target. It does not
@@ -324,10 +332,10 @@ jobs:
       # It does not defeat an attacker who can also replace the installer,
       # because the install command fetches the installer from the same release
       # channel and the public key travels inside it.
-      - name: Checksum the archives
+      - name: Checksum the archives and the bundle
         run: |
           cd dist
-          sha256sum clio-*.tar.gz > checksums.txt
+          sha256sum clio-*.tar.gz clio.mcpb server.json > checksums.txt
           cp ../scripts/install.sh install.sh
           chmod +x install.sh
           cat checksums.txt
@@ -400,6 +408,11 @@ jobs:
             test -s "dist/$asset.tar.gz" || { echo "::error::missing $asset.tar.gz"; exit 1; }
             grep -q " $asset.tar.gz\$" dist/checksums.txt || { echo "::error::$asset.tar.gz is not in checksums.txt"; exit 1; }
           done
+          # An MCP client refuses a bundle whose hash differs from the one in
+          # server.json, so that hash must be the signed one.
+          bundle="$(jq -er '.packages[0].fileSha256' dist/server.json)"
+          grep -qxF "$bundle  clio.mcpb" dist/checksums.txt || { echo "::error::checksums.txt does not list clio.mcpb with the hash in server.json"; exit 1; }
+          grep -q ' server.json$' dist/checksums.txt || { echo "::error::server.json is not in checksums.txt"; exit 1; }
           ls -la dist
 
       # The release page repeats the changelog section for this version instead
@@ -482,4 +495,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             --title "$GITHUB_REF_NAME" \
             --notes-file release-notes.md \
-            dist/*.tar.gz dist/checksums.txt dist/checksums.txt.sig dist/install.sh
+            dist/*.tar.gz dist/clio.mcpb dist/server.json dist/checksums.txt dist/checksums.txt.sig dist/install.sh
