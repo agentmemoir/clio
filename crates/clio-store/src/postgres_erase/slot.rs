@@ -38,7 +38,7 @@ use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::postgres_erase::persona_purge::bank_has_persona_context;
 use crate::postgres_erase::retry_aborted;
-use crate::postgres_erase::triple_purge::owned_copy_banks;
+use crate::postgres_erase::triple_purge::{owned_copy_banks, sync_erasure};
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::postgres_subject_slot::slot_in_use_postgres;
 use crate::sealed_copies::{blank_postgres, sealed_copy_banks_postgres};
@@ -346,6 +346,7 @@ impl PostgresStore {
             let own = bank_slots(client, &OWN_KEYS, subject_id)?;
             let held = holders(client, self.kms.as_ref(), subject_id)?;
             let mut plan = plan(bank_id, subject_id, banks, &held, &own)?;
+            plan.text_mark = sync_erasure(client, self.kms.as_ref(), subject_id)?.text_mark;
             if plan.close_shared {
                 let shared = ErasureSlot::named(client, subject_id, subject_id.to_owned())?;
                 plan.shared_destroyed = self.kms.dek_destroyed(subject_id)?;

@@ -198,7 +198,8 @@ impl KeySlots {
     /// One [`MemberFacts::PlainContent`] per distinct bank and subject that own
     /// a stored sync copy, by the rules the erasure blanks with: the plaintext
     /// content of a dead-letter envelope ([`dead_letter_subjects`]) and the
-    /// owner a row records ([`CopyOwner`]).
+    /// owner a row records ([`CopyOwner`]). An owner can hold the mark of the text name
+    /// of a belief, and the erasure of that name denies the mark as well.
     ///
     /// `rows` are the bank id, the owner, and the envelope of each copy. A dead
     /// letter counts for the bank that keeps it and for the bank its change was

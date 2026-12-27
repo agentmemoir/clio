@@ -37,7 +37,7 @@ use crate::migrate::IntoAmError;
 use crate::sealed_copies::{blank_sqlite, sealed_copy_banks_sqlite};
 use crate::sqlite::SqliteStore;
 use crate::sqlite_erase_purge::bank_has_persona_context;
-use crate::sqlite_erase_triples::owned_copy_banks;
+use crate::sqlite_erase_triples::{owned_copy_banks, sync_erasure};
 use crate::subject_slot::{begin_subject_write, slot_in_use_sqlite};
 use clio_types::AmError;
 use rusqlite::{Connection, Transaction, params};
@@ -344,6 +344,7 @@ impl SqliteStore {
                 &holders(conn, self.kms.as_ref(), subject_id)?,
                 &own,
             )?;
+            plan.text_mark = sync_erasure(conn, self.kms.as_ref(), subject_id)?.text_mark;
             if plan.close_shared {
                 let shared = ErasureSlot::named(conn, subject_id, subject_id.to_owned())?;
                 plan.shared_destroyed = self.kms.dek_destroyed(subject_id)?;
