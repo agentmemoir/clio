@@ -1,1 +1,0 @@
-`clio recall --as-of` (and the `as_of` argument of the recall and compose tools) now finds an item that was invalidated or corrected later, when it was true on the chosen time axis at that instant, instead of returning nothing for it. Recall without `--as-of` still leaves closed items out.
