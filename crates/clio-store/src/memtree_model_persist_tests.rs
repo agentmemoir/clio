@@ -3,23 +3,24 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for MemTree node persistence tests across both store backends.
+//! This module is responsible for the MemTree node persistence tests on SQLite.
 //!
 //! ## Owns
-//! - SQLite + Postgres parity tests for memtree node upsert / get / query
+//! - The SQLite round trip of memtree node upsert / get / query
 //! - Missing-bank and filter-miss error-arm coverage for MemTree CRUD
 //! - The creation time a re-persisted node keeps from its first write
 //!
 //! ## Does not own
 //! - MemTree engine or attach logic (lives in `clio-write`)
 //! - Store schema reshape logic
+//! - PostgreSQL node persistence (`postgres_memtree_tests`)
 //!
 //! ## Boundary
 //!
 //! Changes to MemTree persistence scenarios should normally require changes here.
 //! Changes to MemTree engine behavior should not require changes here.
 //!
-//! Keep this module focused on dual-backend MemTree persistence coverage.
+//! Keep this module focused on SQLite MemTree persistence coverage.
 
 use crate::dek::LocalDevKms;
 use crate::memtree_model::{MemTreeNodeRecord, MemTreeQuery};
