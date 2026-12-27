@@ -31,6 +31,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::auth_tokens_lock::ExclusiveHold;
+use crate::error::AmError;
 
 /// How long one run waits for another run that is naming a file in the same
 /// directory.
@@ -97,7 +98,7 @@ fn rename_new(staged: &Path, path: &Path) -> io::Result<()> {
 
 /// Check that `path` is free and rename `staged` to it, under one hold.
 fn rename_new_under_hold(staged: &Path, path: &Path) -> io::Result<()> {
-    let _hold = hold_directory_names(path)?;
+    let _hold = hold_directory_names(path).map_err(|err| io::Error::other(err.message))?;
     match fs::symlink_metadata(path) {
         Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => fs::rename(staged, path),
@@ -114,14 +115,13 @@ fn rename_new_under_hold(staged: &Path, path: &Path) -> io::Result<()> {
 ///
 /// # Errors
 /// The lock file cannot be opened or locked, or another run keeps the hold.
-pub fn hold_directory_names(path: &Path) -> io::Result<ExclusiveHold> {
+pub fn hold_directory_names(path: &Path) -> Result<ExclusiveHold, AmError> {
     ExclusiveHold::acquire_for(
         &path.with_file_name(HOLD_NAME),
         HOLD_WAIT,
         "new file",
         "Clio run that is creating a file there",
     )
-    .map_err(|err| io::Error::other(err.message))
 }
 
 #[cfg(test)]

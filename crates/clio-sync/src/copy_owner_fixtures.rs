@@ -26,7 +26,7 @@ use crate::apply::{ApplyOutcome, apply_mutation_guarded_relaying};
 use crate::apply_fixtures::{edge, env, item};
 use crate::client::client_tests::paired_key;
 use crate::client_feed_package_fixtures::{belief, failure_record, stable_entry, task_record};
-use crate::credential_fixtures::secret;
+use crate::credential_fixtures::unique_name;
 use crate::envelope_fixtures::seal_content_for;
 use crate::protocol::{
     ENTITY_KIND_ASSOC, ENTITY_KIND_BELIEF, ENTITY_KIND_FAILURE, ENTITY_KIND_ITEM,
@@ -72,7 +72,7 @@ pub(crate) struct Subject {
 
 impl Subject {
     pub(crate) fn seed(store: &impl Store) -> Self {
-        Self::seed_as(store, secret("bank"), secret("subject"))
+        Self::seed_as(store, unique_name("bank"), unique_name("subject"))
     }
 
     /// The subject `id` in `bank`, for a test that has one in two banks.
@@ -80,7 +80,7 @@ impl Subject {
         let subject = Self {
             bank,
             id,
-            marker: secret("marker"),
+            marker: unique_name("marker"),
         };
         for end in ["source", "target"] {
             store
