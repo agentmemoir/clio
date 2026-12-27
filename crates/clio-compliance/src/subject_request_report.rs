@@ -13,6 +13,7 @@
 //! - `TechnicalCompletion`, `RequestOutcome`, `PendingOperatorAction`,
 //!   `RequestStatusReport`, and `RetryReport`
 //! - `report_of`, its pending-event fold, and its state-to-field helpers
+//! - `report_written`, the report after a verb wrote its change
 //! - `read_retry` and `report_retry`, the reads around one erasure retry
 //!
 //! ## Does not own
@@ -38,7 +39,7 @@ use crate::subject_request::{
     RequestScope, RequestState, StateCategory, SubjectRequestRecord, VerificationResult,
 };
 use crate::subject_request_events::ProtectedAction;
-use crate::subject_request_service::SubjectRequestEnv;
+use crate::subject_request_service::{SubjectRequestEnv, load_record};
 use crate::subject_request_store_wiring::copy_row_disposition;
 use clio_types::{AmError, ErrorCode};
 use serde::{Deserialize, Serialize};
@@ -110,6 +111,10 @@ pub struct RequestStatusReport {
     pub deadline: Option<String>,
     /// The approved retention exception, once recorded.
     pub exception: Option<String>,
+    /// The error of the status read after a change that was made. The other
+    /// fields are then what is known without that read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_unread_reason: Option<String>,
 }
 
 /// What one erasure retry did, with the effect counts it moved.
@@ -132,10 +137,6 @@ pub struct RetryReport {
     /// The code of `unfinished_reason`. It is not serialized.
     #[serde(skip)]
     pub unfinished_code: Option<ErrorCode>,
-    /// The error of the read after the retry. The report is then the one from
-    /// before it, with what the retry changed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub report_unread_reason: Option<String>,
 }
 
 /// Fold one stored record, its copy rows, and its peer rows into a report.
@@ -194,7 +195,30 @@ pub(crate) fn record_report(record: &SubjectRequestRecord) -> RequestStatusRepor
         verification: record.verification,
         deadline: record.deadline.clone(),
         exception: record.exception.clone(),
+        report_unread_reason: None,
     }
+}
+
+/// The report of the request after a verb made its change, which left the request
+/// as `written`.
+///
+/// The change is saved, so a read that fails here is no error of the verb: the
+/// report is then only what the record holds, and it names the failure.
+pub(crate) fn report_written(
+    env: &SubjectRequestEnv<'_>,
+    written: SubjectRequestRecord,
+) -> RequestStatusReport {
+    let (record, report) = match load_record(env, &written.request_id) {
+        Ok(stored) => {
+            let report = report_of(env, &stored);
+            (stored, report)
+        }
+        Err(err) => (written, Err(err)),
+    };
+    report.unwrap_or_else(|err| RequestStatusReport {
+        report_unread_reason: Some(err.to_string()),
+        ..record_report(&record)
+    })
 }
 
 /// Read what a retry over `banks` reports beside `report`, with both effect counts
@@ -219,19 +243,18 @@ pub(crate) fn read_retry(
         erased_banks: erased_banks(args.store, banks, args.subject_id)?,
         unfinished_reason: None,
         unfinished_code: None,
-        report_unread_reason: None,
     })
 }
 
 /// The report of a retry that ended with `outcome`, from the reads around it.
 ///
-/// When the read `after` failed and the run finished or a key is destroyed, the
-/// answer is `before` with what `outcome` changed, and the failure is its
-/// `report_unread_reason`: an error would deny what the run did.
+/// When the read `after` failed, the answer is `before` with what `outcome`
+/// changed, and the failure is its `report_unread_reason`: an error would deny
+/// what the run did.
 ///
 /// # Errors
-/// The failure of the read `after` when the run did not finish and no key is
-/// known to be destroyed.
+/// The failure of the read `after` when the run did not finish and gives no
+/// reason, so an unfinished run never answers as a finished one.
 pub(crate) fn report_retry(
     before: RetryReport,
     outcome: EraseOutcome,
@@ -255,10 +278,11 @@ pub(crate) fn report_retry(
         .chain(outcome.erased_banks)
         .collect();
     let finished = outcome.status == STATUS_COMPLETED;
-    if !finished && erased.is_empty() && outcome.unfinished_reason.is_none() {
+    if !finished && outcome.unfinished_reason.is_none() {
         return Err(err);
     }
     let mut report = before.report;
+    report.report_unread_reason = Some(err.to_string());
     let action_id = erasure_action_id(&report.request_id);
     let pending = &mut report.pending_operator_actions;
     pending.retain(|action| action.action_id != action_id);
@@ -276,7 +300,6 @@ pub(crate) fn report_retry(
         erased_banks: erased.into_iter().collect(),
         unfinished_reason: outcome.unfinished_reason,
         unfinished_code: outcome.unfinished_code,
-        report_unread_reason: Some(err.to_string()),
     })
 }
 
@@ -354,3 +377,7 @@ fn request_action_kind(kind: CopyRequiredAction) -> RequestActionKind {
 #[cfg(test)]
 #[path = "subject_request_service_report_tests.rs"]
 mod subject_request_service_report_tests;
+
+#[cfg(test)]
+#[path = "subject_request_service_unread_tests.rs"]
+mod subject_request_service_unread_tests;

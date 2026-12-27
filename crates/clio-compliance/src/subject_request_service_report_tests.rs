@@ -266,9 +266,14 @@ fn report_serializes_the_separated_field_names() {
     }
 }
 
-/// The report of a retry that ended with `status` and erased `banks`, when the
-/// store cannot be read after it and `bank-0` lost its key before it if `earlier`.
-fn report_unread(status: &str, banks: &[&str], earlier: bool) -> Result<RetryReport, AmError> {
+/// The report of a retry that ended with `status` and `reason` and erased
+/// `banks`, when the store cannot be read after it and `bank-0` lost its key
+/// before it.
+fn report_unread(
+    status: &str,
+    reason: Option<&str>,
+    banks: &[&str],
+) -> Result<RetryReport, AmError> {
     let store = store();
     let before = RetryReport {
         report: report_of(
@@ -278,10 +283,9 @@ fn report_unread(status: &str, banks: &[&str], earlier: bool) -> Result<RetryRep
         action_id: None,
         effects_before: 1,
         effects_after: 1,
-        erased_banks: earlier.then(|| "bank-0".to_owned()).into_iter().collect(),
+        erased_banks: vec!["bank-0".to_owned()],
         unfinished_reason: None,
         unfinished_code: None,
-        report_unread_reason: None,
     };
     let outcome = EraseOutcome {
         status: status.to_owned(),
@@ -296,7 +300,7 @@ fn report_unread(status: &str, banks: &[&str], earlier: bool) -> Result<RetryRep
         triples_purged: 0,
         derived_items_purged: 0,
         persona_context_rows_purged: 0,
-        unfinished_reason: None,
+        unfinished_reason: reason.map(str::to_owned),
         unfinished_code: None,
         erased_banks: banks.iter().map(|bank| (*bank).to_owned()).collect(),
     };
@@ -309,15 +313,16 @@ fn report_unread(status: &str, banks: &[&str], earlier: bool) -> Result<RetryRep
 /// action is pending unless the run settled it.
 #[test]
 fn a_failed_read_after_the_run_is_an_unread_report() {
-    let settled = report_unread("COMPLETED", &["bank-a"], true).expect("a report");
+    let settled = report_unread("COMPLETED", None, &["bank-a"]).expect("a report");
     assert_eq!(settled.unfinished_reason, None);
-    let reason = settled.report_unread_reason.expect("a reason");
+    let reason = settled.report.report_unread_reason.expect("a reason");
     assert!(reason.contains("the read failed"), "{reason}");
     assert_eq!(settled.erased_banks, ["bank-0", "bank-a"]);
     assert_eq!((settled.effects_before, settled.effects_after), (1, 3));
     assert_eq!(settled.report.pending_operator_actions, []);
 
-    let stopped = report_unread("PROCESSING", &[], true).expect("a report");
+    let stopped = report_unread("PROCESSING", Some("stopped"), &[]).expect("a report");
+    assert_eq!(stopped.unfinished_reason.as_deref(), Some("stopped"));
     assert_eq!(stopped.erased_banks, ["bank-0"]);
     assert_eq!(
         stopped.report.pending_operator_actions,
@@ -328,17 +333,10 @@ fn a_failed_read_after_the_run_is_an_unread_report() {
     );
 }
 
-/// A run that finished is never an error, also when it found no key to destroy.
+/// A run that did not finish and gives no reason is never reported as done, also
+/// when an earlier run destroyed a key.
 #[test]
-fn a_failed_read_after_a_finished_run_without_a_key_is_a_report() {
-    let settled = report_unread("COMPLETED", &[], false).expect("a report");
-    assert_eq!(settled.unfinished_reason, None);
-    assert!(settled.report_unread_reason.is_some());
-}
-
-/// The same failure with no key loss and no finished run stays an error.
-#[test]
-fn a_failed_read_without_a_key_loss_is_an_error() {
-    let err = report_unread("PROCESSING", &[], false).expect_err("an error");
+fn a_failed_read_after_an_unexplained_run_is_an_error() {
+    let err = report_unread("PROCESSING", None, &["bank-a"]).expect_err("an error");
     assert_eq!(err.message, "the read failed");
 }

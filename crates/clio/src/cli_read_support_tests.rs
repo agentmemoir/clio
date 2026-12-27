@@ -9,6 +9,7 @@
 //! ## Owns
 //! - `run_state`/`run_open` runners over `run_with_state` and `run_verb`
 //! - `unique_subject`, for a test that erases through the journal of the host
+//! - `erase_journal_serial`, for a test that erases in this process
 //! - In-process seeding helpers for items, tasks, failures, triples, beliefs,
 //!   and graph links
 //!
@@ -23,7 +24,7 @@ use crate::cli_read::{CliIo, run_verb, run_with_state};
 use clio_mcp::runtime::{McpOpenOptions, McpState};
 use serde_json::{Value, json};
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// A timestamp used by every seed helper.
 pub(crate) const TS: &str = "2024-01-01T00:00:00Z";
@@ -36,6 +37,14 @@ pub(crate) fn unique_subject(label: &str) -> String {
         .expect("clock")
         .as_nanos();
     format!("{label}-{}-{nanos}", std::process::id())
+}
+
+/// Hold this for the whole body of a test that erases: the journal of the host
+/// refuses a second writer in one process at once. A lock that a failed test
+/// poisoned is recovered, so it does not hide the result of this test.
+pub(crate) fn erase_journal_serial() -> MutexGuard<'static, ()> {
+    static SERIAL: Mutex<()> = Mutex::new(());
+    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub(crate) fn tokens(args: &[&str]) -> Vec<String> {

@@ -89,9 +89,8 @@ fn start(state: &McpState, args: &Value) -> Result<Value, AmError> {
     }
     let peer_refs: Vec<&str> = peers.iter().map(String::as_str).collect();
     let bank_refs: Vec<&str> = banks.iter().map(String::as_str).collect();
-    let env = env(state);
-    svc::open(
-        &env,
+    let report = svc::open(
+        &env(state),
         &ctx,
         request_id,
         kind,
@@ -102,7 +101,6 @@ fn start(state: &McpState, args: &Value) -> Result<Value, AmError> {
         verification,
         deadline,
     )?;
-    let report = svc::report(&env, &ctx, request_id)?;
     Ok(serde_json::to_value(&report).expect("serialize request report"))
 }
 
@@ -154,8 +152,7 @@ fn retry(state: &McpState, args: &Value) -> Result<Value, AmError> {
 
 /// Fold one erasure retry report into the flat tool result: the request status
 /// fields plus the pending action id, the effect counts the retry moved, the
-/// banks whose key is destroyed, the error that stopped a run with its code, and
-/// the error of a report that could not be read.
+/// banks whose key is destroyed, and the error that stopped a run with its code.
 pub(crate) fn retry_value(retry: &svc::RetryReport) -> Value {
     let mut value = serde_json::to_value(&retry.report).expect("serialize request report");
     if let Value::Object(map) = &mut value {
@@ -166,9 +163,6 @@ pub(crate) fn retry_value(retry: &svc::RetryReport) -> Value {
         if let Some(reason) = &retry.unfinished_reason {
             map.insert("unfinished_reason".to_owned(), json!(reason));
             map.insert("code".to_owned(), json!(retry.unfinished_code));
-        }
-        if let Some(reason) = &retry.report_unread_reason {
-            map.insert("report_unread_reason".to_owned(), json!(reason));
         }
     }
     value

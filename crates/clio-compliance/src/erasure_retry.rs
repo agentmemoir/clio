@@ -293,7 +293,7 @@ pub(crate) fn run_erasure_steps(
     } else {
         erase_banks(args, banks)
     };
-    let mut outcome = match ran {
+    let outcome = match ran {
         // A refusal is a decision about this call, and asks for a new request.
         Err(err) if steps.key_lost() && err.code != ErrorCode::Forbidden => {
             return Ok(completed_outcome(args, 0).stopped_by(&err));
@@ -306,7 +306,13 @@ pub(crate) fn run_erasure_steps(
     let action_id = erasure_action_id(args.request_id);
     match settle_erasure(durable, events, peers, args.request_id, &action_id) {
         Ok(true) => {}
-        Ok(false) => outcome.status = STATUS_PROCESSING.into(),
+        Ok(false) => {
+            return Ok(outcome.stopped_by(&AmError::new(
+                ErrorCode::Forbidden,
+                "the subject is erased here, but the request cannot complete: a peer or a copy \
+                 action of it is still open, or its erasure was denied",
+            )));
+        }
         Err(err) => return Ok(outcome.stopped_by(&err)),
     }
     Ok(outcome)

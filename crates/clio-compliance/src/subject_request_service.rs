@@ -42,12 +42,13 @@ use crate::subject_request::{
     VerificationResult,
 };
 use crate::subject_request_events::{ClosureBlock, accept_closure};
-use crate::subject_request_report::{read_retry, record_report, report_of, report_retry};
+use crate::subject_request_report::{
+    read_retry, record_report, report_of, report_retry, report_written,
+};
 use crate::subject_request_scope_gate::{require_open_bank, require_scope_bank};
 use crate::subject_request_store_wiring::{
     closure_inputs, copy_row_closure_facts, erase_from_durable_store, peer_row_closure_facts,
-    record_copy_disposition, record_retention_exception, reload_ledger, row_to_record,
-    save_record_if_current,
+    record_copy_disposition, record_retention_exception, row_to_record, save_record_if_current,
 };
 use clio_store::{
     CopyInventoryRow, CopyInventoryStore, DurableRequestStore, LocalEventStore,
@@ -75,7 +76,7 @@ pub struct SubjectRequestEnv<'a> {
     pub audit: &'a dyn Store,
 }
 
-/// Open a request, or find the stored one that the same call opened.
+/// Open a request, or find the stored one that the same call opened, then report it.
 ///
 /// The operator's verification decision and optional deadline are recorded on
 /// a new request; a replayed id keeps its stored terms. A foreign-bank scope
@@ -93,9 +94,12 @@ pub fn open(
     peer_banks: &[&str],
     verification: Option<VerificationResult>,
     deadline: Option<String>,
-) -> Result<(), AmError> {
+) -> Result<RequestStatusReport, AmError> {
     require_open_bank(env.audit, env.durable, scope, request_id, ctx)?;
-    let mut ledger = reload_ledger(env.durable)?;
+    // Only this request is read, so a row that cannot be decoded blocks no other.
+    let stored = env.durable.load(request_id)?;
+    let known = stored.as_ref().map(row_to_record).transpose()?;
+    let mut ledger = SubjectRequestLedger::load(known.into_iter().collect());
     let outcome = ledger.register_with_terms(
         request_id,
         kind,
@@ -109,14 +113,14 @@ pub fn open(
     if matches!(outcome, RegisterOutcome::Opened) {
         save_record(env, &ledger, request_id, None)?;
     }
-    let record = load_record(env, request_id)?;
+    let mut record = load_record(env, request_id)?;
     snapshot_peers(env.peers, &record)?;
     if record.state == RequestState::Received {
         ledger = SubjectRequestLedger::load(vec![record.clone()]);
         ledger.apply(request_id, &RequestCommand::Begin)?;
-        save_record(env, &ledger, request_id, Some(&record))?;
+        record = save_record(env, &ledger, request_id, Some(&record))?;
     }
-    Ok(())
+    Ok(report_written(env, record))
 }
 
 /// Report the separated status of one stored request of the caller's bank.
@@ -139,10 +143,10 @@ pub fn apply_command(
     authorize(ctx.actor)?;
     let expected = load_record(env, request_id)?;
     require_scope_bank(env.audit, &expected, ctx, "subject_request_apply_command")?;
-    let mut ledger = reload_ledger(env.durable)?;
+    let mut ledger = SubjectRequestLedger::load(vec![expected.clone()]);
     ledger.apply(request_id, command)?;
-    save_record(env, &ledger, request_id, Some(&expected))?;
-    report_of(env, &load_record(env, request_id)?)
+    let written = save_record(env, &ledger, request_id, Some(&expected))?;
+    Ok(report_written(env, written))
 }
 
 /// Record a privileged caller's verified completion of a product-controlled path.
@@ -189,7 +193,7 @@ pub fn complete_path(
         },
     );
     save_record_if_current(env.durable, Some(&expected), &record)?;
-    report_of(env, &record)
+    Ok(report_written(env, record))
 }
 
 /// Close a request of the caller's bank, as a privileged actor: accept, finalize.
@@ -223,8 +227,8 @@ pub fn close(
     ledger.apply(request_id, &RequestCommand::MarkTechnicalComplete)?;
     ledger.apply(request_id, &RequestCommand::AwaitOperator)?;
     ledger.apply(request_id, &RequestCommand::Finalize { outcome })?;
-    save_record(env, &ledger, request_id, Some(&record))?;
-    report_of(env, &load_record(env, request_id)?)
+    let written = save_record(env, &ledger, request_id, Some(&record))?;
+    Ok(report_written(env, written))
 }
 
 /// Retry a confirmed erasure and report the effect counts it moved.
@@ -267,9 +271,9 @@ pub fn peer_retry(
     retry: &ErasureRetryEnv<'_>,
 ) -> Result<RequestStatusReport, AmError> {
     authorize(ctx.actor)?;
-    scoped(env, ctx, request_id, "subject_request_peer_retry")?;
+    let record = scoped(env, ctx, request_id, "subject_request_peer_retry")?;
     reconcile_request_actions(env.durable, env.events, retry, &|_| None, request_id)?;
-    report_of(env, &load_record(env, request_id)?)
+    Ok(report_written(env, record))
 }
 
 /// Record one copy disposition and report the request it names.
@@ -279,9 +283,9 @@ pub fn record_copy(
     row: &CopyInventoryRow,
 ) -> Result<RequestStatusReport, AmError> {
     authorize(ctx.actor)?;
-    scoped(env, ctx, &row.request_id, "subject_request_copy")?;
+    let record = scoped(env, ctx, &row.request_id, "subject_request_copy")?;
     record_copy_disposition(ctx, env.copies, row)?;
-    report_of(env, &load_record(env, &row.request_id)?)
+    Ok(report_written(env, record))
 }
 
 /// Record a request-level retention exception and report it.
@@ -292,9 +296,10 @@ pub fn record_exception(
     reason: &str,
 ) -> Result<RequestStatusReport, AmError> {
     authorize(ctx.actor)?;
-    scoped(env, ctx, request_id, "subject_request_exception")?;
+    let mut record = scoped(env, ctx, request_id, "subject_request_exception")?;
     record_retention_exception(ctx, env.durable, request_id, reason)?;
-    report_of(env, &load_record(env, request_id)?)
+    record.exception = Some(reason.to_owned());
+    Ok(report_written(env, record))
 }
 
 /// Read one content-free page of the local events bound to one request.
@@ -336,9 +341,9 @@ pub fn peer_disposition(
     proof_ref: Option<&str>,
 ) -> Result<RequestStatusReport, AmError> {
     authorize(ctx.actor)?;
-    scoped(env, ctx, request_id, "subject_request_peer_disposition")?;
+    let record = scoped(env, ctx, request_id, "subject_request_peer_disposition")?;
     record_disposition(env.peers, request_id, peer_id, disposition, proof_ref)?;
-    report_of(env, &load_record(env, request_id)?)
+    Ok(report_written(env, record))
 }
 
 /// Derive the deployment's peer-enablement fact from its enabled records.
@@ -371,7 +376,7 @@ pub fn derive_peer_enablement(
 }
 
 /// Load one record from the durable store, refusing when it is absent.
-fn load_record(
+pub(crate) fn load_record(
     env: &SubjectRequestEnv<'_>,
     request_id: &str,
 ) -> Result<SubjectRequestRecord, AmError> {
@@ -396,16 +401,18 @@ fn scoped(
     Ok(record)
 }
 
+/// Save the ledger's record of the request and return it.
 fn save_record(
     env: &SubjectRequestEnv<'_>,
     ledger: &SubjectRequestLedger,
     request_id: &str,
     expected: Option<&SubjectRequestRecord>,
-) -> Result<(), AmError> {
+) -> Result<SubjectRequestRecord, AmError> {
     let record = ledger
         .record(request_id)
         .ok_or_else(|| AmError::new(ErrorCode::NotFound, format!("no request {request_id}")))?;
-    save_record_if_current(env.durable, expected, record)
+    save_record_if_current(env.durable, expected, record)?;
+    Ok(record.clone())
 }
 
 fn closure_refusal(block: ClosureBlock) -> AmError {
