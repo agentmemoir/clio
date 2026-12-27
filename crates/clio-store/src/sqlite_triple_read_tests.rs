@@ -9,6 +9,7 @@
 //! ## Owns
 //! - `triple_end` closing, same-stamp, already-ended, and not-found cases
 //! - The object filter and the argument guards on that path
+//! - The write lock of the triple end and the item invalidation
 //!
 //! ## Does not own
 //! - Triple query, list, and item invalidation cases (see
@@ -22,6 +23,7 @@
 use crate::dek::{DekProvider, LocalDevKms};
 use crate::sqlite::SqliteStore;
 use crate::store::Store;
+use crate::subject_slot::subject_slot_fixtures::{on_sqlite, refused_step};
 use clio_types::{
     EpisodicType, EpistemicKind, ErrorCode, ItemKind, MemoryItem, TimeAxis, TripleQuery,
     TripleRecord,
@@ -392,4 +394,40 @@ fn query_triples_valid_axis_brackets_the_interval() {
         ))
         .unwrap();
     assert!(after.is_empty(), "{after:?}");
+}
+
+#[test]
+fn a_triple_end_takes_the_write_lock_before_it_reads() {
+    on_sqlite(|open| {
+        let (s, other) = (open(), open());
+        let bank = unique("b-end-lock");
+        add_open(&s, &bank, "a", "t1", "Boston");
+        let step = refused_step(&s, &other, || {
+            s.triple_end(
+                &bank,
+                "a",
+                "lives_in",
+                None,
+                "2025-03-01T00:00:00Z",
+                OPEN_TX,
+            )
+        });
+        assert_eq!(step, "triple_end begin");
+    });
+}
+
+#[test]
+fn an_invalidation_takes_the_write_lock_before_it_reads() {
+    on_sqlite(|open| {
+        let (s, other) = (open(), open());
+        let bank = unique("b-inv-lock");
+        let mut item = carrier("item-a", &bank, "x", OPEN_FROM, OPEN_TX);
+        item.episodic_type = Some(EpisodicType::Gist);
+        s.create_memory_item(&item, "agent").unwrap();
+        let until = "2025-03-01T00:00:00Z";
+        let step = refused_step(&s, &other, || {
+            s.invalidate_item(&bank, "item-a", until, until, None, "agent")
+        });
+        assert_eq!(step, "invalidate begin");
+    });
 }

@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - Coverage for the erased-endpoint refusal in `put_assoc_edge_tx`
+//! - The write lock of the edge write
 //!
 //! ## Does not own
 //! - The other edge behaviors (`assoc_edge_tests`)
@@ -20,6 +21,7 @@ use crate::dek::{DekProvider, LocalDevKms};
 use crate::model::{AssocEdgeRecord, AssocKind};
 use crate::sqlite::SqliteStore;
 use crate::store::Store;
+use crate::subject_slot::subject_slot_fixtures::{on_sqlite, refused_step};
 use clio_types::{EpistemicKind, ErrorCode, ItemKind, MemoryItem, SemanticCategory};
 use std::sync::Arc;
 
@@ -202,4 +204,15 @@ fn sqlite_edge_lifecycle_and_refusals() {
             .expect("read")
             .is_none()
     );
+}
+
+#[test]
+fn an_edge_write_takes_the_write_lock_before_it_reads() {
+    on_sqlite(|open| {
+        let (store, other) = (open(), open());
+        let step = refused_step(&store, &other, || {
+            store.put_assoc_edge(&edge("e-lock", "bank", "a", "b"))
+        });
+        assert_eq!(step, "assoc edge begin");
+    });
 }

@@ -32,6 +32,7 @@ use crate::dek::{DekProvider, LocalDevKms};
 use crate::erase_test_support::local_kms;
 use crate::local_events::{LocalEventIntent, LocalEventState, LocalEventStore, LocalEventView};
 use crate::sqlite::SqliteStore;
+use crate::subject_slot::subject_slot_fixtures::{on_sqlite, refused_step};
 use clio_types::{AmError, ErrorCode};
 use std::sync::Arc;
 
@@ -102,6 +103,17 @@ fn a_repeated_action_id_refuses_the_intent() {
     assert_eq!(err.code, ErrorCode::InvalidArgument);
     let events = store.list_events().expect("list events");
     assert_eq!(events.len(), 1, "no row added");
+}
+
+#[test]
+fn an_intent_takes_the_write_lock_before_it_reads() {
+    on_sqlite(|open| {
+        let (store, other) = (open(), open());
+        let step = refused_step(&store, &other, || {
+            store.record_intent(&intent("act-lock", "2026-01-01T00:00:00Z"))
+        });
+        assert_eq!(step, "local event begin");
+    });
 }
 
 /// An intent missing a required field is refused before any write.
