@@ -26,7 +26,8 @@
 //! ordering should require `sqlite_erase`.
 
 use crate::compliance_store::PurgedTriples;
-use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, CopyOwner};
+use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, CopyOwner, HOLDS_MARK, lookup_mark};
+use crate::dek::DekProvider;
 use crate::erase_sync_copies::{CopyBanks, SyncErasure, UNKNOWN_JOURNAL, owner_unknown};
 use crate::migrate::IntoAmError;
 use crate::push_watermark::without_entity;
@@ -204,6 +205,26 @@ fn purge_push_watermarks(tx: &rusqlite::Transaction<'_>, banks: &CopyBanks) -> R
     Ok(())
 }
 
+/// The erasure of `subject_id` before it destroyed a record, with the mark of the
+/// copies that hold the subject as a text name.
+///
+/// # Errors
+/// Storage failures, or a key store that lost the key of a stored mark.
+pub(crate) fn sync_erasure(
+    conn: &rusqlite::Connection,
+    kms: &dyn DekProvider,
+    subject_id: &str,
+) -> Result<SyncErasure, AmError> {
+    let holds_mark = || {
+        conn.query_row(HOLDS_MARK, [], |row| row.get(0))
+            .am("stored mark read")
+    };
+    Ok(SyncErasure {
+        text_mark: lookup_mark(kms, subject_id, holds_mark)?,
+        ..SyncErasure::new(subject_id)
+    })
+}
+
 /// The banks among `banks` with a sync copy that is the subject's: a dead letter
 /// whose plaintext content the subject owns, or a copy whose recorded owner is
 /// the subject. Such a copy is erasable content even when the subject has no
@@ -212,10 +233,11 @@ fn purge_push_watermarks(tx: &rusqlite::Transaction<'_>, banks: &CopyBanks) -> R
 /// row.
 pub(crate) fn owned_copy_banks(
     conn: &rusqlite::Connection,
+    kms: &dyn DekProvider,
     banks: &CopyBanks,
     subject_id: &str,
 ) -> Result<BTreeSet<String>, AmError> {
-    let erasure = SyncErasure::new(subject_id);
+    let erasure = sync_erasure(conn, kms, subject_id)?;
     let owned_by = erasure.owner_match();
     let journal = owned_journal_rows(conn, banks)?
         .into_iter()

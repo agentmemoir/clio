@@ -38,7 +38,7 @@ use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::postgres_erase::persona_purge::bank_has_persona_context;
 use crate::postgres_erase::retry_aborted;
-use crate::postgres_erase::triple_purge::owned_copy_banks;
+use crate::postgres_erase::triple_purge::{owned_copy_banks, sync_erasure};
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::postgres_subject_slot::slot_in_use_postgres;
 use crate::sealed_copies::{blank_postgres, sealed_copy_banks_postgres};
@@ -123,7 +123,7 @@ impl ErasureSlot {
         banks: Option<&[String]>,
     ) -> Result<(), AmError> {
         if let Some(banks) = banks {
-            let mut held = holders(client, subject_id)?;
+            let mut held = holders(client, kms, subject_id)?;
             held.retain(|holder| holder.slot == self.slot);
             require_covered(banks, &held)?;
         }
@@ -149,7 +149,7 @@ impl ErasureSlot {
             || holders.iter().any(|bank| bank == bank_id)
             || (with_persona && bank_has_persona_context(tx, bank_id)?)
             || kms.dek_held(&self.slot)?
-            || !owned_copy_banks(tx, &own_copies, subject_id)?.is_empty()
+            || !owned_copy_banks(tx, kms, &own_copies, subject_id)?.is_empty()
             || !sealed_copy_banks_postgres(tx, &self.slot)?.is_empty()
         {
             return Ok(());
@@ -280,13 +280,14 @@ fn shared_copy_banks(
 /// of that slot blanks one of its sync copies.
 fn holders(
     client: &mut impl GenericClient,
+    kms: &dyn DekProvider,
     subject_id: &str,
 ) -> Result<Vec<SubjectBankSlot>, AmError> {
     let mut held: BTreeSet<_> = bank_slots(client, &HOLDING_TABLES, subject_id)?
         .into_iter()
         .collect();
     let covered = shared_copy_banks(client, subject_id)?;
-    let owned = owned_copy_banks(client, &covered, subject_id)?;
+    let owned = owned_copy_banks(client, kms, &covered, subject_id)?;
     held.extend(
         sealed_copy_banks_postgres(client, subject_id)?
             .into_iter()
@@ -315,7 +316,7 @@ pub(crate) fn close_shared(
     let (key, own) = retry_aborted(|| {
         let mut tx = client.transaction().am("erase close begin")?;
         lock_subject_write_tx(&mut tx, subject_id)?;
-        require_covered(banks, &holders(&mut tx, subject_id)?)?;
+        require_covered(banks, &holders(&mut tx, kms, subject_id)?)?;
         let own = bank_slots(&mut tx, &OWN_KEYS, subject_id)?;
         let key = ErasureSlot::named(&mut tx, subject_id, subject_id.to_owned())?;
         require_sealing_key_store(kms, subject_id, key.key_exists && !key.already_shredded)?;
@@ -343,8 +344,9 @@ impl PostgresStore {
     ) -> Result<ErasurePlan, AmError> {
         self.with_client(|client| {
             let own = bank_slots(client, &OWN_KEYS, subject_id)?;
-            let held = holders(client, subject_id)?;
+            let held = holders(client, self.kms.as_ref(), subject_id)?;
             let mut plan = plan(bank_id, subject_id, banks, &held, &own)?;
+            plan.text_mark = sync_erasure(client, self.kms.as_ref(), subject_id)?.text_mark;
             if plan.close_shared {
                 let shared = ErasureSlot::named(client, subject_id, subject_id.to_owned())?;
                 plan.shared_destroyed = self.kms.dek_destroyed(subject_id)?;
@@ -379,12 +381,15 @@ impl BankScopeStore for PostgresStore {
     fn subject_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError> {
         self.with_client(|client| {
             let slot = slot_in_use_postgres(client, bank_id, subject_id)?;
-            Ok(banks_under(holders(client, subject_id)?, &slot))
+            Ok(banks_under(
+                holders(client, self.kms.as_ref(), subject_id)?,
+                &slot,
+            ))
         })
     }
 
     fn subject_bank_slots(&self, subject_id: &str) -> Result<Vec<SubjectBankSlot>, AmError> {
-        self.with_client(|client| holders(client, subject_id))
+        self.with_client(|client| holders(client, self.kms.as_ref(), subject_id))
     }
 }
 

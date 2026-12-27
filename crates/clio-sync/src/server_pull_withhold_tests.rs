@@ -278,6 +278,7 @@ fn a_withheld_row_keeps_its_owner_in_the_dead_letter() {
     rows[0].copy_owner = Some(clio_store::CopyOwner {
         subjects: vec!["s1".into()],
         items: Vec::new(),
+        ..clio_store::CopyOwner::default()
     });
     assemble_page(store.as_ref(), kms.as_ref(), &rows, 0).expect("assemble");
     let open = store

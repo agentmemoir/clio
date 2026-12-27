@@ -23,7 +23,9 @@
 
 use super::super::restore_authority_sqlite::{DEAD_LETTER_TABLE, JOURNAL_TABLE, OWNER_COLUMN};
 use super::super::restore_authority_test_support::Scratch;
-use super::restore_authority_slots_tests::{Contents, OF_A, OF_B, SHARED_IN_B, assert_verdicts};
+use super::restore_authority_slots_tests::{
+    Contents, OF_A, OF_B, SHARED_IN_A, SHARED_IN_B, assert_verdicts,
+};
 use super::sealed_slot;
 use clio_compliance::AuthorityRefusal;
 
@@ -81,11 +83,45 @@ fn sealed_content_alone_counts_for_the_pair_its_slot_names() {
         let contents = Contents {
             keyless: true,
             slot_table: None,
-            sealed_alone: Some((table, "a")),
+            sealed_alone: Some((table, "a", false)),
             ..Contents::default()
         };
         let refused = Err(AuthorityRefusal::UnprovenReference);
         assert_verdicts(contents, &[(OF_A, refused), (OF_B, Ok(()))]);
+    }
+}
+
+/// A denial of the shared slot reaches all content under that slot, also in a bank
+/// the denial does not list. That holds for a table without a subject column, and
+/// for an item of a bank that got a slot of its own later.
+#[test]
+fn a_denial_of_the_shared_slot_reaches_sealed_content_of_a_bank_it_does_not_list() {
+    let keyless = Contents {
+        keyless: true,
+        ..Contents::default()
+    };
+    let alone = |table| Contents {
+        slot_table: None,
+        sealed_alone: Some((table, "a", true)),
+        ..keyless
+    };
+    let moved = Contents {
+        items: &["a"],
+        rows: &["a"],
+        sealed_shared: &["a"],
+        ..keyless
+    };
+    let refused = Err(AuthorityRefusal::UnprovenReference);
+    for contents in [alone("sync_mutations"), alone("triples"), moved] {
+        assert_verdicts(
+            contents,
+            &[
+                (OF_A, refused),
+                (SHARED_IN_A, refused),
+                (SHARED_IN_B, refused),
+                (OF_B, Ok(())),
+            ],
+        );
     }
 }
 

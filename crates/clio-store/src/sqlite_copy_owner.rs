@@ -121,7 +121,7 @@ impl CopyOwnerStore for SqliteStore {
             let tx = begin_subject_write(conn, "copy owner begin")?;
             for copy in copies {
                 let mut erased = false;
-                for subject in &copy.owner.subjects {
+                for subject in copy.owner.names() {
                     erased = erased || subject_is_shredded_sqlite(&tx, &copy.bank_id, subject)?;
                 }
                 if erased {
@@ -132,7 +132,11 @@ impl CopyOwnerStore for SqliteStore {
                 } else {
                     tx.execute(
                         &format!("{set_owner} ?3 {row} AND {needs_owner}"),
-                        params![copy.bank_id, copy.sync_mutation_id, copy.owner.encode()],
+                        params![
+                            copy.bank_id,
+                            copy.sync_mutation_id,
+                            copy.owner.encode(self.kms().as_ref())?
+                        ],
                     )
                 }
                 .am("copy owner write")?;
@@ -176,9 +180,14 @@ impl CopyOwnerStore for SqliteStore {
         let sql = table.settle(owner.is_some());
         self.with_conn(|conn| {
             match owner {
-                Some(owner) => {
-                    conn.execute(&sql, params![owner.encode(), bank_id, sync_mutation_id])
-                }
+                Some(owner) => conn.execute(
+                    &sql,
+                    params![
+                        owner.encode(self.kms().as_ref())?,
+                        bank_id,
+                        sync_mutation_id
+                    ],
+                ),
                 None => conn.execute(&sql, params![bank_id, sync_mutation_id]),
             }
             .am("belief copy settle")

@@ -17,8 +17,9 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::{CopyOwner, CopyTable};
+use super::{CopyOwner, CopyTable, lookup_mark};
 use crate::embedding_space::embedding_space_pg_space_tests::base_url;
+use crate::erase_test_support::local_kms;
 use crate::migrate::IntoAmError;
 use crate::pg_scoped_schema::ScopedSchema;
 use crate::sqlite::SqliteStore;
@@ -28,16 +29,55 @@ fn an_owner_survives_its_column_and_an_unreadable_one_is_unknown() {
     let owner = CopyOwner {
         subjects: vec!["s\"1".into()],
         items: vec!["i-1".into(), "i-2".into()],
+        text_name: None,
     };
-    assert_eq!(CopyOwner::decode(Some(&owner.encode())), Some(owner));
+    let kms = local_kms();
+    let stored = |owner: &CopyOwner| owner.encode(kms.as_ref()).expect("encode");
+    assert_eq!(CopyOwner::decode(Some(&stored(&owner))), Some(owner));
     assert_eq!(
-        CopyOwner::decode(Some(&CopyOwner::default().encode())),
+        CopyOwner::decode(Some(&stored(&CopyOwner::default()))),
         Some(CopyOwner::default()),
         "a copy of no one is not a copy of unknown owner"
     );
     for unknown in [None, Some(""), Some("{}"), Some(r#"["s1"]"#)] {
         assert_eq!(CopyOwner::decode(unknown), None, "{unknown:?}");
     }
+}
+
+/// The column holds a text name as a mark that only the key store of the bank can
+/// compute, and a lookup finds the copy by that mark.
+#[test]
+fn the_column_holds_a_text_name_only_as_a_keyed_mark() {
+    let name = "belief:the user likes tea";
+    let owner = CopyOwner {
+        subjects: vec!["belief:b-1".into()],
+        items: Vec::new(),
+        text_name: Some(name.into()),
+    };
+    let [first, second] = [local_kms(), local_kms()].map(|kms| {
+        let column = owner.encode(kms.as_ref()).expect("encode");
+        assert!(!column.contains("tea"), "{column}");
+        let stored = CopyOwner::decode(Some(&column)).expect("an owner");
+        let mark = lookup_mark(kms.as_ref(), name, || panic!("the key is there"))
+            .expect("lookup")
+            .expect("a mark");
+        assert!(stored.subjects.contains(&mark), "{column}");
+        assert!(stored.subjects.contains(&"belief:b-1".into()), "{column}");
+        mark
+    });
+    assert_ne!(first, second, "another key store gives another mark");
+}
+
+/// A lookup without the key passes only while no copy carries a mark, and it
+/// creates no key.
+#[test]
+fn a_lookup_without_the_key_creates_none_and_passes_over_no_mark() {
+    let kms = local_kms();
+    let lookup = |subject: &str, marked: bool| lookup_mark(kms.as_ref(), subject, || Ok(marked));
+    assert_eq!(lookup("belief:text", false).expect("no copy"), None);
+    assert_eq!(lookup("s-1", true).expect("not a text name"), None);
+    lookup("belief:text", true).expect_err("a marked copy needs the key");
+    kms.blind_index_key().expect_err("no key was created");
 }
 
 /// The column of each [`CopyTable`] that holds a stored payload. The erasure

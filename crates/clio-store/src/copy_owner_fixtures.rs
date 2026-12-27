@@ -37,6 +37,7 @@ pub(crate) fn owned_by(subject: &str) -> CopyOwner {
     CopyOwner {
         subjects: vec![subject.to_owned()],
         items: Vec::new(),
+        ..CopyOwner::default()
     }
 }
 
@@ -146,6 +147,7 @@ pub(crate) fn an_erasure_takes_owned_and_unknown_copies(
     let of_item = Some(CopyOwner {
         subjects: Vec::new(),
         items: vec![item],
+        ..CopyOwner::default()
     });
     let no_one = Some(CopyOwner::default());
     let other = Some(owned_by("another-subject"));

@@ -38,6 +38,10 @@ pub struct ErasurePlan {
     pub close_shared: bool,
     /// Whether an erasure of every slot finds the shared key destroyed already.
     pub shared_destroyed: bool,
+    /// The mark a sync copy that holds the subject as the text name of a belief
+    /// records ([`crate::CopyOwner::text_name`]). A denial of the subject names it too,
+    /// because an archive of such a copy holds nothing else of the name.
+    pub text_mark: Option<String>,
 }
 
 /// The key slot one step of a request erases.
@@ -60,6 +64,7 @@ impl ErasurePlan {
             }],
             close_shared: false,
             shared_destroyed: false,
+            text_mark: None,
         }
     }
 }
