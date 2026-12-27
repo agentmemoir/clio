@@ -43,30 +43,48 @@ use serde_json::Value;
 /// How many stored copies one pass reads and records in one transaction.
 const OWNER_BATCH: usize = 200;
 
-/// Whether a copy of `change`, for which this node found `owner`, must keep no
-/// content because no one can attribute it any more. A node that cannot open the
-/// change does not decide that.
+/// Whether a copy of `change` in `bank_id`, for which this node found `owner`,
+/// must keep no content: no one can attribute it any more, or it holds the erased
+/// name of a belief. A node that cannot open the change does not decide that.
 ///
 /// # Errors
 /// Storage failures.
-pub(crate) fn unattributable_change(
+pub(crate) fn keeps_no_content(
     sync: &dyn SyncStore,
+    bank_id: &str,
     change: &SyncMutation,
     owner: Option<&CopyOwner>,
 ) -> Result<bool, AmError> {
-    Ok(matches!(change.content, SyncContent::Plain(_))
-        && unattributable(sync, &change.entity_kind, owner)?)
+    let SyncContent::Plain(content) = &change.content else {
+        return Ok(false);
+    };
+    let kind = &change.entity_kind;
+    Ok(opened_keeps_none(sync, bank_id, kind, content, owner)?
+        || (bank_id != change.bank && erased_text_name(sync, &change.bank, content)?))
 }
 
-/// The rule of [`unattributable_change`] for a change this node has opened: a
-/// triple close whose sender named no subject and that found no owner, in a store
-/// that records an erasure. The erasure may be what removed the triple.
-fn unattributable(
+/// The rule of [`keeps_no_content`] for the opened `content` of a change. A
+/// triple close whose sender named no subject and that found no owner keeps none
+/// in a store that records an erasure: the erasure may be what removed the triple.
+fn opened_keeps_none(
     sync: &dyn SyncStore,
+    bank_id: &str,
     kind: &str,
+    content: &Value,
     owner: Option<&CopyOwner>,
 ) -> Result<bool, AmError> {
-    Ok(owner.is_none() && kind == ENTITY_KIND_TRIPLE && sync.records_erasure()?)
+    Ok(
+        (owner.is_none() && kind == ENTITY_KIND_TRIPLE && sync.records_erasure()?)
+            || erased_text_name(sync, bank_id, content)?,
+    )
+}
+
+/// Whether a belief payload names a `belief:<proposition>` subject that
+/// `bank_id` erased. The owner of the copy is the keyed form alone, because the
+/// text form would put the proposition beside it.
+fn erased_text_name(sync: &dyn SyncStore, bank_id: &str, content: &Value) -> Result<bool, AmError> {
+    clio_store::generated_text_subject(content)
+        .map_or(Ok(false), |text| sync.subject_is_shredded(bank_id, text))
 }
 
 /// Who one change belongs to when `bank_id` keeps the copy, or `None` when this
@@ -231,7 +249,8 @@ pub(crate) fn record_copy_owners(
                     &row.entity_id,
                     &content,
                 )?;
-                if unattributable(sync, &row.entity_kind, owner.as_ref())? {
+                let owned_by = owner.as_ref();
+                if opened_keeps_none(sync, &row.bank_id, &row.entity_kind, &content, owned_by)? {
                     sync.blank_unowned_copy(
                         CopyTable::Journal,
                         &row.bank_id,
@@ -255,7 +274,11 @@ pub(crate) fn record_copy_owners(
                 match opened_content(&m, keys) {
                     Some(content) => {
                         let owner = change_owner(sync, &row.bank_id, &m, &content)?;
-                        let blank = unattributable(sync, &m.entity_kind, owner.as_ref())?;
+                        let opened = SyncMutation {
+                            content: SyncContent::Plain(content),
+                            ..m
+                        };
+                        let blank = keeps_no_content(sync, &row.bank_id, &opened, owner.as_ref())?;
                         (owner, blank)
                     }
                     None => (None, false),
@@ -322,6 +345,10 @@ mod copy_owner_close_tests;
 #[cfg(test)]
 #[path = "copy_owner_erase_tests.rs"]
 mod copy_owner_erase_tests;
+
+#[cfg(test)]
+#[path = "copy_owner_erased_name_tests.rs"]
+mod copy_owner_erased_name_tests;
 
 #[cfg(test)]
 #[path = "copy_owner_tests.rs"]

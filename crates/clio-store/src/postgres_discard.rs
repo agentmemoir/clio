@@ -20,6 +20,8 @@
 //! Changes to Postgres discard SQL should normally require changes here.
 //! Changes to SQLite discard SQL should not require changes here.
 
+use crate::erase_notes::ERASED_NOTE;
+use crate::erased_item_note::item_is_erased_postgres;
 use crate::migrate::{IntoAmError, now_iso8601};
 use crate::model::ItemIdentity;
 use crate::postgres::PostgresStore;
@@ -76,7 +78,6 @@ impl PostgresStore {
         // The canonical form, because `updated_at` and `discarded_at` are both
         // compared as text by the items change feed and the inspect filter.
         let ts = now_iso8601();
-        let detail = serde_json::json!({ "reason": reason }).to_string();
         self.with_client(|client| {
             let mut tx = client.transaction().am("discard begin")?;
             let row = tx
@@ -102,6 +103,12 @@ impl PostgresStore {
                 ));
             }
             crate::postgres_distilled_cascade::lock_cascade_subjects_tx(&mut tx, bank_id, item_id)?;
+            let reason = if item_is_erased_postgres(&mut tx, bank_id, item_id)? {
+                ERASED_NOTE
+            } else {
+                reason
+            };
+            let detail = serde_json::json!({ "reason": reason }).to_string();
             let n = tx
                 .execute(
                     "UPDATE items SET discarded_at = $1, discard_reason = $2, updated_at = $3

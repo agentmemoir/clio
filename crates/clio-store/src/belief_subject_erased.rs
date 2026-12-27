@@ -11,6 +11,7 @@
 //! - Finding those subjects, and dropping their beliefs and key rows, for
 //!   SQLite and Postgres
 //! - Destroying the keyed subject of each dropped belief
+//! - Having the notes about those beliefs cleared
 //!
 //! ## Does not own
 //! - The move of a live generated subject, and the moved mark
@@ -31,14 +32,18 @@
 
 use crate::belief_subject::{PREFIX, mark, unnamed};
 use crate::dek::DekProvider;
+use crate::erase_sync_copies::CopyBanks;
 use crate::migrate::IntoAmError;
+use crate::sqlite_erase_notes::purge_lost_belief_notes;
 use clio_types::AmError;
 
 /// Key rows of erased subjects that can name a proposition. A belief id starts
-/// with `bel-`, so the keyed form is not listed.
+/// with `bel-`, so the keyed form is not listed. A proposition can start so too:
+/// its subject is listed while a belief of another id is stored under it.
 const SCAN_ERASED: &str = "SELECT subject_id FROM subject_keys \
      WHERE shredded_at IS NOT NULL AND substr(subject_id, 1, 7) = 'belief:' \
-     AND substr(subject_id, 8, 4) <> 'bel-'";
+     AND (substr(subject_id, 8, 4) <> 'bel-' OR EXISTS (SELECT 1 FROM beliefs b \
+     WHERE b.subject_id = subject_keys.subject_id AND b.subject_id <> 'belief:' || b.id))";
 
 /// The beliefs an erased subject left behind. A bank with a live key row of
 /// its own for the subject is left out: that row decides for its beliefs.
@@ -122,6 +127,8 @@ pub(crate) fn drop_erased_sqlite(
         for sql in purge("?1").iter().chain([&last]) {
             tx.execute(sql, [&subject]).am("erased subject drop")?;
         }
+        // No repeat of the erasure finds the subject once its key row is gone.
+        purge_lost_belief_notes(tx, &CopyBanks::All)?;
     }
     Ok(())
 }
@@ -168,6 +175,7 @@ pub(crate) fn drop_erased_postgres(
         for sql in purge("$1").iter().chain([&last]) {
             tx.execute(sql, &[subject]).am("erased subject drop")?;
         }
+        crate::postgres_erase::note_purge::purge_lost_belief_notes(tx, &CopyBanks::All)?;
     }
     Ok(())
 }

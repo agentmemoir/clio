@@ -35,7 +35,7 @@
 use crate::apply::apply_freshness::writer_stamp_epoch;
 use crate::apply::{ApplyEngine, ApplyOutcome};
 use crate::clock::now_utc;
-use crate::copy_owner::{copy_owner, unattributable_change};
+use crate::copy_owner::{copy_owner, keeps_no_content};
 use crate::protocol::{
     REASON_ERASED_SUBJECT, REASON_MALFORMED_STAMP, REASON_STALE_ENVELOPE, SyncMutation,
     reason_code_for,
@@ -125,7 +125,7 @@ fn open_row(
     };
     let banks = [bank_id, m.bank.as_str()];
     // A refused push holds no content, so it keeps its own marker.
-    let envelope = if !refused_push && unattributable_change(engine.sync, m, owner.as_ref())? {
+    let envelope = if !refused_push && keeps_no_content(engine.sync, bank_id, m, owner.as_ref())? {
         ERASED_ENVELOPE
     } else {
         kept_envelope(

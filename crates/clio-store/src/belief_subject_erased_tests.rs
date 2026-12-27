@@ -20,7 +20,7 @@ use crate::belief_store::belief_store_belief_tests::mk_belief;
 use crate::belief_subject::belief_subject_slot_tests::{generated, released_belief};
 use crate::compliance_store::ComplianceStore;
 use crate::dek::{DekProvider, LocalDevKms};
-use crate::erase_test_support::spec;
+use crate::erase_test_support::{as_released, spec};
 use crate::postgres::PostgresStore;
 use crate::postgres_subject_slot::postgres_subject_slot_tests::on_postgres;
 use crate::sqlite::SqliteStore;
@@ -171,4 +171,44 @@ fn an_erased_shared_key_leaves_the_beliefs_of_a_bank_with_its_own() {
 #[test]
 fn postgres_an_erased_shared_key_leaves_the_beliefs_of_a_bank_with_its_own() {
     on_postgres(|open| an_own_key_keeps_its_beliefs(open));
+}
+
+/// A belief an earlier erasure left goes at the open, and so does the reason of
+/// its correction. A proposition can start like a belief id.
+fn a_left_belief_goes_with_its_notes<S: SlotStore>(open: &dyn Fn() -> S) {
+    for start in ["likes tea", "bel-canto"] {
+        let bank = unique("b-left");
+        let mut belief = generated(&bank);
+        belief.proposition = unique(start);
+        belief.subject_id = format!("belief:{}", belief.proposition);
+        let store = open();
+        released_belief(&store, &belief);
+        store
+            .correct_context(&bank, &belief.id, "corrected")
+            .unwrap();
+        store.sql(&as_released(&belief.subject_id));
+        shred_shared_key(&store, &belief.subject_id);
+        store.keys().destroy_dek(&belief.subject_id).unwrap();
+        drop(store);
+
+        let store = open();
+        let ids = store.strings("SELECT id FROM beliefs WHERE bank_id = $1", &bank);
+        assert_eq!(ids, NO_REFS, "{start}");
+        let details = "SELECT detail_json FROM audit_events
+             WHERE bank_id = $1 AND operation = 'correct'";
+        let details = store.strings(details, &bank);
+        assert_eq!(details.len(), 1, "{start}");
+        assert!(details[0].contains("[erased]"), "{start}: {details:?}");
+        assert!(!details[0].contains("a better value"), "{details:?}");
+    }
+}
+
+#[test]
+fn a_left_belief_goes_with_its_notes_at_open() {
+    on_sqlite(|open| a_left_belief_goes_with_its_notes(open));
+}
+
+#[test]
+fn postgres_a_left_belief_goes_with_its_notes_at_open() {
+    on_postgres(|open| a_left_belief_goes_with_its_notes(open));
 }

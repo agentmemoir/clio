@@ -366,8 +366,8 @@ openssl dgst -sha256 -verify "$D/key.pem" -signature "$D/checksums.txt.sig" "$D/
 
 | ID | Kind | What must hold | Answer from |
 |---|---|---|---|
-| ERA-01 | Test | In SQLite an erasure removes the rows, notes, facts, copies and derived rows of the subject, then its key. | `sqlite_erase_tests`, `sqlite_erase_notes_tests`, `sqlite_erase_slot_tests`, `sqlite_erase_slot_copies_tests`, `sqlite_erase_subject_copies_tests`, `sqlite_erase_triples_tests`, `sqlite_erase_triples_seal_erase_tests`, `sqlite_erase_fan_out_tests`, `sqlite_erase_purge_tests` |
-| ERA-02 | Test | In Postgres it does the same. | `postgres_erase_tests`, `postgres_erase/slot_tests`, `postgres_erase/note_purge_tests`, `postgres_erase_records_tests`, `postgres_erase_retry_tests` |
+| ERA-01 | Test | In SQLite an erasure removes the rows, notes, facts, copies and derived rows of the subject, then its key. | `sqlite_erase_tests`, `sqlite_erase_notes_tests`, `erase_notes_repeat_tests`, `erased_item_note_tests`, `sqlite_erase_slot_tests`, `sqlite_erase_slot_copies_tests`, `sqlite_erase_subject_copies_tests`, `sqlite_erase_triples_tests`, `sqlite_erase_triples_seal_erase_tests`, `sqlite_erase_fan_out_tests`, `sqlite_erase_purge_tests` |
+| ERA-02 | Test | In Postgres it does the same. | `postgres_erase_tests`, `postgres_erase/slot_tests`, `postgres_erase/note_purge_tests`, `erase_notes_repeat_tests`, `erased_item_note_tests`, `postgres_erase_records_tests`, `postgres_erase_retry_tests` |
 | ERA-03 | Test | A crash in the middle leaves an erasure that can only finish. | `erase_crash_window_tests`, `postgres_erase_crash_window_tests` |
 | ERA-04 | Test | A table that nobody classified counts as user data, and every table that holds a payload is known to the erasure. | `derived_tables_tests`, `clio-store/copy_owner_tests` |
 | ERA-05 | Review | For each table of search `tables` that can hold data about a subject, does an erase statement or the loss of its key reach it, in SQLite and in Postgres? One `file:line` for each table and backend. | Search `tables`; `crates/clio-store/src/sqlite_erase.rs`, `crates/clio-store/src/postgres_erase.rs`, `crates/clio-store/src/derived_tables.rs` |

@@ -20,6 +20,7 @@
 //! Changes to the association formula should not require changes here.
 
 use crate::assoc::{canonical_pair, coactivation_id};
+use crate::erased_item_note::{detail_without_notes, item_is_erased_postgres};
 use crate::migrate::{IntoAmError, now_iso};
 use crate::model::{AssocEdgeRecord, AssocKind};
 use crate::postgres::PostgresStore;
@@ -347,9 +348,13 @@ pub(crate) fn record_audit_event_tx(
             "audit event requires bank, operation, and actor",
         ));
     }
+    let detail = match item_id {
+        Some(item) if item_is_erased_postgres(tx, bank_id, item)? => detail_without_notes(detail),
+        _ => detail.clone(),
+    }
+    .to_string();
     let ts = now_iso();
     let id = format!("audit-{operation}-{ts}-{}", rand::random::<u32>());
-    let detail = detail.to_string();
     tx.execute(
         "INSERT INTO audit_events (
             id, bank_id, operation, item_id, actor, detail_json, created_at

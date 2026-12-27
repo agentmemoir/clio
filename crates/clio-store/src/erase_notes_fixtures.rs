@@ -158,7 +158,7 @@ fn import_links(
 }
 
 /// Every note one item can carry, ending with its discard.
-fn annotate<S: Store + HygieneStore>(s: &S, bank: &str, item: &str, text: &str) {
+pub(crate) fn annotate<S: Store + HygieneStore>(s: &S, bank: &str, item: &str, text: &str) {
     s.set_hygiene_flag(bank, item, Some(text), "agent", AT)
         .expect("flag");
     s.insert_hygiene_log(&HygieneLogEntry {

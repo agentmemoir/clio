@@ -30,13 +30,12 @@
 
 use crate::assoc::explicit_id;
 use crate::distilled_unit::{DistilledUnitRecord, HUB_DISTILL_EDGE_RELATIONSHIP};
+use crate::erased_item_note::item_is_erased_sqlite;
 use crate::migrate::{IntoAmError, now_iso};
 use crate::model::{AssocEdgeRecord, AssocKind};
 use crate::postgres_assoc::endpoint_subjects;
 use crate::postgres_subject_slot::{lock_subject_writes_tx, subject_is_shredded_postgres_tx};
-use crate::subject_slot::subject_is_shredded_sqlite;
 use clio_types::{AmError, ErrorCode};
-use rusqlite::OptionalExtension;
 use std::collections::BTreeSet;
 
 /// Advisory-lock label of the unit writes of one bank: shared by the writes,
@@ -100,23 +99,7 @@ pub(crate) fn cite_sources_sqlite(
     record: &DistilledUnitRecord,
 ) -> Result<(), AmError> {
     for id in read_ids(record) {
-        let row: Option<SourceRow> = tx
-            .query_row(
-                "SELECT subject_id, COALESCE(content_ciphertext, '') = '' FROM items
-                 WHERE id = ?1 AND bank_id = ?2",
-                [&id, &record.bank_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
-            .am("distilled source lookup")?;
-        let Some((subject, purged)) = row else {
-            continue;
-        };
-        let erased = match subject {
-            Some(subject) => subject_is_shredded_sqlite(tx, &record.bank_id, &subject)?,
-            None => false,
-        };
-        if purged || erased {
+        if item_is_erased_sqlite(tx, &record.bank_id, &id)? {
             return Err(erased_source_err());
         }
     }

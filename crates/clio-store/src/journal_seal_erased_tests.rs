@@ -23,6 +23,7 @@ use crate::postgres_subject_slot::postgres_subject_slot_tests::on_postgres;
 use crate::subject_slot::subject_slot_fixtures::{
     SlotStore, give_own_key, on_sqlite, shred_own_key, shred_shared_key,
 };
+use crate::sync_store::{DeadLetterStatus, SyncDeadLetterRow};
 use crate::test_unique::unique;
 use clio_types::{BeliefObject, ErrorCode};
 use serde_json::{Value, json};
@@ -135,6 +136,64 @@ where
             assert!(store.get_belief(&bank, &belief.id).unwrap().is_none());
         }
     }
+}
+
+/// A row an earlier build moved to the keyed slot of a belief whose text name was
+/// erased, in the journal and in a dead letter. The row of another belief stays.
+fn a_moved_row_of_an_erased_name_is_blanked<S: SlotStore>(open: &dyn Fn() -> S) {
+    for destroyed in [false, true] {
+        let bank = unique("b-moved");
+        let [gone, kept] = [(); 2].map(|()| generated(&bank));
+        let [gone_id, kept_id] = ["m-gone", "m-kept"].map(unique);
+        let store = open();
+        for (id, belief) in [(&gone_id, &gone), (&kept_id, &kept)] {
+            let slot = format!("belief:{}", belief.id);
+            append(&store, &bank, id, &slot, &payload_of(belief));
+            store
+                .dead_letter_open(&SyncDeadLetterRow {
+                    sync_mutation_id: id.clone(),
+                    bank_id: bank.clone(),
+                    reason_code: "malformed".into(),
+                    detail: "refused".into(),
+                    envelope_json: sealed_of(&store, id),
+                    status: DeadLetterStatus::Open,
+                    first_seen: "2026-09-10T00:00:00Z".into(),
+                    last_error: None,
+                    updated_at: None,
+                    copy_owner: None,
+                })
+                .unwrap();
+        }
+        store.keys().ensure_dek(&gone.subject_id).unwrap();
+        shred_shared_key(&store, &gone.subject_id);
+        if destroyed {
+            store.keys().destroy_dek(&gone.subject_id).unwrap();
+        }
+        let before = sealed_of(&store, &kept_id);
+        drop(store);
+
+        let store = open();
+        let letter = |id: &str| {
+            let query = "SELECT envelope_json FROM sync_dead_letter WHERE sync_mutation_id = $1";
+            store.strings(query, id).remove(0)
+        };
+        for stored in [sealed_of(&store, &gone_id), letter(&gone_id)] {
+            assert_eq!(stored, ERASED_SYNC_PAYLOAD, "key destroyed: {destroyed}");
+        }
+        for stored in [sealed_of(&store, &kept_id), letter(&kept_id)] {
+            assert_eq!(stored, before, "key destroyed: {destroyed}");
+        }
+    }
+}
+
+#[test]
+fn a_moved_row_of_an_erased_name_is_blanked_at_open() {
+    on_sqlite(|open| a_moved_row_of_an_erased_name_is_blanked(open));
+}
+
+#[test]
+fn postgres_a_moved_row_of_an_erased_name_is_blanked_at_open() {
+    on_postgres(|open| a_moved_row_of_an_erased_name_is_blanked(open));
 }
 
 #[test]
