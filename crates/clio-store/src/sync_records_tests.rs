@@ -59,7 +59,7 @@ fn a_journal_append_keeps_the_owner_of_the_first_delivery() {
 
     assert_eq!(
         column(&store, &owned.sync_mutation_id),
-        Some(owned_by("first").encode())
+        owned_by("first").encode(store.kms().as_ref()).ok()
     );
     assert_eq!(column(&store, &unknown.sync_mutation_id), None);
 }

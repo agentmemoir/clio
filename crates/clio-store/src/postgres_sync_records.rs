@@ -46,7 +46,7 @@ pub(crate) fn journal_append_pg(
     store: &PostgresStore,
     row: &crate::sync_store::SyncJournalRow,
 ) -> Result<crate::sync_store::JournalAppendOutcome, AmError> {
-    use crate::copy_owner::CopyOwner;
+    use crate::copy_owner::encoded;
     use crate::sync_store::JournalAppendOutcome;
     store.with_client(|client| {
         let mut tx = client.transaction().am("sync journal begin")?;
@@ -91,7 +91,7 @@ pub(crate) fn journal_append_pg(
                 &encrypted,
                 &row.admission_receipt,
                 &row.created_at,
-                &row.copy_owner.as_ref().map(CopyOwner::encode),
+                &encoded(row.copy_owner.as_ref(), store.kms().as_ref())?,
             ],
         )
         .am("sync journal insert")?;

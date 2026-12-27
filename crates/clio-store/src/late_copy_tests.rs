@@ -22,6 +22,7 @@
 
 use crate::ERASED_SYNC_PAYLOAD;
 use crate::bank_slot::subject_bank_slot;
+use crate::copy_owner::CopyOwner;
 use crate::copy_owner_fixtures::{dead_letter, journal, journal_blanked, letter_blanked, owned_by};
 use crate::dek::{CiphertextEnvelope, composite_row_id};
 use crate::erase_test_support::{memory_item, on_shared_slot, spec};
@@ -93,7 +94,7 @@ fn a_late_copy_follows_its_bank<S: EraseStore + PairSlotStore>(open: &dyn Fn() -
 /// A copy a client sealed names no key slot, so its recorded owner alone tells
 /// that the erasure missed it.
 fn a_late_client_sealed_copy_of_an_erased_subject_is_blanked(store: &impl EraseStore) {
-    let (bank, erased) = (unique("late"), unique("erased"));
+    let (bank, erased) = (unique("late"), unique("belief:erased"));
     store
         .create_memory_item(&memory_item(&bank, &unique("item"), &erased), "agent")
         .unwrap();
@@ -104,7 +105,13 @@ fn a_late_client_sealed_copy_of_an_erased_subject_is_blanked(store: &impl EraseS
     let other = unique("other");
     let mut shared = owned_by(&other);
     shared.subjects.push(erased.clone());
+    let holds_text = |name: &str| CopyOwner {
+        text_name: Some(name.to_owned()),
+        ..owned_by(&other)
+    };
     for (id, owner, blanked) in [
+        ("text name", holds_text(&erased), true),
+        ("other text name", holds_text("belief:other"), false),
         ("erased", owned_by(&erased), true),
         ("shared", shared, true),
         ("other", owned_by(&other), false),

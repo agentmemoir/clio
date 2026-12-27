@@ -190,6 +190,7 @@ pub(crate) fn a_refused_link_with_no_known_subject_is_blanked_by_any_covering_er
     let items_alone = CopyOwner {
         subjects: Vec::new(),
         items: vec![unique("never-stored")],
+        ..CopyOwner::default()
     };
     let cases = [
         ("unrecorded", None, true),

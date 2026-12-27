@@ -8,7 +8,7 @@
 //!
 //! ## Owns
 //! - The audit row, flag, hygiene-log row, and discard of such an item
-//! - The refusal of a link to such an item
+//! - The refusal of a link to such an item, and the audit row of a link that is gone
 //! - The lock order of these writes on Postgres
 //!
 //! ## Does not own
@@ -21,6 +21,7 @@
 //! Test-only. Never compiled into production builds.
 
 use super::detail_without_notes;
+use crate::assoc::explicit_id;
 use crate::compliance_store::ComplianceStore;
 use crate::erase_notes_fixtures::annotate;
 use crate::erase_test_support::{memory_item, purged_derivative, spec};
@@ -125,6 +126,102 @@ fn a_link_to_an_item_an_erasure_purged_is_refused() {
 #[test]
 fn postgres_a_link_to_an_item_an_erasure_purged_is_refused() {
     on_postgres(|open| a_link_to_a_purged_item_is_refused(open));
+}
+
+/// Two items of the bank with a link between them, by its id.
+fn linked<S: SlotStore>(store: &S, bank: &str, subject: &str, text: &str) -> String {
+    let ends = [subject, "s-stays"].map(|subject| {
+        let item = memory_item(bank, &unique("end"), subject);
+        store.create_memory_item(&item, "agent").unwrap();
+        item.id
+    });
+    let id = explicit_id(bank, &ends[0], &ends[1], text);
+    store
+        .put_assoc_edge(&AssocEdgeRecord {
+            id: id.clone(),
+            bank_id: bank.into(),
+            source_id: ends[0].clone(),
+            target_id: ends[1].clone(),
+            assoc_kind: AssocKind::Explicit,
+            relationship: Some(text.into()),
+            weight: 0.5,
+            last_updated_at: "2026-01-02T00:00:00Z".into(),
+        })
+        .unwrap();
+    id
+}
+
+fn audit_link(store: &impl SlotStore, bank: &str, id: &str, text: &str) {
+    let detail = json!({"edge_id": id, "relationship": text, "weight": 0.5});
+    store
+        .record_assoc_audit(bank, "graph_link", Some(id), "agent", &detail)
+        .unwrap();
+}
+
+/// The audit rows about the links of `bank`, oldest first.
+fn link_audits(store: &impl SlotStore, bank: &str) -> Vec<String> {
+    let rows = "SELECT item_id || ' ' || detail_json FROM audit_events
+                WHERE bank_id = $1 AND operation = 'graph_link' ORDER BY created_at, id";
+    store.strings(rows, bank)
+}
+
+/// The audit row of a link is written after the link. When an erasure removed the
+/// link in between, the row stays without its text.
+fn an_audit_of_a_removed_link_keeps_no_text<S>(open: &dyn Fn() -> S)
+where
+    S: SlotStore + ComplianceStore,
+{
+    let store = open();
+    let (bank, subject, text) = (unique("b-link"), unique("s-link"), unique("a text"));
+    let removed = linked(&store, &bank, &subject, &text);
+    let stored = linked(&store, &bank, &unique("s-other"), &text);
+    store
+        .erase_subject(&spec(&bank, &subject, &unique("request")))
+        .unwrap();
+
+    audit_link(&store, &bank, &removed, &text);
+    let rows = link_audits(&store, &bank);
+    assert_eq!(rows.len(), 1, "the row itself is written");
+    assert!(!rows[0].contains(&text), "{rows:?}");
+    assert!(rows[0].contains("[erased]"), "{rows:?}");
+
+    audit_link(&store, &bank, &stored, &text);
+    let rows = link_audits(&store, &bank);
+    assert_eq!(rows.iter().filter(|row| row.contains(&text)).count(), 1);
+}
+
+#[test]
+fn an_audit_of_a_link_an_erasure_removed_keeps_no_text() {
+    on_sqlite(|open| an_audit_of_a_removed_link_keeps_no_text(open));
+}
+
+#[test]
+fn postgres_an_audit_of_a_link_an_erasure_removed_keeps_no_text() {
+    on_postgres(|open| an_audit_of_a_removed_link_keeps_no_text(open));
+}
+
+/// The audit row waits for an erasure that has removed the link and not committed.
+#[test]
+fn postgres_an_audit_of_a_link_waits_for_its_removal() {
+    on_postgres(|open| {
+        let store = open();
+        let (bank, text) = (unique("b-link"), unique("a text"));
+        let id = linked(&store, &bank, &unique("s-link"), &text);
+        let mut other = connect();
+        let mut tx = other.transaction().unwrap();
+        let holder = session_of(&mut tx);
+        tx.execute("DELETE FROM assoc_edges WHERE id = $1", &[&id])
+            .unwrap();
+        std::thread::scope(|scope| {
+            let writer = scope.spawn(|| audit_link(&store, &bank, &id, &text));
+            assert!(is_waited_for(holder, || writer.is_finished()));
+            tx.commit().unwrap();
+            writer.join().expect("the row is written");
+        });
+        let rows = link_audits(&store, &bank);
+        assert_eq!(rows.len(), 1);
+        assert!(!rows[0].contains(&text), "{rows:?}");
+    });
 }
 
 /// Run `write` while another session holds the write lock of the first subject, as

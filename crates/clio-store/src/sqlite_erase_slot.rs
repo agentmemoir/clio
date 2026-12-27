@@ -109,7 +109,7 @@ impl ErasureSlot {
         banks: Option<&[String]>,
     ) -> Result<(), AmError> {
         if let Some(banks) = banks {
-            let mut held = holders(conn, subject_id)?;
+            let mut held = holders(conn, kms, subject_id)?;
             held.retain(|holder| holder.slot == self.slot);
             require_covered(banks, &held)?;
         }
@@ -142,7 +142,7 @@ impl ErasureSlot {
             || holders.iter().any(|bank| bank == bank_id)
             || (with_persona && bank_has_persona_context(tx, bank_id)?)
             || kms.dek_held(&self.slot)?
-            || !owned_copy_banks(tx, &own_copies, subject_id)?.is_empty()
+            || !owned_copy_banks(tx, kms, &own_copies, subject_id)?.is_empty()
             || !sealed_copy_banks_sqlite(tx, &self.slot)?.is_empty()
         {
             return Ok(());
@@ -274,11 +274,15 @@ fn shared_copy_banks(conn: &Connection, subject_id: &str) -> Result<CopyBanks, A
 /// Every bank that holds the subject, with the slot it holds it under. A bank
 /// with a slot of its own is listed under the shared slot too while an erasure
 /// of that slot blanks one of its sync copies.
-fn holders(conn: &Connection, subject_id: &str) -> Result<Vec<SubjectBankSlot>, AmError> {
+fn holders(
+    conn: &Connection,
+    kms: &dyn DekProvider,
+    subject_id: &str,
+) -> Result<Vec<SubjectBankSlot>, AmError> {
     let mut held: BTreeSet<_> = bank_slots(conn, &HOLDING_TABLES, subject_id)?
         .into_iter()
         .collect();
-    let owned = owned_copy_banks(conn, &shared_copy_banks(conn, subject_id)?, subject_id)?;
+    let owned = owned_copy_banks(conn, kms, &shared_copy_banks(conn, subject_id)?, subject_id)?;
     held.extend(
         sealed_copy_banks_sqlite(conn, subject_id)?
             .into_iter()
@@ -305,7 +309,7 @@ pub(crate) fn close_shared(
 ) -> Result<(), AmError> {
     crate::bank_slot::refuse_bank_slot(kms, subject_id)?;
     let tx = begin_subject_write(conn, "erase close begin")?;
-    require_covered(banks, &holders(&tx, subject_id)?)?;
+    require_covered(banks, &holders(&tx, kms, subject_id)?)?;
     let own = bank_slots(&tx, &OWN_KEYS, subject_id)?;
     let key = ErasureSlot::named(&tx, subject_id, subject_id.to_owned())?;
     require_sealing_key_store(kms, subject_id, key.key_exists && !key.already_shredded)?;
@@ -337,7 +341,7 @@ impl SqliteStore {
                 bank_id,
                 subject_id,
                 banks,
-                &holders(conn, subject_id)?,
+                &holders(conn, self.kms.as_ref(), subject_id)?,
                 &own,
             )?;
             if plan.close_shared {
@@ -374,12 +378,15 @@ impl BankScopeStore for SqliteStore {
     fn subject_bank_set(&self, bank_id: &str, subject_id: &str) -> Result<Vec<String>, AmError> {
         self.with_conn(|conn| {
             let (slot, _) = slot_in_use_sqlite(conn, bank_id, subject_id)?;
-            Ok(banks_under(holders(conn, subject_id)?, &slot))
+            Ok(banks_under(
+                holders(conn, self.kms.as_ref(), subject_id)?,
+                &slot,
+            ))
         })
     }
 
     fn subject_bank_slots(&self, subject_id: &str) -> Result<Vec<SubjectBankSlot>, AmError> {
-        self.with_conn(|conn| holders(conn, subject_id))
+        self.with_conn(|conn| holders(conn, self.kms.as_ref(), subject_id))
     }
 }
 

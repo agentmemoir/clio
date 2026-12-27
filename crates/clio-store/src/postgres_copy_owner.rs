@@ -121,8 +121,8 @@ impl CopyOwnerStore for PostgresStore {
                 .iter()
                 .flat_map(|copy| {
                     let bank = copy.bank_id.as_str();
-                    let subjects = copy.owner.subjects.iter();
-                    subjects.map(move |subject| ((subject.as_str(), bank), false))
+                    let names = copy.owner.names();
+                    names.map(move |subject| ((subject, bank), false))
                 })
                 .collect();
             for (&(subject, bank), shredded) in &mut erased {
@@ -130,12 +130,7 @@ impl CopyOwnerStore for PostgresStore {
             }
             for copy in copies {
                 let bank = copy.bank_id.as_str();
-                if copy
-                    .owner
-                    .subjects
-                    .iter()
-                    .any(|s| erased[&(s.as_str(), bank)])
-                {
+                if copy.owner.names().any(|name| erased[&(name, bank)]) {
                     tx.execute(
                         &format!("{} {row} AND {needs_owner}", table.blank()),
                         &[&copy.bank_id, &copy.sync_mutation_id],
@@ -143,7 +138,11 @@ impl CopyOwnerStore for PostgresStore {
                 } else {
                     tx.execute(
                         &format!("{set_owner} $3 {row} AND {needs_owner}"),
-                        &[&copy.bank_id, &copy.sync_mutation_id, &copy.owner.encode()],
+                        &[
+                            &copy.bank_id,
+                            &copy.sync_mutation_id,
+                            &copy.owner.encode(self.kms().as_ref())?,
+                        ],
                     )
                 }
                 .am("copy owner write")?;
@@ -190,9 +189,14 @@ impl CopyOwnerStore for PostgresStore {
         let sql = table.settle(owner.is_some());
         self.with_client(|client| {
             match owner {
-                Some(owner) => {
-                    client.execute(&sql, &[&owner.encode(), &bank_id, &sync_mutation_id])
-                }
+                Some(owner) => client.execute(
+                    &sql,
+                    &[
+                        &owner.encode(self.kms().as_ref())?,
+                        &bank_id,
+                        &sync_mutation_id,
+                    ],
+                ),
                 None => client.execute(&sql, &[&bank_id, &sync_mutation_id]),
             }
             .am("belief copy settle")

@@ -99,11 +99,7 @@ impl<'a> LateCopy<'a> {
 }
 
 fn owners(owner: Option<&CopyOwner>) -> BTreeSet<&str> {
-    owner
-        .into_iter()
-        .flat_map(|owner| &owner.subjects)
-        .map(String::as_str)
-        .collect()
+    owner.into_iter().flat_map(CopyOwner::names).collect()
 }
 
 /// Recheck `copy` against an erasure of its owner, or a change of its slot after

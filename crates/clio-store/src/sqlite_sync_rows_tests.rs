@@ -45,6 +45,7 @@ fn a_stored_owner_reads_back_and_an_unreadable_one_is_unknown() {
     let both = CopyOwner {
         subjects: vec!["subject".into()],
         items: vec!["item".into()],
+        ..CopyOwner::default()
     };
     let cases = [
         ("owned", Some(both)),
