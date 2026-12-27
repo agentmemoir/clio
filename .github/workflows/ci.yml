@@ -47,6 +47,7 @@ on:
       - '.config/nextest.toml'
       - 'changelog.d/**'
       - 'CHANGELOG.md'
+      - 'server.json'
       - '.github/workflows/ci.yml'
       - '.github/workflows/scoped-coverage.yml'
       - '.github/workflows/secret-service.yml'

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.agentmemoir/clio",
+  "description": "Governed long-term memory for AI agents, served over MCP.",
+  "repository": {
+    "url": "https://github.com/agentmemoir/clio",
+    "source": "github"
+  },
+  "version": "0.3.2",
+  "websiteUrl": "https://github.com/agentmemoir/clio"
+}
