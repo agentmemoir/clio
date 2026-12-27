@@ -232,7 +232,7 @@ git diff "$BASE" "$COMMIT" -- deny.toml clippy.toml .github/codeql .github/domai
 | GOV-06 | Setting | The signing key exists only in the `release` environment. | `gh secret list` names no signing key. Names only |
 | GOV-07 | Setting | A published release cannot be changed. | `gh api repos/:owner/:repo/immutable-releases`: `enabled` is `true` |
 | GOV-08 | Setting | Secret scanning and push protection are on. | `gh api repos/:owner/:repo`: `security_and_analysis.secret_scanning` and `secret_scanning_push_protection` are `enabled` |
-| GOV-09 | Setting | A vulnerability can be reported in private, and a reader of the repository finds out how. | `gh api repos/:owner/:repo/private-vulnerability-reporting`: `enabled` is `true`; `gh api repos/:owner/:repo/community/profile` names a security policy |
+| GOV-09 | Setting | A vulnerability can be reported in private, and a reader of the repository finds out how. | `gh api repos/:owner/:repo/private-vulnerability-reporting`: `enabled` is `true`; `gh api graphql -F owner='{owner}' -F name='{repo}' -f query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){isSecurityPolicyEnabled}}' --jq '.data.repository.isSecurityPolicyEnabled'` prints `true` |
 | GOV-10 | Setting | Every open code scanning, secret scanning and Dependabot alert has a recorded decision. | The three alert lists. Counts and content go into the private report only |
 | GOV-11 | Review | Does the code owners file in `.github/` cover the workflows, `deny.toml`, itself, and every script that First Defence, `dco.yml` and `golden-version.yml` run? | The code owners file in `.github/` |
 
