@@ -25,6 +25,7 @@
 //!
 //! Keep this module focused on the Postgres discard-path cascade.
 
+use crate::distilled_referrers::removed_detail;
 use crate::migrate::IntoAmError;
 use crate::postgres_distilled_unit::{list_tx, reproject_snapshot_tx, update_record_tx};
 use crate::postgres_memory::lock_subject_write_tx;
@@ -119,12 +120,7 @@ pub(crate) fn cascade_source_removed_tx(
                 &bank_id,
                 &record.item_id,
                 &actor,
-                &serde_json::json!({
-                    "removed_id": removed_id,
-                    "claim_before": claim_before,
-                    "claim_after": record.claim_ids().len(),
-                })
-                .to_string(),
+                &removed_detail(&record, removed_id, claim_before),
                 &discarded_at,
             ],
         )

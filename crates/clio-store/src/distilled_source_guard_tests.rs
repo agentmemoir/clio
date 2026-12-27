@@ -11,8 +11,8 @@
 //! - The refused commit and the refused revision after an erasure of a source
 //! - The refused commit from a source that is itself purged
 //! - The accepted write whose source has no stored row
-//! - The edges a unit write stores, and the units an erasure finds by them or
-//!   by the unit records
+//! - The edges a unit write stores, and the units and revisions an erasure finds
+//!   by them or by the unit records
 //!
 //! ## Does not own
 //! - An erasure that runs at the same time (`postgres_distilled_unit_lock_tests`)
@@ -27,9 +27,9 @@
 
 use crate::compliance_store::ComplianceStore;
 use crate::distilled_evidence::EvidenceEntry;
-use crate::distilled_unit::DistilledUnitRecord;
 use crate::distilled_unit::distilled_unit_reconcile_tests::record;
 use crate::distilled_unit::distilled_unit_tests::hub_item;
+use crate::distilled_unit::{DistilledUnitRecord, revision_item_id};
 use crate::erase_test_support::{local_kms, purged_derivative, seed_hub, spec};
 use crate::ops_store::OpsStore;
 use crate::postgres::PostgresStore;
@@ -222,41 +222,90 @@ fn check_missing_edges(store: &(impl Store + ComplianceStore)) {
     }
 }
 
-/// A source the current claim set no longer names: a discard removed it, or a
-/// revision replaced the one that quoted it.
-fn check_former_source(store: &(impl Store + ComplianceStore)) {
-    for discarded in [true, false] {
-        let bank = unique("b-unit-former");
-        let subject = unique("s-source");
-        let source = seed_hub(store, &bank, &subject);
-        let (item, mut record) = unit_of(store, &bank, &source);
-        let entry = EvidenceEntry::new(source.clone(), None::<String>).unwrap();
-        record.record_evidence(vec![entry], LATER);
+/// Store `record` as the next revision of its unit, built from `sources`.
+fn revise(
+    store: &dyn Store,
+    item: &MemoryItem,
+    record: &mut DistilledUnitRecord,
+    sources: &[&str],
+) {
+    record.revision += 1;
+    record.distilled_at = format!("2026-07-01T00:00:0{}Z", record.revision);
+    record.stale_reason = None;
+    record.stale_at = None;
+    cite(record, sources);
+    let mut next = item.clone();
+    next.id = record.current_revision_item_id();
+    store.revise_distilled_unit(record, &next, "agent").unwrap();
+}
+
+/// Claim `sources` in the current revision of `record`, with their evidence.
+fn cite(record: &mut DistilledUnitRecord, sources: &[&str]) {
+    record.source_ids = sources.iter().map(|&id| id.to_owned()).collect();
+    let entries = record.claim_ids().into_iter();
+    let entries = entries.map(|id| EvidenceEntry::new(id, None::<String>).unwrap());
+    let stamp = record.distilled_at.clone();
+    record.record_evidence(entries.collect(), &stamp);
+}
+
+/// Erase each source of a unit with three revisions, in a bank of its own. The
+/// first source is discarded while revision 1 is current. The second is quoted
+/// by revision 2 only, and the third by revision 3 only. An erasure clears the
+/// revision that quotes the source, and each other one stays readable.
+fn check_each_revision(store: &(impl Store + ComplianceStore), edges: bool) {
+    for erased in 0..3 {
+        let bank = unique("b-unit-revisions");
+        let subjects = ["first", "second", "third"].map(unique);
+        let sources = subjects.each_ref().map(|s| seed_hub(store, &bank, s));
+        let kept = seed_hub(store, &bank, &unique("s-kept"));
+        let (item, mut record) = unit_of(store, &bank, &sources[0]);
+        cite(&mut record, &[&sources[0], &kept]);
         store
             .commit_distilled_unit(&item, &record, "agent")
             .unwrap();
-        if discarded {
-            store
-                .discard_item(&bank, &source, "wrong", LATER, "agent")
-                .unwrap();
-        } else {
-            record.source_ids.clear();
-            record.revision = 2;
-            record.distilled_at = LATER.to_owned();
-            let mut next = item.clone();
-            next.id = record.current_revision_item_id();
-            store
-                .revise_distilled_unit(&record, &next, "agent")
-                .unwrap();
-        }
-        drop_edges(store, &bank);
         store
-            .erase_subject(&spec(&bank, &subject, &unique("req")))
+            .discard_item(&bank, &sources[0], "wrong", LATER, "agent")
             .unwrap();
-        assert!(
-            !is_readable(store, &bank, &item.id),
-            "discarded: {discarded}"
-        );
+        let mut record = store.get_distilled_unit(&bank, &item.id).unwrap().unwrap();
+        for source in &sources[1..] {
+            revise(store, &item, &mut record, &[source, &kept]);
+        }
+        if !edges {
+            drop_edges(store, &bank);
+        }
+        let outcome = store
+            .erase_subject(&spec(&bank, &subjects[erased], &unique("req")))
+            .unwrap();
+        let readable = [1, 2, 3].map(|n| is_readable(store, &bank, &revision_item_id(&item.id, n)));
+        let expected = [0, 1, 2].map(|n| n != erased);
+        assert_eq!(readable, expected, "source {erased}, edges: {edges}");
+        assert_eq!(outcome.derived_items_purged, 1);
+    }
+}
+
+/// Clio before the evidence trail stored no list, so nothing tells which
+/// revision quotes a source that the current claim set names.
+fn check_revisions_without_evidence(store: &(impl Store + ComplianceStore)) {
+    let bank = unique("b-unit-no-evidence");
+    let subject = unique("s-source");
+    let source = seed_hub(store, &bank, &subject);
+    let (item, mut record) = unit_of(store, &bank, &source);
+    store
+        .commit_distilled_unit(&item, &record, "agent")
+        .unwrap();
+    record.revision = 2;
+    record.distilled_at = LATER.to_owned();
+    let mut next = item.clone();
+    next.id = record.current_revision_item_id();
+    store
+        .revise_distilled_unit(&record, &next, "agent")
+        .unwrap();
+    drop_edges(store, &bank);
+    store
+        .erase_subject(&spec(&bank, &subject, &unique("req")))
+        .unwrap();
+    for id in [&item.id, &next.id] {
+        assert!(!is_readable(store, &bank, id), "{id}");
     }
 }
 
@@ -353,12 +402,26 @@ fn postgres_erasure_purges_units_whose_edges_are_missing() {
 }
 
 #[test]
-fn sqlite_erasure_purges_a_unit_that_no_longer_names_the_source() {
-    check_former_source(&SqliteStore::open_in_memory(local_kms()).unwrap());
+fn sqlite_erasure_purges_only_the_revisions_that_quote_the_source() {
+    let store = SqliteStore::open_in_memory(local_kms()).unwrap();
+    check_each_revision(&store, true);
+    check_each_revision(&store, false);
 }
 
 #[test]
-fn postgres_erasure_purges_a_unit_that_no_longer_names_the_source() {
+fn postgres_erasure_purges_only_the_revisions_that_quote_the_source() {
     let (_guard, store) = pg_store();
-    check_former_source(&store);
+    check_each_revision(&store, true);
+    check_each_revision(&store, false);
+}
+
+#[test]
+fn sqlite_erasure_purges_every_revision_without_an_evidence_list() {
+    check_revisions_without_evidence(&SqliteStore::open_in_memory(local_kms()).unwrap());
+}
+
+#[test]
+fn postgres_erasure_purges_every_revision_without_an_evidence_list() {
+    let (_guard, store) = pg_store();
+    check_revisions_without_evidence(&store);
 }

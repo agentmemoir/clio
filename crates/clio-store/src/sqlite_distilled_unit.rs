@@ -27,6 +27,7 @@
 //! Keep this module focused on SQLite derivation-record persistence.
 
 use crate::distilled_evidence::{decode_evidence, encode_evidence};
+use crate::distilled_referrers::removed_detail;
 use crate::distilled_revision::{revision_prior_id, snapshot_projection, validate_revision};
 use crate::distilled_unit::{
     DistilledUnitRecord, decode_source_ids, encode_source_ids, record_version_from_i64,
@@ -427,12 +428,7 @@ pub(crate) fn cascade_source_removed_tx(
                 bank_id,
                 record.item_id,
                 actor,
-                serde_json::json!({
-                    "removed_id": removed_id,
-                    "claim_before": claim_before,
-                    "claim_after": record.claim_ids().len(),
-                })
-                .to_string(),
+                removed_detail(&record, removed_id, claim_before),
                 discarded_at,
             ],
         )
