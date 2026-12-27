@@ -9,6 +9,7 @@
 //! ## Owns
 //! - Coverage for the erased-endpoint refusal in `put_assoc_edge_tx`
 //! - The order of the endpoint subjects it locks
+//! - The report of an endpoint item that stores no subject
 //!
 //! ## Does not own
 //! - The other edge behaviors (`postgres_assoc_edge_tests`)
@@ -21,6 +22,7 @@ use crate::batch_model::{BatchStore, BatchWrite};
 use crate::dek::{DekProvider, LocalDevKms};
 use crate::erase_test_support::unique;
 use crate::model::{AssocEdgeRecord, AssocKind};
+use crate::pg_scoped_schema::ScopedSchema;
 use crate::postgres::PostgresStore;
 use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{
     connect, is_waited_for, session_of,
@@ -250,4 +252,59 @@ fn postgres_edge_writes_wait_for_an_erasure_in_flight() {
             err.message
         );
     }
+}
+
+/// The schema allows a NULL `subject_id`, and no erasure probe can answer for
+/// such a row. Reads and edge writes report it, and the store keeps working.
+#[test]
+fn postgres_a_null_item_subject_is_reported_and_the_store_keeps_working() {
+    let _guard = crate::lock_pg_test();
+    let scoped = ScopedSchema::new(&crate::db_url::postgres_url_from_env());
+    let store = scoped.open();
+    let bank = unique("b-null-subject");
+    let (good, bad) = (format!("{bank}-good"), format!("{bank}-bad"));
+    for id in [&good, &bad] {
+        store
+            .create_memory_item(&item(id, &bank, "live"), "actor")
+            .expect("seed an endpoint");
+    }
+    scoped
+        .execute(&format!(
+            "UPDATE items SET subject_id = NULL WHERE id = '{bad}'"
+        ))
+        .expect("null the subject");
+    let link = edge("e-null", &bank, &good, &bad);
+    let batch = BatchWrite::PutAssocEdge {
+        edge: link.clone(),
+        actor: "actor".into(),
+    };
+    let results = [
+        ("get", store.get_memory_item(&bank, &bad).map(drop)),
+        ("put edge", store.put_assoc_edge(&link)),
+        (
+            "reinforce edge",
+            store
+                .reinforce_assoc_edge(&bank, &good, &bad, 1_000, 0.5)
+                .map(drop),
+        ),
+        ("batch", store.apply_batch(&[batch])),
+    ];
+    for (call, result) in results {
+        let err = result.expect_err(call);
+        assert_eq!(
+            err.code,
+            ErrorCode::ConfigCorrupt,
+            "{call}: {}",
+            err.message
+        );
+        assert!(err.message.contains("NULL subject_id"), "{call}");
+    }
+    let next = store.get_memory_item(&bank, &good).expect("the next call");
+    assert!(next.is_some());
+    assert!(
+        store
+            .get_assoc_edge(&bank, "e-null")
+            .expect("read")
+            .is_none()
+    );
 }

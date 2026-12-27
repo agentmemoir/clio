@@ -22,6 +22,7 @@ use crate::item_persist::{
     gist_missing, kind_columns, missing_ciphertext, open_dual, require_actor, seal_dual,
     snapshot_missing, source_type_sql,
 };
+use crate::item_update::null_subject_err;
 use crate::migrate::{IntoAmError, now_iso};
 use crate::postgres::PostgresStore;
 use crate::postgres_subject_slot::record_subject_key_postgres;
@@ -68,7 +69,8 @@ fn map_item_row(
     };
     let id: String = row.get(0);
     let bank_id: String = row.get(1);
-    let subject_id: String = row.get(2);
+    let subject_id: Option<String> = row.get(2);
+    let subject_id = subject_id.ok_or_else(|| null_subject_err(&id))?;
     let kind: String = row.get(3);
     let category: Option<String> = row.get(4);
     let episodic_type: Option<String> = row.get(5);
@@ -86,7 +88,7 @@ fn map_item_row(
     let updated_at: String = row.get(17);
     let cipher = cipher
         .filter(|s| !s.is_empty())
-        .ok_or_else(missing_ciphertext)?;
+        .ok_or_else(|| missing_ciphertext(&id))?;
     let dual = open_dual(kms, &id, &cipher)?;
     Ok(Some(MemoryItem {
         id,

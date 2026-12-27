@@ -61,6 +61,11 @@ fn a_refused_link_with_no_known_subject_is_blanked_by_any_covering_erasure() {
     unclear::a_refused_link_with_no_known_subject_is_blanked_by_any_covering_erasure(&store());
 }
 
+#[test]
+fn a_refused_change_that_names_no_subject_is_blanked_by_any_covering_erasure() {
+    unclear::a_refused_change_that_names_no_subject_is_blanked_by_any_covering_erasure(&store());
+}
+
 /// The backfill reads the state of a subject before it writes. While another
 /// connection writes, it waits for the lock instead of failing on the upgrade
 /// from that read.

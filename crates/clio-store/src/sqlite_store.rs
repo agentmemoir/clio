@@ -19,6 +19,7 @@
 
 use crate::distilled_unit::DistilledUnitRecord;
 use crate::embedding_space::EmbeddingSpace;
+use crate::erased_row_guard::holds_live_item_sqlite;
 use crate::memtree_seal::{open_gist, seal_gist};
 use crate::migrate::{IntoAmError, now_iso};
 use crate::model::{AssocEdgeRecord, KnnHit, VectorSlot};
@@ -142,7 +143,12 @@ impl Store for SqliteStore {
         self.validate_dims(&slot.embedding)?;
         self.validate_model(&slot.model_id)?;
         let ts = now_iso();
-        self.with_conn(|conn| vector_backend::upsert_vector_row(conn, slot, &ts))
+        self.with_conn(|conn| {
+            let tx = begin_subject_write(conn, "vector upsert begin")?;
+            holds_live_item_sqlite(&tx, &slot.bank_id, &slot.item_id)?;
+            vector_backend::upsert_vector_row(&tx, slot, &ts)?;
+            tx.commit().am("vector upsert commit")
+        })
     }
 
     fn delete_vector(&self, bank_id: &str, item_id: &str) -> Result<bool, AmError> {

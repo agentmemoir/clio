@@ -173,12 +173,15 @@ fn sweep_dense(
             let texts: Vec<String> = chunk.iter().map(|(_, t, _)| t.clone()).collect();
             let vectors = embed_and_validate(embedder, &texts)?;
             for ((item, _, job), vector) in chunk.iter().zip(vectors) {
-                store.upsert_vector(&VectorSlot {
+                let write = store.upsert_vector(&VectorSlot {
                     item_id: item.id.clone(),
                     bank_id: bank.to_owned(),
                     model_id: embedder.model_id(),
                     embedding: vector,
-                })?;
+                });
+                if !written(store, item, write, &mut counts)? {
+                    continue;
+                }
                 finish_swept(store, index, job.as_ref(), item)?;
                 applied += 1;
             }
@@ -211,7 +214,10 @@ fn sweep_lexical(
             match fetch_indexable_item(store, bank, id)? {
                 Fetched::Item(item) => {
                     if let Some(text) = lexical_text(&item) {
-                        index.put_lexical_doc(bank, id, &text)?;
+                        let write = index.put_lexical_doc(bank, id, &text);
+                        if !written(store, &item, write, &mut counts)? {
+                            continue;
+                        }
                         finish_swept(store, index, job.as_ref(), &item)?;
                         applied += 1;
                     }
@@ -223,6 +229,29 @@ fn sweep_lexical(
         Ok(())
     })?;
     Ok((applied, counts))
+}
+
+/// Whether `write` stored a derived row of `item`. The store refuses the row when
+/// an erasure removed the item's content after this sweep read it, and then the
+/// item is counted as lost, as if the erasure had come first. Any other refusal is
+/// returned.
+fn written(
+    store: &dyn Store,
+    item: &MemoryItem,
+    write: Result<(), AmError>,
+    counts: &mut RowCounts,
+) -> Result<bool, AmError> {
+    let Err(refusal) = write else {
+        return Ok(true);
+    };
+    match fetch_indexable_item(store, &item.bank_id, &item.id)? {
+        Fetched::Item(_) => Err(refusal),
+        Fetched::Gone => Ok(false),
+        Fetched::Lost(loss) => {
+            counts.record(loss);
+            Ok(false)
+        }
+    }
 }
 
 /// The item's queued job, whatever its attempts. Read it before the item, so an

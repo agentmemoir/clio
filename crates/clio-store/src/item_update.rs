@@ -41,15 +41,12 @@ fn update_audit_id(item_id: &str, ts: &str) -> String {
 }
 
 /// Fail closed on a stored row whose `subject_id` is NULL (legacy or
-/// hand-written data): the stored subject is the immutability anchor, so it
-/// cannot be compared and the update must not proceed.
-fn null_subject_err(item_id: &str) -> AmError {
+/// hand-written data): an update cannot compare it, and no read or erasure
+/// check can answer for the row.
+pub(crate) fn null_subject_err(item_id: &str) -> AmError {
     AmError::new(
         ErrorCode::ConfigCorrupt,
-        format!(
-            "item `{item_id}` has NULL subject_id; cannot enforce subject \
-             immutability — repair the stored row before updating"
-        ),
+        format!("item `{item_id}` has NULL subject_id; repair the stored row"),
     )
 }
 
@@ -108,7 +105,7 @@ pub(crate) fn update_memory_item_sqlite_tx(
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .am("stored row lookup")?;
-    refuse_purged_content(content.as_deref())?;
+    refuse_purged_content(&item.id, content.as_deref())?;
     refuse_reversed_close(item, &valid_from, valid_until.as_deref())?;
     let n = tx
         .execute(
@@ -213,7 +210,7 @@ pub(crate) fn update_memory_item_postgres_tx(
             &[&item.id, &item.bank_id],
         )
         .am("stored row lookup")?;
-    refuse_purged_content(row.get(2))?;
+    refuse_purged_content(&item.id, row.get(2))?;
     refuse_reversed_close(item, row.get(0), row.get::<_, Option<&str>>(1))?;
     let n = tx
         .execute(

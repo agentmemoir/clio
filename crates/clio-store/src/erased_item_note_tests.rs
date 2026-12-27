@@ -224,6 +224,43 @@ fn postgres_an_audit_of_a_link_waits_for_its_removal() {
     });
 }
 
+/// An item that stores no subject is not erased, so a note about it keeps its text,
+/// alone and in a batch.
+fn a_note_about_an_item_without_a_subject_keeps_its_text<S: SlotStore>(open: &dyn Fn() -> S) {
+    let store = open();
+    let (bank, id, text) = (unique("b-none"), unique("none"), unique("a note"));
+    let item = memory_item(&bank, &id, &unique("s-none"));
+    store.create_memory_item(&item, "agent").unwrap();
+    store.sql(&format!(
+        "UPDATE items SET subject_id = NULL WHERE id = '{id}'"
+    ));
+    let detail = json!({"note": text});
+    store
+        .record_audit_event(&bank, "alone", Some(&id), "agent", &detail)
+        .unwrap();
+    store
+        .apply_batch(&[BatchWrite::AuditEvent {
+            bank_id: bank.clone(),
+            operation: "batched".into(),
+            item_id: Some(id.clone()),
+            actor: "agent".into(),
+            detail,
+        }])
+        .unwrap();
+    let kept = store.strings(AUDIT, &id);
+    assert_eq!(kept.iter().filter(|row| row.contains(&text)).count(), 2);
+}
+
+#[test]
+fn a_note_about_an_item_with_no_subject_keeps_its_text() {
+    on_sqlite(|open| a_note_about_an_item_without_a_subject_keeps_its_text(open));
+}
+
+#[test]
+fn postgres_a_note_about_an_item_with_no_subject_keeps_its_text() {
+    on_postgres(|open| a_note_about_an_item_without_a_subject_keeps_its_text(open));
+}
+
 /// Run `write` while another session holds the write lock of the first subject, as
 /// an erasure does. The write waits for it, and the other session still gets the
 /// lock of every other subject and the row of every item.

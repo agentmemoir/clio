@@ -130,12 +130,7 @@ pub(crate) fn cite_sources_postgres(
     let mut locks: Vec<&str> = subjects.iter().map(String::as_str).collect();
     locks.push(unit_subject);
     lock_subject_writes_tx(tx, locks)?;
-    // An erasure asks for the bank after it holds its subject, and so does this.
-    tx.execute(
-        "SELECT pg_advisory_xact_lock_shared(hashtext($1 || ':' || $2))",
-        &[&UNIT_WRITE_LOCK, &record.bank_id],
-    )
-    .am("distilled unit bank lock pg")?;
+    share_unit_writes(tx, &record.bank_id)?;
     let rows = tx
         .query(
             "SELECT DISTINCT subject_id, COALESCE(content_ciphertext, '') = '' FROM items
@@ -156,6 +151,24 @@ pub(crate) fn cite_sources_postgres(
     for edge in source_edges(record) {
         crate::postgres_assoc::put_assoc_edge_tx(tx, &edge)?;
     }
+    Ok(())
+}
+
+/// Make an erasure of any subject in `bank_id` wait for the commit of `tx`, which
+/// adds an item built from another one. An erasure asks for the bank after it holds
+/// its subject and before it locks a row, so the caller does too.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn share_unit_writes(
+    tx: &mut postgres::Transaction<'_>,
+    bank_id: &str,
+) -> Result<(), AmError> {
+    tx.execute(
+        "SELECT pg_advisory_xact_lock_shared(hashtext($1 || ':' || $2))",
+        &[&UNIT_WRITE_LOCK, &bank_id],
+    )
+    .am("distilled unit bank lock pg")?;
     Ok(())
 }
 

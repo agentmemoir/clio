@@ -95,6 +95,16 @@ fn payload_columns() -> String {
 /// What a column that stores a sync payload is named after.
 const PAYLOAD_NAMES: [&str; 3] = ["envelope", "payload", "sealed"];
 
+/// The journal statement names the kinds without a subject as the shared list does.
+#[test]
+fn the_unowned_journal_statement_names_every_kind_without_a_subject() {
+    let kinds = crate::OWNERLESS_KINDS
+        .map(|kind| format!("'{kind}'"))
+        .join(", ");
+    let statement = CopyTable::Journal.unowned().1;
+    assert!(statement.contains(&format!("entity_kind NOT IN ({kinds})")));
+}
+
 /// A table that gains a payload column must join [`CopyTable`], or an erasure
 /// would not know of its copies.
 #[test]

@@ -23,6 +23,7 @@ use crate::assoc::{canonical_pair, coactivation_id};
 use crate::erased_item_note::{
     detail_without_notes, item_is_erased_postgres, lost_link_audit, quotes_lost_link_postgres,
 };
+use crate::item_update::null_subject_err;
 use crate::migrate::{IntoAmError, now_iso};
 use crate::model::{AssocEdgeRecord, AssocKind};
 use crate::postgres::PostgresStore;
@@ -256,23 +257,27 @@ impl PostgresStore {
 }
 
 /// The subjects of the items named by `item_ids`, in byte order, the order a
-/// batch and a discard take subject write locks in.
+/// batch and a discard take subject write locks in. An item that stores no
+/// subject is refused as corrupt: no erasure check can answer for it.
 pub(crate) fn endpoint_subjects(
     tx: &mut postgres::Transaction<'_>,
     item_ids: &[&str],
 ) -> Result<Vec<String>, AmError> {
-    let mut subjects: Vec<String> = tx
+    let mut subjects = tx
         .query(
-            "SELECT DISTINCT subject_id FROM items
-             WHERE id = ANY($1) AND subject_id IS NOT NULL",
+            "SELECT id, subject_id FROM items WHERE id = ANY($1)",
             &[&item_ids],
         )
         .am("assoc edge endpoint subjects")?
         .iter()
-        .map(|row| row.get(0))
-        .collect();
+        .map(|row| {
+            row.get::<_, Option<String>>(1)
+                .ok_or_else(|| null_subject_err(row.get(0)))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     // Sorted here: the order of the database collation is not byte order.
     subjects.sort_unstable();
+    subjects.dedup();
     Ok(subjects)
 }
 

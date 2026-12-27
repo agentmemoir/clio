@@ -31,6 +31,7 @@
 use crate::durable_requests_converge::{converge_pg, converge_sqlite};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
+use crate::postgres_required::required;
 use crate::sqlite::SqliteStore;
 use clio_types::{AmError, ErrorCode};
 use rusqlite::OptionalExtension;
@@ -290,6 +291,7 @@ impl DurableRequestStore for PostgresStore {
                 )
                 .am("durable request read")?
                 .map(|row| pg_row(&row))
+                .transpose()?
                 .ok_or_else(lost_row)?;
             if stored != *row {
                 if stored.scope != row.scope || stored.kind != row.kind {
@@ -316,14 +318,15 @@ impl DurableRequestStore for PostgresStore {
     fn load(&self, request_id: &str) -> Result<Option<DurableRequestRow>, AmError> {
         self.with_client(|client| {
             converge_pg(client)?;
-            Ok(client
+            client
                 .query_opt(
                     "SELECT request_id, kind, state, scope, deadline, record
                      FROM durable_requests WHERE request_id = $1",
                     &[&request_id],
                 )
                 .am("durable request read")?
-                .map(|row| pg_row(&row)))
+                .map(|row| pg_row(&row))
+                .transpose()
         })
     }
 
@@ -337,20 +340,21 @@ impl DurableRequestStore for PostgresStore {
                     &[],
                 )
                 .am("durable request list rows")?;
-            Ok(rows.iter().map(pg_row).collect())
+            rows.iter().map(pg_row).collect()
         })
     }
 }
 
-fn pg_row(row: &postgres::Row) -> DurableRequestRow {
-    DurableRequestRow {
-        request_id: row.get(0),
-        kind: row.get(1),
-        state: row.get(2),
-        scope: row.get(3),
+fn pg_row(row: &postgres::Row) -> Result<DurableRequestRow, AmError> {
+    const TABLE: &str = "durable_requests";
+    Ok(DurableRequestRow {
+        request_id: required(row, 0, TABLE)?,
+        kind: required(row, 1, TABLE)?,
+        state: required(row, 2, TABLE)?,
+        scope: required(row, 3, TABLE)?,
         deadline: row.get(4),
-        record: row.get(5),
-    }
+        record: required(row, 5, TABLE)?,
+    })
 }
 
 #[cfg(test)]

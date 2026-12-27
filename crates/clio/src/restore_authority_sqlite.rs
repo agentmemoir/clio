@@ -26,7 +26,7 @@
 //!
 //! Keep this module focused on the SQLite side of one archive.
 
-use super::restore_authority_slots::{KeySlots, Rows, unowned_bank};
+use super::restore_authority_slots::{KeySlots, Rows, sealed_slot, unowned_bank};
 use super::{
     BANK_COLUMN, ClassifyRefusal, KEY_COLUMN, KEY_SLOTS_TABLE, SLOT_COLUMN,
     SUBJECT_BANK_KEYS_TABLE, SUBJECT_ID_COLUMN, TOMBSTONE_HASH_COLUMN, TOMBSTONE_TABLE,
@@ -60,7 +60,8 @@ pub(super) fn sqlite_slot_rows(payload: &Path) -> Result<Rows<3>, ClassifyRefusa
 /// without a bank depends on the shared slot. A stored sync copy has no subject
 /// column but can carry a subject's content in plaintext or under the sync key,
 /// so its owners are read from the dead-letter envelope itself and from the
-/// owner either table records.
+/// owner either table records. A sealed value depends on the slot its envelope
+/// names, so that slot is read too.
 pub(super) fn classify_sqlite_payload(
     salt: &[u8],
     payload: &Path,
@@ -89,6 +90,14 @@ pub(super) fn classify_sqlite_payload(
     let journal = [BANK_COLUMN, OWNER_COLUMN, KIND_COLUMN];
     let journal = sqlite_rows(payload, JOURNAL_TABLE, journal, &content)?;
     facts.extend(slots.unowned_facts(journal.into_iter().filter_map(unowned_bank).collect()));
+    let mut sealed = Rows::new();
+    for (table, column) in clio_store::subject_sealed_columns() {
+        let columns = [BANK_COLUMN, SUBJECT_ID_COLUMN, column];
+        each_sqlite_row(payload, table, columns, "", |[bank, subject, value]| {
+            sealed.insert([bank, subject, value.as_deref().and_then(sealed_slot)]);
+        })?;
+    }
+    facts.extend(slots.sealed_facts(salt, sealed));
     Ok(facts)
 }
 
@@ -224,6 +233,22 @@ fn sqlite_rows<const N: usize>(
     columns: [&str; N],
     predicate: &str,
 ) -> Result<Rows<N>, ClassifyRefusal> {
+    let mut rows = Rows::new();
+    each_sqlite_row(path, table, columns, predicate, |row| {
+        rows.insert(row);
+    })?;
+    Ok(rows)
+}
+
+/// Hand each row [`sqlite_rows`] would return to `each`, one at a time, for a
+/// caller that needs a column too large to keep.
+fn each_sqlite_row<const N: usize>(
+    path: &Path,
+    table: &str,
+    columns: [&str; N],
+    predicate: &str,
+    mut each: impl FnMut([Option<String>; N]),
+) -> Result<(), ClassifyRefusal> {
     let failed = |error: rusqlite::Error| sqlite_error(path, table, &error);
     let connection = open_member(path, table)?;
     connection
@@ -239,7 +264,7 @@ fn sqlite_rows<const N: usize>(
         }
     }
     if selected.iter().all(|column| *column == "NULL") {
-        return Ok(Rows::new());
+        return Ok(());
     }
     // The table name can come from the archive itself, so it is quoted as an
     // identifier and can never become SQL.
@@ -250,16 +275,15 @@ fn sqlite_rows<const N: usize>(
         selected.join(", ")
     );
     let mut statement = connection.prepare(&sql).map_err(failed)?;
-    let rows = statement
-        .query_map([], |row| {
-            let mut values = [const { None }; N];
-            for (index, value) in values.iter_mut().enumerate() {
-                *value = row.get(index)?;
-            }
-            Ok(values)
-        })
-        .map_err(failed)?;
-    rows.collect::<Result<_, _>>().map_err(failed)
+    let mut rows = statement.query([]).map_err(failed)?;
+    while let Some(row) = rows.next().map_err(failed)? {
+        let mut values = [const { None }; N];
+        for (index, value) in values.iter_mut().enumerate() {
+            *value = row.get(index).map_err(failed)?;
+        }
+        each(values);
+    }
+    Ok(())
 }
 
 /// Whether `table` holds a column named `column` in the database at `path`.

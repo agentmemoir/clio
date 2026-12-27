@@ -91,7 +91,7 @@ pub(crate) fn open_dual(
     cipher_text: &str,
 ) -> Result<DualContent, AmError> {
     if cipher_text.is_empty() {
-        return Err(missing_ciphertext());
+        return Err(missing_ciphertext(row_id));
     }
     let envelope = crate::dek::CiphertextEnvelope::from_storage_string(cipher_text)?;
     let bytes = kms.decrypt("item.content", row_id, &envelope)?;
@@ -146,20 +146,20 @@ pub(crate) fn gist_missing() -> AmError {
 /// Row has no usable `content_ciphertext`.
 ///
 /// `UnreadableContent`, not `Internal`: the row is unreadable, the backend is fine.
-pub(crate) fn missing_ciphertext() -> AmError {
+pub(crate) fn missing_ciphertext(item_id: &str) -> AmError {
     AmError::new(
         ErrorCode::UnreadableContent,
-        "item row missing content_ciphertext",
+        format!("item row missing content_ciphertext: `{item_id}`"),
     )
 }
 
-/// Refuse to write new content over a row whose content an erasure purged. The
+/// Refuse to write new content over an item whose content an erasure purged. The
 /// purge keeps the row of a derived item, whose own subject is not erased, and
 /// a writer that read the item before the purge still holds the erased text.
-pub(crate) fn refuse_purged_content(stored: Option<&str>) -> Result<(), AmError> {
+pub(crate) fn refuse_purged_content(item_id: &str, stored: Option<&str>) -> Result<(), AmError> {
     match stored {
         Some(cipher) if !cipher.is_empty() => Ok(()),
-        _ => Err(missing_ciphertext()),
+        _ => Err(missing_ciphertext(item_id)),
     }
 }
 
@@ -294,8 +294,8 @@ mod tests {
         assert_eq!(snapshot_missing().message, "snapshot_missing");
         assert_eq!(gist_missing().message, "gist_missing");
         assert_eq!(
-            missing_ciphertext().message,
-            "item row missing content_ciphertext"
+            missing_ciphertext("item-1").message,
+            "item row missing content_ciphertext: `item-1`"
         );
         assert!(
             content_format_mismatch()

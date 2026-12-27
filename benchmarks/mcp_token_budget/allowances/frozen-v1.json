@@ -185,6 +185,15 @@
       "candidate_sha256": "a5f6a85f1f7015de403007b12120a57bd400cabfc54132dab84691239f3d5271",
       "max_bytes": 141012,
       "max_tokens": 30240
+    },
+    {
+      "decision_id": "mcp-erase-retry-reasons-2026-12-27",
+      "date": "2026-12-27",
+      "reason": "Decision: the erase tools and the subject_request tools publish exception, unfinished_reason and report_unread_reason in their output schema where they return them, and the schema token allowance is raised for it. The canonical tools array measures 141847 bytes and 30425 cl100k_base tokens: 835 bytes and 185 tokens above the 141012 bytes and 30240 tokens before it. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "f5bb2d38d688d1cd727c6cdc46fe7c176e74c2d3",
+      "candidate_sha256": "700257129ff50178fd2c45ff27103c624a61833cac3c927506854d2cabcae607",
+      "max_bytes": 141847,
+      "max_tokens": 30425
     }
   ]
 }
