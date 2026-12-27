@@ -4,19 +4,19 @@
 //! # Responsibility
 //!
 //! This module is responsible for testing that the SQLite swap refuses a bad
-//! staged key store before anything changes.
+//! staged key store, or a key store it cannot hold, before anything changes.
 //!
 //! ## Owns
-//! - The staged-key refusal assertions
+//! - The staged-key and key-directory hold refusal assertions
 //!
 //! ## Does not own
 //! - The swap fixtures and outcomes (see `restore_swap_tests`)
 //!
 //! ## Boundary
 //!
-//! Keep this file focused on staged-key refusals.
+//! Keep this file focused on key-store refusals.
 
-use super::tests::{Scratch, damaged_key, populated_store, staged_payload};
+use super::tests::{Scratch, damaged_key, populated_store, staged_key, staged_payload};
 use super::*;
 
 #[test]
@@ -79,4 +79,45 @@ fn a_staged_key_with_the_magic_but_damaged_pages_is_refused_before_anything_chan
     );
     assert!(staged.exists(), "nothing was consumed");
     assert!(staged_keys.exists());
+}
+
+/// The database and the key store change together or not at all, so the swap
+/// takes the hold on the key store's directory before it replaces the database.
+#[test]
+fn a_key_directory_that_cannot_be_held_is_refused_before_anything_changes() {
+    let scratch = Scratch::new("key-hold");
+    let target = scratch.join("clio.db");
+    populated_store(&target, 3);
+    let live = scratch.join("live");
+    std::fs::create_dir(&live).expect("the key store's directory");
+    let destination = live.join("clio.kms.json");
+    std::fs::write(&destination, b"the live key store").expect("seed the key store");
+    // A directory at the lock file's name: it cannot be opened as a lock file.
+    let lock = live.join(".clio-publish.lock");
+    std::fs::create_dir(&lock).expect("block the lock file");
+    let before = std::fs::read(&target).expect("read the target");
+    let request = SwapRequest {
+        staged_payload: staged_payload(&scratch.0, 5),
+        target: target.clone(),
+        key: Some(KeyPlacement {
+            staged: staged_key(&scratch.0),
+            destination: destination.clone(),
+        }),
+    };
+
+    let error = swap_sqlite_store(&request).expect_err("a swap without the hold is refused");
+
+    assert!(
+        error.message.contains(".clio-publish.lock"),
+        "{}",
+        error.message
+    );
+    assert_eq!(std::fs::read(&target).expect("read the target"), before);
+    let kept = std::fs::read(&destination).expect("read the key store");
+    assert_eq!(kept, b"the live key store");
+    assert!(request.staged_payload.exists(), "nothing was consumed");
+
+    std::fs::remove_dir(&lock).expect("free the lock file");
+    let report = swap_sqlite_store(&request).expect("the same request then completes");
+    assert!(report.key_replaced, "{report:?}");
 }
