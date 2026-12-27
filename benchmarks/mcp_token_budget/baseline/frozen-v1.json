@@ -39,6 +39,14 @@
       "version": "0.14.0",
       "recomputable_from_public_inputs": true,
       "note": "measured locally with the pinned offline tokenizer on the skill file at the recorded input digest; the committed pinned rank table let public CI recompute the count"
+    },
+    "pinned-local-run-2026-12-27": {
+      "measured_on": "2026-12-27",
+      "encoding": "cl100k_base",
+      "implementation": "tiktoken",
+      "version": "0.14.0",
+      "recomputable_from_public_inputs": true,
+      "note": "re-measured after the skill description reword; measured locally with the pinned offline tokenizer on the skill file at the recorded input digest; the committed pinned rank table let public CI recompute the count"
     }
   },
   "pack": {
@@ -153,11 +161,11 @@
       "value": 602,
       "unit": "tokens",
       "label": "Measured",
-      "date": "2026-12-10",
-      "content_sha256": "bbea40d01f6d6416c72066b02790cd8274cad0d0b6724b39b2b5651a37baecd4",
-      "input_sha256": "bbea40d01f6d6416c72066b02790cd8274cad0d0b6724b39b2b5651a37baecd4",
+      "date": "2026-12-27",
+      "content_sha256": "8039f89466a96af6f9c51b2be72719449bc4e7bed3e7a6980a427b983cf52f63",
+      "input_sha256": "8039f89466a96af6f9c51b2be72719449bc4e7bed3e7a6980a427b983cf52f63",
       "tokenizer_ref": "pinned",
-      "receipt_id": "pinned-local-run-2026-12-10",
+      "receipt_id": "pinned-local-run-2026-12-27",
       "recomputable": true,
       "role": "shipped-activated-skill-body",
       "file": "skills/clio-mcp/SKILL.md",

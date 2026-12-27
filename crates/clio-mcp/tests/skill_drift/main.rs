@@ -3,12 +3,13 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for declaring the drift target's five check
+//! This module is responsible for declaring the drift target's six check
 //! modules and for the inputs they share: the skill text and the section
 //! readers every structural assertion anchors to. The router policy lives in
 //! `router_policy`; the group reference files live in `group_references`; the
 //! reference file examples live in `reference_examples`; the ownership rule
-//! lives in `ownership`; the catalog hash check lives in `catalog_hash`.
+//! lives in `ownership`; the catalog hash check lives in `catalog_hash`; the frontmatter reader and
+//! its shipped-skill check live in `frontmatter`.
 //!
 //! ## Owns
 //! - The target's module declarations
@@ -49,6 +50,7 @@
 //! section at all.
 
 mod catalog_hash;
+mod frontmatter;
 mod group_references;
 mod ownership;
 mod reference_examples;

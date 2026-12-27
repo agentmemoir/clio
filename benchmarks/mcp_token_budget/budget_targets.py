@@ -46,7 +46,7 @@ BASELINE_FORMAT = "clio_mcp_frozen_baseline"
 BASELINE_FORMAT_VERSION = 1
 
 #: Digest of the frozen baseline every target was derived from.
-PINNED_BASELINE_SHA256 = "4bead76f13cbe117e712b466c8994cca6a2875279c6989512f91b5e422a96b8a"
+PINNED_BASELINE_SHA256 = "f20c2435ad2b63ab58b658399deee9687d8125d91c9f8c8f9fff12788a9e7f56"
 BASELINE_PATH = "benchmarks/mcp_token_budget/baseline/frozen-v1.json"
 
 #: The tokenizer every token target is counted with, namable without importing it.
