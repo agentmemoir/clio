@@ -519,9 +519,9 @@ A path passes only when every check in its row passes. One failed check fails th
 | Sync | `crates/clio-sync/src/`, `crates/clio-config/src/sync_key*.rs` | SYN-01, SYN-02, SYN-03, SYN-04, SYN-05, SYN-06, SYN-07, SYN-08, SYN-09, SYN-10, SYN-11, SYN-12, SCO-05 | SYN-01, SYN-02, SYN-03, SYN-04, SYN-05, SYN-06, SYN-07, SYN-08, SYN-09, SYN-10, SCO-05 (R1) |
 | Migrations | `sql/`, `crates/clio-store/src/migrate*.rs` | MIG-01, MIG-02, MIG-03, MIG-04, MIG-05, MIG-06, MIG-07 | MIG-01, MIG-02, MIG-03, MIG-04 (R1) |
 
-### 6.3 Checks the Earlier Checklist Lacks
+### 6.3 Checks That Are Easy to Leave Out
 
-An earlier checklist, kept outside this repository, asked how each protection could be broken. These rows have no counterpart in it.
+An audit that asks only how a protection could be broken misses these rows. The table says what each group adds.
 
 | Checks | What they add |
 |---|---|
