@@ -110,9 +110,10 @@ fn postgres_retry_names_the_pending_action_and_repeats_no_protected_effect() {
         copies: &*store,
         audit: &*store,
     };
-    let err = retry_erasure(&first_env, &ctx, &request_id, &args, &["bank-a".to_owned()])
-        .expect_err("the failed outcome write is reported");
-    assert_eq!(err.code, ErrorCode::Internal, "{err:?}");
+    let run = retry_erasure(&first_env, &ctx, &request_id, &args, &["bank-a".to_owned()])
+        .expect("a failed outcome write after the effect is no error");
+    assert!(run.unfinished_reason.is_some(), "{run:?}");
+    assert_eq!(run.erased_banks, ["bank-a"]);
     assert_eq!(
         store.pending_actions().expect("pending"),
         vec![erasure_action_id(&request_id)],

@@ -110,14 +110,16 @@ pub(crate) use crate::erasure_step_probe::{ErasureSteps, probe_erasure_steps};
 /// acknowledged row or a recorded deletion evidence; otherwise it stays
 /// pending and the outcome reports processing, with the same status
 /// vocabulary the erasure workflow uses. A hard effect error writes no
-/// outcome: the action stays pending and the error is returned, so a later
-/// resume can still complete it. Denied outcomes are only for reconciliation's
-/// own settle, and only when no effect was observed.
+/// outcome: the action stays pending, so a later resume can still complete it.
+/// The error is returned while no key is destroyed; after that, and for a
+/// failed settle, the outcome reports processing with the error as its reason.
+/// Denied outcomes are only for reconciliation's own settle, and only when no
+/// effect was observed.
 ///
 /// # Errors
 /// A refused actor, an unconfirmed call, a missing or undecodable row, a
-/// preflight refusal, a failed intent or outcome write, or an erasure workflow
-/// failure.
+/// preflight refusal, a failed intent write, or an erasure workflow failure
+/// before any key is destroyed.
 pub fn erase_confirmed_request(
     durable: &dyn DurableRequestStore,
     events: &dyn LocalEventStore,
@@ -264,9 +266,10 @@ fn peer_settled(record: &SubjectRequestRecord, peer_id: &str, rows: &[PeerAction
 /// the run pending with no outcome: the committed evidence binds the retry to
 /// the subject the purge ran for, so neither the refresh nor a destructive
 /// step may run for a subject it does not name. A hard effect error is
-/// returned with no outcome written: the workflow reports `PROCESSING` itself
-/// when a failed effect lost the key, so an error here means no key loss, and
-/// a false denial would misreport an irreversible key loss. Reconciliation
+/// returned with no outcome written, and it means no key loss: the workflow
+/// reports `PROCESSING` itself when a failed effect lost the key, and the error
+/// becomes `PROCESSING` here when `steps` show a key lost earlier, unless it is
+/// a refusal, or when the settle fails after the effect. Reconciliation
 /// reuses this run for the steps a restart resumed.
 pub(crate) fn run_erasure_steps(
     durable: &dyn DurableRequestStore,
@@ -283,28 +286,41 @@ pub(crate) fn run_erasure_steps(
         // Stay pending; a resume naming the purged subject still settles.
         return Ok(pending_outcome(args));
     }
-    let mut outcome = if steps.only_refresh_remains() {
+    let ran = if steps.only_refresh_remains() {
         // The irreversible work and the store work are done: refresh the
         // derived structures and never repeat a destructive step.
-        refresh_banks(args, &steps.slots, banks)?
+        refresh_banks(args, &steps.slots, banks)
     } else {
-        erase_banks(args, banks)?
+        erase_banks(args, banks)
+    };
+    let mut outcome = match ran {
+        // A refusal is a decision about this call, and asks for a new request.
+        Err(err) if steps.key_lost() && err.code != ErrorCode::Forbidden => {
+            return Ok(EraseOutcome {
+                unfinished_reason: Some(err.to_string()),
+                ..pending_outcome(args)
+            });
+        }
+        ran => ran?,
     };
     if outcome.status != STATUS_COMPLETED {
         return Ok(outcome);
     }
     let action_id = erasure_action_id(args.request_id);
-    if !settle_erasure(durable, events, peers, args.request_id, &action_id)? {
+    let settled = settle_erasure(durable, events, peers, args.request_id, &action_id);
+    if !matches!(settled, Ok(true)) {
         outcome.status = STATUS_PROCESSING.into();
+        outcome.unfinished_reason = settled.err().map(|err| err.to_string());
     }
     Ok(outcome)
 }
 
-/// The outcome a retry reports when the committed purge names another subject.
+/// The outcome of a retry that finished no step, such as one whose committed
+/// purge names another subject.
 ///
-/// The action stays pending with no outcome written, and the run used no step,
-/// so the counts stay zero. The processing status and the reason separate it from
-/// a completion.
+/// The action stays pending with no outcome written, so the counts stay zero.
+/// The processing status and the reason separate it from a completion. A caller
+/// with its own cause replaces the reason.
 fn pending_outcome(args: &EraseArgs<'_>) -> EraseOutcome {
     EraseOutcome {
         status: STATUS_PROCESSING.into(),

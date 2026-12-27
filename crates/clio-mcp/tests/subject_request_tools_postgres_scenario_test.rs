@@ -70,6 +70,8 @@ fn subject_request_retry_after_a_failed_outcome_reconciles_on_postgres() {
         );
         assert_eq!(failed["ok"], json!(false), "{failed}");
         assert_eq!(failed["code"], json!("internal"), "{failed}");
+        assert!(failed["unfinished_reason"].is_string(), "{failed}");
+        assert_eq!(failed["erased_banks"], json!([BANK]), "{failed}");
         pending = first.events.pending_actions().expect("pending");
         assert_eq!(pending.len(), 1, "one pending action survives: {pending:?}");
     }

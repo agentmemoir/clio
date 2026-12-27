@@ -164,8 +164,10 @@ fn an_outcome_failure_reconciles_without_another_erase() {
     let sink = EraseVecSink::default();
     let args = attempt.args(&store, &ctx, &sink);
     let events = FaultEvents::outcome_fails_over(&store);
-    erase_confirmed_request(&store, &events, &store, &attempt.request_id, &args, &live)
-        .expect_err("the failed outcome write is reported");
+    let run = erase_confirmed_request(&store, &events, &store, &attempt.request_id, &args, &live)
+        .expect("a failed outcome write after the effect is no error");
+    assert_eq!(run.status, "PROCESSING");
+    assert!(run.unfinished_reason.is_some());
     let pending = store.pending_actions().expect("pending");
     assert_eq!(
         pending,
@@ -362,7 +364,7 @@ fn reconcile_refresh_only_resume_detaches_the_erased_content() {
     let args = attempt.args(&store, &ctx, &sink);
     let events = FaultEvents::outcome_fails_over(&store);
     erase_confirmed_request(&store, &events, &store, &attempt.request_id, &args, &live)
-        .expect_err("the outcome failure leaves the action pending");
+        .expect("the outcome failure leaves the action pending");
     let env = ErasureRetryEnv {
         maint: Some(&maint),
         ..attempt.env(&store, &store, &sink)

@@ -26,6 +26,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
+use crate::erase::EraseOutcome;
 use crate::erasure_retry::erasure_action_id;
 use crate::subject_peer::{record_disposition, snapshot_peers};
 use crate::subject_request::{
@@ -34,11 +35,13 @@ use crate::subject_request::{
 };
 use crate::subject_request_events::ProtectedAction;
 use crate::subject_request_report::{
-    PendingOperatorAction, RequestOutcome, TechnicalCompletion, report_of,
+    PendingOperatorAction, RequestOutcome, RetryReport, TechnicalCompletion, report_of,
+    report_retry,
 };
 use crate::subject_request_service_fixtures::{NOW, copy_row, env, record, scope, store};
 use crate::subject_request_store_wiring::record_to_row;
 use clio_store::{CopyInventoryStore, LocalEventIntent, PeerActionDisposition};
+use clio_types::{AmError, ErrorCode};
 
 /// The status fold maps each request state onto both separated fields.
 #[test]
@@ -261,4 +264,68 @@ fn report_serializes_the_separated_field_names() {
             "the report must carry the field {key}"
         );
     }
+}
+
+/// The report of a retry that ended with `status` and erased `banks`, when the
+/// store cannot be read after it and `bank-0` lost its key before it if `earlier`.
+fn report_unread(status: &str, banks: &[&str], earlier: bool) -> Result<RetryReport, AmError> {
+    let store = store();
+    let before = RetryReport {
+        report: report_of(
+            &env(&store),
+            &record("req-unread", RequestState::InProgress),
+        )?,
+        action_id: None,
+        effects_before: 1,
+        effects_after: 1,
+        erased_banks: earlier.then(|| "bank-0".to_owned()).into_iter().collect(),
+        unfinished_reason: None,
+    };
+    let outcome = EraseOutcome {
+        status: status.to_owned(),
+        request_id: "req-unread".to_owned(),
+        subject_hash: "hash".to_owned(),
+        shredded_at: NOW.to_owned(),
+        item_count: 0,
+        tombstones_written: 2,
+        vectors_purged: 0,
+        assoc_edges_purged: 0,
+        memtree_nodes_refreshed: 0,
+        triples_purged: 0,
+        derived_items_purged: 0,
+        persona_context_rows_purged: 0,
+        unfinished_reason: None,
+        erased_banks: banks.iter().map(|bank| (*bank).to_owned()).collect(),
+    };
+    let unread = AmError::new(ErrorCode::Internal, "the read failed");
+    report_retry(before, outcome, Err(unread))
+}
+
+/// A read that fails after a key loss is the reason of the report, which keeps
+/// what the run did. The erasure action is pending unless the run settled it.
+#[test]
+fn a_failed_read_after_a_key_loss_is_the_unfinished_reason() {
+    let settled = report_unread("COMPLETED", &["bank-a"], true).expect("a report");
+    let reason = settled.unfinished_reason.expect("a reason");
+    assert!(reason.contains("the read failed"), "{reason}");
+    assert_eq!(settled.erased_banks, ["bank-0", "bank-a"]);
+    assert_eq!((settled.effects_before, settled.effects_after), (1, 3));
+    assert_eq!(settled.report.pending_operator_actions, []);
+
+    let stopped = report_unread("PROCESSING", &[], true).expect("a report");
+    assert_eq!(stopped.erased_banks, ["bank-0"]);
+    assert_eq!(
+        stopped.report.pending_operator_actions,
+        [PendingOperatorAction {
+            action_id: erasure_action_id("req-unread"),
+            kind: None,
+        }]
+    );
+}
+
+/// The same failure with no key loss stays an error.
+#[test]
+fn a_failed_read_without_a_key_loss_is_an_error() {
+    let err = report_unread("PROCESSING", &[], false).expect_err("an error");
+    assert_eq!(err.message, "the read failed");
 }

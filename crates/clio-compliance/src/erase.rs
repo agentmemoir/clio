@@ -124,7 +124,7 @@ mod erase_failure_tests;
 
 #[cfg(test)]
 #[path = "erase_lost_session_pg_tests.rs"]
-mod erase_lost_session_pg_tests;
+pub(crate) mod erase_lost_session_pg_tests;
 
 /// In-memory sink for tests.
 #[derive(Debug, Default)]
@@ -181,6 +181,9 @@ pub struct EraseOutcome {
     /// The error that stopped a `PROCESSING` run after a key was destroyed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unfinished_reason: Option<String>,
+    /// The covered banks whose key this run destroyed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub erased_banks: Vec<String>,
 }
 
 /// In-process `erase_request(subject_id, legal_basis, request_id, confirm)`.
@@ -279,6 +282,7 @@ pub(crate) fn erase_slot(
                 derived_items_purged: outcome.derived_items_purged,
                 persona_context_rows_purged: outcome.persona_context_rows_purged,
                 unfinished_reason: None,
+                erased_banks: banks.to_vec(),
             })
         }
         Err(err) => {
@@ -319,6 +323,7 @@ pub(crate) fn erase_slot(
                     derived_items_purged: 0,
                     persona_context_rows_purged: 0,
                     unfinished_reason: Some(err.to_string()),
+                    erased_banks: banks.to_vec(),
                 })
             } else {
                 Err(err)
