@@ -320,7 +320,6 @@ impl HubDistillEngine {
                 reason: decision.rejection_reason,
             });
         }
-        self.cross_reference(bank, &item_id, hub_id, &neighbors, ctx)?;
         if self.prune_after_distill {
             self.prune_cluster(bank, hub_id, ctx)?;
         }
@@ -364,7 +363,8 @@ impl HubDistillEngine {
         let admission = AdmissionPolicy::with_retention(&self.env, retention.clone());
         let mut write = |admitted: &MemoryItem| {
             self.store
-                .commit_distilled_unit(admitted, record, ctx.actor.as_str())
+                .commit_distilled_unit(admitted, record, ctx.actor.as_str())?;
+            self.audit_cross_reference(record, ctx)
         };
         gated_create(
             &GateRequest {

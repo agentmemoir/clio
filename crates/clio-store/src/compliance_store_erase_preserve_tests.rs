@@ -33,7 +33,7 @@ use crate::compliance_store::{ComplianceStore, SubjectEraseOutcome};
 use crate::dek::DekProvider;
 use crate::distilled_unit::DistilledUnitRecord;
 use crate::erase_test_support::{
-    assert_erased, link_hub, local_kms, memory_item, own_slot, seed, spec, unique,
+    assert_erased, local_kms, memory_item, own_slot, seed, spec, unique,
 };
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
@@ -81,10 +81,9 @@ fn stored_ciphertext(store: &SqliteStore, item_id: &str) -> Option<String> {
 }
 
 /// A hub-distilled derivative claiming both subjects' items, seeded through the
-/// real distilled-unit write path: `commit_distilled_unit` plus one
-/// `hub_distill` cross-reference edge per claimed item (the edges `link_hub`
-/// writes). The derivative's own content is sealed under the hub subject's key,
-/// so the erasure of a claimed source can only purge it, never decrypt it.
+/// real distilled-unit write path, which also stores one `hub_distill` edge per
+/// claimed item. The derivative's own content is sealed under the hub subject's
+/// key, so the erasure of a claimed source can only purge it, never decrypt it.
 fn seed_shared_derivative(
     store: &dyn Store,
     bank: &str,
@@ -112,8 +111,6 @@ fn seed_shared_derivative(
     store
         .commit_distilled_unit(&item, &record, "tester")
         .expect("seed the shared derivative");
-    link_hub(store, bank, &derivative, item_a);
-    link_hub(store, bank, &derivative, item_b);
     derivative
 }
 

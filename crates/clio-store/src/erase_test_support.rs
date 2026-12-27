@@ -328,6 +328,21 @@ pub(crate) fn link_hub(store: &dyn Store, bank: &str, hub: &str, item: &str) {
         .unwrap();
 }
 
+/// An item built from another subject's item, as a writer read it before the
+/// erasure of that subject purged its stored content.
+pub(crate) fn purged_derivative(store: &(impl Store + ComplianceStore), bank: &str) -> MemoryItem {
+    let source_subject = unique("source-subject");
+    let source = seed_hub(store, bank, &source_subject);
+    let derived = seed_hub(store, bank, &unique("derived-subject"));
+    link_hub(store, bank, &derived, &source);
+    let read = store.get_memory_item(bank, &derived).unwrap().unwrap();
+    let outcome = store
+        .erase_subject(&spec(bank, &source_subject, &unique("req")))
+        .unwrap();
+    assert_eq!(outcome.derived_items_purged, 1);
+    read
+}
+
 /// Seed one item + MemTree leaf for a subject in the given bank (ghost rows).
 pub(crate) fn seed_ghost(store: &dyn Store, bank: &str, subject: &str) -> String {
     let item = unique("ghost-item");

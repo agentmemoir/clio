@@ -23,7 +23,7 @@
 //! Keep this module focused on the Postgres discrete correction.
 
 use crate::audit_model::{CorrectionOutcome, CorrectionSpec};
-use crate::item_persist::{require_actor, seal_dual};
+use crate::item_persist::{refuse_purged_content, require_actor, seal_dual};
 use crate::migrate::{IntoAmError, close_stamp, refuse_close_before_start};
 use crate::postgres::PostgresStore;
 use crate::postgres_subject_slot::record_subject_key_postgres;
@@ -67,10 +67,12 @@ impl PostgresStore {
             let new_item = &spec.new_item;
             let key = self.subject_key(&mut tx, &new_item.bank_id, &new_item.subject_id)?;
             let cipher = seal_dual(self.kms().as_ref(), &new_item.id, &key.slot, new_item)?;
+            // An erasure of another subject purges this row under a row lock
+            // only, so the row is locked before its content is read.
             let prior = tx
                 .query_opt(
-                    "SELECT discarded_at, tx_until, subject_id, tx_from, valid_from FROM items \
-                     WHERE id = $1 AND bank_id = $2",
+                    "SELECT discarded_at, tx_until, subject_id, tx_from, valid_from, \
+                     content_ciphertext FROM items WHERE id = $1 AND bank_id = $2 FOR UPDATE",
                     &[&spec.prior_item_id, &spec.bank_id],
                 )
                 .am("correct prior lookup")?;
@@ -104,6 +106,7 @@ impl PostgresStore {
                     &spec.prior_item_id,
                 ));
             }
+            refuse_purged_content(row.get(5))?;
             refuse_close_before_start(&spec.prior_item_id, row.get(4), &spec.timestamp)?;
             let close = close_stamp(&prior_from, &spec.timestamp);
             let n = tx

@@ -36,7 +36,7 @@ use std::sync::Arc;
 
 /// An engine over the armed seam, pinned at the fixtures' own clock, so decay
 /// is a function of the fixture stamps and not of when the suite runs.
-fn engine_over(seam: &Arc<CrashSeam>) -> HubDistillEngine {
+pub(super) fn engine_over(seam: &Arc<CrashSeam>) -> HubDistillEngine {
     let mut env = RankingEnv::system_defaults();
     env.theta_admit = 0.0;
     HubDistillEngine::with_clock(Arc::clone(seam) as Arc<dyn Store>, env, policy(2), 0)

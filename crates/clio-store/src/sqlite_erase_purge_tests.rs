@@ -317,8 +317,8 @@ fn purge_bank_sweeps_the_subject_and_its_hub_distilled_referrers() {
         hub
     };
     link_hub(&store, &bank, &hub, &a);
-    // A reversed hub-distill edge covers the source-side match, and both edges
-    // naming the same referrer cover the dedupe.
+    // An edge that starts at the erased item names no unit built from it. It is
+    // deleted with the item like any other.
     store
         .put_assoc_edge(&AssocEdgeRecord {
             id: unique("rev-hub-edge"),
