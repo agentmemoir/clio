@@ -1,1 +1,0 @@
-The hygiene audit now completes after an erasure: it skips rows whose content is erased or cannot be read, reports how many in `unreadable` and marks the report `incomplete`, so `stats` leaves the affected counts out. A hygiene clean over such a discarded item skips it instead of failing. A missing key still fails the audit.

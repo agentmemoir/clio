@@ -1,1 +1,0 @@
-`clio backup restore` to a PostgreSQL store now exits with code 2, as for a SQLite store, when it refuses because another Clio process uses the key store or its directory. Before, it exited with code 1.

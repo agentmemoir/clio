@@ -1,1 +1,0 @@
-Each release now attaches `clio.mcpb`, an MCPB bundle that starts `clio mcp stdio` on Apple Silicon Macs and on x86_64 and aarch64 Linux, and a `server.json` with its SHA-256 for the MCP Registry. The signed `checksums.txt` covers both files.
