@@ -106,7 +106,8 @@ impl SyncErasure {
     }
 
     /// Tells whether an owner recorded on a copy of some bank is the erased
-    /// subject or an erased item of that bank.
+    /// subject, carries the mark of its text name, or is an erased item of that
+    /// bank.
     pub(crate) fn owner_match(&self) -> impl Fn(&str, &CopyOwner) -> bool + '_ {
         let items: HashSet<(&str, &str)> = self
             .entities
@@ -114,8 +115,12 @@ impl SyncErasure {
             .filter(|(_, kind, _)| *kind == KIND_ITEM)
             .map(|(bank_id, _, id)| (bank_id.as_str(), id.as_str()))
             .collect();
+        let mark = crate::copy_owner::text_name_mark(&self.subject_id);
         move |bank_id, owner| {
             owner.subjects.contains(&self.subject_id)
+                || mark
+                    .as_ref()
+                    .is_some_and(|mark| owner.subjects.contains(mark))
                 || owner.items.iter().any(|id| items.contains(&(bank_id, id)))
         }
     }

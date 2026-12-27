@@ -23,7 +23,7 @@
 //! Test-only. Never compiled into production builds.
 
 use crate::compliance_store::ComplianceStore;
-use crate::copy_owner::{CopyOwner, CopyTable, OwnedCopy};
+use crate::copy_owner::{CopyOwner, CopySet, CopyTable, OwnedCopy};
 use crate::erase_test_support::{memory_item, on_shared_slot, spec, unique};
 use crate::store::Store;
 use crate::subject_slot::subject_slot_fixtures::SlotStore;
@@ -262,7 +262,7 @@ pub(crate) fn a_backfill_records_each_missing_owner_once(
 
     let journal_ids = |after: &str, limit, client_sealed| -> Vec<String> {
         store
-            .unowned_journal_rows((&bank, after), limit, client_sealed)
+            .journal_copies(CopySet::NoOwner, (&bank, after), limit, client_sealed)
             .expect("page")
             .into_iter()
             .map(|row| row.sync_mutation_id)
@@ -275,7 +275,7 @@ pub(crate) fn a_backfill_records_each_missing_owner_once(
     assert_eq!(journal_ids(&all[1], 2, true), all[2..]);
     assert_eq!(journal_ids("", 50, false), all[..1], "a node without a key");
     let letters: Vec<String> = store
-        .unowned_dead_letters(("", ""), 50)
+        .dead_letter_copies(CopySet::NoOwner, ("", ""), 50)
         .expect("page")
         .into_iter()
         .map(|row| row.sync_mutation_id)

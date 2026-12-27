@@ -65,6 +65,25 @@ fn purge(p: &str) -> [String; 2] {
     ]
 }
 
+/// What becomes of the key row of an erased `subject` once its beliefs are gone,
+/// or `None` when the row stays. `p` is the parameter of the subject, and `kept`
+/// tells whether a keyed subject refuses each belief it held.
+///
+/// A subject that can be the keyed form of another belief is that belief's erasure
+/// marker, so its row stays. A belief id has no white space.
+fn settle_key_row(subject: &str, p: &str, kept: bool) -> Option<String> {
+    let can_be_keyed = subject
+        .strip_prefix(PREFIX)
+        .is_some_and(|id| id.starts_with("bel-") && !id.contains(char::is_whitespace));
+    if can_be_keyed {
+        None
+    } else if kept {
+        Some(mark(p, true))
+    } else {
+        Some(drop_erased(p))
+    }
+}
+
 /// Drop the key row of an erased subject that had no belief left to keep
 /// refusing. The destroyed key slot stays and keeps refusing the subject.
 fn drop_erased(p: &str) -> String {
@@ -103,6 +122,7 @@ pub(crate) fn drop_erased_sqlite(
             .collect::<Result<_, _>>()
             .am("erased subject scan row")?
     };
+    let mut dropped = false;
     for subject in subjects {
         // A row whose key still waits to be destroyed stays.
         if !kms.dek_destroyed(&subject)? {
@@ -116,18 +136,17 @@ pub(crate) fn drop_erased_sqlite(
                 .am("erased subject ids")?;
             mapped.collect::<Result<_, _>>().am("erased subject id")?
         };
-        let last = if refuse_keyed(kms, &ids)? {
-            mark("?1", true)
-        } else {
-            drop_erased("?1")
-        };
+        let last = settle_key_row(&subject, "?1", refuse_keyed(kms, &ids)?);
         // No key opens a journal row still sealed under the subject, and its
         // plain envelope names the proposition.
         crate::journal_seal::blank_sqlite(tx, &subject)?;
-        for sql in purge("?1").iter().chain([&last]) {
+        for sql in purge("?1").iter().chain(&last) {
             tx.execute(sql, [&subject]).am("erased subject drop")?;
         }
-        // No repeat of the erasure finds the subject once its key row is gone.
+        dropped = true;
+    }
+    // No repeat of the erasure finds a subject once its key row is gone.
+    if dropped {
         purge_lost_belief_notes(tx, &CopyBanks::All)?;
     }
     Ok(())
@@ -155,6 +174,7 @@ pub(crate) fn drop_erased_postgres(
     kms: &dyn DekProvider,
     erased: &[String],
 ) -> Result<(), AmError> {
+    let mut dropped = false;
     for subject in erased {
         // A row whose key still waits to be destroyed stays.
         if !kms.dek_destroyed(subject)? {
@@ -166,15 +186,14 @@ pub(crate) fn drop_erased_postgres(
             .iter()
             .map(|r| r.get(0))
             .collect();
-        let last = if refuse_keyed(kms, &ids)? {
-            mark("$1", true)
-        } else {
-            drop_erased("$1")
-        };
+        let last = settle_key_row(subject, "$1", refuse_keyed(kms, &ids)?);
         crate::journal_seal::blank_postgres(tx, subject)?;
-        for sql in purge("$1").iter().chain([&last]) {
+        for sql in purge("$1").iter().chain(&last) {
             tx.execute(sql, &[subject]).am("erased subject drop")?;
         }
+        dropped = true;
+    }
+    if dropped {
         crate::postgres_erase::note_purge::purge_lost_belief_notes(tx, &CopyBanks::All)?;
     }
     Ok(())

@@ -139,15 +139,23 @@ where
 }
 
 /// A row an earlier build moved to the keyed slot of a belief whose text name was
-/// erased, in the journal and in a dead letter. The row of another belief stays.
+/// erased, or to the bank's own slot of that subject, in the journal and in a dead
+/// letter. The row of another belief stays, and so does the row of a bank that has a
+/// live key of its own for the erased name.
 fn a_moved_row_of_an_erased_name_is_blanked<S: SlotStore>(open: &dyn Fn() -> S) {
-    for destroyed in [false, true] {
+    for (own_key, destroyed) in [(false, false), (false, true), (true, false), (true, true)] {
+        let case = format!("own key: {own_key}, key destroyed: {destroyed}");
         let bank = unique("b-moved");
         let [gone, kept] = [(); 2].map(|()| generated(&bank));
         let [gone_id, kept_id] = ["m-gone", "m-kept"].map(unique);
         let store = open();
         for (id, belief) in [(&gone_id, &gone), (&kept_id, &kept)] {
-            let slot = format!("belief:{}", belief.id);
+            let keyed = format!("belief:{}", belief.id);
+            let slot = if own_key {
+                give_own_key(&store, &bank, &keyed)
+            } else {
+                keyed
+            };
             append(&store, &bank, id, &slot, &payload_of(belief));
             store
                 .dead_letter_open(&SyncDeadLetterRow {
@@ -164,6 +172,11 @@ fn a_moved_row_of_an_erased_name_is_blanked<S: SlotStore>(open: &dyn Fn() -> S) 
                 })
                 .unwrap();
         }
+        let (apart, apart_id) = (unique("b-apart"), unique("m-apart"));
+        give_own_key(&store, &apart, &gone.subject_id);
+        let slot = format!("belief:{}", gone.id);
+        append(&store, &apart, &apart_id, &slot, &payload_of(&gone));
+        let apart_before = sealed_of(&store, &apart_id);
         store.keys().ensure_dek(&gone.subject_id).unwrap();
         shred_shared_key(&store, &gone.subject_id);
         if destroyed {
@@ -178,11 +191,12 @@ fn a_moved_row_of_an_erased_name_is_blanked<S: SlotStore>(open: &dyn Fn() -> S) 
             store.strings(query, id).remove(0)
         };
         for stored in [sealed_of(&store, &gone_id), letter(&gone_id)] {
-            assert_eq!(stored, ERASED_SYNC_PAYLOAD, "key destroyed: {destroyed}");
+            assert_eq!(stored, ERASED_SYNC_PAYLOAD, "{case}");
         }
         for stored in [sealed_of(&store, &kept_id), letter(&kept_id)] {
-            assert_eq!(stored, before, "key destroyed: {destroyed}");
+            assert_eq!(stored, before, "{case}");
         }
+        assert_eq!(sealed_of(&store, &apart_id), apart_before, "{case}");
     }
 }
 

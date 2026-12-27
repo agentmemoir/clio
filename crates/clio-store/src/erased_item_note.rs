@@ -27,6 +27,8 @@
 
 use crate::erase_notes::{ERASED_NOTE, NOTE_KEYS};
 use crate::migrate::IntoAmError;
+use crate::postgres_assoc::endpoint_subjects;
+use crate::postgres_memory::lock_subject_write_tx;
 use crate::postgres_subject_slot::subject_is_shredded_postgres_tx;
 use crate::subject_slot::subject_is_shredded_sqlite;
 use clio_types::AmError;
@@ -59,9 +61,12 @@ pub(crate) fn item_is_erased_sqlite(
     }
 }
 
-/// [`item_is_erased_sqlite`] on Postgres. The item row stays locked to the end of
-/// the transaction. An erasure updates that row before it reads the notes, so it
-/// waits for this write and clears it, or this check sees what it committed.
+/// [`item_is_erased_sqlite`] on Postgres. The write lock of the item's subject and
+/// then the item row stay locked to the end of the transaction, in the order every
+/// other write takes them. An erasure takes that lock, or updates that row, before
+/// it reads the notes, so it waits for this write and clears it, or this check sees
+/// what it committed. A transaction that checks several items takes the locks of
+/// their subjects first, in byte order.
 ///
 /// # Errors
 /// Storage failures.
@@ -70,6 +75,9 @@ pub(crate) fn item_is_erased_postgres(
     bank_id: &str,
     item_id: &str,
 ) -> Result<bool, AmError> {
+    for subject in endpoint_subjects(tx, &[item_id])? {
+        lock_subject_write_tx(tx, &subject)?;
+    }
     let row = tx
         .query_opt(
             "SELECT subject_id, COALESCE(content_ciphertext, '') = '' FROM items

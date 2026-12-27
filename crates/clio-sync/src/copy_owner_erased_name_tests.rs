@@ -9,6 +9,7 @@
 //! ## Owns
 //! - The journal row and the dead letter of a change that arrives after the erasure
 //! - The copies stored without an owner before it
+//! - The copies stored with the keyed owner, before it and by an earlier version
 //!
 //! ## Does not own
 //! - The owner of a copy (`copy_owner_tests`)
@@ -22,12 +23,12 @@
 
 use super::copy_owner_erase_tests::{on_postgres, readable};
 use super::copy_owner_tests::{earlier_letter, earlier_row};
-use super::record_copy_owners;
+use super::{record_copy_owners, record_owners_before_erasure};
 use crate::apply::apply_freshness::test_engine;
 use crate::apply::quarantine;
 use crate::apply_fixtures::{fixture, item};
 use crate::client::client_tests::paired_key;
-use crate::copy_owner_fixtures::{STAMP, Subject, wire};
+use crate::copy_owner_fixtures::{STAMP, Subject, store_copy, wire};
 use crate::journal_row::journal_row;
 use crate::protocol::ENTITY_KIND_BELIEF;
 use clio_store::{ComplianceStore, CopyTable, DekProvider, ERASED_SYNC_PAYLOAD, Store, SyncStore};
@@ -96,6 +97,114 @@ fn no_copy_stays_readable(
             "sealed: {sealed}: {left:?}"
         );
     }
+}
+
+const TABLES: [CopyTable; 2] = [CopyTable::Journal, CopyTable::DeadLetter];
+
+/// Keep the belief change of `subject` in both tables with the keyed owner. A
+/// change that no sync key seals leaves the whole journal row as its dead letter.
+fn owned_copies(
+    store: &(impl Store + SyncStore),
+    kms: &dyn DekProvider,
+    subject: &Subject,
+    sealed: bool,
+) {
+    let opened = subject.change(ENTITY_KIND_BELIEF);
+    store_copy(store, kms, CopyTable::Journal, opened.clone(), sealed);
+    let rows = store.journal_list_since(&subject.bank, 0, 5).expect("rows");
+    assert_eq!(rows.len(), 1);
+    let owner = rows[0].copy_owner.clone().expect("a recorded owner");
+    assert_eq!(owner.subjects, [format!("belief:{}", opened.entity_id)]);
+    let mut letter = earlier_letter(
+        &subject.bank,
+        &opened.sync_mutation_id,
+        if sealed {
+            serde_json::to_string(&wire(&opened, true)).expect("envelope")
+        } else {
+            rows[0].content_sealed.clone().expect("content")
+        },
+    );
+    letter.copy_owner = Some(owner);
+    store.dead_letter_open(&letter).expect("dead letter");
+}
+
+fn all_copies(store: &impl SyncStore, kms: &dyn DekProvider, subject: &Subject) -> [String; 2] {
+    TABLES.map(|table| readable(store, kms, table, &subject.bank).concat())
+}
+
+/// An erasure of the text name blanks the copies that record the keyed owner, the
+/// ones an earlier version left behind included. The copies of a belief whose name
+/// was not erased stay as they are.
+fn a_copy_with_the_keyed_owner_is_reached(
+    store: &(impl Store + SyncStore + ComplianceStore),
+    kms: &dyn DekProvider,
+) {
+    let kept = [true, false].map(|sealed| {
+        let kept = text_name(store);
+        owned_copies(store, kms, &kept, sealed);
+        kept
+    });
+    let before = kept.each_ref().map(|kept| all_copies(store, kms, kept));
+    for (sealed, already_erased) in [(true, false), (true, true), (false, false), (false, true)] {
+        let case = format!("sealed: {sealed}, erased by an earlier version: {already_erased}");
+        let gone = text_name(store);
+        owned_copies(store, kms, &gone, sealed);
+        if already_erased {
+            gone.erase(store);
+            record_copy_owners(store, &[&paired_key()], Some(kms)).expect("start of a sync");
+        } else {
+            record_owners_before_erasure(store, kms, &gone.id, || Ok(vec![paired_key()]))
+                .expect("start of an erasure");
+            for table in TABLES {
+                let rows = readable(store, kms, table, &gone.bank);
+                assert!(!rows[0].contains(ERASED_SYNC_PAYLOAD), "{case}: too early");
+            }
+            for row in store.journal_list_since(&gone.bank, 0, 5).expect("rows") {
+                let owner = format!("{:?}", row.copy_owner);
+                assert!(!owner.contains(&gone.marker), "{case}: {owner}");
+            }
+            gone.erase(store);
+        }
+        for left in all_copies(store, kms, &gone) {
+            assert!(!left.is_empty(), "{case}: the row itself stays");
+            assert!(!left.contains(&gone.marker), "{case}: {left}");
+        }
+        for table in TABLES {
+            let left = readable(store, kms, table, &gone.bank);
+            assert!(left[0].contains("erased"), "{case}: {left:?}");
+        }
+    }
+    let after = kept.each_ref().map(|kept| all_copies(store, kms, kept));
+    assert_eq!(after, before);
+}
+
+/// The sync keys are read for a text name only while a copy needs one, and a key
+/// store that cannot be read refuses the erasure.
+#[test]
+fn an_erasure_of_a_text_name_reads_the_sync_keys_only_when_a_copy_needs_one() {
+    let (store, kms) = fixture();
+    let (store, kms) = (store.as_ref(), kms.as_ref());
+    let locked = || {
+        let code = clio_types::ErrorCode::ConfigCorrupt;
+        Err(clio_types::AmError::new(code, "the key store is locked"))
+    };
+    let subject = text_name(store);
+    owned_copies(store, kms, &subject, false);
+    record_owners_before_erasure(store, kms, &subject.id, locked).expect("no key needed");
+    owned_copies(store, kms, &text_name(store), true);
+    record_owners_before_erasure(store, kms, "s-other", locked).expect("not a text name");
+    record_owners_before_erasure(store, kms, &subject.id, locked).expect_err("a key is needed");
+}
+
+#[test]
+fn an_erased_text_name_reaches_a_copy_with_the_keyed_owner() {
+    let (store, kms) = fixture();
+    a_copy_with_the_keyed_owner_is_reached(store.as_ref(), kms.as_ref());
+}
+
+#[test]
+fn postgres_an_erased_text_name_reaches_a_copy_with_the_keyed_owner() {
+    on_postgres(|store, kms| a_copy_with_the_keyed_owner_is_reached(store, kms));
 }
 
 #[test]

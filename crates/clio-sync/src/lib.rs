@@ -72,6 +72,7 @@ mod client_refusal;
 pub mod clock;
 mod conn_pool;
 mod copy_owner;
+mod copy_text_name;
 mod credential;
 pub mod crypto;
 pub mod delivery;

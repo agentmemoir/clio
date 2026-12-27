@@ -35,11 +35,11 @@
 //! blanked the way an erasure blanks it, and so is a dead letter that holds the
 //! same envelope. An earlier build moved a belief row to the keyed slot without
 //! looking for that erasure, so a store that records one reads the rows under a
-//! keyed slot too. A row that cannot be opened, or whose
-//! new slot refuses a seal, is left as it is. No key is destroyed:
+//! keyed slot too, and those under a bank's own slot for a belief subject. A row
+//! that cannot be opened, or whose new slot refuses a seal, is left as it is. No key is destroyed:
 //! `sync-journal` can be a real subject's key.
 
-use crate::belief_subject::keyed_generated_subject;
+use crate::belief_subject::{PREFIX, keyed_generated_subject};
 use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, RECORDS_ERASURE};
 use crate::dek::{CiphertextEnvelope, DekProvider, composite_row_id};
 use crate::migrate::IntoAmError;
@@ -47,7 +47,7 @@ use crate::postgres_subject_slot::{live_subject_slot_postgres, lock_subject_writ
 pub(crate) use crate::sealed_copies::{blank_postgres, blank_sqlite};
 use crate::subject_slot::live_subject_slot_sqlite;
 use crate::sync_store::SyncStore;
-use clio_types::{AmError, ErrorCode};
+use clio_types::{AmError, ErrorCode, SUBJECT_BANK_KEY_SLOT_PREFIX};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
@@ -117,8 +117,9 @@ pub fn journal_seal_slot(
 }
 
 /// Server-sealed rows an earlier build may have sealed under another slot.
-/// A belief subject that starts with `bel-` is already keyed, so its row can only
-/// need a change in a store that records an erasure.
+/// A belief subject that starts with `bel-` is already keyed, and a bank's own slot
+/// for a belief subject is already the bank's, so such a row can only need a change
+/// in a store that records an erasure.
 fn scan() -> String {
     let belief_len = BELIEF_HEAD.len();
     format!(
@@ -126,7 +127,10 @@ fn scan() -> String {
          WHERE encrypted = 0 AND content_sealed IS NOT NULL \
          AND (substr(content_sealed, 1, {fixed_len}) = '{OLD_FIXED_HEAD}' \
          OR (substr(content_sealed, 1, {belief_len}) = '{BELIEF_HEAD}' \
-         AND (substr(content_sealed, {next}, 4) <> 'bel-' OR ({RECORDS_ERASURE}))))",
+         AND substr(content_sealed, {next}, 4) <> 'bel-') \
+         OR ((substr(content_sealed, 1, {belief_len}) = '{BELIEF_HEAD}' \
+         OR content_sealed LIKE '{{\"subject_id\":\"{SUBJECT_BANK_KEY_SLOT_PREFIX}%:{PREFIX}%') \
+         AND ({RECORDS_ERASURE})))",
         fixed_len = OLD_FIXED_HEAD.len(),
         next = belief_len + 1,
     )

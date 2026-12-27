@@ -260,10 +260,11 @@ pub(crate) fn endpoint_subjects(
     Ok(subjects)
 }
 
-/// Refuse an edge whose `a` or `b` endpoint belongs to an erased subject,
-/// holding each endpoint subject's write lock so no erasure commits between the
-/// probe and the caller's write. The key row of the bank and subject decides,
-/// and the shared one without it.
+/// Refuse an edge whose `a` or `b` endpoint belongs to an erased subject or lost
+/// its content to the erasure of its source, holding each endpoint subject's write
+/// lock and then each endpoint row, so no erasure commits between the probe and
+/// the caller's write. The key row of the bank and subject decides about the
+/// subject, and the shared one without it.
 fn refuse_erased_endpoint(
     tx: &mut postgres::Transaction<'_>,
     bank_id: &str,
@@ -273,6 +274,16 @@ fn refuse_erased_endpoint(
     for subject_id in endpoint_subjects(tx, &[a, b])? {
         crate::postgres_memory::lock_subject_write_tx(tx, &subject_id)?;
     }
+    // The erasure of a source empties a derived item under its row lock alone.
+    let emptied = tx
+        .query(
+            "SELECT COALESCE(content_ciphertext, '') = '' FROM items
+             WHERE bank_id = $1 AND id IN ($2, $3) ORDER BY id FOR SHARE",
+            &[&bank_id, &a, &b],
+        )
+        .am("assoc edge endpoint lock")?
+        .iter()
+        .any(|row| row.get(0));
     let erased: bool = tx
         .query_one(
             "SELECT EXISTS (SELECT 1 FROM items i \
@@ -285,7 +296,7 @@ fn refuse_erased_endpoint(
         )
         .am("assoc edge erased-endpoint probe")?
         .get(0);
-    if erased {
+    if emptied || erased {
         return Err(crate::sqlite_assoc::erased_endpoint_err());
     }
     Ok(())

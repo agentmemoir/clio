@@ -72,19 +72,21 @@ impl BatchStore for PostgresStore {
         }
         self.with_client(|client| {
             let mut tx = client.transaction().am("batch begin")?;
-            // Edge endpoints name their subjects only through stored rows;
-            // they join the up-front, sorted lock set.
-            let edge_ends: Vec<&str> = writes
-                .iter()
-                .filter_map(|write| match write {
-                    BatchWrite::PutAssocEdge { edge, .. } => Some(edge),
-                    _ => None,
-                })
-                .flat_map(|edge| [edge.source_id.as_str(), edge.target_id.as_str()])
-                .collect();
-            let edge_subjects = crate::postgres_assoc::endpoint_subjects(&mut tx, &edge_ends)?;
+            // Edge endpoints and the item of an audit event name their subjects
+            // only through stored rows; they join the up-front, sorted lock set.
+            let mut named = Vec::new();
+            for write in writes {
+                match write {
+                    BatchWrite::PutAssocEdge { edge, .. } => {
+                        named.extend([edge.source_id.as_str(), edge.target_id.as_str()]);
+                    }
+                    BatchWrite::AuditEvent { item_id, .. } => named.extend(item_id.as_deref()),
+                    _ => {}
+                }
+            }
+            let named_subjects = crate::postgres_assoc::endpoint_subjects(&mut tx, &named)?;
             let mut subject_ids = batch_subject_ids(writes);
-            subject_ids.extend(edge_subjects.iter().map(String::as_str));
+            subject_ids.extend(named_subjects.iter().map(String::as_str));
             subject_ids.sort_unstable();
             subject_ids.dedup();
             for subject_id in subject_ids {

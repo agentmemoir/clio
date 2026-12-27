@@ -105,8 +105,9 @@ pub(crate) fn erased_endpoint_err() -> AmError {
     )
 }
 
-/// Refuse an edge whose `a` or `b` endpoint belongs to an erased subject. The
-/// key row of the bank and subject decides, and the shared one without it.
+/// Refuse an edge whose `a` or `b` endpoint belongs to an erased subject or lost
+/// its content to the erasure of its source. The key row of the bank and subject
+/// decides about the subject, and the shared one without it.
 fn refuse_erased_endpoint(
     tx: &rusqlite::Transaction<'_>,
     bank_id: &str,
@@ -120,7 +121,8 @@ fn refuse_erased_endpoint(
                ON b.bank_id = i.bank_id AND b.subject_id = i.subject_id \
              LEFT JOIN subject_keys k ON k.subject_id = i.subject_id \
              WHERE i.bank_id = ?1 AND i.id IN (?2, ?3) \
-               AND COALESCE(b.status, k.status) = 'shredded')",
+               AND (COALESCE(b.status, k.status) = 'shredded' \
+                 OR COALESCE(i.content_ciphertext, '') = ''))",
             params![bank_id, a, b],
             |r| r.get(0),
         )

@@ -173,6 +173,41 @@ fn postgres_an_erased_shared_key_leaves_the_beliefs_of_a_bank_with_its_own() {
     on_postgres(|open| an_own_key_keeps_its_beliefs(open));
 }
 
+/// A belief whose proposition is the id of another, erased belief is stored under the
+/// subject of that belief. It goes with the erasure, and the subject stays refused.
+fn a_proposition_that_is_an_erased_id_keeps_the_marker<S>(open: &dyn Fn() -> S)
+where
+    S: SlotStore + SyncStore,
+{
+    let bank = unique("b-same");
+    let erased = format!("belief:{}", unique("bel-erased"));
+    let mut belief = generated(&bank);
+    belief.proposition = erased.trim_start_matches("belief:").to_owned();
+    belief.subject_id.clone_from(&erased);
+    let store = open();
+    released_belief(&store, &belief);
+    shred_shared_key(&store, &erased);
+    store.keys().destroy_dek(&erased).unwrap();
+    drop(store);
+
+    drop(open());
+    let store = open();
+    assert_eq!(store.list_beliefs(&bank).unwrap().len(), 0);
+    assert!(store.keys().dek_destroyed(&erased).unwrap());
+    assert!(store.subject_is_shredded(&bank, &erased).unwrap());
+    assert_ne!(shared_refs(&store, &erased), NO_REFS);
+}
+
+#[test]
+fn a_proposition_that_is_an_erased_belief_id_keeps_that_marker() {
+    on_sqlite(|open| a_proposition_that_is_an_erased_id_keeps_the_marker(open));
+}
+
+#[test]
+fn postgres_a_proposition_that_is_an_erased_belief_id_keeps_that_marker() {
+    on_postgres(|open| a_proposition_that_is_an_erased_id_keeps_the_marker(open));
+}
+
 /// A belief an earlier erasure left goes at the open, and so does the reason of
 /// its correction. A proposition can start like a belief id.
 fn a_left_belief_goes_with_its_notes<S: SlotStore>(open: &dyn Fn() -> S) {

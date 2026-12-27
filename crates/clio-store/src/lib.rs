@@ -69,7 +69,7 @@ mod continuous;
 mod copy_inventory;
 mod copy_inventory_converge;
 mod copy_owner;
-pub use copy_owner::{CopyOwner, CopyOwnerStore, CopyTable, OwnedCopy};
+pub use copy_owner::{CopyOwner, CopyOwnerStore, CopySet, CopyTable, OwnedCopy};
 mod db_url;
 mod dead_letter_key;
 mod dek;

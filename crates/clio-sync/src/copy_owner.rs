@@ -27,6 +27,7 @@
 //!
 //! Keep this module focused on resolving the owner of a sync copy.
 
+use crate::copy_text_name::settle_text_names;
 use crate::crypto::SyncCipherKey;
 use crate::denial_guard::sealed_content;
 use crate::journal_row::open_journal_bytes;
@@ -35,13 +36,14 @@ use crate::protocol::{
     ENTITY_KIND_PERSONA, ENTITY_KIND_TASK, ENTITY_KIND_TRIPLE, SyncContent, SyncMutation,
 };
 use clio_store::{
-    CopyOwner, CopyTable, DekProvider, ERASED_SYNC_PAYLOAD, OwnedCopy, SyncJournalRow, SyncStore,
+    CopyOwner, CopySet, CopyTable, DekProvider, ERASED_SYNC_PAYLOAD, OwnedCopy, SyncJournalRow,
+    SyncStore,
 };
 use clio_types::AmError;
 use serde_json::Value;
 
 /// How many stored copies one pass reads and records in one transaction.
-const OWNER_BATCH: usize = 200;
+pub(crate) const OWNER_BATCH: usize = 200;
 
 /// Whether a copy of `change` in `bank_id`, for which this node found `owner`,
 /// must keep no content: no one can attribute it any more, or it holds the erased
@@ -169,9 +171,10 @@ fn content_owner(
 }
 
 /// [`record_copy_owners`] with everything this node holds, for the start of an
-/// erasure: its purge finds a sealed copy by the recorded owner alone. `keys`
-/// reads the sync keys, the newest and every earlier one, and runs only while a
-/// copy sealed under one of them names no owner.
+/// erasure of `subject_id`: its purge finds a sealed copy by the recorded owner
+/// alone. A copy that holds the text name `subject_id` of a belief gets the mark of
+/// that name. `keys` reads the sync keys, the newest and every earlier one, and
+/// runs only while a copy sealed under one of them needs it.
 ///
 /// # Errors
 /// Storage failures, or what `keys` returns. The erasure must not start then: it
@@ -179,22 +182,34 @@ fn content_owner(
 pub fn record_owners_before_erasure(
     sync: &dyn SyncStore,
     kms: &dyn DekProvider,
+    subject_id: &str,
     keys: impl FnOnce() -> Result<Vec<SyncCipherKey>, AmError>,
 ) -> Result<(), AmError> {
+    let text_name = subject_id.starts_with("belief:");
     record_copy_owners(sync, &[], Some(kms))?;
-    if !sealed_copy_without_owner(sync)? {
-        return Ok(());
+    let keys = if sealed_copy(sync, CopySet::NoOwner)?
+        || (text_name && sealed_copy(sync, CopySet::BeliefSubject)?)
+    {
+        keys()?
+    } else {
+        Vec::new()
+    };
+    let keys: Vec<_> = keys.iter().collect();
+    if !keys.is_empty() {
+        record_copy_owners(sync, &keys, Some(kms))?;
     }
-    let keys = keys()?;
-    record_copy_owners(sync, &keys.iter().collect::<Vec<_>>(), Some(kms))
+    if text_name {
+        settle_text_names(sync, &keys, Some(kms), Some(subject_id))?;
+    }
+    Ok(())
 }
 
-/// Whether a stored copy that names no owner is sealed under a sync key. A
+/// Whether a stored copy of `set` is sealed under a sync key. A
 /// persona change belongs to no subject, so no key gives it an owner.
-fn sealed_copy_without_owner(sync: &dyn SyncStore) -> Result<bool, AmError> {
+fn sealed_copy(sync: &dyn SyncStore, set: CopySet) -> Result<bool, AmError> {
     let mut after = (String::new(), String::new());
     loop {
-        let rows = sync.unowned_journal_rows((&after.0, &after.1), OWNER_BATCH, true)?;
+        let rows = sync.journal_copies(set, (&after.0, &after.1), OWNER_BATCH, true)?;
         if rows.iter().any(|row| row.client_encrypted) {
             return Ok(true);
         }
@@ -203,7 +218,7 @@ fn sealed_copy_without_owner(sync: &dyn SyncStore) -> Result<bool, AmError> {
     }
     after = (String::new(), String::new());
     loop {
-        let rows = sync.unowned_dead_letters((&after.0, &after.1), OWNER_BATCH)?;
+        let rows = sync.dead_letter_copies(set, (&after.0, &after.1), OWNER_BATCH)?;
         if rows.iter().any(|row| {
             serde_json::from_str::<SyncMutation>(&row.envelope_json).is_ok_and(|m| {
                 m.entity_kind != ENTITY_KIND_PERSONA && matches!(m.content, SyncContent::Cipher(_))
@@ -221,7 +236,8 @@ fn sealed_copy_without_owner(sync: &dyn SyncStore) -> Result<bool, AmError> {
 /// Record the owner of every stored copy that names none and that `keys` or
 /// `kms` opens. A copy whose subject was erased meanwhile is blanked, and so is
 /// one that no one can attribute any more. A copy neither opens is left as it is,
-/// for a node that can.
+/// for a node that can. In a store that records an erasure, a copy that holds an
+/// erased text name of its belief is blanked too, whatever owner it records.
 ///
 /// The journal goes first: a dead letter that holds a whole server-sealed row
 /// takes the owner its journal row has, and is blanked once that row is.
@@ -233,10 +249,11 @@ pub(crate) fn record_copy_owners(
     keys: &[&SyncCipherKey],
     kms: Option<&dyn DekProvider>,
 ) -> Result<(), AmError> {
+    let set = CopySet::NoOwner;
     let mut after = (String::new(), String::new());
     loop {
-        let rows =
-            sync.unowned_journal_rows((&after.0, &after.1), OWNER_BATCH, !keys.is_empty())?;
+        let from = (after.0.as_str(), after.1.as_str());
+        let rows = sync.journal_copies(set, from, OWNER_BATCH, !keys.is_empty())?;
         let Some(last) = rows.last() else { break };
         after = (last.bank_id.clone(), last.sync_mutation_id.clone());
         let mut found = Vec::new();
@@ -264,7 +281,7 @@ pub(crate) fn record_copy_owners(
     }
     after = (String::new(), String::new());
     loop {
-        let rows = sync.unowned_dead_letters((&after.0, &after.1), OWNER_BATCH)?;
+        let rows = sync.dead_letter_copies(set, (&after.0, &after.1), OWNER_BATCH)?;
         let Some(last) = rows.last() else { break };
         after = (last.bank_id.clone(), last.sync_mutation_id.clone());
         let mut found = Vec::new();
@@ -303,6 +320,9 @@ pub(crate) fn record_copy_owners(
         }
         sync.record_copy_owners(CopyTable::DeadLetter, &found)?;
     }
+    if sync.records_erasure()? {
+        settle_text_names(sync, keys, kms, None)?;
+    }
     Ok(())
 }
 
@@ -315,7 +335,7 @@ fn owned(bank_id: &str, sync_mutation_id: &str, owner: Option<CopyOwner>) -> Opt
 }
 
 /// The payload of one journal row, or `None` when this node does not open it.
-fn journal_content(
+pub(crate) fn journal_content(
     row: &SyncJournalRow,
     keys: &[&SyncCipherKey],
     kms: Option<&dyn DekProvider>,
@@ -328,7 +348,7 @@ fn journal_content(
 }
 
 /// The payload of one change as this node reads it.
-fn opened_content(m: &SyncMutation, keys: &[&SyncCipherKey]) -> Option<Value> {
+pub(crate) fn opened_content(m: &SyncMutation, keys: &[&SyncCipherKey]) -> Option<Value> {
     match &m.content {
         SyncContent::Plain(content) => Some(content.clone()),
         SyncContent::Cipher(cipher) => keys

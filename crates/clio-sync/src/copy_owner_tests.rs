@@ -31,7 +31,7 @@ use crate::protocol::{
     ENTITY_KIND_PERSONA, ENTITY_KIND_TASK, ENTITY_KIND_TRIPLE,
 };
 use clio_store::{
-    CopyOwner, CopyOwnerStore, DeadLetterStatus, DekProvider, SqliteStore, Store,
+    CopyOwner, CopyOwnerStore, CopySet, DeadLetterStatus, DekProvider, SqliteStore, Store,
     SyncDeadLetterRow, SyncJournalRow, SyncStore,
 };
 use serde_json::json;
@@ -253,17 +253,17 @@ fn the_pass_before_an_erasure_reads_the_sync_keys_only_when_a_copy_needs_one() {
         ))
     };
     let plain = store_earlier_copies(&store, kms.as_ref(), false);
-    record_owners_before_erasure(store.as_ref(), kms.as_ref(), locked).expect("no key needed");
+    record_owners_before_erasure(store.as_ref(), kms.as_ref(), "s", locked).expect("no key needed");
     let [journal, _] = stored(&store, &plain, ENTITY_KIND_TASK);
     assert_eq!(journal.0, expected(&plain, ENTITY_KIND_TASK));
 
     let sealed = store_earlier_copies(&store, kms.as_ref(), true);
-    record_owners_before_erasure(store.as_ref(), kms.as_ref(), locked)
+    record_owners_before_erasure(store.as_ref(), kms.as_ref(), "s", locked)
         .expect_err("a copy is left that needs a key");
     let newest = crate::crypto::SyncCipherKey::from_secret(&crate::credential_fixtures::secret(
         "newest-key",
     ));
-    record_owners_before_erasure(store.as_ref(), kms.as_ref(), || {
+    record_owners_before_erasure(store.as_ref(), kms.as_ref(), "s", || {
         Ok(vec![newest, paired_key()])
     })
     .expect("record");
@@ -296,9 +296,11 @@ fn a_backfill_reads_past_its_first_batch() {
     record_copy_owners(store.as_ref(), &[], Some(kms.as_ref())).expect("backfill");
     let left = (
         store
-            .unowned_journal_rows(("", ""), 10, true)
+            .journal_copies(CopySet::NoOwner, ("", ""), 10, true)
             .expect("journal"),
-        store.unowned_dead_letters(("", ""), 10).expect("letters"),
+        store
+            .dead_letter_copies(CopySet::NoOwner, ("", ""), 10)
+            .expect("letters"),
     );
     assert_eq!(left, (Vec::new(), Vec::new()));
 }
