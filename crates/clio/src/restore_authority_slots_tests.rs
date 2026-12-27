@@ -76,9 +76,9 @@ pub(super) struct Contents {
     /// A dead letter with an owner that names items alone: the bank that keeps it,
     /// and the readable content of its item change.
     pub(super) unnamed_letter: Option<(&'static str, &'static str)>,
-    /// A value sealed under the own slot of a bank: its table, which has no
-    /// subject column, and the bank.
-    pub(super) sealed_alone: Option<(&'static str, &'static str)>,
+    /// A sealed value: its table, which has no subject column, its bank, and whether
+    /// the shared slot seals it instead of the own slot of the bank.
+    pub(super) sealed_alone: Option<(&'static str, &'static str, bool)>,
 }
 
 impl Default for Contents {
@@ -128,8 +128,11 @@ impl Contents {
         };
         let sealed = sealed_under(SUBJECT);
         let alone = |wanted| {
-            let found = self.sealed_alone.filter(|(table, _)| *table == wanted);
-            found.map(|(_, bank)| (bank, sealed_under(&own_slot(bank))))
+            let found = self.sealed_alone.filter(|(table, ..)| *table == wanted);
+            found.map(|(_, bank, shared)| {
+                let own = own_slot(bank);
+                (bank, sealed_under(if shared { SUBJECT } else { &own }))
+            })
         };
         let items = self.items.iter().map(|bank| {
             let sealed = self.sealed_shared.contains(bank).then_some(&*sealed);

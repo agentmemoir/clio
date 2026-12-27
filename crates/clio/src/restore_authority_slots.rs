@@ -125,7 +125,10 @@ impl KeySlots {
     ) -> Vec<MemberFacts> {
         let slot = sha256_hex(salt, name);
         let owners = slot_owners(salt, tag, name).into_iter();
-        owners.map(|owner| self.fact(&slot, owner)).collect()
+        owners
+            .flat_map(|owner| denial_scopes(&slot, owner))
+            .map(|reference| self.fact(&slot, reference))
+            .collect()
     }
 
     /// The fact of `reference`, whose content depends on `slot`.
@@ -145,15 +148,13 @@ impl KeySlots {
             .unwrap_or(subject_hash)
     }
 
-    /// `references`, and the shared slot of each one that depends on it, so a
-    /// denial of the bank and a denial of the shared slot both reach it.
-    fn denial_scopes(&self, references: BTreeSet<Reference>) -> BTreeSet<Reference> {
-        let shared: Vec<Reference> = references
-            .iter()
-            .filter(|reference| self.slot(reference) == reference.1)
-            .map(|(_, subject_hash)| (None, subject_hash.clone()))
-            .collect();
-        references.into_iter().chain(shared).collect()
+    /// The [`denial_scopes`] of every reference, under the slot it depends on.
+    fn scoped(&self, references: BTreeSet<Reference>) -> BTreeSet<Reference> {
+        let scopes = |reference: Reference| {
+            let slot = self.slot(&reference).to_owned();
+            denial_scopes(&slot, reference)
+        };
+        references.into_iter().flat_map(scopes).collect()
     }
 
     /// One fact per reference, or [`MemberFacts::None`] when there is none. A
@@ -164,7 +165,7 @@ impl KeySlots {
         if references.is_empty() {
             return vec![MemberFacts::None];
         }
-        self.denial_scopes(references)
+        self.scoped(references)
             .into_iter()
             .map(|reference| self.fact(self.slot(&reference), reference.clone()))
             .collect()
@@ -187,9 +188,13 @@ impl KeySlots {
                     None => slot_owners(salt, self.tag.as_deref(), &slot),
                 };
                 let slot = sha256_hex(salt, &slot);
-                owners.into_iter().map(move |(of, subject_hash)| {
-                    self.fact(&slot, (of.or_else(|| bank.clone()), subject_hash))
-                })
+                let of_bank = |(of, hash): Reference| (of.or_else(|| bank.clone()), hash);
+                let scopes = owners
+                    .into_iter()
+                    .flat_map(|owner| denial_scopes(&slot, of_bank(owner)));
+                scopes
+                    .map(|reference| self.fact(&slot, reference))
+                    .collect::<Vec<_>>()
             })
             .filter(|fact| !matches!(fact, MemberFacts::Reference { .. }))
             .collect()
@@ -230,7 +235,7 @@ impl KeySlots {
                 references.insert((bank.clone(), subject_hash));
             }
         }
-        self.denial_scopes(references)
+        self.scoped(references)
             .into_iter()
             .map(|(bank, subject_hash)| MemberFacts::PlainContent { subject_hash, bank })
             .chain(self.unowned_facts(unowned))
@@ -248,6 +253,15 @@ impl KeySlots {
             })
             .collect()
     }
+}
+
+/// Every reference a denial can reach content of `reference` by, when the content
+/// depends on `slot`: the reference, and the shared slot of its subject when that is
+/// the slot. A denial of the shared slot lists the banks it covered, and the bank of
+/// the content can be another one. Every fact with a subject is made from this.
+fn denial_scopes(slot: &str, reference: Reference) -> impl Iterator<Item = Reference> + use<> {
+    let shared = (slot == reference.1).then(|| (None, reference.1.clone()));
+    BTreeSet::from_iter(std::iter::once(reference).chain(shared)).into_iter()
 }
 
 /// Everyone whose key the slot `name` of a key store can hold: the subject whose
