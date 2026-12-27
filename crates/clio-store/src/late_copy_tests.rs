@@ -95,6 +95,20 @@ fn a_late_copy_follows_its_bank<S: EraseStore + PairSlotStore>(open: &dyn Fn() -
 /// that the erasure missed it.
 fn a_late_client_sealed_copy_of_an_erased_subject_is_blanked(store: &impl EraseStore) {
     let (bank, erased) = (unique("late"), unique("belief:erased"));
+    let other = unique("other");
+    let holds_text = |name: &str| CopyOwner {
+        text_name: Some(name.to_owned()),
+        ..owned_by(&other)
+    };
+    // The first copy with a mark creates the key an erasure of a text name reads.
+    store
+        .journal_append(&journal(
+            &bank,
+            "first",
+            "task",
+            Some(holds_text("belief:other")),
+        ))
+        .unwrap();
     store
         .create_memory_item(&memory_item(&bank, &unique("item"), &erased), "agent")
         .unwrap();
@@ -102,13 +116,8 @@ fn a_late_client_sealed_copy_of_an_erased_subject_is_blanked(store: &impl EraseS
         .erase_subject(&spec(&bank, &erased, &unique("request")))
         .unwrap();
 
-    let other = unique("other");
     let mut shared = owned_by(&other);
     shared.subjects.push(erased.clone());
-    let holds_text = |name: &str| CopyOwner {
-        text_name: Some(name.to_owned()),
-        ..owned_by(&other)
-    };
     for (id, owner, blanked) in [
         ("text name", holds_text(&erased), true),
         ("other text name", holds_text("belief:other"), false),
