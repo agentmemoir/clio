@@ -23,9 +23,120 @@
 //!
 //! Keep this module focused on `hygiene_clean` preview tests.
 
-use crate::clean::clean_test_support::{args, ctx, item, store, target};
+use crate::clean::clean_test_support::{args, ctx, faulty_store, item, store, target};
 use crate::clean::{CleanAction, clean};
-use clio_store::{HygieneStore, Store};
+use clio_store::{ComplianceStore, HygieneStore, Store, SubjectEraseSpec};
+use clio_types::ErrorCode;
+
+#[test]
+fn an_apply_suggested_preview_counts_each_suggestion() {
+    let s = store();
+    let bank = "bank-preview-suggested";
+    let s_ref = &*s as &dyn Store;
+    let targets: Vec<_> = ["flag", "archive", "discard", "keep"]
+        .into_iter()
+        .map(|suggested| {
+            s_ref
+                .create_memory_item(&item(suggested, bank, "scratch note"), "actor")
+                .unwrap();
+            let mut target = target(suggested);
+            target.suggested_action = Some(suggested.to_owned());
+            target
+        })
+        .collect();
+    let outcome = clean(&args(
+        &s,
+        &ctx(bank),
+        &targets,
+        CleanAction::ApplySuggested,
+        false,
+    ))
+    .unwrap();
+    assert_eq!(outcome.would_flag, 1, "{outcome:?}");
+    assert_eq!(outcome.would_archive, 1, "{outcome:?}");
+    assert_eq!(outcome.would_discard, 1, "{outcome:?}");
+    assert_eq!(outcome.skipped, vec!["keep".to_owned()], "{outcome:?}");
+}
+
+#[test]
+fn a_preview_counts_a_missing_item_so_the_confirmed_run_reports_it() {
+    let s = store();
+    let outcome = clean(&args(
+        &s,
+        &ctx("bank-preview-missing"),
+        &[target("itm-none")],
+        CleanAction::Flag,
+        false,
+    ))
+    .unwrap();
+    assert_eq!(outcome.would_flag, 1, "{outcome:?}");
+    assert!(outcome.skipped.is_empty(), "{outcome:?}");
+}
+
+#[test]
+fn a_preview_refuses_a_target_it_cannot_resolve() {
+    let s = store();
+    let mut unmapped = target("itm-1");
+    unmapped.suggested_action = Some("rewrite".to_owned());
+    for (target, action) in [
+        (target(" "), CleanAction::Flag),
+        (unmapped, CleanAction::ApplySuggested),
+    ] {
+        let refused = clean(&args(
+            &s,
+            &ctx("bank-preview-refused"),
+            &[target],
+            action,
+            false,
+        ))
+        .unwrap_err();
+        assert_eq!(refused.code, clio_types::ErrorCode::InvalidArgument);
+    }
+}
+
+#[test]
+fn a_discarded_item_of_an_erased_subject_is_skipped_as_settled() {
+    let s = store();
+    let bank = "bank-preview-erased";
+    let s_ref = &*s as &dyn Store;
+    s_ref
+        .create_memory_item(&item("itm-1", bank, "removed note"), "actor")
+        .unwrap();
+    s_ref
+        .discard_item(
+            bank,
+            "itm-1",
+            "removed earlier",
+            "2026-09-19T00:00:00Z",
+            "actor",
+        )
+        .unwrap();
+    s.erase_subject(&SubjectEraseSpec {
+        bank_id: bank,
+        subject_id: "subj-itm-1",
+        request_id: "req-1",
+        legal_basis: "GDPR_ART_17",
+        reason_code: "COMPLIANCE_CRYPTO_SHRED",
+        deleted_at: "2026-09-19T00:00:00Z",
+        salt: b"test-salt",
+        slot: None,
+        banks: None,
+    })
+    .unwrap();
+
+    for confirm in [false, true] {
+        let outcome = clean(&args(
+            &s,
+            &ctx(bank),
+            &[target("itm-1")],
+            CleanAction::Flag,
+            confirm,
+        ))
+        .unwrap();
+        assert_eq!(outcome.skipped, vec!["itm-1".to_owned()], "{outcome:?}");
+        assert!(outcome.failed.is_none(), "{outcome:?}");
+    }
+}
 
 #[test]
 fn t21_02_dry_run_counts_only_and_writes_nothing() {
@@ -168,4 +279,44 @@ fn preview_and_confirm_agree_over_one_discarded_and_one_archived_target() {
     // Neither mode wrote: no archive marker change, no durable log row.
     let rows = s.list_hygiene_logs(Some(bank), 50, 0).unwrap();
     assert!(rows.is_empty(), "{rows:?}");
+}
+
+#[test]
+fn a_discarded_item_that_cannot_be_opened_is_settled_unless_the_backend_fails() {
+    let bank = "bank-preview-faults";
+    for (code, settled) in [(ErrorCode::Forbidden, true), (ErrorCode::Internal, false)] {
+        let s = faulty_store("itm-1", code);
+        let s_ref = &*s as &dyn Store;
+        s_ref
+            .create_memory_item(&item("itm-1", bank, "removed note"), "actor")
+            .unwrap();
+        s_ref
+            .discard_item(
+                bank,
+                "itm-1",
+                "removed earlier",
+                "2026-09-19T00:00:00Z",
+                "actor",
+            )
+            .unwrap();
+
+        let outcome = clean(&args(
+            &s,
+            &ctx(bank),
+            &[target("itm-1")],
+            CleanAction::Flag,
+            false,
+        ));
+
+        match outcome {
+            Ok(outcome) => {
+                assert!(settled, "{code:?}: {outcome:?}");
+                assert_eq!(outcome.skipped, vec!["itm-1".to_owned()]);
+            }
+            Err(refused) => {
+                assert!(!settled, "{code:?}: {refused}");
+                assert_eq!(refused.code, code);
+            }
+        }
+    }
 }

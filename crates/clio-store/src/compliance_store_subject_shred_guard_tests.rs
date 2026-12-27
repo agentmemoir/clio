@@ -211,7 +211,7 @@ fn sqlite_fail_open_kms_cannot_reactivate_shredded_subject() {
         .create_memory_item(&memory_item(&bank, &rejected_item_id, &subject), "tester")
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::ErasedSubject);
-    assert_eq!(err, shredded_subject_err(&subject));
+    assert_eq!(err, shredded_subject_err());
     assert!(
         store
             .get_memory_item(&bank, &rejected_item_id)
@@ -263,7 +263,7 @@ fn pg_fail_open_kms_cannot_reactivate_shredded_subject() {
         .create_memory_item(&memory_item(&bank, &rejected_item_id, &subject), "tester")
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::ErasedSubject);
-    assert_eq!(err, shredded_subject_err(&subject));
+    assert_eq!(err, shredded_subject_err());
     assert!(
         store
             .get_memory_item(&bank, &rejected_item_id)

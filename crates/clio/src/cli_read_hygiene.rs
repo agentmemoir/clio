@@ -153,10 +153,23 @@ fn render_audit(payload: &Value) -> String {
         count_noun(scanned, "active item", "active items"),
         count_noun(total, "candidate", "candidates"),
     );
+    if let Some(unreadable) = payload.get("unreadable").and_then(Value::as_u64) {
+        use std::fmt::Write as _;
+        let _ = write!(
+            summary,
+            " ({} skipped)",
+            count_noun(unreadable, "unreadable item", "unreadable items"),
+        );
+    }
     // Bounded-output contract: never silently truncate the scan. The tool marks
-    // a bank larger than the scan budget via `incomplete`; surface it in text.
+    // a report that misses rows via `incomplete`; surface it in text. With
+    // skipped rows the payload does not say whether the budget also cut it.
     if payload.get("incomplete") == Some(&Value::Bool(true)) {
-        summary.push_str(" (partial scan: bank exceeds the scan budget)");
+        summary.push_str(if payload.get("unreadable").is_some() {
+            " (partial scan)"
+        } else {
+            " (partial scan: bank exceeds the scan budget)"
+        });
     }
     // The CLI clamped the typed `--limit` down to the cap; name both values so
     // the page never silently disagrees with the request.

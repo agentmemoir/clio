@@ -77,7 +77,7 @@ impl SqliteStore {
                 belief_context_correction_detail(prior_plain.as_deref(), new_context, reason);
             // A correction records no key row, so the marker is read here.
             if subject_is_shredded_sqlite(&tx, bank_id, &subject_id)? {
-                return Err(shredded_subject_err(&subject_id));
+                return Err(shredded_subject_err());
             }
             let slot = subject_slot_sqlite(&tx, bank_id, &subject_id)?;
             let new_cipher =
@@ -165,7 +165,7 @@ impl PostgresStore {
                 belief_context_correction_detail(prior_plain.as_deref(), new_context, reason);
             // A correction records no key row, so the marker is read here.
             if subject_is_shredded_postgres_tx(&mut tx, bank_id, &subject_id)? {
-                return Err(shredded_subject_err(&subject_id));
+                return Err(shredded_subject_err());
             }
             let slot = subject_slot_postgres(&mut tx, bank_id, &subject_id)?;
             let new_cipher =

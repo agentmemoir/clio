@@ -39,7 +39,7 @@ pub(crate) fn put_opaque_item_sqlite_tx(
     // here: a row no erasure could address is never written.
     clio_types::validate_subject_id(&item.subject_id)?;
     if crate::subject_slot::subject_is_shredded_sqlite(tx, &item.bank_id, &item.subject_id)? {
-        return Err(crate::item_persist::shredded_subject_err(&item.subject_id));
+        return Err(crate::item_persist::shredded_subject_err());
     }
     holds_live_item_sqlite(tx, &item.bank_id, &item.id)?;
 
@@ -106,7 +106,7 @@ pub(crate) fn put_opaque_item_postgres_tx(
 ) -> Result<(), AmError> {
     clio_types::validate_subject_id(&item.subject_id)?;
     if subject_is_shredded_postgres_tx(tx, &item.bank_id, &item.subject_id)? {
-        return Err(crate::item_persist::shredded_subject_err(&item.subject_id));
+        return Err(crate::item_persist::shredded_subject_err());
     }
     holds_live_item_postgres(tx, &item.bank_id, &item.id)?;
 

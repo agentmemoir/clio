@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - `store`, a fresh in-memory SQLite store per call
+//! - `faulty_store`, one whose reads of one subject fail with a chosen code
 //! - `item`, `target`, and `args`, the shapes one clean call needs
 //! - `ctx` / `bound_ctx`, an unbound and a credential-bound operation context
 //!
@@ -20,9 +21,10 @@
 //! Test-only. Never compiled into production builds.
 
 use crate::clean::{CleanAction, CleanArgs, CleanTarget};
-use clio_store::{LocalDevKms, SqliteStore};
+use clio_store::{CiphertextEnvelope, DekProvider, LocalDevKms, SqliteStore, Zeroizing};
 use clio_types::{
-    Actor, Bank, EpistemicKind, ItemKind, MemoryItem, OpContext, PrincipalLabel, SemanticCategory,
+    Actor, AmError, Bank, EpistemicKind, ErrorCode, ItemKind, MemoryItem, OpContext,
+    PrincipalLabel, SemanticCategory,
 };
 use std::sync::Arc;
 
@@ -31,6 +33,74 @@ pub(crate) fn store() -> Arc<SqliteStore> {
     SqliteStore::open_in_memory(Arc::new(LocalDevKms::new()))
         .map(Arc::new)
         .expect("open sqlite")
+}
+
+/// Rows of the subject of item `id` seal normally but fail to open with `code`.
+pub(crate) fn faulty_store(id: &str, code: ErrorCode) -> Arc<SqliteStore> {
+    SqliteStore::open_in_memory(Arc::new(FaultyKms {
+        inner: LocalDevKms::new(),
+        subject_id: format!("subj-{id}"),
+        code,
+    }))
+    .map(Arc::new)
+    .expect("open sqlite")
+}
+
+struct FaultyKms {
+    inner: LocalDevKms,
+    subject_id: String,
+    code: ErrorCode,
+}
+
+impl DekProvider for FaultyKms {
+    fn dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError> {
+        self.inner.dek_destroyed(subject_id)
+    }
+    fn dek_held(&self, subject_id: &str) -> Result<bool, AmError> {
+        self.inner.dek_held(subject_id)
+    }
+    fn ensure_dek(&self, subject_id: &str) -> Result<String, AmError> {
+        self.inner.ensure_dek(subject_id)
+    }
+    fn encrypt(
+        &self,
+        field: &str,
+        row_id: &str,
+        subject_id: &str,
+        plaintext: &[u8],
+    ) -> Result<CiphertextEnvelope, AmError> {
+        self.inner.encrypt(field, row_id, subject_id, plaintext)
+    }
+    fn decrypt(
+        &self,
+        field: &str,
+        row_id: &str,
+        envelope: &CiphertextEnvelope,
+    ) -> Result<Vec<u8>, AmError> {
+        // A bank's key slot name ends with the subject id.
+        if envelope.subject_id.ends_with(&self.subject_id) {
+            return Err(AmError::new(self.code, "fixture fault"));
+        }
+        self.inner.decrypt(field, row_id, envelope)
+    }
+    fn destroy_dek(&self, subject_id: &str) -> Result<(), AmError> {
+        self.inner.destroy_dek(subject_id)
+    }
+    fn diagnose_masked(&self, subject_id: &str) -> String {
+        self.inner.diagnose_masked(subject_id)
+    }
+    fn blind_index_key(&self) -> Result<Zeroizing<[u8; 32]>, AmError> {
+        self.inner.blind_index_key()
+    }
+    fn ensure_blind_index_key(&self) -> Result<Zeroizing<[u8; 32]>, AmError> {
+        self.inner.ensure_blind_index_key()
+    }
+    fn bank_slot_tag(&self) -> Result<Option<String>, AmError> {
+        self.inner.bank_slot_tag()
+    }
+    fn ensure_bank_slot_tag(&self) -> Result<String, AmError> {
+        self.inner.ensure_bank_slot_tag()
+    }
 }
 
 /// One memory item for a bank.

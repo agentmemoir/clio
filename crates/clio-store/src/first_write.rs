@@ -55,7 +55,7 @@ pub(crate) fn first_slot(
     // The name of a pair's slot would hide an id that no erasure can address.
     validate_subject_id(subject_id)?;
     if shared_row == Some(true) || subject_key_destroyed(kms, bank_id, subject_id)? {
-        return Err(shredded_subject_err(subject_id));
+        return Err(shredded_subject_err());
     }
     if (shared_row.is_some() || kms.dek_held(subject_id)?) && holds_shared()? {
         return Ok(subject_id.to_owned());
@@ -75,11 +75,9 @@ fn refuse_denied(denial: &DenialCheck, bank_id: &str, subject_id: &str) -> Resul
             DenialVerdict::Denied => {
                 return Err(AmError::new(
                     ErrorCode::ErasedSubject,
-                    format!(
-                        "the erasure journal of this deployment records an erasure of subject \
-                         `{subject_id}`, so no key is created for it; every store that uses \
-                         this journal refuses the subject"
-                    ),
+                    "the erasure journal of this deployment records an erasure of this subject, \
+                     so no key is created for it; every store that uses this journal refuses the \
+                     subject",
                 ));
             }
             DenialVerdict::AuthorityUnavailable => {

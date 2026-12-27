@@ -338,7 +338,7 @@ fn stats_pressure(state: &McpState, bank: &str, now: &str) -> clio_compliance::P
 }
 
 /// The `count` of a pressure entry, or `None` when the entry is the
-/// unavailable marker or its scan was cut short by the budget (`incomplete`):
+/// unavailable marker or its scan missed rows (`incomplete`):
 /// a count the source cannot stand behind is omitted, never relayed partial.
 fn pressure_count(entry: &Value) -> Option<u64> {
     if entry.get("incomplete") == Some(&Value::from(true)) {
