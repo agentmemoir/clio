@@ -70,7 +70,7 @@ pub mod client;
 mod client_feed;
 mod client_refusal;
 pub mod clock;
-mod conn_pool;
+pub mod conn_pool;
 mod copy_owner;
 mod credential;
 pub mod crypto;

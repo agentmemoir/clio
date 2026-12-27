@@ -12,8 +12,8 @@
 //! Resource bounds live at their owners: head/body caps and the per-read
 //! slice in `http` (64 KiB head / 16 MiB body / 5 s slice), the total request
 //! deadline default (30 s) and accept loop in `server_conn` (deployment knob
-//! `SyncServerOptions::deadline_secs`), and the 8-connection cap in
-//! `conn_pool`.
+//! `SyncServerOptions::deadline_secs`), and the 8-connection cap (4 per counted
+//! peer address) in `conn_pool`.
 //!
 //! ## Owns
 //! - `SyncServerOptions` / `SyncServer` / `sync_serve` /
@@ -49,7 +49,7 @@
 use crate::bind_admission::{bind_admission, refusal_message};
 use crate::bind_warning::{bind_is_loopback, warn_public_bind};
 use crate::clock::now_utc;
-use crate::conn_pool::{ConnectionPool, MAX_CONNECTIONS};
+use crate::conn_pool::{ConnectionPool, MAX_CONNECTIONS, MAX_CONNECTIONS_PER_PEER};
 use crate::credential::{AuthOutcome, CredentialStore};
 use crate::crypto::SyncCipherKey;
 use crate::server_conn::{DEFAULT_REQUEST_DEADLINE_SECS, ServeContext, serve_loop, write_json};
@@ -303,7 +303,7 @@ fn serve(
         }),
         ttl_secs: options.ttl_secs.unwrap_or(crate::SERVE_TTL_DEFAULT_SECS),
         started: Instant::now(),
-        pool: Arc::new(ConnectionPool::new(MAX_CONNECTIONS)),
+        pool: ConnectionPool::new(MAX_CONNECTIONS, MAX_CONNECTIONS_PER_PEER),
     };
     std::thread::Builder::new()
         .name("clio-sync-serve".into())
