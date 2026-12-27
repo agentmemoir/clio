@@ -306,7 +306,9 @@ pub fn parse_connection(url: &str) -> Result<Connection, String> {
 /// The string is not a connection string, the server cannot be reached, or it
 /// refuses the connection or the certificate.
 pub fn connect(url: &str) -> Result<Client, AmError> {
-    open(url).map_err(Failure::am_error)
+    let mut client = open(url).map_err(Failure::am_error)?;
+    crate::store_gate::mark_postgres(&mut client)?;
+    Ok(client)
 }
 
 /// A connection or query that failed, with the reason split so that only a

@@ -190,8 +190,14 @@ impl Server {
         for (key, value) in env {
             cmd.env(key, value);
         }
+        cmd.args(args);
+        Self::spawn(cmd)
+    }
+
+    /// Start the server `cmd` describes, which can be another `clio` binary, and
+    /// wait for the port it announces.
+    pub fn spawn(mut cmd: Command) -> Self {
         let mut child = cmd
-            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

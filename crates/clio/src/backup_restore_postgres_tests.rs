@@ -240,6 +240,69 @@ fn an_archive_from_before_the_pair_key_table_restores_and_leaves_it_empty() {
     assert_eq!(after.count_of("subject_bank_keys"), Some(0), "{after:?}");
 }
 
+/// The tables of a v0.1.0 store, from `sql/` at that tag, sorted.
+const V0_1_0_TABLES: &str = "assoc_edges attribute_schemas audit_events banks \
+    belief_confidence_entries beliefs compliance_tombstones continuous_observations \
+    continuous_state distill_intents distilled_units failure_records failures hygiene_audit_logs \
+    index_pending items memtree_nodes persona_erase_tombstones persona_preferences \
+    persona_stable_entries schema_settings subject_keys sync_conflicts sync_cursors \
+    sync_dead_letter sync_mutations task_records tasks tombstones triples";
+
+#[test]
+fn an_archive_with_the_v0_1_0_table_set_restores_and_leaves_later_tables_empty() {
+    let _guard = lock_pg_test();
+    let base = base_url();
+    let a = ScopedSchema::new(&base);
+    let b = ScopedSchema::new(&base);
+    let scratch = Scratch::new("restore-pg-v010");
+    let kms_a = scratch.join("kms-a.json").display().to_string();
+    let kms_b = scratch.join("kms-b.json").display().to_string();
+    seed(&a, Path::new(&kms_a), 2);
+    seed(&b, Path::new(&kms_b), 1);
+    // B holds a row in a table v0.1.0 lacks.
+    b.execute(
+        "INSERT INTO durable_requests (request_id, kind, state, scope, record)
+         VALUES ('r', 'k', 's', 'c', 'x')",
+    )
+    .expect("fill a later table in B");
+
+    // A goes back to the tables and columns of v0.1.0.
+    let released: Vec<&str> = V0_1_0_TABLES.split_whitespace().collect();
+    let current = clio_store::postgres_target_state(a.url()).expect("measure A");
+    for (table, _) in &current.table_counts {
+        if !released.contains(&table.as_str()) {
+            a.execute(&format!("DROP TABLE {table}"))
+                .expect("drop a later table");
+        }
+    }
+    for table in ["sync_dead_letter", "sync_mutations"] {
+        a.execute(&format!("ALTER TABLE {table} DROP COLUMN copy_owner"))
+            .expect("drop a later column");
+    }
+
+    let id = snapshot(&scratch, &a, &kms_a);
+    // The create did not add a table, so the archive has the v0.1.0 set.
+    let source = clio_store::postgres_target_state(a.url()).expect("measure A again");
+    let mut carried: Vec<&str> = source
+        .table_counts
+        .iter()
+        .map(|(t, _)| t.as_str())
+        .collect();
+    carried.sort_unstable();
+    assert_eq!(carried, released);
+
+    let (code, payload, err) = run_json_in_with(
+        &scratch,
+        &["restore", &id, "--yes"],
+        &[("CLIO_DATABASE_URL", b.url()), ("CLIO_KMS_FILE", &kms_b)],
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert_eq!(payload["result"], "restored", "{payload}");
+    let after = clio_store::postgres_target_state(b.url()).expect("measure B");
+    assert_eq!(after.count_of("items"), Some(2), "{after:?}");
+    assert_eq!(after.count_of("durable_requests"), Some(0), "{after:?}");
+}
+
 #[test]
 fn an_archive_whose_counts_overshoot_the_load_is_reported_as_a_count_mismatch() {
     let _guard = lock_pg_test();

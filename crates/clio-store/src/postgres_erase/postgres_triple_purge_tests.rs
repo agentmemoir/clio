@@ -15,28 +15,17 @@
 //!
 //! ## Boundary
 //!
-//! Test-only. Never compiled into production builds. Skips only through the
-//! shared Postgres gate when no database is reachable.
+//! Test-only. Never compiled into production builds. The purge reaches the dead
+//! letters of every bank, so the test counts its rows in a private schema.
 
 use super::purge_sync_copies;
-use crate::db_url::postgres_url_from_env;
+use crate::embedding_space::embedding_space_pg_space_tests::base_url;
 use crate::erase_sync_copies::{KIND_ITEM, SyncErasure};
-use crate::erase_test_support::{local_kms, unique};
+use crate::erase_test_support::unique;
 use crate::migrate::IntoAmError;
 use crate::pg_lock::lock_pg_test;
-use crate::postgres::PostgresStore;
+use crate::pg_scoped_schema::ScopedSchema;
 use crate::sync_store::{DeadLetterStatus, SyncDeadLetterRow, SyncJournalRow, SyncStore};
-
-fn pg() -> Option<PostgresStore> {
-    let url = postgres_url_from_env();
-    match PostgresStore::open(url.as_str(), local_kms()) {
-        Ok(store) => Some(store),
-        Err(err) => {
-            crate::pg_skip::unreachable_pg_or_skip("sync copy purge", &err);
-            None
-        }
-    }
-}
 
 fn dead_letter(bank: &str, mutation: &str, subject: &str) -> SyncDeadLetterRow {
     SyncDeadLetterRow {
@@ -61,7 +50,8 @@ fn dead_letter(bank: &str, mutation: &str, subject: &str) -> SyncDeadLetterRow {
 #[test]
 fn postgres_sync_copy_purge_blanks_named_and_owned_copies_only() {
     let _guard = lock_pg_test();
-    let Some(store) = pg() else { return };
+    let schema = ScopedSchema::new(&base_url());
+    let store = schema.open();
     let bank = unique("pg-copy-bank");
     let other_bank = unique("pg-copy-other");
     let subject = unique("pg-copy-subj");

@@ -42,6 +42,11 @@ fn an_erasure_takes_copies_with_an_unreadable_owner() {
 }
 
 #[test]
+fn an_unreadable_owner_alone_is_erasable() {
+    unclear::an_unreadable_owner_alone_is_erasable(&store());
+}
+
+#[test]
 fn an_erasure_keeps_a_plain_triple_that_names_another_subject() {
     unclear::an_erasure_keeps_a_plain_triple_that_names_another_subject(&store());
 }
@@ -49,6 +54,11 @@ fn an_erasure_keeps_a_plain_triple_that_names_another_subject() {
 #[test]
 fn only_an_unowned_copy_is_blanked_on_request() {
     unclear::only_an_unowned_copy_is_blanked_on_request(&store());
+}
+
+#[test]
+fn a_refused_link_with_no_known_subject_is_blanked_by_any_covering_erasure() {
+    unclear::a_refused_link_with_no_known_subject_is_blanked_by_any_covering_erasure(&store());
 }
 
 /// The backfill reads the state of a subject before it writes. While another

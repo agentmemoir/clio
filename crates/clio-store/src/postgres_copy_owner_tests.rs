@@ -42,6 +42,13 @@ fn pg_an_erasure_takes_copies_with_an_unreadable_owner() {
 }
 
 #[test]
+fn pg_an_unreadable_owner_alone_is_erasable() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    unclear::an_unreadable_owner_alone_is_erasable(&schema.open());
+}
+
+#[test]
 fn pg_an_erasure_keeps_a_plain_triple_that_names_another_subject() {
     let _guard = crate::lock_pg_test();
     let schema = ScopedSchema::new(&base_url());
@@ -53,6 +60,15 @@ fn pg_only_an_unowned_copy_is_blanked_on_request() {
     let _guard = crate::lock_pg_test();
     let schema = ScopedSchema::new(&base_url());
     unclear::only_an_unowned_copy_is_blanked_on_request(&schema.open());
+}
+
+#[test]
+fn pg_a_refused_link_with_no_known_subject_is_blanked_by_any_covering_erasure() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    unclear::a_refused_link_with_no_known_subject_is_blanked_by_any_covering_erasure(
+        &schema.open(),
+    );
 }
 
 #[test]

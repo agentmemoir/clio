@@ -322,3 +322,121 @@ fn check_refuses_plaintext_content_of_a_denied_subject_whatever_the_key_state() 
     );
     assert_eq!(check_members(&current, &[plain("kept")]), Ok(()));
 }
+
+/// A journal whose last denial is of the bank's own slot for the subject, at
+/// the journal's current generation.
+fn bank_denial_of(deployment: &str, generation: u64, bank: &str, subject: &str) -> JournalState {
+    JournalState::Current(ErasureJournal {
+        schema_version: SCHEMA_VERSION,
+        deployment_id: deployment.to_owned(),
+        generation,
+        salt_fingerprint: Some("fp-live".to_owned()),
+        denials: vec![DenialRecord {
+            subject_hash: subject.to_owned(),
+            bank: Some(bank.to_owned()),
+            banks: vec![bank.to_owned()],
+        }],
+    })
+}
+
+/// An unowned sync copy of one bank, readable through the given subjects.
+fn unowned_copy(bank: &str, subjects: &[&str]) -> MemberFacts {
+    MemberFacts::UnownedCopy {
+        bank: bank.to_owned(),
+        subjects: Some(
+            subjects
+                .iter()
+                .map(|subject| (*subject).to_owned())
+                .collect(),
+        ),
+    }
+}
+
+/// A copy with no recorded owner can be content of any subject of its bank, so
+/// a denial of the bank refuses one the archive can make readable whatever the
+/// denial's generation: an archive taken after the erasure claims it too, and
+/// the copy the erasure never reached would hold the subject's content.
+#[test]
+fn check_refuses_a_readable_unowned_copy_of_a_denied_bank_whatever_the_denials_generation() {
+    let current = bank_denial_of("deployment-a", 1, "bank-a", "denied");
+    let claim = claim_of("deployment-a", 1);
+    assert_eq!(
+        check_archive_authority(
+            &current,
+            Some(&current),
+            &claim,
+            &[unowned_copy("bank-a", &["denied"])]
+        ),
+        Err(AuthorityRefusal::DeniedSubject)
+    );
+}
+
+/// The refusal needs a denial that reaches the copy's bank and a usable key
+/// of the denied subject the archive carries.
+#[test]
+fn check_passes_an_unowned_copy_beyond_the_denial_or_without_a_usable_key() {
+    let current = bank_denial_of("deployment-a", 1, "bank-a", "denied");
+    let claim = claim_of("deployment-a", 1);
+    assert_eq!(
+        check_archive_authority(
+            &current,
+            Some(&current),
+            &claim,
+            &[unowned_copy("bank-b", &["denied"])]
+        ),
+        Ok(()),
+        "the denial does not reach the copy's bank"
+    );
+    assert_eq!(
+        check_archive_authority(
+            &current,
+            Some(&current),
+            &claim,
+            &[unowned_copy("bank-a", &["kept"])]
+        ),
+        Ok(()),
+        "the archive holds no usable key of the denied subject"
+    );
+}
+
+/// A denial of the shared slot confirmed for the bank reaches the copy too.
+#[test]
+fn check_refuses_a_readable_unowned_copy_under_a_shared_denial_of_its_bank() {
+    let mut current = current_of("deployment-a", 1, &["denied"]);
+    let JournalState::Current(journal) = &mut current else {
+        panic!("expected a current journal");
+    };
+    journal.denials[0].banks = vec!["bank-a".to_owned()];
+    let claim = claim_of("deployment-a", 1);
+    assert_eq!(
+        check_archive_authority(
+            &current,
+            Some(&current),
+            &claim,
+            &[unowned_copy("bank-a", &["denied"])]
+        ),
+        Err(AuthorityRefusal::DeniedSubject)
+    );
+}
+
+/// Without a key member the restore makes nothing readable, so an older
+/// denial still leaves the copy alone and a newer one refuses as an unproven
+/// reference.
+#[test]
+fn an_unowned_copy_without_a_key_member_refuses_only_a_newer_denial() {
+    let none = |bank: &str| MemberFacts::UnownedCopy {
+        bank: bank.to_owned(),
+        subjects: None,
+    };
+    let current = bank_denial_of("deployment-a", 1, "bank-a", "denied");
+    let taken_after = claim_of("deployment-a", 1);
+    assert_eq!(
+        check_archive_authority(&current, Some(&current), &taken_after, &[none("bank-a")]),
+        Ok(())
+    );
+    let taken_before = claim_of("deployment-a", 0);
+    assert_eq!(
+        check_archive_authority(&current, Some(&current), &taken_before, &[none("bank-a")]),
+        Err(AuthorityRefusal::UnprovenReference)
+    );
+}

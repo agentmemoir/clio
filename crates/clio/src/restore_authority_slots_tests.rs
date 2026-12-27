@@ -24,76 +24,141 @@ use super::super::restore_authority_test_support::{
     Scratch, authority, build_postgres_archive, build_sqlite_archive, deployment_salt,
     journal_denying, sqlite_file,
 };
-use clio_compliance::{
-    AuthorityRefusal, DenialRecord, JournalState, MemberFacts, check_archive_authority,
-};
+use clio_compliance::{AuthorityRefusal, DenialRecord, JournalState, check_archive_authority};
 use clio_types::subject_bank_key_slot;
 
 /// The tag of the archived key store.
 const TAG: &str = "tag-1";
-const SUBJECT: &str = "s";
+/// The tag of another key store, which a changed archive could carry.
+const OTHER_TAG: &str = "another-tag";
+pub(super) const SUBJECT: &str = "s";
 
-type Verdict = Result<(), AuthorityRefusal>;
+pub(super) type Verdict = Result<(), AuthorityRefusal>;
 /// The bank a denial names, and the banks it lists.
-type Denial<'a> = (Option<&'a str>, &'a [&'a str]);
-/// One payload table: its name, its columns, and its rows.
-type Table = (&'static str, &'static [&'static str], Vec<Vec<String>>);
+pub(super) type Denial<'a> = (Option<&'a str>, &'a [&'a str]);
+/// One payload table: its name, its columns, and its rows. A `None` cell is a
+/// SQL `NULL`, which the `COPY` reader also yields for `\N`.
+type Table = (&'static str, &'static [&'static str], Vec<Row>);
 
 /// What one archive holds. The subject is always [`SUBJECT`].
-#[derive(Clone, Copy, Default)]
-struct Contents {
+#[derive(Clone, Copy)]
+pub(super) struct Contents {
     /// The banks with an item of the subject.
-    items: &'static [&'static str],
+    pub(super) items: &'static [&'static str],
     /// The banks with a `subject_bank_keys` row for a slot of their own.
-    rows: &'static [&'static str],
+    pub(super) rows: &'static [&'static str],
     /// The banks whose own slot is in the key store, and whether it holds a key.
-    own: &'static [(&'static str, bool)],
+    pub(super) own: &'static [(&'static str, bool)],
     /// Whether the shared slot holds a key; `None` when it does not exist.
-    shared: Option<bool>,
+    pub(super) shared: Option<bool>,
     /// A dead letter of the subject: the bank that keeps it, and the bank its
     /// change was written for.
-    letter: Option<(&'static str, &'static str)>,
+    pub(super) letter: Option<(&'static str, &'static str)>,
     /// The archive carries no key member.
-    keyless: bool,
+    pub(super) keyless: bool,
+    /// The `subject_bank_keys` rows the archive carries beyond one row per
+    /// bank of `rows`: bank id, subject id, and the slot the row names.
+    pub(super) raw_rows: &'static [(&'static str, &'static str, &'static str)],
+    /// The bank-slot tag the key store records, or `None` when it records none.
+    pub(super) tag: Option<&'static str>,
+    /// The banks whose own slot is in the key store under another store's tag,
+    /// and whether it holds a key.
+    pub(super) foreign: &'static [(&'static str, bool)],
+    /// The bank with one sync journal row that holds content and records no
+    /// owner.
+    pub(super) journal: Option<&'static str>,
+    /// The columns of the `subject_bank_keys` table, or `None` for an archive
+    /// without the table.
+    pub(super) slot_table: Option<&'static [&'static str]>,
+}
+
+impl Default for Contents {
+    fn default() -> Self {
+        Self {
+            items: &[],
+            rows: &[],
+            own: &[],
+            shared: None,
+            letter: None,
+            keyless: false,
+            raw_rows: &[],
+            tag: Some(TAG),
+            foreign: &[],
+            journal: None,
+            slot_table: Some(&["bank_id", "subject_id", "slot"]),
+        }
+    }
 }
 
 fn own_slot(bank: &str) -> String {
     subject_bank_key_slot(TAG, bank, SUBJECT)
 }
 
+fn foreign_slot(bank: &str) -> String {
+    subject_bank_key_slot(OTHER_TAG, bank, SUBJECT)
+}
+
+/// A `subject_bank_keys` row, or a payload row generally: `None` is a SQL
+/// `NULL`, which the `COPY` reader also yields for `\N`.
+type Row = Vec<Option<String>>;
+
+fn row(cells: &[Option<&str>]) -> Row {
+    cells.iter().map(|cell| cell.map(str::to_owned)).collect()
+}
+
 impl Contents {
     /// The payload tables.
-    fn tables(&self) -> [Table; 3] {
-        let items = self.items.iter().map(|bank| [*bank, SUBJECT]);
-        let rows = self
-            .rows
+    fn tables(&self) -> Vec<Table> {
+        let items = self
+            .items
             .iter()
-            .map(|bank| vec![(*bank).to_owned(), SUBJECT.to_owned(), own_slot(bank)]);
+            .map(|bank| row(&[Some(bank), Some(SUBJECT)]));
         let letters = self.letter.iter().map(|(kept, written_for)| {
-            vec![
-                (*kept).to_owned(),
-                format!(
+            row(&[
+                Some(kept),
+                Some(&format!(
                     r#"{{"bank":"{written_for}","entity_kind":"item","content":{{"mode":"plain","data":{{"subject_id":"{SUBJECT}"}}}}}}"#
-                ),
-            ]
+                )),
+            ])
         });
-        [
+        let journal = self
+            .journal
+            .iter()
+            .map(|bank| row(&[Some(bank), None, Some("item"), Some("sealed")]));
+        let mut tables = vec![
             (
                 "items",
-                &["bank_id", "subject_id"],
-                items.map(|row| row.map(str::to_owned).to_vec()).collect(),
-            ),
-            (
-                "subject_bank_keys",
-                &["bank_id", "subject_id", "slot"],
-                rows.collect(),
+                &["bank_id", "subject_id"][..],
+                items.collect::<Vec<_>>(),
             ),
             (
                 "sync_dead_letter",
-                &["bank_id", "envelope_json"],
-                letters.collect(),
+                &["bank_id", "envelope_json"][..],
+                letters.collect::<Vec<_>>(),
             ),
-        ]
+            (
+                "sync_mutations",
+                &["bank_id", "copy_owner", "entity_kind", "content_sealed"][..],
+                journal.collect::<Vec<_>>(),
+            ),
+        ];
+        if let Some(columns) = self.slot_table {
+            let own = self
+                .rows
+                .iter()
+                .map(|bank| row(&[Some(bank), Some(SUBJECT), Some(&own_slot(bank))]));
+            let raw = self
+                .raw_rows
+                .iter()
+                .map(|(bank, subject, slot)| row(&[Some(bank), Some(subject), Some(slot)]));
+            let rows = own.chain(raw).map(|mut row: Row| {
+                row.truncate(columns.len());
+                row
+            });
+            // A dump is ordered by table name.
+            tables.insert(1, ("subject_bank_keys", columns, rows.collect()));
+        }
+        tables
     }
 
     /// The archived key store, or `None` for a keyless archive.
@@ -103,15 +168,24 @@ impl Contents {
         }
         let path = scratch.join("keys.kms.db");
         let key = |live: bool| if live { "'AAAA'" } else { "NULL" };
-        let mut statements = vec![
-            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)".to_owned(),
-            format!("INSERT INTO meta VALUES ('bank_slot_tag', '{TAG}')"),
+        let mut statements =
+            vec!["CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)".to_owned()];
+        if let Some(tag) = self.tag {
+            statements.push(format!(
+                "INSERT INTO meta VALUES ('bank_slot_tag', '{tag}')"
+            ));
+        }
+        statements.push(
             "CREATE TABLE slots (subject_id TEXT PRIMARY KEY, version INTEGER, key_b64 TEXT)"
                 .to_owned(),
-        ];
+        );
         let own = self.own.iter().map(|(bank, live)| (own_slot(bank), *live));
+        let foreign = self
+            .foreign
+            .iter()
+            .map(|(bank, live)| (foreign_slot(bank), *live));
         let shared = self.shared.iter().map(|live| (SUBJECT.to_owned(), *live));
-        for (slot, live) in own.chain(shared) {
+        for (slot, live) in own.chain(foreign).chain(shared) {
             statements.push(format!(
                 "INSERT INTO slots VALUES ('{slot}', 1, {})",
                 key(live)
@@ -129,10 +203,14 @@ impl Contents {
         let mut statements = Vec::new();
         for (table, columns, rows) in self.tables() {
             statements.push(format!("CREATE TABLE {table} ({})", columns.join(", ")));
-            for row in rows {
+            for cells in rows {
+                let values = cells.iter().map(|cell| match cell {
+                    Some(value) => format!("'{value}'"),
+                    None => "NULL".to_owned(),
+                });
                 statements.push(format!(
-                    "INSERT INTO {table} VALUES ('{}')",
-                    row.join("', '")
+                    "INSERT INTO {table} VALUES ({})",
+                    values.collect::<Vec<_>>().join(", ")
                 ));
             }
         }
@@ -154,13 +232,26 @@ impl Contents {
     fn postgres(&self, denial: Denial) -> Verdict {
         let scratch = Scratch::new("slots-postgres");
         let salt = deployment_salt(&scratch);
-        let tables = self.tables().map(|(table, columns, rows)| {
-            let text: String = rows.iter().map(|row| row.join("\t") + "\n").collect();
-            (table, columns, text)
-        });
-        let tables = tables
-            .each_ref()
-            .map(|(table, columns, text)| (*table, *columns, text.as_bytes()));
+        let copy = |cells: &Row| {
+            cells
+                .iter()
+                .map(|cell| cell.as_deref().unwrap_or(r"\N"))
+                .collect::<Vec<_>>()
+                .join("\t")
+                + "\n"
+        };
+        let raw = self
+            .tables()
+            .iter()
+            .map(|(table, columns, rows)| {
+                let text: String = rows.iter().map(copy).collect();
+                (*table, *columns, text)
+            })
+            .collect::<Vec<_>>();
+        let tables = raw
+            .iter()
+            .map(|(table, columns, text)| (*table, *columns, text.as_bytes()))
+            .collect::<Vec<_>>();
         let key = self.key_store(&scratch);
         let built = build_postgres_archive(&scratch, &tables, key.as_deref(), &salt);
         verdict(&salt, &built.path, &built.manifest, denial)
@@ -193,13 +284,13 @@ fn verdict(
     )
 }
 
-const OF_A: Denial = (Some("a"), &["a"]);
-const OF_B: Denial = (Some("b"), &["b"]);
-const SHARED_IN_A: Denial = (None, &["a"]);
-const SHARED_IN_B: Denial = (None, &["b"]);
+pub(super) const OF_A: Denial = (Some("a"), &["a"]);
+pub(super) const OF_B: Denial = (Some("b"), &["b"]);
+pub(super) const SHARED_IN_A: Denial = (None, &["a"]);
+pub(super) const SHARED_IN_B: Denial = (None, &["b"]);
 
 /// Assert the verdict on `contents` for each denial, over both archive kinds.
-fn assert_verdicts(contents: Contents, cases: &[(Denial, Verdict)]) {
+pub(super) fn assert_verdicts(contents: Contents, cases: &[(Denial, Verdict)]) {
     for (denial, expected) in cases {
         assert_eq!(contents.sqlite(*denial), *expected, "sqlite {denial:?}");
         assert_eq!(contents.postgres(*denial), *expected, "postgres {denial:?}");
@@ -263,20 +354,6 @@ fn a_destroyed_slot_of_a_bank_is_content_free_next_to_live_ones() {
     assert_verdicts(contents, &[(OF_A, Ok(())), (OF_B, refused)]);
 }
 
-/// A slot made for a bank and subject cannot be tied to a denial without its
-/// row, also when its key is destroyed.
-#[test]
-fn a_slot_of_a_bank_without_a_row_is_an_unknown_member() {
-    for live in [&[("a", true)], &[("a", false)]] {
-        let contents = Contents {
-            items: &["a"],
-            own: live,
-            ..Contents::default()
-        };
-        assert_verdicts(contents, &[(OF_B, Err(AuthorityRefusal::UnknownMember))]);
-    }
-}
-
 /// Without a key member the slot of a bank proves nothing, so the denial of that
 /// bank refuses and the denial of another one does not.
 #[test]
@@ -321,100 +398,4 @@ fn a_dead_letter_is_refused_for_a_denial_of_either_of_its_banks() {
             ((None, &["c"]), Ok(())),
         ],
     );
-}
-
-/// The name of a slot carries the random tag of its key store, so a subject id
-/// of a released store that only looks like such a name stays an ordinary one.
-#[test]
-fn a_subject_id_that_looks_like_the_slot_of_another_store_is_an_ordinary_subject() {
-    let scratch = Scratch::new("slots-foreign-tag");
-    let salt = deployment_salt(&scratch);
-    let id = subject_bank_key_slot("another-tag", "a", SUBJECT);
-    let key = scratch.join("keys.kms.db");
-    sqlite_file(
-        &key,
-        &[
-            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)",
-            &format!("INSERT INTO meta VALUES ('bank_slot_tag', '{TAG}')"),
-            "CREATE TABLE slots (subject_id TEXT PRIMARY KEY, version INTEGER, key_b64 TEXT)",
-            &format!("INSERT INTO slots VALUES ('{id}', 1, 'AAAA')"),
-        ],
-    );
-    let payload = scratch.join("store.db");
-    sqlite_file(&payload, &["CREATE TABLE items (id TEXT)"]);
-    let built = build_sqlite_archive(&scratch, &payload, Some(&key), Some(authority(&salt)), None);
-
-    assert_eq!(verdict(&salt, &built.path, &built.manifest, OF_A), Ok(()));
-}
-
-/// A copy that names items and no subject does not tell whose it is, so it counts
-/// as one without an owner. One that is no one's does not.
-#[test]
-fn a_sync_copy_that_names_items_alone_has_no_known_owner() {
-    let columns = ["bank_id", "entity_kind", "content_sealed", "copy_owner"];
-    let letter_columns = ["bank_id", "envelope_json", "copy_owner"];
-    for (owner, unknown) in [
-        (r#"{"subjects":[],"items":["i-1"]}"#, true),
-        (r#"{"subjects":[],"items":[]}"#, false),
-        (r#"{"subjects":["another"],"items":["i-1"]}"#, false),
-    ] {
-        let scratch = Scratch::new("slots-items-alone");
-        let salt = deployment_salt(&scratch);
-        let journal = ["journal-bank", "assoc_edge", "sealed", owner];
-        let letter = ["letter-bank", "sealed", owner];
-        let payload = scratch.join("store.db");
-        sqlite_file(
-            &payload,
-            &[
-                &format!("CREATE TABLE sync_mutations ({})", columns.join(", ")),
-                &format!(
-                    "INSERT INTO sync_mutations VALUES ('{}')",
-                    journal.join("', '")
-                ),
-                &format!(
-                    "CREATE TABLE sync_dead_letter ({})",
-                    letter_columns.join(", ")
-                ),
-                &format!(
-                    "INSERT INTO sync_dead_letter VALUES ('{}')",
-                    letter.join("', '")
-                ),
-            ],
-        );
-        let sqlite = build_sqlite_archive(&scratch, &payload, None, Some(authority(&salt)), None);
-        let dump = Scratch::new("slots-items-alone-dump");
-        let postgres = build_postgres_archive(
-            &dump,
-            &[
-                (
-                    "sync_dead_letter",
-                    &letter_columns,
-                    (letter.join("\t") + "\n").as_bytes(),
-                ),
-                (
-                    "sync_mutations",
-                    &columns,
-                    (journal.join("\t") + "\n").as_bytes(),
-                ),
-            ],
-            None,
-            &salt,
-        );
-        for built in [sqlite, postgres] {
-            let members = classify_archive(&salt, &built.path, &built.manifest)
-                .expect("classify")
-                .members;
-            for bank in ["journal-bank", "letter-bank"] {
-                let fact = MemberFacts::UnownedCopy {
-                    bank: bank.into(),
-                    subjects: None,
-                };
-                assert_eq!(
-                    members.contains(&fact),
-                    unknown,
-                    "{owner} {bank}: {members:?}"
-                );
-            }
-        }
-    }
 }

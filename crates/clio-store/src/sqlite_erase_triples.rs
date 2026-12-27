@@ -90,7 +90,9 @@ pub(crate) fn purge_item_triples(
 /// A copy whose owner is unknown, or recorded in a form that does not parse, is
 /// blanked too: a dead letter by every
 /// erasure that covers its bank, a journal row by one that destroyed a record or
-/// blanked a copy in the same bank.
+/// blanked a copy in the same bank. Such a copy is erasable content as well, so
+/// the bank that keeps it alone is a bank the erasure reaches, and the erasure
+/// runs there instead of answering as for an unknown subject.
 ///
 /// Both rows keep their bookkeeping columns so sync's own replay and ack
 /// accounting stay sane; only what can hold content is replaced (see
@@ -138,7 +140,7 @@ pub(crate) fn purge_sync_copies(
             || owner
                 .as_ref()
                 .is_some_and(|owner| owned_by(&bank_id, owner));
-        if named || unreadable || (owner.is_none() && owner_unknown(&envelope)) {
+        if named || unreadable || owner_unknown(owner.as_ref(), &envelope) {
             purged += tx
                 .execute(
                     &format!("{BLANK_DEAD_LETTER} WHERE sync_mutation_id = ?1"),
@@ -217,12 +219,15 @@ pub(crate) fn owned_copy_banks(
     let owned_by = erasure.owner_match();
     let journal = owned_journal_rows(conn, banks)?
         .into_iter()
-        .filter(|(_, bank_id, owner)| owner.as_ref().is_some_and(|owner| owned_by(bank_id, owner)))
+        // An owner that does not parse leaves the copy of anyone, so it is
+        // erasable content for this subject as much as one the owner names.
+        .filter(|(_, bank_id, owner)| owner.as_ref().is_none_or(|owner| owned_by(bank_id, owner)))
         .map(|(_, bank_id, _)| bank_id);
     let quarantined = dead_letters(conn, banks)?
         .into_iter()
         .filter(|(_, bank_id, envelope, owner)| {
             erasure.names_envelope(bank_id, envelope)
+                || CopyOwner::unreadable(owner.as_deref())
                 || CopyOwner::decode(owner.as_deref())
                     .is_some_and(|owner| owned_by(bank_id, &owner))
         })

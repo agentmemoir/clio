@@ -186,6 +186,7 @@ fn sqlite_archive(
     drop(store);
     {
         let connection = Connection::open(&source).expect("open the erased store");
+        clio::store::mark_sqlite(&connection).expect("mark the connection");
         isolate_store(&connection, kind);
     }
     isolate_key_store(&kms, kind);
