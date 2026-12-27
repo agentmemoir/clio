@@ -103,7 +103,7 @@ fn sync_goes_on_after_a_shared_erasure<S: Store + SyncStore + ComplianceStore + 
             legal_basis: "GDPR_ART_17",
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: STAMP,
-            salt: &[7; 32],
+            salt: &rand::random::<[u8; 32]>(),
             slot: None,
             banks: None,
         })
