@@ -27,7 +27,7 @@
 //!
 //! Keep this module focused on the Postgres persona-context erasure SQL.
 
-use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, PERSONA_JOURNAL};
+use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, EMPTY_PERSONA_JOURNAL, PERSONA_JOURNAL};
 use crate::erase_notes::BLANK_PERSONA_CONFLICTS;
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
@@ -170,6 +170,11 @@ pub(crate) fn purge_sync_persona_copies(
             &[&bank_id],
         )
         .am("erase sync journal persona")?;
+    tx.execute(
+        &format!("{BLANK_JOURNAL} WHERE bank_id = $1 AND {EMPTY_PERSONA_JOURNAL}"),
+        &[&bank_id],
+    )
+    .am("erase sync journal persona key")?;
     let mut purged: usize = purged.try_into().unwrap_or(0usize);
     // The dead-letter table stores the whole mutation envelope and has no
     // `entity_kind` column, so match the persona rows in Rust.

@@ -27,7 +27,6 @@
 //!
 //! Keep this module focused on the Postgres `SyncStore` impl surface.
 
-use crate::late_copy::LateCopy;
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::postgres_subject_slot::live_subject_slot_postgres;
@@ -48,7 +47,7 @@ pub(crate) mod state;
 
 impl SyncStore for PostgresStore {
     fn journal_append(&self, row: &SyncJournalRow) -> Result<JournalAppendOutcome, AmError> {
-        crate::postgres_sync_records::journal_append_pg(self, row)
+        crate::postgres_sync_records::journal_append_pg(self, row, false)
     }
 
     fn journal_get(
@@ -105,7 +104,7 @@ impl SyncStore for PostgresStore {
     }
 
     fn dead_letter_open(&self, row: &SyncDeadLetterRow) -> Result<(), AmError> {
-        state::dead_letter_open_pg(self, row, &LateCopy::letter(row))
+        state::dead_letter_open_pg(self, row, false)
     }
 
     fn dead_letter_open_refused(&self, row: &SyncDeadLetterRow) -> Result<bool, AmError> {

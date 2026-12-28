@@ -27,7 +27,7 @@ use crate::client::client_tests::{cfg, item, paired_cfg, serve, sqlite};
 use crate::client::push;
 use crate::protocol::{decode_watermark, encode_watermark};
 use crate::server::SyncServer;
-use clio_store::{Store, SyncStore};
+use clio_store::{ComplianceStore, Store, SubjectEraseSpec, SyncStore};
 use clio_types::ErrorCode;
 
 /// Drop guard for the shared `serve` test server: stops the accept loop even
@@ -350,4 +350,38 @@ fn malformed_and_empty_tokens_keep_their_semantics() {
             .is_some(),
         "the conversion persists the sentinel as the kind cursor"
     );
+}
+
+/// After an erasure the cursor of each kind keeps no id of a row the bank does not store.
+#[test]
+fn the_cursor_of_every_kind_drops_the_id_of_a_missing_row() {
+    let store = sqlite();
+    let gone = item("bank", "i-1", "s1", "2026-01-01T00:00:00Z", "g");
+    store.create_memory_item(&gone, "agent").unwrap();
+    let kept = |kind: &str| {
+        let label = super::push_wm_label(kind);
+        let token = encode_watermark("bank", "2026-01-01T00:00:00Z\u{1f}chosen id");
+        store.cursor_set("bank", &label, &token).unwrap();
+        let stored = store.cursor_get("bank", &label).unwrap().unwrap();
+        decode_watermark("bank", &stored).unwrap()
+    };
+    for kind in super::PUSH_KINDS {
+        assert_eq!(kept(kind), "2026-01-01T00:00:00Z\u{1f}chosen id", "{kind}");
+    }
+    store
+        .erase_subject(&SubjectEraseSpec {
+            bank_id: "bank",
+            subject_id: "s1",
+            request_id: "request",
+            legal_basis: "GDPR_ART_17",
+            reason_code: "COMPLIANCE_CRYPTO_SHRED",
+            deleted_at: "2026-01-02T00:00:00Z",
+            salt: &[7; 32],
+            slot: None,
+            banks: None,
+        })
+        .unwrap();
+    for kind in super::PUSH_KINDS {
+        assert_eq!(kept(kind), empty_pair("2026-01-01T00:00:00Z"), "{kind}");
+    }
 }

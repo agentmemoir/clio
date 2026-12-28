@@ -88,6 +88,7 @@ fn a_backfill_waits_for_another_writer() {
             bank_id: bank.clone(),
             sync_mutation_id: format!("{bank}-row"),
             owner: rules::owned_by("subject"),
+            unnamed: false,
         };
         let (done, result) = channel();
         std::thread::scope(|scope| {

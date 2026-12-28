@@ -82,7 +82,7 @@ fn no_copy_stays_readable(
         let opened = late.change(ENTITY_KIND_BELIEF);
         let sent = wire(&opened, sealed);
         let row = journal_row(&engine, &opened, &sent).expect("journal row");
-        assert_eq!(row.content_sealed.as_deref(), Some(ERASED_SYNC_PAYLOAD));
+        store.journal_append(&row).expect("journal");
         let envelope = serde_json::to_string(&sent).expect("envelope");
         quarantine(
             &engine,
@@ -93,12 +93,14 @@ fn no_copy_stays_readable(
             "refused",
         )
         .expect("dead letter");
-        let left = readable(store, kms, CopyTable::DeadLetter, &late.bank);
-        assert_eq!(left.len(), 1, "sealed: {sealed}");
-        assert!(
-            !left[0].contains(&late.marker),
-            "sealed: {sealed}: {left:?}"
-        );
+        for table in TABLES {
+            let left = readable(store, kms, table, &late.bank);
+            assert_eq!(left.len(), 1, "{table:?}, sealed: {sealed}");
+            assert!(
+                !left[0].contains(&late.marker),
+                "{table:?}, sealed: {sealed}: {left:?}"
+            );
+        }
     }
 }
 

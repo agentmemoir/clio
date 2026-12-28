@@ -26,7 +26,6 @@
 //!
 //! Keep this module focused on the SQLite `SyncStore` impl surface.
 
-use crate::late_copy::LateCopy;
 use crate::sqlite::SqliteStore;
 use crate::sync_store::{
     DeadLetterStatus, JournalAppendOutcome, SyncConflictRow, SyncDeadLetterRow, SyncFeedRow,
@@ -45,7 +44,7 @@ pub(crate) mod state;
 
 impl SyncStore for SqliteStore {
     fn journal_append(&self, row: &SyncJournalRow) -> Result<JournalAppendOutcome, AmError> {
-        crate::sync_records::journal_append_sqlite(self, row)
+        crate::sync_records::journal_append_sqlite(self, row, false)
     }
 
     fn journal_get(
@@ -109,7 +108,7 @@ impl SyncStore for SqliteStore {
     }
 
     fn dead_letter_open(&self, row: &SyncDeadLetterRow) -> Result<(), AmError> {
-        state::dead_letter_open_sqlite(self, row, &LateCopy::letter(row))
+        state::dead_letter_open_sqlite(self, row, false)
     }
 
     fn dead_letter_open_refused(&self, row: &SyncDeadLetterRow) -> Result<bool, AmError> {

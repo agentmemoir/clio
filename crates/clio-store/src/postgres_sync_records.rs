@@ -41,18 +41,21 @@ use journal_locks::{journal_seq_probe, lock_journal_append};
 /// the SQLite mirror): oldest-first so a capped read stays a stored prefix.
 const MAX_BELIEF_TRAJECTORY: i64 = 1000;
 
-/// Postgres body of `SyncStore::journal_append` (idempotent per-bank append).
+/// Postgres twin of `journal_append_sqlite`.
 pub(crate) fn journal_append_pg(
     store: &PostgresStore,
     row: &crate::sync_store::SyncJournalRow,
+    unnamed: bool,
 ) -> Result<crate::sync_store::JournalAppendOutcome, AmError> {
     use crate::copy_owner::encoded;
+    use crate::late_copy::{LateCopy, lock_copies, recheck_postgres};
     use crate::sync_store::JournalAppendOutcome;
+    let kms = store.kms().as_ref();
+    let copy = [LateCopy::journal(row, unnamed, kms)?];
     store.with_client(|client| {
         let mut tx = client.transaction().am("sync journal begin")?;
-        // Per-bank serialization before the probe: the seq allocation below
-        // reads the current maximum, so a concurrent append of the same bank
-        // must not compute it at the same time.
+        // One append of a bank at a time, from here to the commit: the probe and the
+        // seq allocation below read what the last one stored.
         lock_journal_append(&mut tx, &row.bank_id)?;
         if let Some(seq) = journal_seq_probe(&mut tx, &row.bank_id, &row.sync_mutation_id)? {
             tx.commit().am("sync journal commit (no-op)")?;
@@ -61,6 +64,7 @@ pub(crate) fn journal_append_pg(
                 inserted: false,
             });
         }
+        lock_copies(&mut tx, &copy)?;
         let seq: i32 = tx
             .query_one(
                 "SELECT COALESCE(MAX(seq), 0) + 1 FROM sync_mutations WHERE bank_id = $1",
@@ -68,10 +72,6 @@ pub(crate) fn journal_append_pg(
             )
             .am("sync journal next seq")?
             .get(0);
-        let encrypted = i32::from(row.client_encrypted);
-        // The bank's lock is still held, and it serializes both the probe above
-        // and this seq allocation, so no other append can insert this mutation
-        // first and the insert below cannot conflict.
         tx.execute(
             "INSERT INTO sync_mutations (bank_id, seq, sync_mutation_id, entity_kind, \
              entity_id, op, transaction_time, device_id, content_hash, content_sealed, \
@@ -88,15 +88,14 @@ pub(crate) fn journal_append_pg(
                 &row.device_id,
                 &row.content_hash,
                 &row.content_sealed,
-                &encrypted,
+                &i32::from(row.client_encrypted),
                 &row.admission_receipt,
                 &row.created_at,
-                &encoded(row.copy_owner.as_ref(), store.kms().as_ref())?,
+                &encoded(row.copy_owner.as_ref(), kms)?,
             ],
         )
         .am("sync journal insert")?;
-        let copy = crate::late_copy::LateCopy::journal(row);
-        crate::late_copy::recheck_postgres(&mut tx, store.kms().as_ref(), &copy)?;
+        recheck_postgres(&mut tx, kms, &copy[0])?;
         tx.commit().am("sync journal commit")?;
         Ok(JournalAppendOutcome {
             seq: i64::from(seq),

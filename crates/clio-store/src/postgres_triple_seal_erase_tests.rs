@@ -28,6 +28,7 @@ use crate::db_url::postgres_url_or_default;
 use crate::dek::{DekProvider, LocalDevKms};
 use crate::migrate::IntoAmError;
 use crate::pg_lock::lock_pg_test;
+use crate::pg_scoped_schema::ScopedSchema;
 use crate::postgres::PostgresStore;
 use crate::store::Store;
 use crate::sync_store::{SyncDeadLetterRow, SyncJournalRow, SyncStore};
@@ -275,7 +276,9 @@ fn pg_erase_subject_leaves_no_readable_copy_of_the_triple() {
 #[test]
 fn pg_the_erase_blanks_the_sync_journal_and_dead_letter_copies() {
     let _guard = lock_pg_test();
-    let Some(pg) = open_pg() else { return };
+    // A copy with no owner is stored only where no erasure is recorded.
+    let schema = ScopedSchema::new(&url());
+    let pg = schema.open();
     let bank = unique("pg-seal-b");
     let subject = unique_subject();
     let ids = unique_ids();

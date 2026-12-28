@@ -172,10 +172,12 @@ pub(crate) fn feed_triples_sqlite(
     })
 }
 
-/// SQLite body of `SyncStore::journal_append` (idempotent per-bank append).
+/// SQLite body of `SyncStore::journal_append` (idempotent per-bank append), and with
+/// `unnamed` of `CopyOwnerStore::journal_append_unnamed`.
 pub(crate) fn journal_append_sqlite(
     store: &SqliteStore,
     row: &crate::sync_store::SyncJournalRow,
+    unnamed: bool,
 ) -> Result<crate::sync_store::JournalAppendOutcome, AmError> {
     use crate::copy_owner::encoded;
     use crate::late_copy::{LateCopy, recheck_sqlite};
@@ -229,7 +231,8 @@ pub(crate) fn journal_append_sqlite(
             ],
         )
         .am("sync journal insert")?;
-        recheck_sqlite(&tx, store.kms().as_ref(), &LateCopy::journal(row))?;
+        let kms = store.kms().as_ref();
+        recheck_sqlite(&tx, kms, &LateCopy::journal(row, unnamed, kms)?)?;
         tx.commit().am("sync journal commit")?;
         Ok(JournalAppendOutcome {
             seq,

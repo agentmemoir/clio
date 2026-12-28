@@ -1,0 +1,1 @@
+The transaction that stores a sync journal row, a dead letter, the owner of either, or a sync conflict decides whether the row keeps content. The transaction that stores a push cursor decides the same way whether the cursor keeps the id of the last row sent, and an erasure also removes the key from a persona journal row that holds no payload.
