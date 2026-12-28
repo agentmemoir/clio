@@ -57,9 +57,8 @@ pub(crate) type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 enum ItemOutcome {
     Created,
-    Skipped,
-    /// The bank stores this item, and an erasure took its content.
-    SkippedErased(String),
+    /// The bank holds the item, with a note when an erasure took its content.
+    Skipped(Option<String>),
     SkippedDuplicate(String),
     Rejected(Option<String>),
 }
@@ -102,8 +101,7 @@ pub(crate) fn import_mem0(
     let signals = StoreSignals::new(Arc::clone(&state.store), Arc::clone(&state.index));
 
     let mut would_create = 0usize;
-    let (mut would_skip, mut would_skip_duplicate) = (0usize, 0usize);
-    let mut would_reject = 0usize;
+    let (mut would_skip, mut would_skip_duplicate, mut would_reject) = (0usize, 0usize, 0usize);
     let mut rejection_samples = Vec::new();
     let mut notes = Vec::new();
 
@@ -139,20 +137,13 @@ pub(crate) fn import_mem0(
                 &mut seen_external_ids,
             )? {
                 ItemOutcome::Created => would_create += 1,
-                ItemOutcome::Skipped => would_skip += 1,
-                ItemOutcome::SkippedErased(item_id) => {
+                ItemOutcome::Skipped(note) => {
                     would_skip += 1;
-                    if notes.len() < 10 {
-                        notes.push(format!(
-                            "item {item_id} skipped: an erasure removed the stored content"
-                        ));
-                    }
+                    push_note(&mut notes, note);
                 }
                 ItemOutcome::SkippedDuplicate(reason) => {
                     would_skip_duplicate += 1;
-                    if notes.len() < 10 {
-                        notes.push(format!("skipped duplicate: {reason}"));
-                    }
+                    push_note(&mut notes, Some(format!("skipped duplicate: {reason}")));
                 }
                 ItemOutcome::Rejected(reason) => {
                     would_reject += 1;
@@ -200,6 +191,30 @@ pub(crate) fn import_mem0(
     }))
 }
 
+/// Add one skip note to the report, which carries at most ten.
+fn push_note(notes: &mut Vec<String>, note: Option<String>) {
+    if notes.len() < 10 {
+        notes.extend(note);
+    }
+}
+
+/// The outcome of an item the bank already holds, or `None` for a new one.
+fn skip_stored_item(
+    state: &McpState,
+    bank: &str,
+    item_id: &str,
+) -> Result<Option<ItemOutcome>, AmError> {
+    match state.store.get_memory_item(bank, item_id) {
+        Ok(stored) => Ok(stored.map(|_| ItemOutcome::Skipped(None))),
+        Err(err) if is_erased_content(&*state.store, bank, item_id, &err)? => {
+            Ok(Some(ItemOutcome::Skipped(Some(format!(
+                "item {item_id} skipped: an erasure removed the stored content"
+            )))))
+        }
+        Err(err) => Err(err),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn process_mem0_item(
     state: &McpState,
@@ -223,16 +238,10 @@ fn process_mem0_item(
 
     let item_id = format!("item-mem0-{ext_id}");
     if seen_external_ids.contains(ext_id) {
-        return Ok(ItemOutcome::Skipped);
+        return Ok(ItemOutcome::Skipped(None));
     }
-    let bank = ctx.bank.as_str();
-    match state.store.get_memory_item(bank, &item_id) {
-        Ok(None) => {}
-        Ok(Some(_)) => return Ok(ItemOutcome::Skipped),
-        Err(err) if is_erased_content(&*state.store, bank, &item_id, &err)? => {
-            return Ok(ItemOutcome::SkippedErased(item_id));
-        }
-        Err(err) => return Err(err),
+    if let Some(skipped) = skip_stored_item(state, ctx.bank.as_str(), &item_id)? {
+        return Ok(skipped);
     }
 
     let text = raw
