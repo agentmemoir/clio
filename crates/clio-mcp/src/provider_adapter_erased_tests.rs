@@ -95,3 +95,15 @@ fn postgres_pull_keeps_the_erasure_of_a_stored_item() {
         ..McpOpenOptions::default()
     });
 }
+
+#[test]
+fn skip_notes_say_when_more_exist() {
+    let mut notes = Vec::new();
+    for n in 0..12 {
+        super::push_note(&mut notes, Some(format!("note {n}")));
+        super::push_note(&mut notes, None);
+    }
+    assert_eq!(notes.len(), 10);
+    assert_eq!(notes[8], "note 8");
+    assert_eq!(notes[9], "(further notes truncated)");
+}

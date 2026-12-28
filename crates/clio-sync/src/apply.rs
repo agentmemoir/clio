@@ -319,6 +319,9 @@ fn guarded(
     {
         return Ok(ApplyResult::plain(refused));
     }
+    if let Some(skipped) = crate::apply_history::skip_purged(engine, m)? {
+        return Ok(ApplyResult::plain(skipped));
+    }
     let outcome = match (m.entity_kind.as_str(), m.op.as_str()) {
         (ENTITY_KIND_ITEM, OP_UPSERT) => apply_item_upsert(engine, m, envelope_json)?,
         (ENTITY_KIND_ITEM, OP_INVALIDATE) => apply_item_invalidate(engine, m, envelope_json)?,

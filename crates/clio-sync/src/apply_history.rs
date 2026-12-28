@@ -95,6 +95,65 @@ pub(crate) fn keep_erased_item(
     Ok(ApplyOutcome::ConflictLoser)
 }
 
+/// The first of `items` in `bank_id` whose content an erasure purged, with the
+/// read that failed on it. An item of an erased subject is not one, because its
+/// subject decides over a change of it.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn purged_item<'a>(
+    engine: &ApplyEngine<'_>,
+    bank_id: &str,
+    items: &'a [String],
+) -> Result<Option<(&'a str, AmError)>, AmError> {
+    for item_id in items {
+        let Err(error) = engine.store.get_memory_item(bank_id, item_id) else {
+            continue;
+        };
+        if clio_store::is_purged_content(engine.store, bank_id, item_id, &error)? {
+            return Ok(Some((item_id, error)));
+        }
+        if !clio_store::is_unreadable_content(&error) {
+            return Err(error);
+        }
+    }
+    Ok(None)
+}
+
+/// Skip a change of any kind that names a stored item without content, before
+/// its effect runs: the item it changes, the carrier of its task or failure, or
+/// an end of its edge. No journal row and no dead letter then holds the change.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn skip_purged(
+    engine: &ApplyEngine<'_>,
+    m: &SyncMutation,
+) -> Result<Option<ApplyOutcome>, AmError> {
+    let Some(owner) = crate::copy_owner::copy_owner(engine.sync, &m.bank, m)? else {
+        return Ok(None);
+    };
+    match purged_item(engine, &m.bank, &owner.items)? {
+        Some((item_id, error)) => keep_erased_item(engine, m, item_id, error).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Skip a task or failure change whose stored carrier item `carrier_id` lost its
+/// content to an erasure. `None` for any other carrier.
+fn skip_erased_carrier(
+    engine: &ApplyEngine<'_>,
+    m: &SyncMutation,
+    carrier_id: &str,
+) -> Result<Option<ApplyOutcome>, AmError> {
+    if let Err(error) = engine.store.get_memory_item(&m.bank, carrier_id)
+        && clio_store::is_erased_content(engine.store, &m.bank, carrier_id, &error)?
+    {
+        return keep_erased_item(engine, m, carrier_id, error).map(Some);
+    }
+    Ok(None)
+}
+
 /// Settle a refused insert of a task or failure with its carrier item: skipped
 /// when an erasure took the content of the stored carrier, else quarantined.
 fn refuse_record(
@@ -104,12 +163,10 @@ fn refuse_record(
     carrier_id: &str,
     refusal: &AmError,
 ) -> Result<ApplyOutcome, AmError> {
-    if let Err(error) = engine.store.get_memory_item(&m.bank, carrier_id)
-        && clio_store::is_erased_content(engine.store, &m.bank, carrier_id, &error)?
-    {
-        return keep_erased_item(engine, m, carrier_id, error);
+    match skip_erased_carrier(engine, m, carrier_id)? {
+        Some(skipped) => Ok(skipped),
+        None => dead_letter(engine, m, envelope_json, refusal),
     }
-    dead_letter(engine, m, envelope_json, refusal)
 }
 
 /// Route a payload schema/parse failure through the dead-letter quarantine: a
@@ -234,8 +291,10 @@ pub(crate) fn task_apply(
             if task_equal(&current, &task, incoming_has_context) {
                 // Equal-state redelivery of an unjournaled mutation id: the
                 // durable row already exists, so report Applied to let the
-                // engine journal it (journal self-heal).
-                return Ok(ApplyOutcome::Applied);
+                // engine journal it (journal self-heal), unless an erasure took
+                // the content of its carrier.
+                let skipped = skip_erased_carrier(engine, m, &current.item_id)?;
+                return Ok(skipped.unwrap_or(ApplyOutcome::Applied));
             }
             // Structure rows are insert-only per version: an equal-version
             // divergence keeps the local row and journals the peer as loser.
@@ -342,7 +401,8 @@ pub(crate) fn failure_apply(
         if current.id == failure.id {
             // Equal-state redelivery of an unjournaled mutation id: see the
             // journal self-heal note in `task_apply`.
-            return Ok(ApplyOutcome::Applied);
+            let skipped = skip_erased_carrier(engine, m, &current.item_id)?;
+            return Ok(skipped.unwrap_or(ApplyOutcome::Applied));
         }
         journal_conflict(engine, m, &current.created_at)?;
         return Ok(ApplyOutcome::ConflictLoser);

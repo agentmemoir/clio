@@ -191,10 +191,12 @@ pub(crate) fn import_mem0(
     }))
 }
 
-/// Add one skip note to the report, which carries at most ten.
+/// Add one skip note to the report, which carries nine and says when more exist.
 fn push_note(notes: &mut Vec<String>, note: Option<String>) {
-    if notes.len() < 10 {
-        notes.extend(note);
+    match notes.len() {
+        0..9 => notes.extend(note),
+        9 if note.is_some() => notes.push("(further notes truncated)".to_owned()),
+        _ => {}
     }
 }
 
