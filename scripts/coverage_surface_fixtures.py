@@ -377,6 +377,21 @@ HERESTRING_WORKFLOW = (
 )
 
 
+#: A here-document whose delimiter is backslash-quoted. Its body names the directory
+#: marker, so a reader that took the body for commands would pass the per-package run
+#: below as protected.
+BACKSLASH_HEREDOC_MAKEFILE = """coverage cov:
+\tcat <<\\NOTES
+CARGO_LLVM_COV_TARGET_DIR is set per package, not by hand
+NOTES
+\tcargo llvm-cov nextest -p clio-store --locked --no-report
+"""
+
+#: A shell script whose here-document delimiter starts with a digit, a form the old
+#: pattern did not name, so the body was read as commands.
+UNUSUAL_DELIMITER_SCRIPT = "#!/bin/sh\ncat <<1NOTES\nbody line\n1NOTES\n"
+
+
 def _fixture(base: Path, label: str, changes: dict[str, str | None] | None = None) -> Path:
     """One case's tree: the clean files, with `changes` applied over them.
 

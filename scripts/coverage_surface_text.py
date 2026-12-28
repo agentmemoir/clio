@@ -58,9 +58,11 @@ SHELL_INTERPRETERS = frozenset({"sh", "bash", "dash", "ksh", "zsh"})
 #: comment and a command-shaped line in it runs nowhere: a reader that cannot tell
 #: the body from the script cannot judge either, and the file is refused. The
 #: YAML merge key is spelled the same two characters and is not one, so it is
-#: excluded rather than mistaken for the start of a body. A here-string is three
-#: `<` and one word of the command, so the `<<` inside `<<<` is excluded too.
-HEREDOC = re.compile(r"(?<!<)<<(?![:<])-?\s*[\"'A-Za-z_]")
+#: excluded. A here-string is three `<` and one word of the command, so the `<<`
+#: inside `<<<` is excluded too. Every other `<<` is refused whatever its delimiter,
+#: because a delimiter form this pattern does not name would let a here-document
+#: body be read as commands. The check fails closed on that.
+HEREDOC = re.compile(r"(?<!<)<<(?![:<])")
 
 
 def _protect_variables(text: str) -> str:
