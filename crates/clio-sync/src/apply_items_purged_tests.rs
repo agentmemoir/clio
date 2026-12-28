@@ -36,8 +36,8 @@ use clio_store::{
 use serde_json::json;
 
 /// A change that moves a stored task or failure to another carrier loses while the
-/// record is still there, as in a store an earlier release erased from. The
-/// erasure takes the record, so the change then is a new one.
+/// record exists and its carrier has no content. The erasure takes the record, so
+/// the change then is a new one.
 fn a_record_moved_off_a_purged_carrier(
     store: &(impl Store + SyncStore + ComplianceStore),
     kms: &dyn DekProvider,
