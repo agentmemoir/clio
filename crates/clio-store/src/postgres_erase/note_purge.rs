@@ -33,6 +33,7 @@ use crate::erase_notes::{
 };
 use crate::erase_sync_copies::{CopyBanks, KIND_ASSOC, SyncErasure};
 use crate::migrate::IntoAmError;
+use crate::postgres_erase::triple_purge::task_carried;
 use clio_types::AmError;
 use postgres::{Row, Transaction};
 
@@ -75,11 +76,12 @@ pub(crate) fn purge_bank_notes(
     tx.execute(&blank_erased_item_notes(), &[&bank])
         .am("erase purged item notes")?;
     // The rows to rewrite are read before the records that keep their text. The
-    // second read then sees the record of each row committed with it or after it.
+    // second read then sees the record of each row committed with it or after it,
+    // and so does the read that says which task ids still name an erased record.
     let audit = detail_rows(tx, ("audit_events", "operation"), bank)?;
     let hygiene = detail_rows(tx, ("hygiene_audit_logs", "''"), bank)?;
     let conflicts = conflict_rows(tx, bank)?;
-    let stored = stored_records(tx, bank)?;
+    let stored = stored_records(tx, bank, notes)?;
     purge_details(tx, "audit_events", &audit, notes, &stored)?;
     purge_details(tx, "hygiene_audit_logs", &hygiene, notes, &stored)?;
     purge_conflict_ids(tx, bank, &conflicts, notes, &stored)
@@ -109,8 +111,13 @@ pub(crate) fn purge_lost_belief_notes(
     Ok(())
 }
 
-/// The items, beliefs, and links the bank holds after the purge.
-fn stored_records(tx: &mut Transaction<'_>, bank: &str) -> Result<Stored, AmError> {
+/// The items, beliefs, and links the bank holds after the purge, and the task ids
+/// of `notes` that none of its records carries.
+fn stored_records(
+    tx: &mut Transaction<'_>,
+    bank: &str,
+    notes: &BankNotes<'_>,
+) -> Result<Stored, AmError> {
     let mut ids = |query: &str| -> Result<_, AmError> {
         let rows = tx.query(query, &[&bank]).am("erase notes records")?;
         Ok(rows.iter().map(|row| row.get(0)).collect())
@@ -131,6 +138,11 @@ fn stored_records(tx: &mut Transaction<'_>, bank: &str) -> Result<Stored, AmErro
             .iter()
             .map(|row| (row.get(0), [row.get(1), row.get(2)])),
     );
+    for &task_id in &notes.tasks {
+        if !task_carried(tx, bank, task_id)? {
+            stored.free_tasks.insert(task_id.to_owned());
+        }
+    }
     Ok(stored)
 }
 

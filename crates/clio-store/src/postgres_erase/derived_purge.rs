@@ -30,12 +30,11 @@
 use crate::compliance_store::{BankPurge, EraseRow, PurgedTriples};
 use crate::distilled_referrer_rows::distilled_referrers_postgres;
 use crate::erase_sync_copies::{
-    KIND_ASSOC, KIND_BELIEF, KIND_FAILURE, KIND_ITEM, KIND_TASK, KIND_TRIPLE, SyncErasure,
+    KIND_ASSOC, KIND_BELIEF, KIND_FAILURE, KIND_ITEM, KIND_TRIPLE, SyncErasure,
 };
 use crate::migrate::IntoAmError;
 use crate::postgres_erase::triple_purge::purge_item_triples;
 use clio_types::AmError;
-use std::collections::BTreeSet;
 
 /// Item rows (metadata only) for one subject in one bank.
 pub(crate) fn select_items(
@@ -125,15 +124,13 @@ pub(crate) fn purge_bank(
 
 /// Delete the task and failure records the purged `items` of a bank carry, and
 /// name them for the sync purge. See
-/// `crate::sqlite_erase_records::purge_item_records` for why a task id that a
-/// version on another item shares is not used as a name.
+/// `crate::sqlite_erase_records::purge_item_records` for what names a task's copies.
 fn purge_item_records<'i>(
     tx: &mut postgres::Transaction<'_>,
     bank_id: &str,
     items: impl Iterator<Item = &'i String>,
     sync: &mut SyncErasure,
 ) -> Result<(), AmError> {
-    let mut tasks = BTreeSet::new();
     for item_id in items {
         let failures = string_column(
             tx,
@@ -142,18 +139,13 @@ fn purge_item_records<'i>(
             item_id,
         )?;
         sync.add(bank_id, KIND_FAILURE, failures);
-        tasks.extend(string_column(
+        let tasks = string_column(
             tx,
             "DELETE FROM task_records WHERE bank_id = $1 AND item_id = $2 RETURNING task_id",
             bank_id,
             item_id,
-        )?);
-    }
-    for task_id in tasks {
-        let kept = "SELECT id FROM task_records WHERE bank_id = $1 AND task_id = $2 LIMIT 1";
-        if string_column(tx, kept, bank_id, &task_id)?.is_empty() {
-            sync.add(bank_id, KIND_TASK, [task_id]);
-        }
+        )?;
+        sync.add_tasks(bank_id, tasks);
     }
     Ok(())
 }

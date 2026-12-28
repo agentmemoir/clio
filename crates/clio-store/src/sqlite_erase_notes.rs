@@ -33,6 +33,7 @@ use crate::erase_notes::{
 };
 use crate::erase_sync_copies::{CopyBanks, KIND_ASSOC, SyncErasure};
 use crate::migrate::IntoAmError;
+use crate::sqlite_erase_triples::task_carried;
 use clio_types::AmError;
 use rusqlite::{Transaction, params};
 
@@ -78,7 +79,7 @@ pub(crate) fn purge_bank_notes(
 ) -> Result<(), AmError> {
     tx.execute(&blank_erased_item_notes(), [bank])
         .am("erase purged item notes")?;
-    let stored = stored_records(tx, bank)?;
+    let stored = stored_records(tx, bank, notes)?;
     for (table, operation) in [("audit_events", "operation"), ("hygiene_audit_logs", "''")] {
         purge_details(tx, (table, operation), bank, notes, &stored)?;
     }
@@ -110,8 +111,13 @@ pub(crate) fn purge_lost_belief_notes(
     Ok(())
 }
 
-/// The items, beliefs, and links the bank holds after the purge.
-fn stored_records(tx: &Transaction<'_>, bank: &str) -> Result<Stored, AmError> {
+/// The items, beliefs, and links the bank holds after the purge, and the task ids
+/// of `notes` that none of its records carries.
+fn stored_records(
+    tx: &Transaction<'_>,
+    bank: &str,
+    notes: &BankNotes<'_>,
+) -> Result<Stored, AmError> {
     let ids = |query: &str| {
         tx.prepare(query)
             .and_then(|mut rows| rows.query_map([bank], |row| row.get(0))?.collect())
@@ -131,6 +137,11 @@ fn stored_records(tx: &Transaction<'_>, bank: &str) -> Result<Stored, AmError> {
     {
         let (id, ends) = link.am("erase notes links row")?;
         stored.links.insert(id, ends);
+    }
+    for &task_id in &notes.tasks {
+        if !task_carried(tx, bank, task_id)? {
+            stored.free_tasks.insert(task_id.to_owned());
+        }
     }
     Ok(stored)
 }

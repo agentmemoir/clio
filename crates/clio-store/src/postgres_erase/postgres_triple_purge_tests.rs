@@ -20,14 +20,19 @@
 //! letters of every bank, so the test counts its rows in a private schema.
 
 use super::{owned_copy_banks, purge_sync_copies};
-use crate::copy_owner_fixtures::{journal, journal_blanked, owned_by};
+use crate::compliance_store::EraseRow;
+use crate::copy_owner_fixtures::{journal, owned_by};
 use crate::embedding_space::embedding_space_pg_space_tests::base_url;
-use crate::erase_sync_copies::{CopyBanks, KIND_ITEM, KIND_TASK, SyncErasure};
+use crate::erase_sync_copies::{CopyBanks, KIND_ITEM, SyncErasure};
 use crate::erase_test_support::{seed, unique};
 use crate::migrate::IntoAmError;
 use crate::pg_lock::lock_pg_test;
 use crate::pg_scoped_schema::ScopedSchema;
+use crate::postgres_erase::derived_purge::purge_bank;
+use crate::postgres_erase::note_purge::note_purge_tests::tables_holding;
+use crate::postgres_erase::note_purge::purge_notes;
 use crate::push_watermark::{decode_watermark, encode_watermark};
+use crate::store::Store;
 use crate::sync_store::{DeadLetterStatus, SyncDeadLetterRow, SyncJournalRow, SyncStore};
 use crate::sync_store_rows::WM_ENTITY_SEP;
 use std::collections::BTreeSet;
@@ -128,40 +133,75 @@ fn postgres_sync_copy_purge_blanks_named_and_owned_copies_only() {
     assert!(find(&kept).contains("secret"));
 }
 
-/// A record can arrive under a task id after the erasure found none with it. Its copy
-/// stays, and the copy under an id that no record carries goes.
+/// A record can take a task id between the step that deletes an erased item's task records
+/// and the steps that match copies by that id. Its journal row, dead letter and audit note
+/// stay, and those of an id that no record carries go.
 #[test]
-fn postgres_the_purge_keeps_the_copy_of_a_task_id_a_record_carries() {
+fn postgres_a_task_id_a_record_takes_during_an_erasure_names_no_copy() {
     let _guard = lock_pg_test();
     let schema = ScopedSchema::new(&base_url());
-    let store = schema.open();
+    let (store, writer) = (schema.open(), schema.open());
+    writer
+        .test_execute("SET lock_timeout = '10s'")
+        .expect("timeout");
     let bank = unique("pg-task-bank");
-    let (item, _) = seed(&store, &bank, "holder");
-    let record = format!(
-        "INSERT INTO task_records (id, bank_id, item_id, task_id, subject_id, version, status,
-           definition_cipher, steps_cipher, admission_score, created_at)
-         VALUES ('record', '{bank}', '{item}', 'entity-stored', 'holder', 1, 'open', 'c', 'c',
-           0.5, 't0')"
-    );
-    store.test_execute(&record).expect("record");
-    for id in ["stored", "lost"] {
-        let copy = journal(&bank, id, "task", None);
-        store.journal_append(&copy).expect("journal");
+    let (gone, _) = seed(&store, &bank, "subject");
+    let (holder, _) = seed(&writer, &bank, "holder");
+    let record = |id: &str, item: &str, task: &str, version: i32| {
+        let row = format!(
+            "INSERT INTO task_records (id, bank_id, item_id, task_id, subject_id, version,
+               status, definition_cipher, steps_cipher, admission_score, created_at)
+             VALUES ('{id}', '{bank}', '{item}', '{task}', 'holder', {version}, 'open', 'c',
+               'c', 0.5, 't0')"
+        );
+        writer.test_execute(&row).expect("record");
+    };
+    let tasks = [("entity-taken", "mark-taken"), ("entity-free", "mark-free")];
+    for (task, _) in tasks {
+        record(task, &gone, task, 1);
     }
-    let mut erasure = SyncErasure::new("subject");
-    let named = ["entity-stored", "entity-lost"].map(str::to_owned);
-    erasure.add(&bank, KIND_TASK, named);
 
     store
         .with_client(|client| {
             let mut tx = client.transaction().am("tx")?;
+            let mut erasure = SyncErasure::new("subject");
+            let item = EraseRow {
+                item_id: gone.clone(),
+                category: None,
+            };
+            purge_bank(&mut tx, &bank, &[item], &mut erasure)?;
+            // Another connection commits a record under one id, and copies under both.
+            record("later", &holder, "entity-taken", 2);
+            for (task, mark) in tasks {
+                let mut copy = journal(&bank, task, "task", None);
+                copy.entity_id = task.into();
+                copy.content_sealed = Some(mark.into());
+                writer.journal_append(&copy).expect("journal");
+                let mut letter = dead_letter(&bank, &format!("letter-{task}"), "holder");
+                letter.envelope_json = serde_json::json!({
+                    "entity_kind": "task",
+                    "entity_id": task,
+                    "content": {"mode": "plain",
+                                "data": {"item": {"subject_id": "holder"}, "gist": mark}},
+                })
+                .to_string();
+                writer.dead_letter_open(&letter).expect("letter");
+                let detail = serde_json::json!({"task_id": task, "note": mark});
+                writer
+                    .record_audit_event(&bank, "task_upsert", Some(&holder), "agent", &detail)
+                    .expect("note");
+            }
             purge_sync_copies(&mut tx, &erasure)?;
+            purge_notes(&mut tx, &erasure, &bank)?;
             tx.commit().am("commit")
         })
         .expect("purge");
 
-    assert!(!journal_blanked(&store, &bank, "stored"));
-    assert!(journal_blanked(&store, &bank, "lost"));
+    let held = ["audit_events", "sync_dead_letter", "sync_mutations"];
+    assert_eq!(
+        tasks.map(|(_, mark)| tables_holding(&store, mark)),
+        [held.map(str::to_owned).to_vec(), Vec::new()]
+    );
 }
 
 /// The purge reaches the bank it is given alone: the copy whose owner is the subject,

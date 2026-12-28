@@ -113,8 +113,10 @@ pub(crate) fn erased_item_ids() -> String {
 pub(crate) struct BankNotes<'a> {
     /// Erased items and purged derived items. Their rows stay in `items`.
     pub(crate) items: BTreeSet<&'a str>,
-    /// Every erased id.
+    /// Every erased id but those of `tasks`.
     ids: BTreeSet<&'a str>,
+    /// Task ids of erased task records. See `CARRIED_TASK`.
+    pub(crate) tasks: BTreeSet<&'a str>,
 }
 
 /// The records a bank still stores once the erasure has purged it.
@@ -126,6 +128,8 @@ pub(crate) struct Stored {
     pub(crate) erased: BTreeSet<String>,
     /// Endpoints of each link, by link id.
     pub(crate) links: BTreeMap<String, [String; 2]>,
+    /// The erased task ids that no record carries.
+    pub(crate) free_tasks: BTreeSet<String>,
 }
 
 /// Group the erased records by bank. The bank the erasure was asked in is
@@ -142,6 +146,9 @@ pub(crate) fn notes_by_bank<'a>(
             notes.items.insert(id);
         }
         notes.ids.insert(id);
+    }
+    for (bank, task_id) in &erasure.tasks {
+        banks.entry(bank).or_default().tasks.insert(task_id);
     }
     banks
 }
@@ -184,7 +191,7 @@ fn names_any(value: &Value, erased: &dyn Fn(&str) -> bool) -> bool {
 
 impl BankNotes<'_> {
     fn is_erased(&self, stored: &Stored, id: &str) -> bool {
-        self.ids.contains(id) || stored.erased.contains(id)
+        self.ids.contains(id) || stored.free_tasks.contains(id) || stored.erased.contains(id)
     }
 
     fn is_stored(&self, stored: &Stored, id: &str) -> bool {
