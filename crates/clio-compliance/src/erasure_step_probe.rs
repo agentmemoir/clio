@@ -106,8 +106,8 @@ impl ErasureSteps {
     /// The intent of the request does not show that it is for the subject of
     /// `args`. `recorded` is the scope text of that intent.
     ///
-    /// The intent of a whole-bank request from an earlier version records no
-    /// subject, so only a purge that names the subject shows it.
+    /// The intent of a whole-bank request shows it with the subject hash in that
+    /// text. For any other text, a purge that names the subject shows it.
     pub(crate) fn intent_names_another_subject(
         &self,
         recorded: &str,
@@ -123,8 +123,7 @@ impl ErasureSteps {
 ///
 /// The record of a whole-bank request names no subject, so its intent carries
 /// the one-way subject hash that the request's tombstones carry too, and never
-/// the id. It is written before any effect, so an attempt that left no
-/// tombstones still has its subject on record.
+/// the id. The intent is written before any effect.
 pub(crate) fn intent_scope(scope: &RequestScope, args: &EraseArgs<'_>) -> String {
     let producer = ProtectedAction::Erasure.producer_id();
     match scope {

@@ -73,7 +73,7 @@ impl<S> Backend for S where
 {
 }
 
-fn erase_over(
+pub(crate) fn erase_over(
     attempt: &Attempt,
     store: &impl Backend,
     events: &dyn LocalEventStore,

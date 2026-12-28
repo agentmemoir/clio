@@ -28,7 +28,7 @@ use crate::erasure_not_found::erasure_not_found_tests::{
 };
 use crate::erasure_step_probe::erasure_step_probe_subject_tests::{
     a_reconciliation_settles_nothing_for_another_subject, a_retry_erases_no_other_subject,
-    an_intent_without_a_subject_erases_nothing,
+    an_intent_without_a_subject_erases_nothing, the_loser_of_an_intent_race_erases_nothing,
 };
 use crate::subject_request_store_wiring::erasure_retry_tests::Attempt;
 use crate::subject_request_store_wiring::subject_request_store_wiring_tests::{
@@ -110,6 +110,14 @@ fn postgres_a_reconciliation_settles_nothing_for_another_subject() {
         || fail_purge_record(&fixture),
         || allow_purge_record(&fixture),
     );
+}
+
+#[test]
+fn postgres_the_loser_of_an_intent_race_erases_nothing() {
+    let Some(fixture) = pg_fixture_or_skip() else {
+        return;
+    };
+    the_loser_of_an_intent_race_erases_nothing(&mut Attempt::new(), &fixture.store);
 }
 
 #[test]

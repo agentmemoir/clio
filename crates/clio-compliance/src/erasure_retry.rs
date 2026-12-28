@@ -356,7 +356,9 @@ pub(crate) fn run_erasure_steps(
     Ok(outcome)
 }
 
-/// The outcome of a retry whose committed purge names another subject.
+/// The outcome of a retry that may not run for its subject: a committed purge or
+/// the intent names another subject, or the intent names none and no purge names
+/// this one.
 ///
 /// The action stays pending with no outcome written, so the counts stay zero.
 /// The processing status and the reason separate it from a completion.

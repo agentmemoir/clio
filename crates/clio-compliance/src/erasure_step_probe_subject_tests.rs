@@ -4,16 +4,17 @@
 //! # Responsibility
 //!
 //! This module is responsible for proving that a whole-bank request stays with
-//! the subject its first attempt named, also when that attempt left no
-//! tombstones.
+//! the subject its first attempt named.
 //!
 //! ## Owns
 //! - The scenarios, written once for both backends, and their SQLite runs
+//! - The writer that loses the race for the intent
 //! - The subject an erasure intent records
 //!
 //! ## Does not own
 //! - The Postgres runs of the scenarios (`erasure_not_found_pg_tests.rs`)
-//! - The unfinished first attempt they start from (`erasure_not_found_tests.rs`)
+//! - The steps they share with the not-found scenarios
+//!   (`erasure_not_found_tests.rs`)
 //!
 //! ## Boundary
 //!
@@ -25,8 +26,8 @@
 use crate::erase::EraseVecSink;
 use crate::erasure_journal::{JournalState, load_journal};
 use crate::erasure_not_found::erasure_not_found_tests::{
-    Backend, allow_purge_record, assert_open, erase, fail_purge_record, leave_a_purge_unrecorded,
-    start_whole_bank, write_later,
+    Backend, allow_purge_record, assert_open, erase, erase_over, fail_purge_record,
+    leave_a_purge_unrecorded, start_whole_bank, write_later,
 };
 use crate::erasure_reconcile::erasure_retry_reconcile_tests::resume_facts;
 use crate::erasure_reconcile::{ErasureReconcileReport, reconcile_erasure_actions};
@@ -38,8 +39,41 @@ use crate::subject_request_store_wiring::subject_request_store_wiring_tests::{
     open_sqlite, persist, started_record,
 };
 use crate::test_unique::unique;
-use clio_store::{LocalEventIntent, sha256_hex};
-use clio_types::ErrorCode;
+use clio_store::{LocalEventIntent, LocalEventStore, LocalEventView, sha256_hex};
+use clio_types::{AmError, ErrorCode};
+
+/// The loser of an intent race: another caller's intent, with the scope text
+/// `winner`, lands just before its own write.
+struct LostIntentRace<'a> {
+    inner: &'a dyn LocalEventStore,
+    winner: String,
+}
+
+impl LocalEventStore for LostIntentRace<'_> {
+    fn record_intent(&self, intent: &LocalEventIntent<'_>) -> Result<(), AmError> {
+        self.inner.record_intent(&LocalEventIntent {
+            scope: &self.winner,
+            ..intent.clone()
+        })?;
+        self.inner.record_intent(intent)
+    }
+
+    fn record_outcome(&self, action_id: &str, denied: bool, result: &str) -> Result<(), AmError> {
+        self.inner.record_outcome(action_id, denied, result)
+    }
+
+    fn pending_actions(&self) -> Result<Vec<String>, AmError> {
+        self.inner.pending_actions()
+    }
+
+    fn list_events(&self) -> Result<Vec<LocalEventView>, AmError> {
+        self.inner.list_events()
+    }
+
+    fn prune_completed_before(&self, cutoff: &str) -> Result<usize, AmError> {
+        self.inner.prune_completed_before(cutoff)
+    }
+}
 
 /// Reconcile with resume facts for the subject of `attempt` and `live_banks`.
 fn reconcile(
@@ -66,9 +100,14 @@ fn assert_untouched(attempt: &Attempt, store: &impl Backend) {
 
 /// A retry of the id for the subject of `attempt` erases nothing.
 fn assert_retry_erases_nothing(attempt: &Attempt, store: &impl Backend) {
-    let retried = erase(attempt, store).expect("an unfinished outcome");
-    assert_eq!(retried.status, STATUS_PROCESSING);
-    assert_eq!(retried.unfinished_code, Some(ErrorCode::InvalidArgument));
+    assert_erases_nothing(attempt, store, store);
+}
+
+/// A call for the subject of `attempt` that writes to `events` erases nothing.
+fn assert_erases_nothing(attempt: &Attempt, store: &impl Backend, events: &dyn LocalEventStore) {
+    let outcome = erase_over(attempt, store, events).expect("an unfinished outcome");
+    assert_eq!(outcome.status, STATUS_PROCESSING);
+    assert_eq!(outcome.unfinished_code, Some(ErrorCode::InvalidArgument));
     assert_untouched(attempt, store);
     assert_open(attempt, store);
 }
@@ -87,8 +126,8 @@ fn assert_reconcile_settles_nothing(attempt: &Attempt, store: &impl Backend) {
     }
 }
 
-/// The first attempt left no tombstones. A retry of its id for another subject
-/// erases nothing, and a retry for the first subject completes.
+/// A retry of the id for a second subject erases nothing, and a retry for the
+/// first subject completes.
 pub(crate) fn a_retry_erases_no_other_subject(
     attempt: &mut Attempt,
     store: &impl Backend,
@@ -104,8 +143,8 @@ pub(crate) fn a_retry_erases_no_other_subject(
     assert_eq!(erase(attempt, store).unwrap().status, STATUS_COMPLETED);
 }
 
-/// The first attempt left no tombstones. A reconciliation with the facts of
-/// another subject settles nothing, and one for the first subject settles.
+/// A reconciliation with the facts of a second subject settles nothing, and one
+/// for the first subject settles.
 pub(crate) fn a_reconciliation_settles_nothing_for_another_subject(
     attempt: &mut Attempt,
     store: &impl Backend,
@@ -122,8 +161,30 @@ pub(crate) fn a_reconciliation_settles_nothing_for_another_subject(
     assert_eq!(report.settled, [erasure_action_id(&attempt.request_id)]);
 }
 
-/// The intent of an earlier version names no subject. Without tombstones nothing
-/// tells which subject it was for, so its id erases nothing. A new request does.
+/// Two first attempts name different subjects. The one that loses the intent
+/// write erases nothing for its own subject, and the winner completes.
+pub(crate) fn the_loser_of_an_intent_race_erases_nothing(
+    attempt: &mut Attempt,
+    store: &impl Backend,
+) {
+    start_whole_bank(attempt, store);
+    write_later(attempt, store);
+    let producer = ProtectedAction::Erasure.producer_id();
+    let winner_hash = sha256_hex(&attempt.salt, &attempt.subject);
+    let race = LostIntentRace {
+        inner: store,
+        winner: format!("{producer}:{winner_hash}"),
+    };
+    let winner = std::mem::replace(&mut attempt.subject, unique("loser"));
+    write_later(attempt, store);
+    assert_erases_nothing(attempt, store, &race);
+
+    attempt.subject = winner;
+    assert_eq!(erase(attempt, store).unwrap().status, STATUS_COMPLETED);
+}
+
+/// An intent without a subject hash, in a request without tombstones, names no
+/// subject, so its id erases nothing. A new request does.
 pub(crate) fn an_intent_without_a_subject_erases_nothing(
     attempt: &mut Attempt,
     store: &impl Backend,
@@ -139,7 +200,7 @@ pub(crate) fn an_intent_without_a_subject_erases_nothing(
             kind: producer,
             event_time: "2026-01-01T00:00:00Z",
         })
-        .expect("the intent of an earlier version");
+        .expect("the intent without a subject hash");
     assert_retry_erases_nothing(attempt, store);
     assert_reconcile_settles_nothing(attempt, store);
 
@@ -173,14 +234,21 @@ fn sqlite_a_reconciliation_settles_nothing_for_another_subject() {
 }
 
 #[test]
+fn sqlite_the_loser_of_an_intent_race_erases_nothing() {
+    let mut attempt = Attempt::new();
+    let store = open_sqlite(&attempt.store_path());
+    the_loser_of_an_intent_race_erases_nothing(&mut attempt, &store);
+}
+
+#[test]
 fn sqlite_an_intent_without_a_subject_erases_nothing() {
     let mut attempt = Attempt::new();
     let store = open_sqlite(&attempt.store_path());
     an_intent_without_a_subject_erases_nothing(&mut attempt, &store);
 }
 
-/// The tombstones of a finished erasure name its subject, so an intent of an
-/// earlier version still answers a repeat for that subject.
+/// The tombstones of a finished erasure name its subject, so a repeat for that
+/// subject completes over an intent without a subject hash.
 #[test]
 fn tombstones_name_the_subject_of_an_intent_without_one() {
     let mut attempt = Attempt::new();
@@ -190,7 +258,7 @@ fn tombstones_name_the_subject_of_an_intent_without_one() {
     assert_eq!(erase(&attempt, &store).unwrap().status, STATUS_COMPLETED);
     store
         .test_execute("UPDATE local_events SET scope = 'erasure'")
-        .expect("the row of an earlier version");
+        .expect("remove the subject hash");
     assert_eq!(erase(&attempt, &store).unwrap().status, STATUS_COMPLETED);
 }
 
