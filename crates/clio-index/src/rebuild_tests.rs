@@ -20,11 +20,14 @@
 //!
 //! Keep this module focused on rebuild behavior.
 
-use crate::embed_test_support::{FakeEmbedder, coordinator, fake_vector, leaf, store};
+use crate::embed_test_support::{
+    FakeEmbedder, coordinator, fake_vector, leaf, restore_legacy_format_row, store,
+};
 use crate::report::RebuildTargets;
 use clio_store::{
-    BatchStore, BatchWrite, ComplianceStore, EMBEDDING_DIMS, IndexStore, OpaqueItemRecord, Store,
-    SubjectEraseSpec, VectorSlot,
+    AssocEdgeRecord, AssocKind, BatchStore, BatchWrite, ComplianceStore, EMBEDDING_DIMS,
+    HUB_DISTILL_EDGE_RELATIONSHIP, IndexStore, OpaqueItemRecord, Store, SubjectEraseSpec,
+    VectorSlot,
 };
 use clio_types::ErrorCode;
 use std::sync::Arc;
@@ -215,6 +218,68 @@ fn an_erased_subject_counts_as_erased_not_damage() {
     item.subject_id = subject.into();
     store.create_memory_item(&item, "actor").unwrap();
 
+    erase(store.as_ref(), bank, subject);
+    let err = store
+        .get_memory_item(bank, "itm-erased")
+        .expect_err("an erased subject must not open");
+    assert_eq!(err.code, ErrorCode::ErasedSubject, "{err}");
+
+    let report = coordinator
+        .rebuild_indexes(Some(bank), RebuildTargets::All, false, true)
+        .unwrap();
+    assert_eq!(report.erased, 1, "{report:?}");
+    assert_eq!(report.unreadable, 0, "{report:?}");
+    assert_eq!(report.dense_applied, 0, "{report:?}");
+    assert_eq!(report.lexical_applied, 0, "{report:?}");
+}
+
+/// An erasure purges the content of an item derived from the erased subject. That
+/// loss is expected too; stored content that does not open stays damage.
+#[test]
+fn a_purged_derived_item_counts_as_erased_beside_a_damaged_row() {
+    let store = store();
+    let coordinator = coordinator(&store, Arc::new(FakeEmbedder::new()));
+    let bank = "loss-purged";
+    for (id, subject) in [("itm-source", "subj-source"), ("itm-derived", "subj-own")] {
+        let mut item = leaf(id, bank, "purge fixture");
+        item.subject_id = subject.into();
+        store.create_memory_item(&item, "actor").unwrap();
+    }
+    restore_legacy_format_row(&store, bank, "itm-damaged");
+    store
+        .put_assoc_edge(&AssocEdgeRecord {
+            id: "edge".into(),
+            bank_id: bank.into(),
+            source_id: "itm-derived".into(),
+            target_id: "itm-source".into(),
+            assoc_kind: AssocKind::Explicit,
+            relationship: Some(HUB_DISTILL_EDGE_RELATIONSHIP.into()),
+            weight: 0.5,
+            last_updated_at: "2026-01-01T00:00:00Z".into(),
+        })
+        .unwrap();
+    erase(store.as_ref(), bank, "subj-source");
+    for (id, code) in [
+        ("itm-source", ErrorCode::ErasedSubject),
+        ("itm-derived", ErrorCode::UnreadableContent),
+        ("itm-damaged", ErrorCode::UnreadableContent),
+    ] {
+        let err = store.get_memory_item(bank, id).expect_err(id);
+        assert_eq!(err.code, code, "{id}: {err}");
+        store.enqueue_index_job(bank, id).unwrap();
+    }
+
+    let swept = coordinator.process_pending(10).unwrap();
+    assert_eq!((swept.erased, swept.unreadable), (2, 1), "{swept:?}");
+    for targets in [RebuildTargets::Dense, RebuildTargets::Lexical] {
+        let report = coordinator
+            .rebuild_indexes(Some(bank), targets, false, true)
+            .unwrap();
+        assert_eq!((report.erased, report.unreadable), (2, 1), "{report:?}");
+    }
+}
+
+fn erase(store: &impl ComplianceStore, bank: &str, subject: &str) {
     // A fresh salt per run: no test asserts the tombstone hash value.
     let salt = rand::random::<[u8; 16]>();
     store
@@ -230,18 +295,6 @@ fn an_erased_subject_counts_as_erased_not_damage() {
             banks: None,
         })
         .unwrap();
-    let err = store
-        .get_memory_item(bank, "itm-erased")
-        .expect_err("an erased subject must not open");
-    assert_eq!(err.code, ErrorCode::ErasedSubject, "{err}");
-
-    let report = coordinator
-        .rebuild_indexes(Some(bank), RebuildTargets::All, false, true)
-        .unwrap();
-    assert_eq!(report.erased, 1, "{report:?}");
-    assert_eq!(report.unreadable, 0, "{report:?}");
-    assert_eq!(report.dense_applied, 0, "{report:?}");
-    assert_eq!(report.lexical_applied, 0, "{report:?}");
 }
 
 /// Store one opaque item whose ciphertext is a well-formed envelope.

@@ -301,7 +301,8 @@ pub(crate) fn requeue_if_changed(
 ///
 /// A lost row is counted, never retried and never fatal. That covers a legacy
 /// opaque envelope, a content version this build cannot read, a damaged
-/// ciphertext, and a crypto-shredded subject. A broken backend still errors.
+/// ciphertext, and a crypto-shredded subject. A derived row whose stored content
+/// an erasure purged is lost as erased. A broken backend still errors.
 pub(crate) fn fetch_indexable_item(
     store: &dyn Store,
     bank: &str,
@@ -311,6 +312,9 @@ pub(crate) fn fetch_indexable_item(
         Ok(Some(item)) => Ok(Fetched::Item(Box::new(item))),
         Ok(None) => Ok(Fetched::Gone),
         Err(e) => match classify_row_loss(&e) {
+            Some(RowLoss::Unreadable) if store.inspect_content_ciphertext(bank, id)?.is_none() => {
+                Ok(Fetched::Lost(RowLoss::Erased))
+            }
             Some(loss) => Ok(Fetched::Lost(loss)),
             None => Err(e),
         },

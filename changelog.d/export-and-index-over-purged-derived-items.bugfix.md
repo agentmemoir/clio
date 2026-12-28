@@ -1,0 +1,1 @@
+`clio export` leaves out a derived item whose stored content an erasure purged, in both content modes and in a subject export; the manifest names the omission with a count and `complete` is `false`. The index rebuild and the pending index sweep count such an item as `erased`. Stored content that exists and cannot be opened fails the export and counts as `unreadable`.

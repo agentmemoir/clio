@@ -297,7 +297,7 @@ fn an_erasure_during_the_sweep_leaves_no_index_rows_and_does_not_stop_it() {
     )
     .unwrap();
     assert_eq!(report.dense_applied, 1);
-    assert_eq!((report.erased, report.unreadable), (1, 1));
+    assert_eq!((report.erased, report.unreadable), (2, 0));
     for (id, indexed) in [("source", false), ("derived", false), ("kept", true)] {
         assert_eq!(store.delete_vector(bank, id).unwrap(), indexed, "{id}");
     }
