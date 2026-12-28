@@ -230,7 +230,7 @@ fn hygiene_item_tx(
         ));
     }
     store.with_conn(|conn| {
-        let tx = conn.transaction().am("hygiene begin")?;
+        let tx = begin_subject_write(conn, "hygiene begin")?;
         let row: Option<(Option<String>, String)> = tx
             .query_row(
                 "SELECT category, epistemic_kind FROM items

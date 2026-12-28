@@ -53,6 +53,7 @@ mod erase;
 mod erase_slots;
 mod erasure_journal;
 mod erasure_journal_file;
+mod erasure_not_found;
 mod erasure_reconcile;
 mod erasure_retry;
 mod erasure_step_probe;

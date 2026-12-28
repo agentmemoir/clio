@@ -21,7 +21,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::{subject_is_shredded_postgres_tx, subject_slot_postgres};
+use super::{lock_subject_writes_tx, subject_is_shredded_postgres_tx, subject_slot_postgres};
 use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
 use crate::dek::DekProvider;
@@ -39,6 +39,24 @@ use std::time::{Duration, Instant};
 pub(crate) fn connect() -> Client {
     let url = crate::db_url::postgres_url_from_env();
     crate::pg_tls::connect(url.as_str()).unwrap()
+}
+
+/// The statements `run` sends on a session of its own. The server reports each
+/// one it executes to the client as a notice.
+pub(crate) fn statements_of(run: impl FnOnce(&mut Client)) -> Vec<String> {
+    let url = crate::db_url::postgres_url_from_env();
+    let (sent, notices) = std::sync::mpsc::channel();
+    let mut config: postgres::Config = url.parse().unwrap();
+    config.notice_callback(move |notice| {
+        let _ = sent.send(notice.message().to_owned());
+    });
+    let mut client = config.connect(postgres::NoTls).unwrap();
+    crate::store_gate::mark_postgres(&mut client).unwrap();
+    client
+        .batch_execute("SET client_min_messages = log; SET log_statement = 'all'")
+        .unwrap();
+    run(&mut client);
+    notices.try_iter().collect()
 }
 
 /// The server process of the session `tx` runs in.
@@ -201,4 +219,37 @@ fn a_write_waits_for_an_in_flight_change_of_the_pair_row() {
     .unwrap();
     let refused = after_waiting(tx, || store.create_memory_item(&item, "agent"));
     assert_eq!(refused.unwrap_err().code, ErrorCode::ErasedSubject);
+}
+
+/// One statement takes the locks of several subjects in byte order: while it
+/// waits for the middle one, it holds the first and not the last.
+#[test]
+fn several_subjects_are_locked_in_byte_order() {
+    let _guard = crate::lock_pg_test();
+    let run = unique("s-order");
+    // Byte order puts the upper case letter first; a language order does not.
+    let [first, middle, last] = ["B", "a", "c"].map(|s| format!("{run}-{s}"));
+    let (mut other, mut third) = (connect(), connect());
+    let mut held = other.transaction().unwrap();
+    let holder = session_of(&mut held);
+    lock_subject_write_tx(&mut held, &middle).unwrap();
+    std::thread::scope(|scope| {
+        let write = scope.spawn(|| {
+            let mut client = connect();
+            let mut tx = client.transaction().unwrap();
+            lock_subject_writes_tx(&mut tx, vec![&last, &middle, &first, &last])
+        });
+        let waited = is_waited_for(holder, || write.is_finished());
+        let free = [&first, &last].map(|subject| {
+            let probe = "SELECT pg_try_advisory_xact_lock(hashtext('subject-key:' || $1))";
+            third
+                .query_one(probe, &[subject])
+                .unwrap()
+                .get::<_, bool>(0)
+        });
+        held.rollback().unwrap();
+        write.join().unwrap().unwrap();
+        assert!(waited);
+        assert_eq!(free, [false, true]);
+    });
 }

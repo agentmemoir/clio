@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - sqlite_persona unit tests (failure-mode and driver-error coverage)
+//! - The write lock of the stable and preference writes
 //! - Optional `context` coverage: write/read roundtrip, preserve-on-omit,
 //!   replace-on-supply, JSON omission, and unreadable-cipher tolerance
 //!
@@ -204,6 +205,50 @@ mod driver_error_tests {
         };
         let err = PersonaStore::put_stable_entry(&store, &entry, "agent").unwrap_err();
         assert_eq!(err.code, ErrorCode::Internal, "{err}");
+    }
+}
+
+mod write_lock_tests {
+    use super::*;
+    use crate::subject_slot::subject_slot_fixtures::{on_sqlite, refused_step};
+
+    #[test]
+    fn a_persona_write_takes_the_write_lock_before_it_reads() {
+        on_sqlite(|open| {
+            let (store, other) = (open(), open());
+            let entry = PersonaStableEntry {
+                bank_id: "bank".into(),
+                key: "style".into(),
+                value: "concise".into(),
+                confidence: None,
+                source: "explicit".into(),
+                source_ref: None,
+                context: None,
+                admission_score: 0.5,
+                as_of: "t".into(),
+                valid_until: None,
+            };
+            let stable = refused_step(&store, &other, || store.put_stable_entry(&entry, "agent"));
+            let pref = PersonaPreference {
+                bank_id: "bank".into(),
+                key: "affinity".into(),
+                value: 0.5,
+                trend: 0.5,
+                confidence: None,
+                source: "inferred".into(),
+                source_ref: None,
+                context: None,
+                admission_score: 0.5,
+                as_of: "t".into(),
+            };
+            let preference = refused_step(&store, &other, || {
+                store.put_preference_state(&pref, "agent")
+            });
+            assert_eq!(
+                [stable, preference],
+                ["persona stable begin", "persona preference begin"]
+            );
+        });
     }
 }
 

@@ -229,3 +229,7 @@ mod erasure_retry_race_pg_tests;
 #[cfg(test)]
 #[path = "erasure_retry_fault_pg_tests.rs"]
 mod erasure_retry_fault_pg_tests;
+
+// The Postgres runs of the not-found erasure scenarios.
+#[path = "erasure_not_found_pg_tests.rs"]
+mod erasure_not_found_pg_tests;

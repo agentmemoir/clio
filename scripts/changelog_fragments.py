@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from changelog_diff import CHANGELOG_NAME, CODE_PREFIXES, FRAGMENT_PREFIX, diff_status, is_test_path, merge_base, requires_fragment
 from changelog_manifest import is_version_bump, self_test as manifest_self_test
 
 EXIT_OK = 0
@@ -54,9 +55,6 @@ MIN_BODY = 12
 SKIP_MARKER = "No user-facing change."
 TRIAGE_WORDS = ("security", "deprecat", "remov", "breaking", "cve", "yank")
 
-CODE_PREFIXES = ("crates/", "sql/")
-FRAGMENT_PREFIX = "changelog.d/"
-CHANGELOG_NAME = "CHANGELOG.md"
 
 GITHUB_REPO = "https://github.com/agentmemoir/clio"
 
@@ -118,67 +116,18 @@ def validate_tree() -> list[str]:
     return findings
 
 
-def is_test_path(path: str) -> bool:
-    """Test, fixture, and bench files, which never need a changelog fragment."""
-    parts = path.split("/")
-    return any(part in ("tests", "fixtures", "benches") for part in parts[:-1]) or parts[-1].endswith("_tests.rs")
-
-
-def diff_status(base: str) -> tuple[dict[str, str], str | None]:
-    """The changed paths between base and the worktree, with git statuses, or an error."""
-    try:
-        proc = subprocess.run(
-            ["git", "diff", "--name-status", base],
-            capture_output=True,
-            text=True,
-            check=False,
-            cwd=ROOT,
-        )
-    except OSError as error:
-        return {}, f"git could not run ({error})"
-    if proc.returncode != 0:
-        return {}, f"git diff failed for base {base}: {proc.stderr.strip()}"
-    changes: dict[str, str] = {}
-    for line in proc.stdout.splitlines():
-        parts = line.split("\t")
-        if len(parts) == 3:
-            changes[parts[2]] = parts[0][:1]
-        elif len(parts) == 2:
-            changes[parts[1]] = parts[0][:1]
-    try:
-        proc = subprocess.run(
-            ["git", "ls-files", "--others", "--exclude-standard", "--", FRAGMENT_PREFIX],
-            capture_output=True,
-            text=True,
-            check=False,
-            cwd=ROOT,
-        )
-    except OSError:
-        proc = None
-    if proc is not None and proc.returncode == 0:
-        for line in proc.stdout.splitlines():
-            changes.setdefault(line, "A")
-    return changes, None
-
-
-def requires_fragment(changes: dict[str, str]) -> tuple[bool, bool]:
-    """Whether the diff needs a fragment it has none of, and whether it edits the changelog by hand."""
-    fragment_touched = any(path.startswith(FRAGMENT_PREFIX) for path in changes)
-    fragment_added = any(path.startswith(FRAGMENT_PREFIX) and status in ("A", "M", "R", "C") for path, status in changes.items())
-    code_changed = any(path.startswith(prefix) and not is_test_path(path) for path in changes for prefix in CODE_PREFIXES)
-    direct_edit = CHANGELOG_NAME in changes and not fragment_touched
-    return code_changed and not fragment_added, direct_edit
-
-
 def check(base: str | None) -> tuple[list[str], int]:
     """The fragments on disk, plus the diff rules when a base is known."""
     findings = validate_tree()
     if base is None:
         return findings, EXIT_FINDINGS if findings else EXIT_OK
-    changes, error = diff_status(base)
+    fork, error = merge_base(ROOT, base)
     if error is not None:
         return [error], EXIT_UNREADABLE
-    code = {path: status for path, status in changes.items() if not (path.startswith(CODE_PREFIXES) and is_version_bump(ROOT, path, base))}
+    changes, error = diff_status(ROOT, fork)
+    if error is not None:
+        return [error], EXIT_UNREADABLE
+    code = {path: status for path, status in changes.items() if not (path.startswith(CODE_PREFIXES) and is_version_bump(ROOT, path, fork))}
     missing, direct = requires_fragment(code)
     if missing:
         findings.append(f"product code changed with no fragment added under {FRAGMENT_PREFIX}; add one or the change ships undescribed")
@@ -360,7 +309,7 @@ def self_test() -> int:
                 handle.write("y\n")
             (Path(repo) / "changelog.d").mkdir()
             (Path(repo) / "changelog.d" / "fix-untracked-probe.bugfix.md").write_text("Fixed an untracked probe failure.\n")
-            changes, error = diff_status("HEAD")
+            changes, error = diff_status(ROOT, "HEAD")
             expect("diff reads", error, None)
             expect("tracked edit seen", changes.get("crates/prod.rs"), "M")
             expect("untracked fragment seen", changes.get("changelog.d/fix-untracked-probe.bugfix.md"), "A")
@@ -385,6 +334,30 @@ def self_test() -> int:
         finally:
             globals()["ROOT"], globals()["FRAGMENT_DIR"] = keep
 
+    with tempfile.TemporaryDirectory() as repo:
+        keep = (ROOT, FRAGMENT_DIR)
+        try:
+            globals()["ROOT"], globals()["FRAGMENT_DIR"] = Path(repo), Path(repo) / "changelog.d"
+            git = lambda *args: subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=repo, capture_output=True, check=True)
+            commit = lambda message: (git("add", "-A"), git("commit", "-q", "-m", message))
+            git("init", "-q", "-b", "master")
+            (Path(repo) / "crates").mkdir()
+            (Path(repo) / "crates" / "prod.rs").write_text("x\n")
+            commit("base")
+            git("checkout", "-q", "-b", "pr")
+            (Path(repo) / "README.md").write_text("docs\n")
+            commit("docs")
+            git("checkout", "-q", "master")
+            (Path(repo) / "crates" / "more.rs").write_text("y\n")
+            commit("master product change")
+            git("checkout", "-q", "pr")
+            expect("moved base, docs-only branch passes", check("master"), ([], EXIT_OK))
+            (Path(repo) / "crates" / "prod.rs").write_text("z\n")
+            expect("uncommitted product change fails", check("master")[1], EXIT_FINDINGS)
+            commit("product change")
+            expect("committed product change fails", check("master")[1], EXIT_FINDINGS)
+        finally:
+            globals()["ROOT"], globals()["FRAGMENT_DIR"] = keep
     failed += manifest_self_test()
     print("changelog self-test: failed" if failed else "changelog self-test: all passed")
     return 1 if failed else 0

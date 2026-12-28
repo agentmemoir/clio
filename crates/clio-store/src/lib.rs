@@ -162,6 +162,7 @@ mod postgres_history_write;
 mod postgres_hygiene;
 mod postgres_index;
 mod postgres_inspect;
+mod postgres_live_slots;
 mod postgres_memory;
 mod postgres_memtree;
 mod postgres_ops;

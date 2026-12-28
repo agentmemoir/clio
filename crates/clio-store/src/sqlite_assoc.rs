@@ -221,7 +221,7 @@ impl SqliteStore {
             ));
         }
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("assoc edge begin")?;
+            let tx = begin_subject_write(conn, "assoc edge begin")?;
             put_assoc_edge_tx(&tx, edge)?;
             tx.commit().am("assoc edge commit")?;
             Ok(())

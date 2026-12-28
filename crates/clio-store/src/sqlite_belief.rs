@@ -87,7 +87,7 @@ impl SqliteStore {
         validate_context_arg(context)?;
         let context_stats = context.map(|c| crate::belief_store::belief_context_stats(Some(c)));
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("belief append begin")?;
+            let tx = begin_subject_write(conn, "belief append begin")?;
             if let Some(context) = context {
                 let stored: Option<Option<String>> = tx
                     .query_row(

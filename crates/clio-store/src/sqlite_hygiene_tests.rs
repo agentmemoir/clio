@@ -9,6 +9,7 @@
 //!
 //! ## Owns
 //! - SQLite coverage for the `HygieneStore` contract and its stored stamps
+//! - The write lock of the item updates
 //!
 //! ## Does not own
 //! - Postgres hygiene parity (`postgres_hygiene_tests`)
@@ -19,6 +20,7 @@
 //! Test-only. Never compiled into production builds.
 
 use crate::migrate::{canonical_ts, is_epoch_stamp};
+use crate::subject_slot::subject_slot_fixtures::{on_sqlite, refused_step};
 use crate::{HygieneLogEntry, HygieneStore, LocalDevKms, SqliteStore, Store};
 use clio_types::{EpistemicKind, ItemKind, MemoryItem, SemanticCategory};
 use serde_json::json;
@@ -218,4 +220,18 @@ fn the_hygiene_log_roundtrips_and_bounds_its_page() {
         store.insert_hygiene_log(&bad).unwrap_err().code,
         clio_types::ErrorCode::InvalidArgument
     );
+}
+
+#[test]
+fn a_hygiene_update_takes_the_write_lock_before_it_reads() {
+    on_sqlite(|open| {
+        let (store, other) = (open(), open());
+        store
+            .create_memory_item(&item("itm-lock", "bank"), "agent")
+            .expect("seed");
+        let step = refused_step(&store, &other, || {
+            store.archive_item("bank", "itm-lock", "2026-09-20T00:00:00Z", "agent")
+        });
+        assert_eq!(step, "hygiene begin");
+    });
 }

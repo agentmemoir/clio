@@ -206,7 +206,7 @@ impl LocalEventStore for SqliteStore {
     fn record_intent(&self, intent: &LocalEventIntent<'_>) -> Result<(), AmError> {
         validate_intent(intent)?;
         self.with_conn(|conn| {
-            let tx = conn.transaction().am("local event begin")?;
+            let tx = crate::subject_slot::begin_subject_write(conn, "local event begin")?;
             let lookup = "SELECT 1 FROM local_events WHERE action_id = ?1";
             let exists: Option<bool> = tx
                 .query_row(lookup, rusqlite::params![intent.action_id], |r| r.get(0))

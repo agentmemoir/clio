@@ -11,6 +11,7 @@
 //! - One write per single-operation site and per batch entry
 //! - The own-key and erased-marker row fixtures
 //! - `on_sqlite`, which runs a scenario that opens one database again
+//! - `refused_step`, which names the step at which a write meets a held write lock
 //!
 //! ## Does not own
 //! - What the writes must leave behind (`subject_slot_tests`)
@@ -43,6 +44,7 @@ use crate::sync_store::SyncStore;
 use crate::test_unique::scratch_dir;
 use clio_types::{AmError, BeliefObject, EpisodicType, MemoryItem, TripleRecord};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// One write by name, with what it returned.
 pub(crate) type Outcome = (&'static str, Result<(), AmError>);
@@ -116,6 +118,26 @@ pub(crate) fn on_sqlite(scenario: impl FnOnce(&dyn Fn() -> SqliteStore)) {
     let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
     scenario(&|| SqliteStore::open(&dir.join("clio.db"), Arc::clone(&kms)).unwrap());
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The step at which `write` on `store` is refused while `other` holds the
+/// write lock of the same file. A begin step means the write takes the lock
+/// before it reads, so no other connection commits between its read and its
+/// write.
+pub(crate) fn refused_step<T: std::fmt::Debug>(
+    store: &SqliteStore,
+    other: &SqliteStore,
+    write: impl FnOnce() -> Result<T, AmError>,
+) -> String {
+    store
+        .with_conn(|conn| conn.busy_timeout(Duration::ZERO).am("test timeout"))
+        .unwrap();
+    let refused = other.with_conn(|conn| {
+        let _held = begin_subject_write(conn, "test begin")?;
+        Ok(write().unwrap_err())
+    });
+    let message = refused.unwrap().message;
+    message.split(':').next().unwrap().to_owned()
 }
 
 /// Give `bank` a live key of its own for `subject` and return its slot.
