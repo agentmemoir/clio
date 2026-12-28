@@ -20,6 +20,7 @@ scripts-check: scripts-check-gate scripts-check-scoped-runner \
 	scripts-check-prompt-surface scripts-check-release-gate \
 	scripts-check-diff-sentry-filter scripts-check-diff-scan-allow \
 	scripts-check-workflow-trust \
+	scripts-check-claude-plugin \
 	scripts-check-policy-checkers
 
 scripts-check-gate:
@@ -158,6 +159,10 @@ scripts-check-workflow-trust:
 	python3 scripts/workflow_trust_check.py --self-test
 	python3 scripts/workflow_trust_check.py
 	python3 scripts/test_codeql_command_gate.py
+
+# The SessionStart hook of the Claude Code plugin in hooks/: it recalls memory when Clio answers, and lets the session start when Clio is missing or fails. Runs a stand-in clio: no store and no build.
+scripts-check-claude-plugin:
+	python3 scripts/test_claude_plugin_hook.py
 
 # The pull request checks run their scripts from the base branch, so this runs the pull request's own copies. Runs no build.
 .PHONY: scripts-check-policy-checkers

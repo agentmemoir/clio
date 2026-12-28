@@ -50,6 +50,7 @@ on:
       - 'changelog.d/**'
       - 'CHANGELOG.md'
       - 'server.json'
+      - 'hooks/**'
       - '.github/workflows/ci.yml'
       - '.github/workflows/scoped-coverage.yml'
       - '.github/workflows/secret-service.yml'
@@ -413,6 +414,10 @@ jobs:
       - name: Policy checker self-tests
         if: always()
         run: make scripts-check-policy-checkers
+
+      - name: Claude plugin hook tests
+        if: always()
+        run: make scripts-check-claude-plugin
 
   # The one check the branch rule requires. It runs on every outcome, because GitHub counts a skipped required check as passed.
   pr-ok:

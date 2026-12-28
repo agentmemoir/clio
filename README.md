@@ -52,6 +52,8 @@ Names ignore case, and `claude-code` and `vs code` also work. Install also write
 
 The registered server runs `clio mcp stdio`, so it uses the database you chose in `clio setup`.
 
+Claude Code can also get Clio as a plugin instead of `clio install --harness claude`: run `/plugin install clio --marketplace agentmemoir/clio` in a session. The plugin adds the MCP server and the Clio skills, and recalls stored memory when a session starts. It needs `clio` on your `PATH`.
+
 ### 4. Check the Connection
 
 Ask your agent to list its MCP tools. `store`, `retrieve`, and `compose_context` must appear. From here on, the agent decides what to store and when to recall it.
