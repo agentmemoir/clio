@@ -8,7 +8,8 @@
 //! marker; another subject's copies stay. A purge of one bank leaves every other.
 //!
 //! ## Owns
-//! - Postgres coverage for `triple_purge::purge_sync_copies`
+//! - Postgres coverage for `triple_purge::purge_sync_copies` and
+//!   `triple_purge::owned_copy_banks`
 //!
 //! ## Does not own
 //! - The SQLite twin and the shared fixtures (`erase_test_support`)
@@ -18,7 +19,7 @@
 //! Test-only. Never compiled into production builds. The purge reaches the dead
 //! letters of every bank, so the test counts its rows in a private schema.
 
-use super::purge_sync_copies;
+use super::{owned_copy_banks, purge_sync_copies};
 use crate::copy_owner_fixtures::{journal, journal_blanked, owned_by};
 use crate::embedding_space::embedding_space_pg_space_tests::base_url;
 use crate::erase_sync_copies::{CopyBanks, KIND_ITEM, KIND_TASK, SyncErasure};
@@ -29,6 +30,7 @@ use crate::pg_scoped_schema::ScopedSchema;
 use crate::push_watermark::{decode_watermark, encode_watermark};
 use crate::sync_store::{DeadLetterStatus, SyncDeadLetterRow, SyncJournalRow, SyncStore};
 use crate::sync_store_rows::WM_ENTITY_SEP;
+use std::collections::BTreeSet;
 
 fn dead_letter(bank: &str, mutation: &str, subject: &str) -> SyncDeadLetterRow {
     SyncDeadLetterRow {
@@ -210,4 +212,28 @@ fn postgres_the_purge_takes_owned_copies_and_the_watermark_id_of_its_bank_alone(
         let named = decode_watermark(bank, &token.expect("token")).expect("watermark");
         assert_eq!(named, stamp(entity));
     }
+}
+
+/// An owned journal row and a dead letter that names the subject make a bank one with a
+/// copy of the subject. A copy another subject owns does not.
+#[test]
+fn postgres_the_banks_with_a_copy_of_the_subject_are_named() {
+    let _guard = lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    let store = schema.open();
+    let [owned, refused, other] = ["pg-held", "pg-refused", "pg-other"].map(unique);
+    for (bank, subject) in [(&owned, "subject"), (&other, "someone-else")] {
+        let copy = journal(bank, "copy", "task", Some(owned_by(subject)));
+        store.journal_append(&copy).expect("journal");
+    }
+    let letter = dead_letter(&refused, &unique("pg-letter"), "subject");
+    store.dead_letter_open(&letter).expect("letter");
+
+    let banks = store
+        .with_client(|client| {
+            owned_copy_banks(client, store.kms().as_ref(), &CopyBanks::All, "subject")
+        })
+        .expect("banks");
+
+    assert_eq!(banks, BTreeSet::from([owned, refused]));
 }
