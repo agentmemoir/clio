@@ -30,7 +30,7 @@ fn single_record_store() -> CredentialStore {
 
 /// The revision this server serves is discoverable rather than negotiated:
 /// `initialize` was removed from the revision, so a client that still opens
-/// with it is answered as an unknown method.
+/// with it is refused with the supported revisions.
 #[test]
 fn t06_initialize_returns_pinned_revision() {
     let (port, _) = spawn_server(HttpConfig::default());
@@ -46,9 +46,9 @@ fn t06_initialize_returns_pinned_revision() {
         json!("clio-mcp")
     );
     let removed = post_admitted(port, "initialize", &initialize_frame(), "");
-    assert_eq!(removed.status, 404, "a removed method is not served");
+    assert_eq!(removed.status, 400, "a removed method is not served");
     let body: Value = serde_json::from_str(&removed.body).expect("json");
-    assert_eq!(body["error"]["code"], json!(-32601));
+    assert_eq!(body["error"]["code"], json!(-32022));
 }
 
 /// A client still opening with `initialize` sends the retired handshake's

@@ -34,6 +34,7 @@ use crate::runtime::McpState;
 use serde_json::{Map, Value, json};
 
 mod discovery_result;
+mod initialize_refusal;
 
 /// Wire name of the header carrying the revision the client is using.
 ///
@@ -115,9 +116,9 @@ where
 
 /// Run every admission check over one frame, in one fixed order.
 ///
-/// The checks stop at the first failure: the conditional headers, JSON syntax,
-/// the removed-method rule, the required version header, the required metadata,
-/// header/body equality, the supported revision, and the client capability.
+/// The checks stop at the first failure: the `initialize` refusal, the conditional
+/// headers, JSON syntax, the removed-method rule, the required version header, the
+/// required metadata, header/body equality, the supported revision, and capability.
 ///
 /// # Errors
 /// The request fails one admission check.
@@ -126,6 +127,9 @@ where
     F: Fn(&str) -> Option<&'a str>,
 {
     let parsed = serde_json::from_str::<Value>(frame);
+    if let Some(refused) = parsed.as_ref().ok().and_then(initialize_refusal::refuse) {
+        return Err(refused);
+    }
     // The guard checks a body it can read; an unreadable frame belongs to the
     // syntax step, which owns the parse error.
     if let Ok(body) = &parsed
@@ -201,9 +205,9 @@ pub(crate) fn admit_stdio(state: &McpState, frame: &str) -> Option<Value> {
 /// Answer a removed method, or `None` for any other message.
 ///
 /// The rule runs before the metadata, revision, and capability rules on both
-/// transports, in the HTTP admission and in [`dispatch`], so a removed method
-/// is unknown whether or not the request carries `_meta`. A message without an
-/// `id` is a notification and stays unanswered.
+/// transports, so a removed method is unknown whether or not the request carries
+/// `_meta`; HTTP `initialize` is refused earlier, by `initialize_refusal`. A
+/// message without an `id` is a notification and stays unanswered.
 #[must_use]
 fn removed_method_answer(msg: &Value) -> Option<Value> {
     let id = msg.get("id")?;
