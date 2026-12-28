@@ -46,7 +46,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// The fixture store's exact per-family counts and whether the family names
-/// an omission: (family, selected, omitted, has omission).
+/// an omission: (family, selected, omitted, has omission). `bank_structures`
+/// includes every `schema_settings` row, so each setting that an open stores
+/// adds one to its count.
 pub(crate) const FIXTURE_COUNTS: &[(&str, u64, u64, bool)] = &[
     ("items", 5, 6, true),
     ("triples", 2, 1, true),
@@ -58,7 +60,7 @@ pub(crate) const FIXTURE_COUNTS: &[(&str, u64, u64, bool)] = &[
     ("beliefs", 1, 3, true),
     ("tombstones", 0, 2, true),
     ("derived_item_structures", 0, 16, true),
-    ("bank_structures", 0, 8, true),
+    ("bank_structures", 0, 9, true),
     ("events", 0, 16, true),
     ("sync_state", 0, 5, true),
     ("subject_keys", 0, 2, true),

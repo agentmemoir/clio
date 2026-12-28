@@ -111,13 +111,16 @@ fn content_owner(
     content: &Value,
 ) -> Result<Option<CopyOwner>, AmError> {
     let text = |value: &Value, key: &str| value.get(key)?.as_str().map(str::to_owned);
-    let items: Vec<String> = match kind {
-        ENTITY_KIND_ITEM => vec![entity_id.to_owned()],
+    // A payload can hold the content of another item than the change, or its carrier,
+    // names, so every item it names counts.
+    let mut items: Vec<String> = match kind {
+        ENTITY_KIND_ITEM => std::iter::once(entity_id.to_owned())
+            .chain(text(content, "id"))
+            .collect(),
         ENTITY_KIND_BELIEF => Vec::new(),
-        ENTITY_KIND_TASK | ENTITY_KIND_FAILURE => content
-            .get("item")
-            .and_then(|item| text(item, "id"))
+        ENTITY_KIND_TASK | ENTITY_KIND_FAILURE => [("item", "id"), (kind, "item_id")]
             .into_iter()
+            .filter_map(|(part, key)| text(content.get(part)?, key))
             .collect(),
         ENTITY_KIND_ASSOC => ["source_id", "target_id"]
             .into_iter()
@@ -146,6 +149,7 @@ fn content_owner(
         ENTITY_KIND_PERSONA if clio_store::journal_subject(content).is_some() => Vec::new(),
         _ => return Ok(None),
     };
+    items.dedup();
     let mut subjects = Vec::new();
     for bank in banks {
         subjects.extend(sync.item_subjects(bank, &items)?);

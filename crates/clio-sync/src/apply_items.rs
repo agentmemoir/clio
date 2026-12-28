@@ -224,5 +224,9 @@ pub(crate) fn apply_item_discard(
 mod apply_items_erased_tests;
 
 #[cfg(test)]
+#[path = "apply_items_purged_tests.rs"]
+mod apply_items_purged_tests;
+
+#[cfg(test)]
 #[path = "apply_items_tests.rs"]
 mod apply_items_tests;
