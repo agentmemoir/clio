@@ -119,7 +119,10 @@ pub(crate) fn open_behind(subject: &str, kms: &Arc<dyn DekProvider>) -> (Postgre
 
 /// Run `read` while `holding` is open, require that it waits for that session,
 /// commit, and return what it read.
-fn after_waiting<T: Send>(mut holding: Transaction<'_>, read: impl FnOnce() -> T + Send) -> T {
+pub(crate) fn after_waiting<T: Send>(
+    mut holding: Transaction<'_>,
+    read: impl FnOnce() -> T + Send,
+) -> T {
     let holder = session_of(&mut holding);
     std::thread::scope(|scope| {
         let reader = scope.spawn(read);

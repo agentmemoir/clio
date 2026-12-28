@@ -258,7 +258,7 @@ pub(crate) fn dead_letter_open_pg(
         // An erasure locks its subject before it blanks the row a reopen updates,
         // so the subject comes first here too.
         let copy = crate::late_copy::LateCopy::letter(row);
-        crate::late_copy::owner_erased_postgres(&mut tx, &copy, None)?;
+        crate::late_copy::lock_letter_postgres(&mut tx, &copy)?;
         tx.execute(
             &format!(
                 "INSERT INTO sync_dead_letter (sync_mutation_id, bank_id, reason_code, \

@@ -25,6 +25,7 @@ use crate::copy_owner::{
     BLANK_JOURNAL, CopyOwner, CopyOwnerStore, CopySet, CopyTable, OwnedCopy, READ_ROW,
     RECORDS_ERASURE,
 };
+use crate::late_copy::unnamed_after_erasure_sqlite;
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
 use crate::sqlite_sync_rows::{read_dlq_row, read_journal_row};
@@ -123,6 +124,9 @@ impl CopyOwnerStore for SqliteStore {
                 let mut erased = false;
                 for subject in copy.owner.names() {
                     erased = erased || subject_is_shredded_sqlite(&tx, &copy.bank_id, subject)?;
+                }
+                if table == CopyTable::DeadLetter {
+                    erased = erased || unnamed_after_erasure_sqlite(&tx, copy)?;
                 }
                 if erased {
                     tx.execute(

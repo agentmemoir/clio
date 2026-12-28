@@ -9,6 +9,8 @@
 //! ## Owns
 //! - The late copies of a bank that moved, that was erased, and of another bank
 //! - The late copies a client sealed, by their recorded owner
+//! - On Postgres, the order of an erasure and a dead letter that names no subject
+//!   while both are in flight
 //!
 //! ## Does not own
 //! - The move of the stored values (`slot_move_tests`)
@@ -22,16 +24,22 @@
 
 use crate::ERASED_SYNC_PAYLOAD;
 use crate::bank_slot::subject_bank_slot;
-use crate::copy_owner::CopyOwner;
+use crate::compliance_store::ComplianceStore;
+use crate::copy_owner::{CopyOwner, CopyOwnerStore, CopyTable, OwnedCopy};
 use crate::copy_owner_fixtures::{dead_letter, journal, journal_blanked, letter_blanked, owned_by};
 use crate::dek::{CiphertextEnvelope, composite_row_id};
+use crate::embedding_space::embedding_space_pg_space_tests::base_url;
 use crate::erase_test_support::{memory_item, on_shared_slot, spec};
 use crate::journal_seal::JOURNAL_FIELD;
 use crate::pair_slot_store::PairSlotStore;
+use crate::pg_scoped_schema::ScopedSchema;
+use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::after_waiting;
 use crate::postgres_subject_slot::postgres_subject_slot_tests::on_postgres;
 use crate::sealed_copies::sealed_copies_tests::{append, sealed};
 use crate::sqlite_erase_slot::sqlite_erase_slot_fixtures::EraseStore;
+use crate::store::Store;
 use crate::subject_slot::subject_slot_fixtures::{on_sqlite, semantic};
+use crate::sync_store::SyncStore;
 use crate::test_unique::unique;
 
 /// The stored content of the journal row and of the dead letter `id`.
@@ -155,4 +163,79 @@ fn sqlite_a_late_copy_follows_its_bank() {
 #[test]
 fn postgres_a_late_copy_follows_its_bank() {
     on_postgres(|open| a_late_copy_follows_its_bank(open));
+}
+
+/// A session of its own that can write to the tables of `schema`.
+fn writer_of(schema: &ScopedSchema) -> postgres::Client {
+    let mut client = crate::pg_tls::connect(schema.url()).unwrap();
+    crate::store_gate::mark_postgres(&mut client).unwrap();
+    client
+}
+
+/// The purge of an erasure waits for the write of a dead letter that names no
+/// subject, so it finds the row.
+#[test]
+fn postgres_an_erasure_waits_for_a_letter_that_names_no_subject() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    let store = schema.open();
+    let item = memory_item("b", "item", "erased");
+    store.create_memory_item(&item, "agent").unwrap();
+    let letter = dead_letter("b", "in-flight", "item", Some(CopyOwner::default()));
+    let mut other = writer_of(&schema);
+    let mut tx = other.transaction().unwrap();
+    super::lock_letter_postgres(&mut tx, &super::LateCopy::letter(&letter)).unwrap();
+    tx.execute(
+        r#"INSERT INTO sync_dead_letter (sync_mutation_id, bank_id, reason_code, detail,
+             envelope_json, status, first_seen, copy_owner)
+           VALUES ($1, 'b', 'malformed', 'detail', $2, 'open', $3, '{"subjects":[],"items":[]}')"#,
+        &[
+            &letter.sync_mutation_id,
+            &letter.envelope_json,
+            &letter.first_seen,
+        ],
+    )
+    .unwrap();
+
+    after_waiting(tx, || store.erase_subject(&spec("b", "erased", "request"))).unwrap();
+
+    assert!(letter_blanked(&store, "b", "in-flight"));
+}
+
+/// The write of a dead letter that names no subject, and of an owner that tells it,
+/// waits for an erasure whose purge has run, so it finds the mark of that erasure.
+#[test]
+fn postgres_a_letter_that_names_no_subject_waits_for_an_erasure() {
+    let _guard = crate::lock_pg_test();
+    for id in ["opened", "recorded"] {
+        let schema = ScopedSchema::new(&base_url());
+        let store = schema.open();
+        let unowned = dead_letter("b", "recorded", "item", None);
+        store.dead_letter_open(&unowned).unwrap();
+        let mut other = writer_of(&schema);
+        let mut tx = other.transaction().unwrap();
+        super::await_unnamed_letters(&mut tx).unwrap();
+        tx.execute(
+            "INSERT INTO subject_keys (subject_id, dek_ref, status, shredded_at, created_at)
+             VALUES ('erased', 'ref', 'shredded', $1, $1)",
+            &[&unowned.first_seen],
+        )
+        .unwrap();
+
+        let owner = CopyOwner::default();
+        after_waiting(tx, || {
+            if id == "opened" {
+                return store.dead_letter_open(&dead_letter("b", id, "item", Some(owner)));
+            }
+            let found = OwnedCopy {
+                bank_id: "b".into(),
+                sync_mutation_id: unowned.sync_mutation_id.clone(),
+                owner,
+            };
+            store.record_copy_owners(CopyTable::DeadLetter, &[found])
+        })
+        .unwrap();
+
+        assert!(letter_blanked(&store, "b", id), "{id}");
+    }
 }

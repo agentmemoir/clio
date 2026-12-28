@@ -25,6 +25,7 @@ use crate::copy_owner::{
     BLANK_JOURNAL, CopyOwner, CopyOwnerStore, CopySet, CopyTable, OwnedCopy, READ_ROW,
     RECORDS_ERASURE,
 };
+use crate::late_copy::{lock_unnamed_letters, unnamed_after_erasure_postgres};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::postgres_subject_slot::subject_is_shredded_postgres_tx;
@@ -128,9 +129,15 @@ impl CopyOwnerStore for PostgresStore {
             for (&(subject, bank), shredded) in &mut erased {
                 *shredded = subject_is_shredded_postgres_tx(&mut tx, bank, subject)?;
             }
+            let letters = table == CopyTable::DeadLetter;
+            if letters && copies.iter().any(|copy| copy.owner.subjects.is_empty()) {
+                lock_unnamed_letters(&mut tx)?;
+            }
             for copy in copies {
                 let bank = copy.bank_id.as_str();
-                if copy.owner.names().any(|name| erased[&(name, bank)]) {
+                if copy.owner.names().any(|name| erased[&(name, bank)])
+                    || (letters && unnamed_after_erasure_postgres(&mut tx, copy)?)
+                {
                     tx.execute(
                         &format!("{} {row} AND {needs_owner}", table.blank()),
                         &[&copy.bank_id, &copy.sync_mutation_id],

@@ -74,7 +74,8 @@ pub(crate) fn keeps_no_content(
 /// it names can still arrive.
 ///
 /// The check is store-wide on purpose: an erasure of any subject in any bank counts,
-/// not only one that covers `bank_id`.
+/// not only one that covers `bank_id`. The store repeats it for the stored form in the
+/// transaction that writes the owner, because an erasure can commit after this read.
 ///
 /// # Errors
 /// Storage failures.
