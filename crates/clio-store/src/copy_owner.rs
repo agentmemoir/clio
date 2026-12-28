@@ -354,6 +354,14 @@ pub trait CopyOwnerStore {
     /// Storage failures.
     fn record_copy_owners(&self, table: CopyTable, copies: &[OwnedCopy]) -> Result<(), AmError>;
 
+    /// [`SyncStore::dead_letter_open`](crate::SyncStore::dead_letter_open) for a change
+    /// the caller opened and found no owner for. The transaction that writes the row
+    /// blanks it in a store that records any erasure.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn dead_letter_open_unowned(&self, row: &SyncDeadLetterRow) -> Result<(), AmError>;
+
     /// Whether the store records an erasure of any subject, in any bank.
     ///
     /// # Errors

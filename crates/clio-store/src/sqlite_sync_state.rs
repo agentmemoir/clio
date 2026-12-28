@@ -27,6 +27,7 @@
 
 use crate::bank_slot::subject_key_destroyed;
 use crate::copy_owner::{REOPENED_OWNER, REOPENED_TEXT, encoded};
+use crate::late_copy::LateCopy;
 use crate::migrate::{IntoAmError, now_iso8601};
 use crate::sqlite::SqliteStore;
 use crate::sqlite_sync_rows::{read_conflict_row, read_dlq_row, read_journal_row};
@@ -244,6 +245,7 @@ pub(crate) fn conflict_count_sqlite(store: &SqliteStore, bank_id: &str) -> Resul
 pub(crate) fn dead_letter_open_sqlite(
     store: &SqliteStore,
     row: &SyncDeadLetterRow,
+    copy: &LateCopy<'_>,
 ) -> Result<(), AmError> {
     let now = now_iso8601();
     store.with_conn(|conn| {
@@ -287,8 +289,7 @@ pub(crate) fn dead_letter_open_sqlite(
             ],
         )
         .am("sync dlq upsert")?;
-        let copy = crate::late_copy::LateCopy::letter(row);
-        crate::late_copy::recheck_sqlite(&tx, store.kms().as_ref(), &copy)?;
+        crate::late_copy::recheck_sqlite(&tx, store.kms().as_ref(), copy)?;
         tx.commit().am("sync dlq commit")?;
         Ok(())
     })

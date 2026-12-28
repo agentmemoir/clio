@@ -15,7 +15,7 @@
 //! - Dead letters whose readable content names no subject
 //! - Sealed dead letters whose recorded owner has no subject
 //! - A reopened dead letter whose later delivery has another envelope
-//! - A dead letter without a subject that is stored after an erasure looked for it
+//! - A dead letter without a subject in a store that records an erasure
 //!
 //! ## Does not own
 //! - Copies whose owner is recorded or missing (`copy_owner_fixtures`)
@@ -359,10 +359,9 @@ pub(crate) fn a_reopened_dead_letter_takes_nothing_from_another_envelope(
     assert_eq!(text(&stored()), text(&first));
 }
 
-/// A sync that looked for an erasure before one committed still stores the change
-/// after it, or records the owner of a stored one. The purge did not see that owner,
-/// so a dead letter whose change names no subject loses its content then.
-pub(crate) fn a_refused_change_that_names_no_subject_loses_its_content_behind_an_erasure(
+/// In a store that records an erasure, the write of a dead letter whose change names no
+/// subject keeps no content, and neither does the write of an owner that has none.
+pub(crate) fn a_refused_change_that_names_no_subject_keeps_no_content_in_a_store_with_an_erasure(
     store: &(impl SlotStore + ComplianceStore),
 ) {
     let (bank, subject) = (unique("unnamed-behind"), unique("subject"));

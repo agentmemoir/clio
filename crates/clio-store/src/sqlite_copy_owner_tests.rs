@@ -146,6 +146,8 @@ fn a_reopened_dead_letter_takes_nothing_from_another_envelope() {
 }
 
 #[test]
-fn a_refused_change_that_names_no_subject_loses_its_content_behind_an_erasure() {
-    unclear::a_refused_change_that_names_no_subject_loses_its_content_behind_an_erasure(&store());
+fn a_refused_change_that_names_no_subject_keeps_no_content_in_a_store_with_an_erasure() {
+    unclear::a_refused_change_that_names_no_subject_keeps_no_content_in_a_store_with_an_erasure(
+        &store(),
+    );
 }

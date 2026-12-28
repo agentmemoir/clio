@@ -74,8 +74,8 @@ pub(crate) fn keeps_no_content(
 /// it names can still arrive.
 ///
 /// The check is store-wide on purpose: an erasure of any subject in any bank counts,
-/// not only one that covers `bank_id`. The store repeats it for the stored form in the
-/// transaction that writes the owner, because an erasure can commit after this read.
+/// not only one that covers `bank_id`. The store makes the same check in the
+/// transaction that writes the row or its owner.
 ///
 /// # Errors
 /// Storage failures.
@@ -110,10 +110,17 @@ fn opened_keeps_none(
     content: &Value,
     owner: Option<&CopyOwner>,
 ) -> Result<bool, AmError> {
-    Ok(
-        (owner.is_none() && kind == ENTITY_KIND_TRIPLE && sync.records_erasure()?)
-            || erased_text_name(sync, bank_id, content)?,
-    )
+    Ok((unowned_triple(kind, owner) && sync.records_erasure()?)
+        || erased_text_name(sync, bank_id, content)?)
+}
+
+/// Whether this node opened `change` and found no owner for a kind that has one.
+pub(crate) fn opened_unowned(change: &SyncMutation, owner: Option<&CopyOwner>) -> bool {
+    matches!(change.content, SyncContent::Plain(_)) && unowned_triple(&change.entity_kind, owner)
+}
+
+fn unowned_triple(kind: &str, owner: Option<&CopyOwner>) -> bool {
+    owner.is_none() && kind == ENTITY_KIND_TRIPLE
 }
 
 /// Whether a belief payload names a `belief:<proposition>` subject that

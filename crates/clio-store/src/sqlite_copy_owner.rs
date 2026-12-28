@@ -25,7 +25,7 @@ use crate::copy_owner::{
     BLANK_JOURNAL, CopyOwner, CopyOwnerStore, CopySet, CopyTable, OwnedCopy, READ_ROW,
     RECORDS_ERASURE,
 };
-use crate::late_copy::unnamed_after_erasure_sqlite;
+use crate::late_copy::{LateCopy, unnamed_after_erasure_sqlite};
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
 use crate::sqlite_sync_rows::{read_dlq_row, read_journal_row};
@@ -147,6 +147,14 @@ impl CopyOwnerStore for SqliteStore {
             }
             tx.commit().am("copy owner commit")
         })
+    }
+
+    fn dead_letter_open_unowned(&self, row: &SyncDeadLetterRow) -> Result<(), AmError> {
+        crate::sqlite_sync::state::dead_letter_open_sqlite(
+            self,
+            row,
+            &LateCopy::unowned_letter(row),
+        )
     }
 
     fn records_erasure(&self) -> Result<bool, AmError> {

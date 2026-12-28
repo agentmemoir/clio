@@ -25,7 +25,7 @@ use crate::copy_owner::{
     BLANK_JOURNAL, CopyOwner, CopyOwnerStore, CopySet, CopyTable, OwnedCopy, READ_ROW,
     RECORDS_ERASURE,
 };
-use crate::late_copy::{lock_unnamed_letters, unnamed_after_erasure_postgres};
+use crate::late_copy::{LateCopy, lock_unnamed_letters, unnamed_after_erasure_postgres};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::postgres_subject_slot::subject_is_shredded_postgres_tx;
@@ -156,6 +156,10 @@ impl CopyOwnerStore for PostgresStore {
             }
             tx.commit().am("copy owner commit")
         })
+    }
+
+    fn dead_letter_open_unowned(&self, row: &SyncDeadLetterRow) -> Result<(), AmError> {
+        crate::postgres_sync::state::dead_letter_open_pg(self, row, &LateCopy::unowned_letter(row))
     }
 
     fn records_erasure(&self) -> Result<bool, AmError> {

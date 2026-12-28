@@ -35,7 +35,7 @@
 use crate::apply::apply_freshness::writer_stamp_epoch;
 use crate::apply::{ApplyEngine, ApplyOutcome};
 use crate::clock::now_utc;
-use crate::copy_owner::{copy_owner, unattributable_refusal};
+use crate::copy_owner::{copy_owner, opened_unowned, unattributable_refusal};
 use crate::protocol::{
     REASON_ERASED_SUBJECT, REASON_MALFORMED_STAMP, REASON_STALE_ENVELOPE, SyncMutation,
     reason_code_for,
@@ -138,6 +138,7 @@ fn open_row(
             envelope_json,
         )?
     };
+    let unowned = opened_unowned(m, owner.as_ref());
     let row = SyncDeadLetterRow {
         sync_mutation_id: m.sync_mutation_id.clone(),
         bank_id: bank_id.to_owned(),
@@ -161,6 +162,9 @@ fn open_row(
     if refused_push {
         engine.sync.dead_letter_open_refused(&row)?;
         return Ok(());
+    }
+    if unowned {
+        return engine.sync.dead_letter_open_unowned(&row);
     }
     engine.sync.dead_letter_open(&row)
 }

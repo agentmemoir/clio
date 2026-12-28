@@ -5,7 +5,7 @@
 //!
 //! This module is responsible for the check of a sync copy that was read or
 //! sealed before its subject was erased or moved and stored after it, or that names
-//! no subject and is stored after an erasure looked for such copies.
+//! no subject in a store that records an erasure.
 //!
 //! ## Owns
 //! - `LateCopy`: a journal row or a dead letter the caller just stored
@@ -47,8 +47,8 @@ pub(crate) struct LateCopy<'a> {
     client_sealed: bool,
     /// The data subjects the copy records as its owner, in one lock order.
     owners: BTreeSet<&'a str>,
-    /// Whether the copy is a dead letter that names no subject. Every erasure
-    /// blanks one, so it keeps no content in a store that records an erasure.
+    /// Whether the copy is a dead letter that belongs to no known subject. It keeps
+    /// no content in a store that records an erasure.
     unnamed: bool,
     /// Blanks the copy while it holds `content`.
     blank: String,
@@ -81,6 +81,17 @@ impl<'a> LateCopy<'a> {
                 "{BLANK_DEAD_LETTER} \
                  WHERE bank_id = $1 AND sync_mutation_id = $2 AND envelope_json = $3"
             ),
+        }
+    }
+
+    /// [`Self::letter`] for a change the caller opened and found no owner for. The
+    /// row keeps an owner that it records already, and its content with it.
+    pub(crate) fn unowned_letter(row: &'a SyncDeadLetterRow) -> Self {
+        let letter = Self::letter(row);
+        Self {
+            unnamed: true,
+            blank: format!("{} AND copy_owner IS NULL", letter.blank),
+            ..letter
         }
     }
 
@@ -151,8 +162,8 @@ fn records_erasure_sqlite(tx: &rusqlite::Transaction<'_>) -> Result<bool, AmErro
         .am("late copy erasure read")
 }
 
-/// Whether the dead letter `copy` gets an owner for names no subject while the store
-/// records an erasure: that erasure did not see the owner, so the copy is blanked.
+/// Whether the dead letter that gets the owner of `copy` names no subject while the
+/// store records an erasure. Such a dead letter is blanked.
 ///
 /// # Errors
 /// Storage failures.

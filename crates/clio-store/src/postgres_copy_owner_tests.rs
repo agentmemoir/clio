@@ -213,10 +213,10 @@ fn pg_a_reopened_dead_letter_takes_nothing_from_another_envelope() {
 }
 
 #[test]
-fn pg_a_refused_change_that_names_no_subject_loses_its_content_behind_an_erasure() {
+fn pg_a_refused_change_that_names_no_subject_keeps_no_content_in_a_store_with_an_erasure() {
     let _guard = crate::lock_pg_test();
     let schema = ScopedSchema::new(&base_url());
-    unclear::a_refused_change_that_names_no_subject_loses_its_content_behind_an_erasure(
+    unclear::a_refused_change_that_names_no_subject_keeps_no_content_in_a_store_with_an_erasure(
         &schema.open(),
     );
 }
