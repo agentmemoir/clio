@@ -117,7 +117,7 @@ fn named_row(bank: &str, label: &str, token: &str) -> Option<NamedRow> {
             "SELECT ({RECORDS_ERASURE}) AND NOT EXISTS
                (SELECT 1 FROM {table} WHERE bank_id = $1 AND {id} = $2)"
         ),
-        entity: split_push_watermark(&body).1.to_owned(),
+        entity: split_push_watermark(&body).1,
         stripped,
     })
 }
