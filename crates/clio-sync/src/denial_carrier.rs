@@ -142,9 +142,7 @@ pub(crate) fn apply_carrier(
     // carrier arrived sealed, so a downstream keyed reader can open it. A concurrent redelivery that
     // journaled first leaves this append uninserted and still receives the
     // same proof: the authority write above repeated no effect.
-    let _ = engine
-        .sync
-        .journal_append(&crate::journal_row::journal_row(engine, m, journal_as)?)?;
+    let _ = crate::journal_row::append_journal(engine, m, journal_as)?;
     Ok(Some(ApplyResult::proven(ApplyOutcome::Applied, proof)))
 }
 

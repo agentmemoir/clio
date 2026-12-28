@@ -25,15 +25,15 @@ use crate::copy_owner::{
     BLANK_JOURNAL, CopyOwner, CopyOwnerStore, CopySet, CopyTable, OwnedCopy, READ_ROW,
     RECORDS_ERASURE,
 };
-use crate::late_copy::{LateCopy, lock_unnamed_letters, unnamed_after_erasure_postgres};
+use crate::late_copy::{Erased, LateCopy, erased_postgres, lock_copies};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
-use crate::postgres_subject_slot::subject_is_shredded_postgres_tx;
 use crate::postgres_sync_rows::{limit_i64, read_dlq_row, read_journal_row};
-use crate::sync_store::{DLQ_COLS, JOURNAL_COLS, SyncDeadLetterRow, SyncJournalRow};
+use crate::sync_store::{
+    DLQ_COLS, JOURNAL_COLS, JournalAppendOutcome, SyncDeadLetterRow, SyncJournalRow,
+};
 use crate::triple_cipher::object_matches;
 use clio_types::AmError;
-use std::collections::BTreeMap;
 
 impl CopyOwnerStore for PostgresStore {
     fn triple_carriers(
@@ -109,57 +109,18 @@ impl CopyOwnerStore for PostgresStore {
     }
 
     fn record_copy_owners(&self, table: CopyTable, copies: &[OwnedCopy]) -> Result<(), AmError> {
-        let (set_owner, needs_owner) = table.unowned();
-        let row = "WHERE bank_id = $1 AND sync_mutation_id = $2";
-        self.with_client(|client| {
-            let mut tx = client.transaction().am("copy owner begin")?;
-            // An erasure holds its subject's lock until its purge commits, so an
-            // erasure that did not see an owner written here is seen here. The
-            // marker check takes that lock; the (subject, bank) order takes the
-            // locks in subject order, which keeps two of these transactions from
-            // deadlocking.
-            let mut erased: BTreeMap<(&str, &str), bool> = copies
-                .iter()
-                .flat_map(|copy| {
-                    let bank = copy.bank_id.as_str();
-                    let names = copy.owner.names();
-                    names.map(move |subject| ((subject, bank), false))
-                })
-                .collect();
-            for (&(subject, bank), shredded) in &mut erased {
-                *shredded = subject_is_shredded_postgres_tx(&mut tx, bank, subject)?;
-            }
-            let letters = table == CopyTable::DeadLetter;
-            if letters && copies.iter().any(|copy| copy.owner.subjects.is_empty()) {
-                lock_unnamed_letters(&mut tx)?;
-            }
-            for copy in copies {
-                let bank = copy.bank_id.as_str();
-                if copy.owner.names().any(|name| erased[&(name, bank)])
-                    || (letters && unnamed_after_erasure_postgres(&mut tx, copy)?)
-                {
-                    tx.execute(
-                        &format!("{} {row} AND {needs_owner}", table.blank()),
-                        &[&copy.bank_id, &copy.sync_mutation_id],
-                    )
-                } else {
-                    tx.execute(
-                        &format!("{set_owner} $3 {row} AND {needs_owner}"),
-                        &[
-                            &copy.bank_id,
-                            &copy.sync_mutation_id,
-                            &copy.owner.encode(self.kms().as_ref())?,
-                        ],
-                    )
-                }
-                .am("copy owner write")?;
-            }
-            tx.commit().am("copy owner commit")
-        })
+        record(self, table, CopySet::NoOwner, copies)
     }
 
-    fn dead_letter_open_unowned(&self, row: &SyncDeadLetterRow) -> Result<(), AmError> {
-        crate::postgres_sync::state::dead_letter_open_pg(self, row, &LateCopy::unowned_letter(row))
+    fn journal_append_unnamed(
+        &self,
+        row: &SyncJournalRow,
+    ) -> Result<JournalAppendOutcome, AmError> {
+        crate::postgres_sync_records::journal_append_pg(self, row, true)
+    }
+
+    fn dead_letter_open_unnamed(&self, row: &SyncDeadLetterRow) -> Result<(), AmError> {
+        crate::postgres_sync::state::dead_letter_open_pg(self, row, true)
     }
 
     fn records_erasure(&self) -> Result<bool, AmError> {
@@ -177,17 +138,7 @@ impl CopyOwnerStore for PostgresStore {
         bank_id: &str,
         sync_mutation_id: &str,
     ) -> Result<(), AmError> {
-        let sql = format!(
-            "{} WHERE bank_id = $1 AND sync_mutation_id = $2 AND {}",
-            table.blank(),
-            table.unowned().1
-        );
-        self.with_client(|client| {
-            client
-                .execute(&sql, &[&bank_id, &sync_mutation_id])
-                .am("unowned copy blank")
-                .map(|_| ())
-        })
+        blank(self, table, CopySet::NoOwner, bank_id, sync_mutation_id)
     }
 
     fn settle_belief_copy(
@@ -197,22 +148,16 @@ impl CopyOwnerStore for PostgresStore {
         sync_mutation_id: &str,
         owner: Option<&CopyOwner>,
     ) -> Result<(), AmError> {
-        let sql = table.settle(owner.is_some());
-        self.with_client(|client| {
-            match owner {
-                Some(owner) => client.execute(
-                    &sql,
-                    &[
-                        &owner.encode(self.kms().as_ref())?,
-                        &bank_id,
-                        &sync_mutation_id,
-                    ],
-                ),
-                None => client.execute(&sql, &[&bank_id, &sync_mutation_id]),
-            }
-            .am("belief copy settle")
-            .map(|_| ())
-        })
+        let set = CopySet::BeliefSubject;
+        match owner {
+            Some(owner) => record(
+                self,
+                table,
+                set,
+                &[OwnedCopy::new(bank_id, sync_mutation_id, owner.clone())],
+            ),
+            None => blank(self, table, set, bank_id, sync_mutation_id),
+        }
     }
 
     fn blank_erased_row(&self, row: &SyncJournalRow) -> Result<(), AmError> {
@@ -226,6 +171,79 @@ impl CopyOwnerStore for PostgresStore {
                 .map(|_| ())
         })
     }
+}
+
+/// The Postgres twin of `sqlite_copy_owner::record`. An erasure holds its locks until its
+/// purge commits, so an erasure that did not see an owner written here is seen here. The
+/// locks of all copies are taken first and in one order, which keeps two of these
+/// transactions from deadlocking.
+fn record(
+    store: &PostgresStore,
+    table: CopyTable,
+    set: CopySet,
+    copies: &[OwnedCopy],
+) -> Result<(), AmError> {
+    let kms = store.kms().as_ref();
+    let row = "WHERE bank_id = $1 AND sync_mutation_id = $2";
+    let still = table.holds(set);
+    store.with_client(|client| {
+        let mut tx = client.transaction().am("copy owner begin")?;
+        let mut late = Vec::with_capacity(copies.len());
+        for copy in copies {
+            let envelope: Option<String> = match table {
+                CopyTable::Journal => None,
+                CopyTable::DeadLetter => tx
+                    .query_opt(
+                        &format!("SELECT envelope_json FROM sync_dead_letter {row}"),
+                        &[&copy.bank_id, &copy.sync_mutation_id],
+                    )
+                    .am("copy owner envelope read")?
+                    .map(|row| row.get(0)),
+            };
+            late.push(LateCopy::stored(table, copy, envelope.as_deref()));
+        }
+        lock_copies(&mut tx, &late)?;
+        for (copy, late) in copies.iter().zip(&late) {
+            if erased_postgres(&mut tx, kms, late)? == Erased::No {
+                tx.execute(
+                    &format!("{} $3 {row} AND {still}", table.set_owner()),
+                    &[
+                        &copy.bank_id,
+                        &copy.sync_mutation_id,
+                        &copy.owner.encode(kms)?,
+                    ],
+                )
+            } else {
+                tx.execute(
+                    &format!("{} {row} AND {still}", table.blank()),
+                    &[&copy.bank_id, &copy.sync_mutation_id],
+                )
+            }
+            .am("copy owner write")?;
+        }
+        tx.commit().am("copy owner commit")
+    })
+}
+
+/// Blank one copy while it is in `set`.
+fn blank(
+    store: &PostgresStore,
+    table: CopyTable,
+    set: CopySet,
+    bank_id: &str,
+    sync_mutation_id: &str,
+) -> Result<(), AmError> {
+    let sql = format!(
+        "{} WHERE bank_id = $1 AND sync_mutation_id = $2 AND {}",
+        table.blank(),
+        table.holds(set)
+    );
+    store.with_client(|client| {
+        client
+            .execute(&sql, &[&bank_id, &sync_mutation_id])
+            .am("sync copy blank")
+            .map(|_| ())
+    })
 }
 
 /// One page of the rows `sql` selects, after the `(bank_id, sync_mutation_id)`

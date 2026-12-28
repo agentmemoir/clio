@@ -177,7 +177,7 @@ fn an_unowned_letter_keeps_no_content_in_a_store_with_an_erasure(
     store.create_memory_item(&item, "agent").unwrap();
     let letter = |id: &str, owner| dead_letter(&bank, id, "triple", owner);
     store
-        .dead_letter_open_unowned(&letter("early", None))
+        .dead_letter_open_unnamed(&letter("early", None))
         .unwrap();
     assert!(!letter_blanked(store, &bank, "early"), "no erasure yet");
 
@@ -188,7 +188,7 @@ fn an_unowned_letter_keeps_no_content_in_a_store_with_an_erasure(
     store.dead_letter_open(&owned).unwrap();
     store.dead_letter_open(&letter("unopened", None)).unwrap();
     for id in ["owned", "late"] {
-        store.dead_letter_open_unowned(&letter(id, None)).unwrap();
+        store.dead_letter_open_unnamed(&letter(id, None)).unwrap();
     }
 
     for (id, blanked) in [("late", true), ("unopened", false), ("owned", false)] {
@@ -229,7 +229,8 @@ fn postgres_an_erasure_waits_for_a_letter_that_names_no_subject() {
     let letter = dead_letter("b", "in-flight", "item", Some(CopyOwner::default()));
     let mut other = writer_of(&schema);
     let mut tx = other.transaction().unwrap();
-    super::lock_letter_postgres(&mut tx, &super::LateCopy::letter(&letter)).unwrap();
+    let late = super::LateCopy::letter(&letter, false, store.kms().as_ref()).unwrap();
+    super::lock_copies(&mut tx, &[late]).unwrap();
     tx.execute(
         r#"INSERT INTO sync_dead_letter (sync_mutation_id, bank_id, reason_code, detail,
              envelope_json, status, first_seen, copy_owner)
@@ -259,7 +260,7 @@ fn postgres_a_letter_that_names_no_subject_waits_for_an_erasure() {
         store.dead_letter_open(&unowned).unwrap();
         let mut other = writer_of(&schema);
         let mut tx = other.transaction().unwrap();
-        super::await_unnamed_letters(&mut tx).unwrap();
+        super::await_unnamed_copies(&mut tx).unwrap();
         tx.execute(
             "INSERT INTO subject_keys (subject_id, dek_ref, status, shredded_at, created_at)
              VALUES ('erased', 'ref', 'shredded', $1, $1)",
@@ -273,12 +274,13 @@ fn postgres_a_letter_that_names_no_subject_waits_for_an_erasure() {
                 return store.dead_letter_open(&dead_letter("b", id, "item", Some(owner)));
             }
             if id == "unowned" {
-                return store.dead_letter_open_unowned(&dead_letter("b", id, "triple", None));
+                return store.dead_letter_open_unnamed(&dead_letter("b", id, "triple", None));
             }
             let found = OwnedCopy {
                 bank_id: "b".into(),
                 sync_mutation_id: unowned.sync_mutation_id.clone(),
                 owner,
+                unnamed: false,
             };
             store.record_copy_owners(CopyTable::DeadLetter, &[found])
         })

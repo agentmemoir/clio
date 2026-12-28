@@ -267,12 +267,21 @@ pub(crate) fn subject_is_shredded_sqlite(
     bank_id: &str,
     subject_id: &str,
 ) -> Result<bool, AmError> {
+    Ok(shred_marker_sqlite(conn, bank_id, subject_id)?.unwrap_or(false))
+}
+
+/// The erased marker of the row that decides for the pair, or `None` when neither the
+/// pair nor the subject has one.
+pub(crate) fn shred_marker_sqlite(
+    conn: &Connection,
+    bank_id: &str,
+    subject_id: &str,
+) -> Result<Option<bool>, AmError> {
     conn.query_row(
         "SELECT COALESCE(
             (SELECT shredded_at IS NOT NULL FROM subject_bank_keys
              WHERE bank_id = ?1 AND subject_id = ?2),
-            (SELECT shredded_at IS NOT NULL FROM subject_keys WHERE subject_id = ?2),
-            0)",
+            (SELECT shredded_at IS NOT NULL FROM subject_keys WHERE subject_id = ?2))",
         params![bank_id, subject_id],
         |row| row.get(0),
     )

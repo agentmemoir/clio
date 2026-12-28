@@ -164,7 +164,7 @@ fn open_row(
         return Ok(());
     }
     if unowned {
-        return engine.sync.dead_letter_open_unowned(&row);
+        return engine.sync.dead_letter_open_unnamed(&row);
     }
     engine.sync.dead_letter_open(&row)
 }

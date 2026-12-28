@@ -43,7 +43,7 @@ use crate::erase_hash::sha256_hex;
 use crate::erase_key::destroy_slot;
 use crate::erase_ledger::{audit_id, old_audit_id};
 use crate::erasure_plan::{ErasurePlan, names_request_bank, persona_banks, require_denied_slot};
-use crate::late_copy::await_unnamed_letters;
+use crate::late_copy::await_unnamed_copies;
 use crate::migrate::IntoAmError;
 use crate::model::ItemIdentity;
 use crate::postgres::PostgresStore;
@@ -135,8 +135,8 @@ fn purge_subject(
     let banks = subject_banks.iter().chain(&belief_banks);
     let banks = banks.map(String::as_str).chain([spec.bank_id]).collect();
     lock_unit_writes(&mut tx, &banks)?;
-    // So is a dead letter that names no subject.
-    await_unnamed_letters(&mut tx)?;
+    // So is a sync copy that names no subject.
+    await_unnamed_copies(&mut tx)?;
 
     // The slot covers more than one bank when it is the shared one: fan
     // the derived-structure purge out to every other bank that holds the

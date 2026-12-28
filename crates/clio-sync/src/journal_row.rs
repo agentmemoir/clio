@@ -24,9 +24,9 @@
 
 use crate::apply::ApplyEngine;
 use crate::clock::now_utc;
-use crate::copy_owner::keeps_no_content;
+use crate::copy_owner::{keeps_no_content, opened_unowned};
 use crate::protocol::{SyncContent, SyncMutation};
-use clio_store::{CiphertextEnvelope, DekProvider, SyncJournalRow};
+use clio_store::{CiphertextEnvelope, DekProvider, JournalAppendOutcome, SyncJournalRow};
 use clio_types::{AmError, ErrorCode};
 
 /// The journal row that relays `m`. `opened` is the same change as this node
@@ -76,6 +76,24 @@ pub fn journal_row(
         created_at: now_utc(),
         copy_owner,
     })
+}
+
+/// Journal `m`, which this node read as `opened`. The store decides in the transaction
+/// that appends the row whether it keeps content.
+///
+/// # Errors
+/// As [`journal_row`], and storage failures.
+pub(crate) fn append_journal(
+    engine: &ApplyEngine<'_>,
+    opened: &SyncMutation,
+    m: &SyncMutation,
+) -> Result<JournalAppendOutcome, AmError> {
+    let row = journal_row(engine, opened, m)?;
+    if opened_unowned(opened, row.copy_owner.as_ref()) {
+        engine.sync.journal_append_unnamed(&row)
+    } else {
+        engine.sync.journal_append(&row)
+    }
 }
 
 /// Open one server-sealed journal row back into its logical content bytes.

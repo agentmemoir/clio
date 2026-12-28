@@ -406,6 +406,7 @@ pub(crate) fn a_refused_change_that_names_no_subject_keeps_no_content_in_a_store
                 bank_id: bank.clone(),
                 sync_mutation_id: unowned.sync_mutation_id,
                 owner: owner.clone(),
+                unnamed: false,
             };
             store
                 .record_copy_owners(CopyTable::DeadLetter, &[found])

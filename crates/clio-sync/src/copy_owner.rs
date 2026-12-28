@@ -377,11 +377,7 @@ pub(crate) fn record_copy_owners(
 }
 
 fn owned(bank_id: &str, sync_mutation_id: &str, owner: Option<CopyOwner>) -> Option<OwnedCopy> {
-    Some(OwnedCopy {
-        bank_id: bank_id.to_owned(),
-        sync_mutation_id: sync_mutation_id.to_owned(),
-        owner: owner?,
-    })
+    Some(OwnedCopy::new(bank_id, sync_mutation_id, owner?))
 }
 
 /// The payload of one journal row, or `None` when this node does not open it.

@@ -25,12 +25,14 @@ use crate::copy_owner::{
     BLANK_JOURNAL, CopyOwner, CopyOwnerStore, CopySet, CopyTable, OwnedCopy, READ_ROW,
     RECORDS_ERASURE,
 };
-use crate::late_copy::{LateCopy, unnamed_after_erasure_sqlite};
+use crate::late_copy::{Erased, LateCopy, erased_sqlite};
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
 use crate::sqlite_sync_rows::{read_dlq_row, read_journal_row};
-use crate::subject_slot::{begin_subject_write, subject_is_shredded_sqlite};
-use crate::sync_store::{DLQ_COLS, JOURNAL_COLS, SyncDeadLetterRow, SyncJournalRow};
+use crate::subject_slot::begin_subject_write;
+use crate::sync_store::{
+    DLQ_COLS, JOURNAL_COLS, JournalAppendOutcome, SyncDeadLetterRow, SyncJournalRow,
+};
 use crate::triple_cipher::object_matches;
 use clio_types::AmError;
 use rusqlite::{OptionalExtension, Row, params};
@@ -116,45 +118,18 @@ impl CopyOwnerStore for SqliteStore {
     }
 
     fn record_copy_owners(&self, table: CopyTable, copies: &[OwnedCopy]) -> Result<(), AmError> {
-        let (set_owner, needs_owner) = table.unowned();
-        let row = "WHERE bank_id = ?1 AND sync_mutation_id = ?2";
-        self.with_conn(|conn| {
-            let tx = begin_subject_write(conn, "copy owner begin")?;
-            for copy in copies {
-                let mut erased = false;
-                for subject in copy.owner.names() {
-                    erased = erased || subject_is_shredded_sqlite(&tx, &copy.bank_id, subject)?;
-                }
-                if table == CopyTable::DeadLetter {
-                    erased = erased || unnamed_after_erasure_sqlite(&tx, copy)?;
-                }
-                if erased {
-                    tx.execute(
-                        &format!("{} {row} AND {needs_owner}", table.blank()),
-                        params![copy.bank_id, copy.sync_mutation_id],
-                    )
-                } else {
-                    tx.execute(
-                        &format!("{set_owner} ?3 {row} AND {needs_owner}"),
-                        params![
-                            copy.bank_id,
-                            copy.sync_mutation_id,
-                            copy.owner.encode(self.kms().as_ref())?
-                        ],
-                    )
-                }
-                .am("copy owner write")?;
-            }
-            tx.commit().am("copy owner commit")
-        })
+        record(self, table, CopySet::NoOwner, copies)
     }
 
-    fn dead_letter_open_unowned(&self, row: &SyncDeadLetterRow) -> Result<(), AmError> {
-        crate::sqlite_sync::state::dead_letter_open_sqlite(
-            self,
-            row,
-            &LateCopy::unowned_letter(row),
-        )
+    fn journal_append_unnamed(
+        &self,
+        row: &SyncJournalRow,
+    ) -> Result<JournalAppendOutcome, AmError> {
+        crate::sync_records::journal_append_sqlite(self, row, true)
+    }
+
+    fn dead_letter_open_unnamed(&self, row: &SyncDeadLetterRow) -> Result<(), AmError> {
+        crate::sqlite_sync::state::dead_letter_open_sqlite(self, row, true)
     }
 
     fn records_erasure(&self) -> Result<bool, AmError> {
@@ -170,16 +145,7 @@ impl CopyOwnerStore for SqliteStore {
         bank_id: &str,
         sync_mutation_id: &str,
     ) -> Result<(), AmError> {
-        let sql = format!(
-            "{} WHERE bank_id = ?1 AND sync_mutation_id = ?2 AND {}",
-            table.blank(),
-            table.unowned().1
-        );
-        self.with_conn(|conn| {
-            conn.execute(&sql, params![bank_id, sync_mutation_id])
-                .am("unowned copy blank")
-                .map(|_| ())
-        })
+        blank(self, table, CopySet::NoOwner, bank_id, sync_mutation_id)
     }
 
     fn settle_belief_copy(
@@ -189,22 +155,16 @@ impl CopyOwnerStore for SqliteStore {
         sync_mutation_id: &str,
         owner: Option<&CopyOwner>,
     ) -> Result<(), AmError> {
-        let sql = table.settle(owner.is_some());
-        self.with_conn(|conn| {
-            match owner {
-                Some(owner) => conn.execute(
-                    &sql,
-                    params![
-                        owner.encode(self.kms().as_ref())?,
-                        bank_id,
-                        sync_mutation_id
-                    ],
-                ),
-                None => conn.execute(&sql, params![bank_id, sync_mutation_id]),
-            }
-            .am("belief copy settle")
-            .map(|_| ())
-        })
+        let set = CopySet::BeliefSubject;
+        match owner {
+            Some(owner) => record(
+                self,
+                table,
+                set,
+                &[OwnedCopy::new(bank_id, sync_mutation_id, owner.clone())],
+            ),
+            None => blank(self, table, set, bank_id, sync_mutation_id),
+        }
     }
 
     fn blank_erased_row(&self, row: &SyncJournalRow) -> Result<(), AmError> {
@@ -217,6 +177,69 @@ impl CopyOwnerStore for SqliteStore {
             .map(|_| ())
         })
     }
+}
+
+/// Record the owner of each of `copies` that is still in `set`, or blank the copy when
+/// the store records an erasure that takes it.
+fn record(
+    store: &SqliteStore,
+    table: CopyTable,
+    set: CopySet,
+    copies: &[OwnedCopy],
+) -> Result<(), AmError> {
+    let kms = store.kms().as_ref();
+    let row = "WHERE bank_id = ?1 AND sync_mutation_id = ?2";
+    let still = table.holds(set);
+    store.with_conn(|conn| {
+        let tx = begin_subject_write(conn, "copy owner begin")?;
+        for copy in copies {
+            let envelope: Option<String> = match table {
+                CopyTable::Journal => None,
+                CopyTable::DeadLetter => tx
+                    .query_row(
+                        &format!("SELECT envelope_json FROM sync_dead_letter {row}"),
+                        [&copy.bank_id, &copy.sync_mutation_id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .am("copy owner envelope read")?,
+            };
+            let late = LateCopy::stored(table, copy, envelope.as_deref());
+            if erased_sqlite(&tx, kms, &late)? == Erased::No {
+                tx.execute(
+                    &format!("{} ?3 {row} AND {still}", table.set_owner()),
+                    params![copy.bank_id, copy.sync_mutation_id, copy.owner.encode(kms)?],
+                )
+            } else {
+                tx.execute(
+                    &format!("{} {row} AND {still}", table.blank()),
+                    [&copy.bank_id, &copy.sync_mutation_id],
+                )
+            }
+            .am("copy owner write")?;
+        }
+        tx.commit().am("copy owner commit")
+    })
+}
+
+/// Blank one copy while it is in `set`.
+fn blank(
+    store: &SqliteStore,
+    table: CopyTable,
+    set: CopySet,
+    bank_id: &str,
+    sync_mutation_id: &str,
+) -> Result<(), AmError> {
+    let sql = format!(
+        "{} WHERE bank_id = ?1 AND sync_mutation_id = ?2 AND {}",
+        table.blank(),
+        table.holds(set)
+    );
+    store.with_conn(|conn| {
+        conn.execute(&sql, params![bank_id, sync_mutation_id])
+            .am("sync copy blank")
+            .map(|_| ())
+    })
 }
 
 /// One page of the rows `sql` selects, after the `(bank_id, sync_mutation_id)`

@@ -31,7 +31,7 @@ use crate::belief_subject::PREFIX;
 use crate::dek::DekProvider;
 use crate::erase_sync_copies::KIND_ASSOC;
 use crate::keyed_digest::keyed_digest_hex;
-use crate::sync_store::{SyncDeadLetterRow, SyncJournalRow};
+use crate::sync_store::{JournalAppendOutcome, SyncDeadLetterRow, SyncJournalRow};
 use clio_types::AmError;
 use serde::{Deserialize, Serialize};
 
@@ -184,44 +184,34 @@ impl CopyTable {
         }
     }
 
-    /// The statement head that records an owner, and the condition under which
-    /// a copy still needs one: it holds content and names no owner.
-    pub(crate) const fn unowned(self) -> (&'static str, &'static str) {
+    /// The statement head that records an owner on a copy of this table.
+    pub(crate) const fn set_owner(self) -> &'static str {
         match self {
-            Self::Journal => (
-                "UPDATE sync_mutations SET copy_owner = ",
+            Self::Journal => "UPDATE sync_mutations SET copy_owner = ",
+            Self::DeadLetter => "UPDATE sync_dead_letter SET copy_owner = ",
+        }
+    }
+
+    /// The condition under which a copy still needs an owner: it holds content and
+    /// names none.
+    const fn unowned(self) -> &'static str {
+        match self {
+            Self::Journal => {
                 r#"copy_owner IS NULL AND content_sealed <> '{"erased":true}'
-                   AND entity_kind NOT IN ('persona', 'tombstone_meta')"#,
-            ),
-            Self::DeadLetter => (
-                "UPDATE sync_dead_letter SET copy_owner = ",
+                   AND entity_kind NOT IN ('persona', 'tombstone_meta')"#
+            }
+            Self::DeadLetter => {
                 r#"copy_owner IS NULL
-                   AND envelope_json NOT IN ('{"erased":true}', '{"refused":true}')"#,
-            ),
+                   AND envelope_json NOT IN ('{"erased":true}', '{"refused":true}')"#
+            }
         }
     }
 
     /// The condition that selects the copies of `set` in this table.
     pub(crate) const fn holds(self, set: CopySet) -> &'static str {
         match set {
-            CopySet::NoOwner => self.unowned().1,
+            CopySet::NoOwner => self.unowned(),
             CopySet::BeliefSubject => BELIEF_OWNER,
-        }
-    }
-
-    /// The statement that settles one copy of [`CopySet::BeliefSubject`]: it
-    /// blanks the copy `$1`, `$2` (bank, mutation id), or, with `owned`, records
-    /// the owner `$1` on the copy `$2`, `$3`. SQLite numbers a parameter by its
-    /// first use, so they are in that order.
-    pub(crate) fn settle(self, owned: bool) -> String {
-        if owned {
-            let set_owner = self.unowned().0;
-            format!(
-                "{set_owner} $1 WHERE bank_id = $2 AND sync_mutation_id = $3 AND {BELIEF_OWNER}"
-            )
-        } else {
-            let blank = self.blank();
-            format!("{blank} WHERE bank_id = $1 AND sync_mutation_id = $2 AND {BELIEF_OWNER}")
         }
     }
 }
@@ -295,6 +285,22 @@ pub struct OwnedCopy {
     pub sync_mutation_id: String,
     /// The owner found.
     pub owner: CopyOwner,
+    /// Whether the opened change holds content of a subject it does not name, as
+    /// [`CopyOwnerStore::dead_letter_open_unnamed`] takes it.
+    pub unnamed: bool,
+}
+
+impl OwnedCopy {
+    /// The copy `sync_mutation_id` of `bank_id`, which belongs to `owner`.
+    #[must_use]
+    pub fn new(bank_id: &str, sync_mutation_id: &str, owner: CopyOwner) -> Self {
+        Self {
+            bank_id: bank_id.to_owned(),
+            sync_mutation_id: sync_mutation_id.to_owned(),
+            owner,
+            unnamed: false,
+        }
+    }
 }
 
 /// Resolving and recording the owner of a stored sync copy.
@@ -354,13 +360,21 @@ pub trait CopyOwnerStore {
     /// Storage failures.
     fn record_copy_owners(&self, table: CopyTable, copies: &[OwnedCopy]) -> Result<(), AmError>;
 
-    /// [`SyncStore::dead_letter_open`](crate::SyncStore::dead_letter_open) for a change
-    /// the caller opened and found no owner for. The transaction that writes the row
-    /// blanks it in a store that records any erasure.
+    /// [`SyncStore::journal_append`](crate::SyncStore::journal_append) for a change the
+    /// caller opened that holds content of a subject no one can name. The transaction
+    /// that writes the row blanks it in a store that records any erasure.
     ///
     /// # Errors
     /// Storage failures.
-    fn dead_letter_open_unowned(&self, row: &SyncDeadLetterRow) -> Result<(), AmError>;
+    fn journal_append_unnamed(&self, row: &SyncJournalRow)
+    -> Result<JournalAppendOutcome, AmError>;
+
+    /// The dead-letter twin of [`Self::journal_append_unnamed`]. A row that records an
+    /// owner already keeps its content when this one has none.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn dead_letter_open_unnamed(&self, row: &SyncDeadLetterRow) -> Result<(), AmError>;
 
     /// Whether the store records an erasure of any subject, in any bank.
     ///
@@ -380,7 +394,8 @@ pub trait CopyOwnerStore {
     ) -> Result<(), AmError>;
 
     /// Record `owner` on one copy of [`CopySet::BeliefSubject`], or blank the copy
-    /// when it is `None`. A copy that left the set meanwhile stays as it is.
+    /// when it is `None` or the store records an erasure of it. A copy that left the
+    /// set meanwhile stays as it is.
     ///
     /// # Errors
     /// Storage failures.
