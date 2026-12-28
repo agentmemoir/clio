@@ -29,11 +29,13 @@
 
 use crate::apply::apply_freshness::writer_stamp_epoch;
 use crate::apply::{ApplyEngine, ApplyOutcome, dead_letter, lww_loser, malformed_payload_stamp};
+use crate::apply_history::keep_erased_item;
 use crate::protocol::{SyncContent, SyncMutation};
 use clio_types::{AmError, ErrorCode, MemoryItem};
 
 /// Apply one `item` upsert: create the item, or update it when the incoming
-/// stamp wins the LWW comparison.
+/// stamp wins the LWW comparison. A stored item whose content an erasure took
+/// wins over every stamp.
 ///
 /// # Errors
 /// Storage failures (retryable); schema and policy rejects become
@@ -97,7 +99,11 @@ pub(crate) fn apply_item_upsert(
             &item.updated_at,
         );
     }
-    if let Some(existing) = engine.store.get_memory_item(&m.bank, &m.entity_id)? {
+    let stored = match engine.store.get_memory_item(&m.bank, &m.entity_id) {
+        Ok(stored) => stored,
+        Err(err) => return keep_erased_item(engine, m, &m.entity_id, err),
+    };
+    if let Some(existing) = stored {
         if lww_loser(engine, m, &existing.updated_at, existing.admission_score)? {
             return Ok(ApplyOutcome::ConflictLoser);
         }
@@ -116,7 +122,9 @@ pub(crate) fn apply_item_upsert(
             Err(err) if err.code == ErrorCode::InvalidArgument => {
                 return dead_letter(engine, m, envelope_json, &err);
             }
-            other => other?,
+            // An erasure can take the content after the read above.
+            Err(err) => return keep_erased_item(engine, m, &m.entity_id, err),
+            Ok(()) => {}
         }
     } else {
         engine.store.create_memory_item(&item, "sync-apply")?;
@@ -210,6 +218,10 @@ pub(crate) fn apply_item_discard(
         Err(err) => dead_letter(engine, m, envelope_json, &err),
     }
 }
+
+#[cfg(test)]
+#[path = "apply_items_erased_tests.rs"]
+mod apply_items_erased_tests;
 
 #[cfg(test)]
 #[path = "apply_items_tests.rs"]

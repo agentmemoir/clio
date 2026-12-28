@@ -14,7 +14,7 @@
 //!   self-heal, carrier-context divergence detection, bank-mismatch
 //!   fail-closed)
 //! - The failure apply effect (`(bank, task_id, attempt_n)` slot ordering)
-//! - Shared record-apply helpers `journal_conflict` and `reject`
+//! - Shared apply helpers `journal_conflict`, `keep_erased_item` and `reject`
 //!
 //! ## Journal self-heal
 //!
@@ -40,7 +40,7 @@
 
 use crate::apply::{ApplyEngine, ApplyOutcome, dead_letter};
 use crate::clock::now_utc;
-use crate::protocol::{SyncContent, SyncMutation};
+use crate::protocol::{ENTITY_KIND_ITEM, SyncContent, SyncMutation};
 use clio_store::SyncConflictRow;
 use clio_types::{AmError, ErrorCode, FailureRecord, MemoryItem, TaskRecord};
 use serde_json::Value;
@@ -66,6 +66,50 @@ pub(crate) fn journal_conflict(
         loser_device_id: m.device_id.clone(),
         created_at: now_utc(),
     })
+}
+
+/// Skip a change that reached the stored item `item_id` and failed with
+/// `error`, when an erasure took the content of that item. The stored row wins
+/// and the change is recorded as the loser, so later changes still apply. The
+/// record names the item alone, because the id of a task, a failure or an edge
+/// is text a caller chose, and holds no stored time, because the failed read
+/// gives none.
+///
+/// # Errors
+/// `error` itself for any other item, and storage failures.
+pub(crate) fn keep_erased_item(
+    engine: &ApplyEngine<'_>,
+    m: &SyncMutation,
+    item_id: &str,
+    error: AmError,
+) -> Result<ApplyOutcome, AmError> {
+    if !clio_store::is_erased_content(engine.store, &m.bank, item_id, &error)? {
+        return Err(error);
+    }
+    let about_item = SyncMutation {
+        entity_kind: ENTITY_KIND_ITEM.into(),
+        entity_id: item_id.to_owned(),
+        ..m.clone()
+    };
+    journal_conflict(engine, &about_item, "")?;
+    Ok(ApplyOutcome::ConflictLoser)
+}
+
+/// Settle a refused insert of a task or failure with its carrier item: skipped
+/// when an erasure took the content of the stored carrier, else quarantined.
+fn refuse_record(
+    engine: &ApplyEngine<'_>,
+    m: &SyncMutation,
+    envelope_json: &str,
+    carrier_id: &str,
+    refusal: &AmError,
+) -> Result<ApplyOutcome, AmError> {
+    if let Err(error) = engine.store.get_memory_item(&m.bank, carrier_id)
+        && clio_store::is_erased_content(engine.store, &m.bank, carrier_id, &error)?
+    {
+        return keep_erased_item(engine, m, carrier_id, error);
+    }
+    dead_letter(engine, m, envelope_json, refusal)
 }
 
 /// Route a payload schema/parse failure through the dead-letter quarantine: a
@@ -203,7 +247,7 @@ pub(crate) fn task_apply(
         Ok(_) => Ok(ApplyOutcome::Applied),
         // Storage failures stay retryable; validation rejects dead-letter.
         Err(err) if err.code == ErrorCode::Internal => Err(err),
-        Err(err) => dead_letter(engine, m, envelope_json, &err),
+        Err(err) => refuse_record(engine, m, envelope_json, &item.id, &err),
     }
 }
 
@@ -306,7 +350,7 @@ pub(crate) fn failure_apply(
     match engine.sync.failure_put(&item, &failure, "sync-apply") {
         Ok(_) => Ok(ApplyOutcome::Applied),
         Err(err) if err.code == ErrorCode::Internal => Err(err),
-        Err(err) => dead_letter(engine, m, envelope_json, &err),
+        Err(err) => refuse_record(engine, m, envelope_json, &item.id, &err),
     }
 }
 

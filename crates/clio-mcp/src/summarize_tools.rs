@@ -31,7 +31,7 @@
 use crate::runtime::McpState;
 use crate::write_tools::{opt_bool, req_str};
 use clio_config::bearer_for_effective;
-use clio_store::{InspectValidity, ItemInspectFilter, is_purged_content};
+use clio_store::{InspectValidity, ItemInspectFilter, is_erased_content};
 use clio_types::{AmError, ErrorCode, MemoryItem, OpContext};
 use clio_write::{ExtractRequest, Extractor, HttpTransport, Transport, build_extractor_from};
 use serde_json::{Value, json};
@@ -186,10 +186,7 @@ fn summarize_bank(
                     &mut skipped,
                 )?,
                 Ok(None) => {}
-                Err(error)
-                    if error.code == ErrorCode::ErasedSubject
-                        || is_purged_content(&*state.store, bank, &row.item_id, &error)? =>
-                {
+                Err(error) if is_erased_content(&*state.store, bank, &row.item_id, &error)? => {
                     skipped.push(skip_entry(&row.item_id, "erased"));
                 }
                 Err(error) => return Err(error),

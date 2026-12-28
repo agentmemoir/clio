@@ -15,6 +15,7 @@
 //!
 //! ## Does not own
 //! - Persona row planning (`import_apply_persona.rs`)
+//! - Stored-item lookups (`import_apply_stored.rs`)
 //! - Triple/task/failure/belief planning (`import_rows.rs`)
 //! - File reading, checksums, and the commit loop (`import.rs`)
 //! - Store SQL or admission math
@@ -56,6 +57,8 @@ mod persona;
 mod keys;
 #[path = "import_apply_opaque.rs"]
 mod opaque;
+#[path = "import_apply_stored.rs"]
+mod stored;
 
 pub(super) use keys::{import_id, kind_key, masked_item};
 
@@ -89,7 +92,7 @@ pub(super) struct Planner<'a> {
     /// One `(id, code, masked reason)` entry per skipped row (capped at 10).
     pub(super) skipped_invalid: Vec<SkippedInvalid>,
     pub(super) notes: Vec<String>,
-    pub(super) item_exists: HashMap<String, bool>,
+    pub(super) stored_items: HashMap<String, stored::StoredItem>,
     pub(super) edge_seen: HashMap<String, bool>,
     pub(super) task_latest: HashMap<String, Option<TaskRecord>>,
     pub(super) failure_exists: HashMap<String, bool>,
@@ -129,7 +132,7 @@ impl<'a> Planner<'a> {
             samples: Vec::new(),
             skipped_invalid: Vec::new(),
             notes: Vec::new(),
-            item_exists: HashMap::new(),
+            stored_items: HashMap::new(),
             edge_seen: HashMap::new(),
             task_latest: HashMap::new(),
             failure_exists: HashMap::new(),
@@ -216,19 +219,6 @@ impl<'a> Planner<'a> {
         }
     }
 
-    pub(super) fn item_exists(&mut self, id: &str) -> Result<bool, AmError> {
-        if let Some(seen) = self.item_exists.get(id) {
-            return Ok(*seen);
-        }
-        let args = self.args;
-        let exists = args
-            .store
-            .get_memory_item(args.ctx.bank.as_str(), id)?
-            .is_some();
-        self.item_exists.insert(id.to_owned(), exists);
-        Ok(exists)
-    }
-
     pub(super) fn bundle_item(&self, id: &str) -> Option<&MemoryItem> {
         self.bundle_items.get(id).copied()
     }
@@ -263,6 +253,10 @@ impl<'a> Planner<'a> {
             {
                 let carrier = self.deferred.contains(&item.id);
                 self.record_skip_invalid(&id, carrier, &err);
+                continue;
+            }
+            if self.item_erased(&id)? {
+                self.skip_erased("item", &id);
                 continue;
             }
             if self.item_exists(&id)? {
@@ -402,6 +396,10 @@ impl<'a> Planner<'a> {
             }
             if self.bundle_owns(&edge.target_id) {
                 e.target_id = import_id(bank, &edge.bank_id, &edge.target_id).into_owned();
+            }
+            if self.item_erased(&e.source_id)? || self.item_erased(&e.target_id)? {
+                self.skip_erased("edge", &e.id);
+                continue;
             }
             if args.store.get_assoc_edge(bank, &e.id)?.is_some() {
                 if args.force {

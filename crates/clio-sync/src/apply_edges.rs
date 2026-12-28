@@ -88,9 +88,17 @@ pub(super) fn apply_assoc(
     }
     // The store refuses an edge whose endpoint subject was erased: that is a
     // permanent refusal of this row, so it is quarantined as the erased
-    // subject, never retried.
+    // subject, never retried. An endpoint of another subject whose content an
+    // erasure purged keeps its purge, and the edge is skipped.
     match engine.store.put_assoc_edge(&edge) {
         Err(err) if err.code == ErrorCode::ErasedSubject => {
+            for endpoint in [&edge.source_id, &edge.target_id] {
+                if let Err(read) = engine.store.get_memory_item(&m.bank, endpoint)
+                    && clio_store::is_purged_content(engine.store, &m.bank, endpoint, &read)?
+                {
+                    return crate::apply_history::keep_erased_item(engine, m, endpoint, read);
+                }
+            }
             dead_letter(engine, m, envelope_json, &err)
         }
         other => other.map(|()| ApplyOutcome::Applied),

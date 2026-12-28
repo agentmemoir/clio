@@ -37,6 +37,7 @@ use clio_admission::gated::{GateRequest, gated_create_raw};
 use clio_admission::is_exact_duplicate_reason;
 use clio_compliance::ImportReport;
 use clio_config::secret::scrub_inline_secrets;
+use clio_store::is_erased_content;
 use clio_types::{
     AmError, EpistemicKind, ErrorCode, ItemKind, MemoryItem, OpContext, SemanticCategory,
     SourceType,
@@ -57,6 +58,8 @@ pub(crate) type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 enum ItemOutcome {
     Created,
     Skipped,
+    /// The bank stores this item, and an erasure took its content.
+    SkippedErased(String),
     SkippedDuplicate(String),
     Rejected(Option<String>),
 }
@@ -137,6 +140,14 @@ pub(crate) fn import_mem0(
             )? {
                 ItemOutcome::Created => would_create += 1,
                 ItemOutcome::Skipped => would_skip += 1,
+                ItemOutcome::SkippedErased(item_id) => {
+                    would_skip += 1;
+                    if notes.len() < 10 {
+                        notes.push(format!(
+                            "item {item_id} skipped: an erasure removed the stored content"
+                        ));
+                    }
+                }
                 ItemOutcome::SkippedDuplicate(reason) => {
                     would_skip_duplicate += 1;
                     if notes.len() < 10 {
@@ -211,13 +222,17 @@ fn process_mem0_item(
     };
 
     let item_id = format!("item-mem0-{ext_id}");
-    if seen_external_ids.contains(ext_id)
-        || state
-            .store
-            .get_memory_item(ctx.bank.as_str(), &item_id)?
-            .is_some()
-    {
+    if seen_external_ids.contains(ext_id) {
         return Ok(ItemOutcome::Skipped);
+    }
+    let bank = ctx.bank.as_str();
+    match state.store.get_memory_item(bank, &item_id) {
+        Ok(None) => {}
+        Ok(Some(_)) => return Ok(ItemOutcome::Skipped),
+        Err(err) if is_erased_content(&*state.store, bank, &item_id, &err)? => {
+            return Ok(ItemOutcome::SkippedErased(item_id));
+        }
+        Err(err) => return Err(err),
     }
 
     let text = raw
@@ -410,6 +425,10 @@ fn determine_category(raw: &Value, options: &Value) -> String {
 #[cfg(test)]
 #[path = "provider_adapter_tests.rs"]
 mod provider_adapter_tests;
+
+#[cfg(test)]
+#[path = "provider_adapter_erased_tests.rs"]
+mod provider_adapter_erased_tests;
 
 #[cfg(test)]
 #[path = "provider_adapter_edge_tests.rs"]
