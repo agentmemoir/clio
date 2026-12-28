@@ -354,8 +354,7 @@ fn erase_request(state: &McpState, args: &Value) -> Result<Value, AmError> {
     };
     // The grant check reads the live bank set before the request opens, so a
     // refusal leaves no request row behind.
-    let live_banks =
-        crate::erase_scope::granted_erase_banks(state, &ctx, &request_id, &subject_id)?;
+    let live_banks = crate::erase_scope::granted_erase_banks(state, &e_args)?;
     let env = crate::subject_request_tools::env(state);
     let (enablement, peers, mut banks) =
         crate::subject_request_tools::deployment_enablement(state)?;

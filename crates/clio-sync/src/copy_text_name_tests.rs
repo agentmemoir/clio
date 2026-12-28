@@ -31,7 +31,7 @@ use crate::copy_owner::copy_owner_tests::{earlier_letter, earlier_row};
 use crate::copy_owner::{record_copy_owners, record_owners_before_erasure};
 use crate::copy_owner_fixtures::{STAMP, Subject, store_copy, wire};
 use crate::journal_row::journal_row;
-use crate::protocol::ENTITY_KIND_BELIEF;
+use crate::protocol::{ENTITY_KIND_BELIEF, ENTITY_KIND_PERSONA, SyncContent};
 use clio_store::{
     ComplianceStore, CopyOwner, CopyTable, DekProvider, ERASED_SYNC_PAYLOAD, Store, SyncStore,
 };
@@ -230,6 +230,60 @@ fn a_copy_stored_while_an_erasure_starts_is_reached(
         assert_eq!(all_copies(store, kms, &kept), before);
         assert!(before.iter().all(|copy| copy.contains(&kept.marker)));
     }
+}
+
+/// A persona change belongs to its bank, and its sender can still name a belief subject
+/// beside the entry. A bank without persona content records no persona erasure, so the
+/// name alone decides over such a change that arrives after the erasure.
+fn a_late_persona_change_that_holds_the_name_is_reached(
+    store: &(impl Store + SyncStore + ComplianceStore),
+    kms: &dyn DekProvider,
+) {
+    let engine = test_engine(store, store, "node-1", Some(kms), STAMP);
+    let mut left = Vec::new();
+    for (sealed, erased) in [(true, true), (false, true), (true, false), (false, false)] {
+        let subject = text_name(store);
+        if erased {
+            subject.erase(store);
+        }
+        let mut opened = subject.change(ENTITY_KIND_PERSONA);
+        let mut content = opened.content_value().clone();
+        content["subject_id"] = subject.id.clone().into();
+        content["proposition"] = subject.marker.clone().into();
+        content["id"] = subject.name("belief").into();
+        opened.content_hash = crate::apply_fixtures::hash_of(&content);
+        opened.content = SyncContent::Plain(content);
+        let sent = wire(&opened, sealed);
+        let row = journal_row(&engine, &opened, &sent).expect("journal row");
+        store.journal_append(&row).expect("journal");
+        let envelope = serde_json::to_string(&sent).expect("envelope");
+        quarantine(
+            &engine,
+            &subject.bank,
+            &opened,
+            &envelope,
+            "malformed",
+            "refused",
+        )
+        .expect("dead letter");
+        for (table, copy) in TABLES.iter().zip(all_copies(store, kms, &subject)) {
+            if copy.contains(&subject.marker) == erased {
+                left.push(format!("{table:?}, sealed: {sealed}, erased: {erased}"));
+            }
+        }
+    }
+    assert!(left.is_empty(), "{left:#?}");
+}
+
+#[test]
+fn an_erased_text_name_reaches_a_late_persona_change() {
+    let (store, kms) = fixture();
+    a_late_persona_change_that_holds_the_name_is_reached(store.as_ref(), kms.as_ref());
+}
+
+#[test]
+fn postgres_an_erased_text_name_reaches_a_late_persona_change() {
+    on_postgres(|store, kms| a_late_persona_change_that_holds_the_name_is_reached(store, kms));
 }
 
 #[test]

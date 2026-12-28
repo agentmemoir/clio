@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - The edge that is stored, the edge that is not, and the ids a caller chose
+//! - A second conflict of a change that already has one
 //! - One stored conflict and one stored edge, for the tests of the other writers
 //!
 //! ## Does not own
@@ -119,6 +120,33 @@ fn a_conflict_keeps_the_id_of_a_stored_edge_alone(store: &impl EraseStore) {
         assert_eq!(entity, "[erased]", "{kind}");
         assert!(!winner.contains(TEXT), "{kind}: {winner}");
     }
+}
+
+/// One change can lose over two edges, and the list keeps the conflict it stored first. That
+/// row keeps the id of its own edge, also when the bank does not store the edge.
+fn a_repeated_conflict_keeps_the_id_of_the_first_edge(store: &impl EraseStore) {
+    let (bank, stored) = stored_edge(store);
+    let missing = |item: &str| stored.replace("\u{1f}low\u{1f}", &format!("\u{1f}{item}\u{1f}"));
+    let (first, second) = (missing("first"), missing("second"));
+    for edge in [first.as_str(), "an edge id of another form"] {
+        let left =
+            |edge: &str, name: &str| stored_conflict(store, &bank, name, ["assoc_edge", edge]);
+        let kept = left(edge, edge);
+        assert_eq!(left(&second, edge), kept);
+        assert!(!kept[0].contains(TEXT), "{kept:?}");
+    }
+}
+
+#[test]
+fn sqlite_a_repeated_conflict_keeps_the_id_of_the_first_edge() {
+    on_sqlite(|open| a_repeated_conflict_keeps_the_id_of_the_first_edge(&open()));
+}
+
+#[test]
+fn postgres_a_repeated_conflict_keeps_the_id_of_the_first_edge() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    a_repeated_conflict_keeps_the_id_of_the_first_edge(&schema.open());
 }
 
 #[test]

@@ -31,11 +31,13 @@ use super::subject_request_tools_scenario_tests::{add_pending_peer, call, state,
 use super::subject_request_tools_tests::{erase_journal_serial, unique_subject};
 use crate::erase_scope::{granted_erase_banks, holding_erasure_banks};
 use crate::principal::Principal;
-use crate::runtime::McpState;
+use crate::runtime::{McpState, StderrSinks};
+use clio_compliance::EraseArgs;
 use clio_store::{BankScopeStore, SubjectBankSlot};
 use clio_types::{Actor, AmError, Bank, OpContext};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::Arc;
 
 const MINE: &str = "erase-grant-mine";
@@ -349,10 +351,21 @@ fn erase_grant_needs_only_the_banks_on_the_same_key() {
     let mut s = bound(&state(), Actor::Harness);
     s.bank_scope = Arc::new(OwnKeys);
     let ctx = OpContext::new(Bank::new(MINE), Actor::Harness);
-    assert_eq!(
-        granted_erase_banks(&s, &ctx, "request", "subject").unwrap(),
-        [MINE]
-    );
+    let args = EraseArgs {
+        store: &*s.compliance,
+        journal_path: Path::new("unused"),
+        maint: None,
+        ctx: &ctx,
+        subject_id: "subject",
+        legal_basis: "GDPR_ART_17",
+        request_id: "request",
+        reason_code: None,
+        confirm: true,
+        salt: &[7; 32],
+        timestamp: "2026-01-01T00:00:00Z",
+        sink: &StderrSinks,
+    };
+    assert_eq!(granted_erase_banks(&s, &args).unwrap(), [MINE]);
     let mut peers = BTreeSet::new();
     holding_erasure_banks(&s, &ctx, "subject", &mut peers).unwrap();
     assert_eq!(peers, BTreeSet::new());

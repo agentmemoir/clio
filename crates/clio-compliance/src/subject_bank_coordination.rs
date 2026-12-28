@@ -34,11 +34,11 @@
 
 use crate::erase::{EraseArgs, EraseOutcome};
 use crate::erase_slots::erase_banks;
-use crate::erasure_retry::erasure_action_id;
+use crate::erasure_retry::{erasure_action_id, intent_scope};
 use crate::subject_request::{RequestKind, RequestScope, RequestState, SubjectRequestRecord};
 use crate::subject_request_service::SubjectRequestEnv;
 use crate::subject_request_store_wiring::row_to_record;
-use clio_types::{AmError, ErrorCode, OpContext};
+use clio_types::{AmError, ErrorCode};
 use std::collections::BTreeSet;
 
 /// Refuse when the bank set changed after confirmation.
@@ -165,8 +165,9 @@ pub(crate) fn confirmed_banks(confirmed: &SubjectRequestRecord) -> Vec<String> {
         .collect()
 }
 
-/// The banks an erasure that already started covers, or `None` when `request_id`
-/// is no erasure of `subject_id` from the caller's bank with a recorded intent.
+/// The banks an erasure that already started covers, or `None` when the request of
+/// `args` is no erasure of its subject from its bank with a recorded intent. The record
+/// of a whole-bank request names no subject, so its intent must name this one.
 ///
 /// An erasure takes banks out of the live set, because it blanks their copies. A
 /// repeat of the same request compares and erases the set it was confirmed for,
@@ -177,26 +178,20 @@ pub(crate) fn confirmed_banks(confirmed: &SubjectRequestRecord) -> Vec<String> {
 /// Storage or decoding failures.
 pub fn started_erase_banks(
     env: &SubjectRequestEnv<'_>,
-    ctx: &OpContext,
-    request_id: &str,
-    subject_id: &str,
+    args: &EraseArgs<'_>,
 ) -> Result<Option<Vec<String>>, AmError> {
-    let Some(row) = env.durable.load(request_id)? else {
+    let Some(row) = env.durable.load(args.request_id)? else {
         return Ok(None);
     };
     let record = row_to_record(&row)?;
-    let scope = RequestScope::Subject {
-        bank_id: ctx.bank.as_str().to_owned(),
-        subject_id: subject_id.to_owned(),
-    };
-    let action_id = erasure_action_id(request_id);
+    let whole_bank = matches!(record.scope, RequestScope::Bank { .. });
+    let action_id = erasure_action_id(args.request_id);
     let started = record.kind == RequestKind::Erasure
-        && record.scope == scope
-        && env
-            .events
-            .list_events()?
-            .iter()
-            .any(|event| event.action_id == action_id);
+        && scope_covers(&record, args)
+        && env.events.list_events()?.iter().any(|event| {
+            event.action_id == action_id
+                && (!whole_bank || event.scope == intent_scope(&record.scope, args))
+        });
     Ok(started.then(|| confirmed_banks(&record)))
 }
 
@@ -210,6 +205,10 @@ fn scope_covers(confirmed: &SubjectRequestRecord, args: &EraseArgs<'_>) -> bool 
         } => bank_id == args.ctx.bank.as_str() && subject_id == args.subject_id,
     }
 }
+
+#[cfg(test)]
+#[path = "subject_bank_coordination_started_tests.rs"]
+mod subject_bank_coordination_started_tests;
 
 #[cfg(test)]
 #[path = "subject_bank_coordination_tests.rs"]

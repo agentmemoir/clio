@@ -25,6 +25,7 @@
 use crate::runtime::McpState;
 use crate::subject_request_tools::env;
 use crate::sync_tools::custody_cipher;
+use clio_compliance::EraseArgs;
 use clio_compliance::subject_bank_coordination::started_erase_banks;
 use clio_types::{AmError, ErrorCode, OpContext};
 use std::collections::BTreeSet;
@@ -33,7 +34,7 @@ use std::collections::BTreeSet;
 /// subject, or when another bank also holds it.
 pub(crate) const ERASE_SCOPE_REFUSAL: &str = "this credential cannot erase this subject: its banks hold none of it, or another bank also holds it";
 
-/// The banks an erasure of `subject_id` from `ctx.bank` covers: that bank, and
+/// The banks the erasure of `args` from its bank covers: that bank, and
 /// every bank [`reached_banks`] returns. An erasure of this request that already
 /// started covers the banks it was confirmed for, as long as no other bank joined.
 ///
@@ -51,13 +52,12 @@ pub(crate) const ERASE_SCOPE_REFUSAL: &str = "this credential cannot erase this 
 /// [`ErrorCode::Forbidden`] as above, or a storage failure.
 pub(crate) fn granted_erase_banks(
     state: &McpState,
-    ctx: &OpContext,
-    request_id: &str,
-    subject_id: &str,
+    args: &EraseArgs<'_>,
 ) -> Result<Vec<String>, AmError> {
+    let ctx = args.ctx;
     let bank = ctx.bank.as_str();
-    let mut banks = reached_banks(state, ctx, subject_id)?;
-    if let Some(started) = started_erase_banks(&env(state), ctx, request_id, subject_id)?
+    let mut banks = reached_banks(state, ctx, args.subject_id)?;
+    if let Some(started) = started_erase_banks(&env(state), args)?
         && banks.iter().all(|bank| started.contains(bank))
     {
         banks = started;
@@ -143,6 +143,10 @@ fn covers(state: &McpState, banks: &[String]) -> bool {
         .as_deref()
         .is_none_or(|principal| banks.iter().all(|bank| principal.covers_bank(bank)))
 }
+
+#[cfg(test)]
+#[path = "erase_scope_retry_tests.rs"]
+mod erase_scope_retry_tests;
 
 #[cfg(test)]
 #[path = "erase_scope_tests.rs"]

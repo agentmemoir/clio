@@ -212,7 +212,8 @@ fn holds_unnamed(owner: &CopyOwner, kind: Option<&str>, envelope: &Value) -> boo
             || (kind.is_some_and(names_its_subject) && may_hold_sealed(envelope)))
 }
 
-/// The kinds of change that belong to no subject.
+/// The kinds of change whose record belongs to no subject. A persona payload can still
+/// name one beside its record, and the sync then records that subject as an owner.
 pub const OWNERLESS_KINDS: [&str; 2] = ["persona", "tombstone_meta"];
 
 /// Whether the content of a `kind` change names the subject its record belongs to. A
