@@ -4,8 +4,8 @@
 //! # Responsibility
 //!
 //! This module tests which skipped rows make `maintenance_status` and `stats`
-//! hold back a hygiene count: not those of an erased subject, but those whose
-//! content is otherwise unreadable.
+//! hold back a hygiene count: not those an erasure erased or purged, but those
+//! whose stored content cannot be opened.
 //!
 //! ## Owns
 //! - Test-only. Never compiled into production builds.
@@ -20,10 +20,12 @@
 //!
 //! Keep this module focused on counts over skipped rows.
 
-use super::pressure_tests::{BANK, NOW, state_for_bank};
-use clio_store::{DistilledUnitRecord, SubjectEraseSpec};
+use super::pressure_tests::{BANK, NOW};
+use crate::runtime::{McpOpenOptions, McpState};
+use clio_store::{DistilledUnitRecord, SqliteStore, SubjectEraseSpec};
 use clio_types::{EpistemicKind, ItemKind, MemoryItem, SemanticCategory};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 fn item(id: &str) -> MemoryItem {
     MemoryItem {
@@ -51,8 +53,18 @@ fn item(id: &str) -> MemoryItem {
 }
 
 #[test]
-fn counts_are_held_back_for_unreadable_rows_but_not_for_erased_ones() {
-    let s = state_for_bank(BANK);
+fn counts_are_held_back_for_damaged_rows_but_not_for_erased_or_purged_ones() {
+    // A file database, so a second handle can damage a row.
+    let dir = std::env::temp_dir().join(format!("clio-partial-scan-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("test dir");
+    let db = dir.join("store.db");
+    let options = McpOpenOptions {
+        database_url: db.display().to_string(),
+        default_bank: BANK.into(),
+        ..McpOpenOptions::default()
+    };
+    let s = McpState::open_with_effective(&options, &json!({})).expect("state");
     for id in ["erased", "kept"] {
         s.store
             .create_memory_item(&item(id), "agent")
@@ -93,7 +105,7 @@ fn counts_are_held_back_for_unreadable_rows_but_not_for_erased_ones() {
     assert_counts(true);
 
     // A derived item whose source is erased is purged, though its own subject
-    // is not erased, so its row reads like a damaged one.
+    // is not erased.
     let unit_id = "hub-distill:unit";
     let mut unit = item(unit_id);
     unit.source_ref = Some("hub_distilled".into());
@@ -117,5 +129,12 @@ fn counts_are_held_back_for_unreadable_rows_but_not_for_erased_ones() {
         .commit_distilled_unit(&unit, &record, "agent")
         .expect("unit");
     erase("subj-source");
+    assert_counts(true);
+
+    SqliteStore::open(&db, Arc::clone(&s.kms))
+        .expect("second handle")
+        .test_execute("UPDATE items SET content_ciphertext = 'damaged' WHERE id = 'kept'")
+        .expect("damage");
     assert_counts(false);
+    std::fs::remove_dir_all(dir).expect("remove the test dir");
 }

@@ -104,8 +104,8 @@ pub struct AuditReport {
     /// Active items read and scored.
     pub scanned: usize,
     /// Active rows skipped because their content is erased, purged by an
-    /// erasure, or unreadable. Absent from the payload when zero. Rows of an
-    /// erased subject are counted here without setting `incomplete`.
+    /// erasure, or unreadable. Absent from the payload when zero. Rows that an
+    /// erasure left unreadable are counted here without setting `incomplete`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unreadable: Option<NonZeroUsize>,
     /// Total candidates at or above `min_score` (before pagination).
@@ -114,9 +114,9 @@ pub struct AuditReport {
     pub candidates: Vec<NoiseCandidate>,
     /// True when the report may miss candidates: the bank held more than the
     /// scan budget (the first `max_scan` items in stable scan order are
-    /// covered), or a row is unreadable for a reason other than the erasure of
-    /// its subject. A derived item that an erasure purged reads like a damaged
-    /// row and counts here. Read-only either way — audit never mutates.
+    /// covered), or a row stores content that cannot be opened for a reason
+    /// other than the erasure of its subject. Read-only either way — audit
+    /// never mutates.
     pub incomplete: bool,
 }
 
@@ -204,6 +204,7 @@ pub fn hygiene_audit(args: &AuditArgs<'_>) -> Result<AuditReport, AmError> {
     }
 
     let mut texts: Vec<(String, String, f64, String)> = Vec::new();
+    let stored_content = |id: &str| args.store.inspect_content_ciphertext(args.bank, id);
     for row in &rows {
         let item = match args.store.get_memory_item(args.bank, &row.item_id) {
             Ok(item) => item.ok_or_else(|| {
@@ -214,10 +215,11 @@ pub fn hygiene_audit(args: &AuditArgs<'_>) -> Result<AuditReport, AmError> {
             })?,
             // An erasure removed this content for good, so no candidate is lost.
             Err(error) if error.code == ErrorCode::ErasedSubject => continue,
-            // Any other content that cannot be opened leaves a gap. A missing
-            // key stays an error below: its message leads to the fix.
+            // Any other content that cannot be opened leaves a gap; a row that
+            // stores none holds no candidate. A missing key stays an error
+            // below: its message leads to the fix.
             Err(error) if error.code == ErrorCode::UnreadableContent => {
-                incomplete = true;
+                incomplete |= stored_content(&row.item_id)?.is_some();
                 continue;
             }
             Err(error) => return Err(error),
