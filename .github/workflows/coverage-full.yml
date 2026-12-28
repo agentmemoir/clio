@@ -251,7 +251,7 @@ jobs:
           if ! log=$(sudo dmesg --ctime 2>&1); then
             echo "::warning::the kernel log cannot be read: $log"
           else
-            grep -i -E 'out of memory|killed process' <<<"$log" | tail -5 || true
+            printf '%s\n' "$log" | grep -i -E 'out of memory|killed process' | tail -5 || true
           fi
 
   # The tests that run the published binary of release 0.3.2 on a store this
