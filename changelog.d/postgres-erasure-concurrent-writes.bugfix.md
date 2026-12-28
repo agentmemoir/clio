@@ -1,1 +1,0 @@
-On PostgreSQL, an erasure and the first open of a store keep the notes about a record that is written while they run, and an erasure keeps the sync copies of a task record that is written while it runs.

@@ -1,1 +1,0 @@
-Cursor and VS Code (GitHub Copilot) connect to `clio mcp stdio` again. A client that opens with `initialize` is served as MCP revision 2025-11-25, and a request that declares revision 2026-07-28 is served as before.
