@@ -68,13 +68,22 @@ fn store_admitted_returns_id_and_score() {
 fn store_missing_category_rejected() {
     let s = state();
     let mut args = good_item_args();
-    args["item"] = json!({"id": "itm-x"});
+    args["item"] = json!({"id": "itm-x", "gist": "x", "category": "persona"});
     args["source_text"] = json!(Value::Null);
     args["snapshot"] = json!(Value::Null);
     args.as_object_mut().expect("obj").remove("category");
     let out = call(&s, "store", args);
     assert_eq!(out["ok"], json!(false));
     assert_eq!(out["code"], json!("invalid_argument"));
+    // A category written inside `item` is told where it goes and what it takes.
+    let message = out["message"].as_str().unwrap_or_default();
+    for part in [
+        "beside `item`, not inside it",
+        "task_spec, schema, tool_config, output_constraint or persona",
+        "triple, gist, task, failure or temporal",
+    ] {
+        assert!(message.contains(part), "{part}: {message}");
+    }
 }
 
 #[test]
