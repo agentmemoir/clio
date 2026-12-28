@@ -10,6 +10,7 @@
 //! - `memtree_query` and `memtree_get` after an erasure that ran through the store,
 //!   which the reads pass to `memtree_tools_forest`
 //! - The nodes of other items, stored or not, that stay answered
+//! - What a read marks and reads while the tree is behind, and a check that fails
 //!
 //! ## Does not own
 //! - What the engine stores after an erasure (`memtree_hook_erase_tests`)
@@ -20,18 +21,24 @@
 //!
 //! Test-only. Never compiled into production builds.
 
+use crate::hub_distill_test_support::CrashSeam;
 use crate::maintenance::{LeafIndex, MaintenanceHook, MaintenanceSignal};
 use crate::memtree::{MemForest, MemTreeNode, MemTreeQueryFilter};
 use crate::memtree_maint::{MemTreeMaint, SharedMemForest};
 use crate::memtree_tools::memtree_tools_tests::{BANK, item};
 use crate::memtree_tools::{memtree_get, memtree_query};
-use clio_store::{ComplianceStore, LocalDevKms, SqliteStore, Store, SubjectEraseSpec};
+use clio_store::{
+    ComplianceStore, LocalDevKms, PostgresStore, ScopedSchema, SqliteStore, Store,
+    SubjectEraseSpec, lock_pg_test,
+};
 use clio_types::{ErrorCode, ToolResult};
 use std::sync::{Arc, Mutex};
 
 /// A process that holds a bank in memory, over a store another process can reach.
 struct Server {
-    store: Arc<SqliteStore>,
+    store: Arc<dyn Store>,
+    /// The same store, which runs the erasures.
+    eraser: Arc<dyn ComplianceStore>,
     forest: SharedMemForest,
     leaves: Arc<LeafIndex>,
     maint: Arc<MemTreeMaint>,
@@ -41,17 +48,23 @@ impl Server {
     /// `flushes` says whether the tree stores its rows.
     fn new(flushes: bool) -> Self {
         let store = SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).expect("store");
-        let store = Arc::new(store);
+        Self::over(Arc::new(store), flushes)
+    }
+
+    fn over<S: Store + ComplianceStore + 'static>(store: Arc<S>, flushes: bool) -> Self {
+        let eraser = Arc::clone(&store) as Arc<dyn ComplianceStore>;
+        let store: Arc<dyn Store> = store;
         let forest: SharedMemForest = Arc::new(Mutex::new(MemForest::new()));
         let leaves = Arc::new(LeafIndex::new());
         let (held, index) = (Arc::clone(&forest), Arc::clone(&leaves));
         let maint = if flushes {
-            MemTreeMaint::with_store(held, index, Arc::clone(&store) as Arc<dyn Store>)
+            MemTreeMaint::with_store(held, index, Arc::clone(&store))
         } else {
             MemTreeMaint::new(held, index)
         };
         Self {
             store,
+            eraser,
             forest,
             leaves,
             maint,
@@ -71,7 +84,7 @@ impl Server {
 
     /// Erase the subject of an item through the store, without telling the tree.
     fn erase(&self, id: &str) {
-        self.store
+        self.eraser
             .erase_subject(&SubjectEraseSpec {
                 bank_id: BANK,
                 subject_id: &format!("subject-{id}"),
@@ -125,7 +138,10 @@ fn texts(nodes: &[MemTreeNode]) -> String {
 
 /// Two attached and summarized items, one of them erased afterwards.
 fn after_an_erasure(flushes: bool) -> (Server, String) {
-    let server = Server::new(flushes);
+    erase_one_of_two(Server::new(flushes))
+}
+
+fn erase_one_of_two(server: Server) -> (Server, String) {
     server.attach("alpha");
     server.attach("beta");
     server.maint.refresh_bank(BANK);
@@ -138,11 +154,14 @@ fn after_an_erasure(flushes: bool) -> (Server, String) {
 #[test]
 fn reads_answer_no_erased_text_from_a_flushed_tree() {
     let (server, alpha) = after_an_erasure(true);
+    assert_flushed_reads(&server, &alpha);
+}
 
+fn assert_flushed_reads(server: &Server, alpha: &str) {
     let nodes = server.query();
     assert!(!texts(&nodes).contains("alpha"), "{}", texts(&nodes));
     assert!(texts(&nodes).contains("text of beta"));
-    assert_eq!(server.get(&alpha), Err(ErrorCode::NotFound));
+    assert_eq!(server.get(alpha), Err(ErrorCode::NotFound));
     let root = server.get(&server.root().id).expect("root");
     assert_eq!(root.summary_gist, None);
 }
@@ -150,6 +169,10 @@ fn reads_answer_no_erased_text_from_a_flushed_tree() {
 #[test]
 fn unflushed_nodes_of_other_items_stay_answered_after_an_erasure() {
     let (server, alpha) = after_an_erasure(false);
+    assert_unflushed_reads(&server, &alpha);
+}
+
+fn assert_unflushed_reads(server: &Server, alpha: &str) {
     let root = server.root().id;
 
     let nodes = server.query();
@@ -158,7 +181,7 @@ fn unflushed_nodes_of_other_items_stay_answered_after_an_erasure() {
     let answered = nodes.iter().find(|node| node.id == root).expect("root");
     assert!(answered.dirty);
     assert!(server.root().dirty);
-    assert_eq!(server.get(&alpha), Err(ErrorCode::NotFound));
+    assert_eq!(server.get(alpha), Err(ErrorCode::NotFound));
     let beta = server.get(&server.leaf_id("beta")).expect("beta");
     assert_eq!(beta.summary_gist.as_deref(), Some("text of beta"));
     assert_eq!(server.get(&root).expect("root").summary_gist, None);
@@ -193,4 +216,108 @@ fn a_tree_that_was_never_checked_is_current_while_nothing_was_erased() {
     assert!(root.summary_gist.is_some());
     assert!(!root.dirty);
     assert!(server.query().contains(&root));
+}
+
+#[test]
+fn a_node_a_read_marked_dirty_is_refreshed_by_the_next_wave() {
+    let (server, _) = after_an_erasure(false);
+    let root = server.root().id;
+    server.query();
+
+    assert!(server.maint.refresh_bank(BANK).contains(&root));
+    assert!(!server.root().dirty);
+}
+
+#[test]
+fn a_tree_that_is_behind_reads_no_row_twice() {
+    let (server, _) = after_an_erasure(true);
+    let seam = CrashSeam::new(Arc::clone(&server.store));
+    let filter = MemTreeQueryFilter {
+        limit: Some(1),
+        ..Default::default()
+    };
+
+    let answered = memtree_query(&*seam, &server.forest, BANK, &filter);
+
+    assert!(matches!(answered, ToolResult::Ok { data, .. } if data.len() == 1));
+    assert_eq!(seam.node_reads(), 0);
+}
+
+#[test]
+fn a_row_the_query_did_not_select_wins_over_the_copy_in_memory() {
+    let (server, _) = after_an_erasure(true);
+    let root = server.root().id;
+    {
+        let mut forest = server.forest.lock().expect("forest");
+        let held = forest.tree_mut(BANK).node_mut(&root).expect("root node");
+        held.task_id = Some("task-1".to_owned());
+    }
+    let filter = MemTreeQueryFilter {
+        task_id: Some("task-1".to_owned()),
+        ..Default::default()
+    };
+
+    let answered = memtree_query(&*server.store, &server.forest, BANK, &filter);
+
+    assert!(
+        matches!(
+            answered,
+            ToolResult::Err {
+                code: ErrorCode::NotFound,
+                ..
+            }
+        ),
+        "{answered:?}"
+    );
+}
+
+#[test]
+fn a_failing_erasure_check_answers_nothing_from_memory() {
+    let (server, _) = after_an_erasure(false);
+    let seam = CrashSeam::new(Arc::clone(&server.store));
+    seam.fail_erasure_reads();
+    let filter = MemTreeQueryFilter::default();
+
+    let queried = memtree_query(&*seam, &server.forest, BANK, &filter);
+    let got = memtree_get(&*seam, &server.forest, BANK, &server.root().id);
+
+    assert!(
+        matches!(
+            queried,
+            ToolResult::Err {
+                code: ErrorCode::StorageBusy,
+                ..
+            }
+        ),
+        "{queried:?}"
+    );
+    assert!(
+        matches!(
+            got,
+            ToolResult::Err {
+                code: ErrorCode::StorageBusy,
+                ..
+            }
+        ),
+        "{got:?}"
+    );
+}
+
+/// The same reads over PostgreSQL, whose erasure and row queries are its own.
+#[test]
+fn reads_answer_no_erased_text_over_postgres() {
+    let Some(url) = clio_store::pg_skip::pg_url_or_skip("the memtree erasure read test") else {
+        return;
+    };
+    let _guard = lock_pg_test();
+    for flushes in [true, false] {
+        let schema = ScopedSchema::new(&url);
+        let store = PostgresStore::open(schema.url(), Arc::new(LocalDevKms::new())).expect("store");
+        let (server, alpha) = erase_one_of_two(Server::over(Arc::new(store), flushes));
+        if flushes {
+            assert_flushed_reads(&server, &alpha);
+        } else {
+            assert_unflushed_reads(&server, &alpha);
+        }
+    }
 }
