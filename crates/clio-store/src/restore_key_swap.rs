@@ -15,6 +15,7 @@
 //!   beside its destination
 //!
 //! ## Does not own
+//! - The destroyed keys the staged key takes over (see `restore_key_destroyed`)
 //! - The SQLite store swap that calls it (see `restore_swap`)
 //! - The lock file behind the hold (see `clio-config`'s `place_new`)
 //! - The archive the staged key came from (see `clio-backup`)
@@ -26,6 +27,7 @@
 //!
 //! Keep this module focused on replacing one key store.
 
+use crate::restore_key_destroyed::carry_destroyed;
 use crate::restore_swap::{KeyPlacement, refuse_not_a_key_store, remove_sidecars};
 use clio_types::AmError;
 use std::fs::File;
@@ -59,24 +61,38 @@ impl KeySwapReport {
 #[derive(Debug)]
 pub struct KeyStoreHold<'a> {
     key: &'a KeyPlacement,
+    /// The key store in place, locked against writes, or `None` when none there
+    /// can be read.
+    in_place: Option<rusqlite::Connection>,
     _names: clio_config::auth_tokens_lock::ExclusiveHold,
 }
 
 impl<'a> KeyStoreHold<'a> {
-    /// Take the hold for `key`, waiting a bounded time for another run.
+    /// Take the hold for `key`, waiting a bounded time for another run, and
+    /// destroy in the staged key store what is destroyed in the one in place.
     ///
     /// # Errors
     /// The destination's directory does not exist, the lock file cannot be
-    /// opened or locked, or another run keeps the hold.
+    /// opened or locked, another run keeps the hold, or [`carry_destroyed`]
+    /// refuses one of the two key stores.
     pub fn take(key: &'a KeyPlacement) -> Result<Self, AmError> {
         let names = clio_config::hold_directory_names(&key.destination)?;
-        Ok(Self { key, _names: names })
+        let in_place = carry_destroyed(&key.staged, &key.destination)?;
+        Ok(Self {
+            key,
+            in_place,
+            _names: names,
+        })
     }
 
     /// Replace the live key store with the staged one, under this hold.
     #[must_use]
-    pub fn place(&self) -> KeySwapReport {
-        place_staged_key(&self.key.staged, &self.key.destination)
+    pub fn place(self) -> KeySwapReport {
+        // Windows does not rename over an open file, so there the lock ends here.
+        let locked = self.in_place.filter(|_| cfg!(not(windows)));
+        let report = place_staged_key(&self.key.staged, &self.key.destination);
+        drop(locked);
+        report
     }
 }
 

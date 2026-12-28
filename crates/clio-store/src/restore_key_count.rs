@@ -31,7 +31,7 @@ use std::path::Path;
 /// cannot. A key store that does not exist yet has none.
 ///
 /// # Errors
-/// One of the two cannot be read.
+/// One of the two cannot be read, or has a format this Clio does not read.
 pub fn live_keys_not_in(staged: &Path, live: &Path) -> Result<usize, AmError> {
     if !live.try_exists().am("look for the key store in place")? {
         return Ok(0);
@@ -45,6 +45,7 @@ fn usable(path: &Path) -> Result<BTreeSet<String>, AmError> {
     let conn = crate::sqlite_path::open_sqlite(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.busy_timeout(crate::sqlite::STORE_BUSY_TIMEOUT)
         .am("wait for the key store")?;
+    crate::local_kms_schema::check_format_version(&conn)?;
     texts(
         &conn,
         "SELECT subject_id FROM slots WHERE key_b64 IS NOT NULL",

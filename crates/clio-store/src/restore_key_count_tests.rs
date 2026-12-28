@@ -8,7 +8,8 @@
 //!
 //! ## Owns
 //! - The count over held, destroyed and missing keys
-//! - A key store that does not exist, and one that cannot be read
+//! - A key store that does not exist, one that cannot be read, and one of an
+//!   unknown format
 //!
 //! ## Does not own
 //! - The notice built from the count (the CLI)
@@ -50,5 +51,19 @@ fn a_key_store_that_cannot_be_read_gives_no_count() {
     let live = dir.join("live");
     std::fs::write(&live, "not a database").unwrap();
     assert!(live_keys_not_in(&live, &live).is_err());
+
+    clio_config::secret_seal::test_key::use_key([7; 32]);
+    let unknown = dir.join("unknown");
+    let kms = LocalDevKms::open_persistent(&unknown).unwrap();
+    kms.ensure_dek("held").unwrap();
+    assert_eq!(live_keys_not_in(&unknown, &unknown).unwrap(), 0);
+    rusqlite::Connection::open(&unknown)
+        .unwrap()
+        .execute(
+            "UPDATE meta SET value = '9' WHERE key = 'format_version'",
+            [],
+        )
+        .unwrap();
+    assert!(live_keys_not_in(&unknown, &unknown).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -273,8 +273,8 @@ pub(crate) fn place_postgres(
             clio_store::KeyStoreHold::take(key).map(|names| (store, names))
         })
         .transpose();
-    let key_hold = match key_hold {
-        Ok(hold) => hold,
+    let (_store_hold, key_hold) = match key_hold {
+        Ok(hold) => hold.unzip(),
         Err(error) => {
             placement.refuse(guard);
             return Err(backup_restore_exit::from_am_error(
@@ -294,7 +294,7 @@ pub(crate) fn place_postgres(
             ));
         }
     };
-    let key_swap = key_hold.as_ref().map(|(_, names)| names.place());
+    let key_swap = key_hold.map(clio_store::KeyStoreHold::place);
     let key_replaced = key_swap.as_ref().map(|report| report.replaced);
     let key_failure = key_swap.as_ref().and_then(|report| report.failure.clone());
     let counts_after = Counts::of_rows(&restored.table_counts, &restored.banks);

@@ -83,7 +83,7 @@ pub(super) fn render_plan(plan: &Plan) -> String {
     lines.push("  the store is replaced, not merged".to_owned());
     lines.push(match &plan.key {
         Some(placement) => format!(
-            "  the key store at {} is replaced too",
+            "  the key store at {} is replaced too; a key that is destroyed there stays destroyed",
             placement.destination.display()
         ),
         None => "  the key store is not part of this restore".to_owned(),
@@ -223,7 +223,10 @@ fn key_store_text(report: &Report) -> String {
         return "  key store: not part of this restore".to_owned();
     }
     if report.dry_run {
-        return format!("  key store: {} would be replaced", path.display());
+        return format!(
+            "  key store: {} would be replaced; a key that is destroyed there stays destroyed",
+            path.display()
+        );
     }
     if report.result == RESULT_PARTIAL && report.key_replaced == Some(false) {
         return format!(
@@ -402,6 +405,10 @@ fn counts_json(counts: &Counts) -> Value {
 #[cfg(test)]
 #[path = "backup_restore_report_shared_keys_tests.rs"]
 mod shared_keys_tests;
+
+#[cfg(test)]
+#[path = "backup_restore_destroyed_keys_tests.rs"]
+mod destroyed_keys_tests;
 
 #[cfg(test)]
 #[path = "backup_restore_report_reindex_tests.rs"]

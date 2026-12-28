@@ -190,8 +190,8 @@ fn assert_matrix(matrix: &Matrix) {
     );
     assert_eq!(
         matrix.key_only_denied,
-        Readback::Readable,
-        "the archived key member alone re-opens the post-erasure payload"
+        Readback::DestroyedKey,
+        "the archived key member leaves a destroyed slot destroyed"
     );
 }
 

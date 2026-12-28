@@ -185,6 +185,7 @@ pub use push_watermark::{PUSH_WATERMARK_LABEL, decode_watermark, encode_watermar
 mod refused_push;
 pub use refused_push::{REFUSED_PUSH_MAX_BYTES, REFUSED_PUSH_MAX_ROWS, REFUSED_SYNC_PAYLOAD};
 mod restore_key_count;
+mod restore_key_destroyed;
 mod restore_key_swap;
 mod restore_payload_place;
 mod restore_space;

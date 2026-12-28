@@ -146,9 +146,9 @@ pub(crate) fn removed_keys_text(key: &KeyPlacement) -> Option<String> {
 }
 
 /// The keys of the key store in place that the archive does not hold, as a count
-/// and as the sentence that gives it. A key store that cannot be read does not
-/// stop the restore that replaces it, so there is then no count, and the sentence
-/// says that the keys were not counted.
+/// and as the sentence that gives it. A key store that cannot be read gives no
+/// count, and the sentence says so: the restore replaces a damaged one and
+/// refuses any other.
 pub(crate) fn removed_keys(key: &KeyPlacement) -> (Option<usize>, String) {
     let (count, mut text) = match clio_store::live_keys_not_in(&key.staged, &key.destination) {
         Ok(count) => (
@@ -158,12 +158,13 @@ pub(crate) fn removed_keys(key: &KeyPlacement) -> (Option<usize>, String) {
         Err(error) => (
             None,
             format!(
-                "the keys in that key store that are not in the archive could not be counted: {}",
+                "the keys in that key store that are not in the archive could not be counted: {}; \
+                 the restore removes them when that key store is damaged, and refuses otherwise",
                 error.message
             ),
         ),
     };
-    if count != Some(0) {
+    if count.is_some_and(|count| count > 0) {
         text.push_str(
             "; the restore removes them, and another database that uses that key store can \
              then no longer read what they seal",

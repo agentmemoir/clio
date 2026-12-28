@@ -339,7 +339,7 @@ fn open_ready(path: &Path) -> Result<Connection, AmError> {
 }
 
 /// Record a crypto-shred, keeping the row's version and never resurrecting it.
-fn shred_slot(conn: &Connection, subject_id: &str) -> Result<(), AmError> {
+pub(crate) fn shred_slot(conn: &Connection, subject_id: &str) -> Result<(), AmError> {
     conn.execute(
         "INSERT INTO slots (subject_id, version, key_b64) VALUES (?1, 1, NULL)
          ON CONFLICT(subject_id) DO UPDATE SET key_b64 = NULL",

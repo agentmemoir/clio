@@ -154,7 +154,7 @@ enum FaultPoint {
 /// The staged payload is not beside the target, another process holds the
 /// store's lock, this process still holds an open handle on a file being
 /// replaced, the staged payload is not a valid database, the hold on the key
-/// store's directory cannot be taken, a sidecar cannot be removed, or the
+/// store cannot be taken, a sidecar cannot be removed, or the
 /// rename fails. Nothing is replaced on any of those paths.
 ///
 /// A failure *after* the rename is reported through [`SwapReport::failed_step`]
@@ -219,7 +219,7 @@ fn swap_with_stop(request: &SwapRequest, stop: FaultPoint) -> Result<SwapReport,
             failure,
         ));
     }
-    let (key_replaced, key_failure) = replace_key(key_hold.as_ref());
+    let (key_replaced, key_failure) = replace_key(key_hold);
     // The store has already been replaced, so a failure to measure it is
     // reported rather than returned. Returning it would discard the whole
     // report, and with it the pre-restore snapshot id, which is the operator's
@@ -417,7 +417,7 @@ fn canonical_parent(path: &Path) -> Result<PathBuf, AmError> {
 /// Replace the live key store with the staged one, reporting a failure instead
 /// of returning it: the database swap has already happened, so the outcome is
 /// a partial restore that the caller must report, never a plain error.
-fn replace_key(key: Option<&KeyStoreHold>) -> (bool, Option<String>) {
+fn replace_key(key: Option<KeyStoreHold>) -> (bool, Option<String>) {
     let Some(key) = key else {
         return (false, None);
     };

@@ -127,7 +127,10 @@ fn a_key_store_in_place_that_cannot_be_read_is_named_as_not_counted() {
     })
     .expect("a text");
     assert!(text.contains("could not be counted"), "{text}");
-    assert!(text.contains("the restore removes them"), "{text}");
+    assert!(
+        text.contains("removes them when that key store is damaged"),
+        "{text}"
+    );
 }
 
 #[test]
