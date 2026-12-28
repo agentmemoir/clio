@@ -54,9 +54,8 @@ pub(crate) fn journal_append_pg(
     let copy = [LateCopy::journal(row, unnamed, kms)?];
     store.with_client(|client| {
         let mut tx = client.transaction().am("sync journal begin")?;
-        // Per-bank serialization before the probe: the seq allocation below
-        // reads the current maximum, so a concurrent append of the same bank
-        // must not compute it at the same time.
+        // One append of a bank at a time, from here to the commit: the probe and the
+        // seq allocation below read what the last one stored.
         lock_journal_append(&mut tx, &row.bank_id)?;
         if let Some(seq) = journal_seq_probe(&mut tx, &row.bank_id, &row.sync_mutation_id)? {
             tx.commit().am("sync journal commit (no-op)")?;
@@ -73,9 +72,6 @@ pub(crate) fn journal_append_pg(
             )
             .am("sync journal next seq")?
             .get(0);
-        let encrypted = i32::from(row.client_encrypted);
-        // The bank's lock is still held since the probe above, so no other append can
-        // insert this mutation first and the insert below cannot conflict.
         tx.execute(
             "INSERT INTO sync_mutations (bank_id, seq, sync_mutation_id, entity_kind, \
              entity_id, op, transaction_time, device_id, content_hash, content_sealed, \
@@ -92,7 +88,7 @@ pub(crate) fn journal_append_pg(
                 &row.device_id,
                 &row.content_hash,
                 &row.content_sealed,
-                &encrypted,
+                &i32::from(row.client_encrypted),
                 &row.admission_receipt,
                 &row.created_at,
                 &encoded(row.copy_owner.as_ref(), kms)?,
