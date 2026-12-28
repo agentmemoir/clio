@@ -8,9 +8,12 @@
 
 use super::*;
 use crate::compliance_store::ComplianceStore;
+use crate::copy_owner_fixtures::{journal, owned_by};
+use crate::push_watermark::{decode_watermark, encode_watermark};
 use crate::sqlite::SqliteStore;
 use crate::store::Store;
 use crate::sync_store::{SyncDeadLetterRow, SyncJournalRow, SyncStore};
+use crate::sync_store_rows::WM_ENTITY_SEP;
 
 const NEEDLE: &str = "hunter2Correct";
 
@@ -320,4 +323,52 @@ fn the_purge_is_scoped_to_its_bank() {
     })
     .expect("purge run");
     assert!(s.get_triple(&other, "e-1").unwrap().is_some());
+}
+
+/// The purge reaches the bank it is given alone: the copy whose owner is the subject,
+/// the copy whose owner does not parse, and the entity id in the push watermark.
+#[test]
+fn the_purge_takes_owned_copies_and_the_watermark_id_of_its_bank_alone() {
+    let store = store();
+    let [bank, other] = ["copy-purged", "copy-kept"].map(unique);
+    let stamp = |entity: &str| format!("t0{WM_ENTITY_SEP}{entity}");
+    for bank in [&bank, &other] {
+        for id in ["owned", "unreadable"] {
+            let copy = journal(bank, id, "task", Some(owned_by("subject")));
+            store.journal_append(&copy).expect("journal");
+        }
+        let unreadable = format!(
+            "UPDATE sync_mutations SET copy_owner = 'not an owner'
+             WHERE sync_mutation_id = '{bank}-unreadable'"
+        );
+        store.test_execute(&unreadable).expect("owner");
+        let token = encode_watermark(bank, &stamp("entity"));
+        store
+            .cursor_set(bank, "push_wm:task", &token)
+            .expect("cursor");
+    }
+    let mut erasure = SyncErasure::new("subject");
+    erasure.banks = CopyBanks::Only(bank.clone());
+
+    let purged = store
+        .with_conn(|conn| {
+            let tx = conn.transaction().am("tx")?;
+            let purged = purge_sync_copies(&tx, &erasure)?;
+            tx.commit().am("commit")?;
+            Ok(purged)
+        })
+        .expect("purge");
+
+    assert_eq!(purged, 2);
+    for (bank, gone, entity) in [(&bank, true, ""), (&other, false, "entity")] {
+        for id in ["owned", "unreadable"] {
+            let id = format!("{bank}-{id}");
+            let row = store.journal_get(bank, &id).expect("get").expect("row");
+            let emptied = row.content_sealed.as_deref() == Some(crate::ERASED_SYNC_PAYLOAD);
+            assert_eq!(emptied, gone, "{id}");
+        }
+        let token = store.cursor_get(bank, "push_wm:task").expect("cursor");
+        let named = decode_watermark(bank, &token.expect("token")).expect("watermark");
+        assert_eq!(named, stamp(entity));
+    }
 }
