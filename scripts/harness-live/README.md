@@ -59,12 +59,12 @@ For Copilot CLI the runner writes `providers.json` and `mcp-config.json` under t
 
 ## Output
 
-`summary.md` has one row per harness and prompt, with run counts for the retrieve call, the store call and a correct answer. `runs.jsonl` has one record per run: the Clio tool calls, the store count change and the final answer text.
+`summary.md` has one row per harness and prompt, with run counts for the retrieve call, the store call and a correct answer. `runs.jsonl` has one record per run: the Clio tool calls, the store count change and the final answer text. The seeded preference names a made-up tea, and a recall answer is correct only when it holds that name.
 
 ## Limits
 
 - The Claude Code run path sends `claude -p --model haiku` with built-in tools off and only Clio tools allowed. It was not exercised live by the change that added this file.
-- The Go run paths have not run with a key. Codex 0.167.0 and `agy` 1.6.4 were checked against local stubs of the Responses and Gemini APIs. The Copilot CLI and Hermes paths follow their documentation and have not run.
+- Codex 0.167.0 and `agy` 1.6.4 ran live with a key on 2026-12-29, see `docs/harness-live-acceptance.md`. The Copilot CLI and Hermes paths follow their documentation and have not run.
 - Go does not list Copilot CLI or Antigravity among the clients it has validated.
 - OpenCode runs through `ocl` with the real HOME and a throwaway Clio store (`CLIO_DATA_DIR`). Its own session files are not isolated. `clio install` is not run for OpenCode, because it starts the OpenCode service on a fixed port.
 - The snapshot compares file listings, not file contents. A session that writes to a listed directory while the job runs can change the listing.

@@ -60,9 +60,9 @@ To remove Clio: `clio uninstall --harness "github copilot"`
 
 Run: `clio install --harness antigravity`
 
-This writes the server to `~/.gemini/config/mcp_config.json`. It also writes the Clio skills to `~/.agents/skills/`.
+This runs `agy mcp add` and writes the server to `~/.gemini/config/mcp_config.json`. It writes the Clio skills to `~/.gemini/config/skills/` and `~/.agents/skills/`, and a Clio instruction block to `~/.gemini/GEMINI.md`.
 
-The steps above ran against a temporary home. The Antigravity app was not run.
+The install ran against a temporary home, and then the Antigravity CLI (`agy` 1.6.4, in gateway mode with a non-Google model) used what it wrote. It saved a preference with `store`. It called `retrieve` but did not get the stored memory, so recall does not work yet: see [#1333](https://github.com/agentmemoir/clio/issues/1333). The Antigravity desktop app was not run.
 
 To remove Clio: `clio uninstall --harness antigravity`
 
