@@ -7,8 +7,9 @@
 //! of a record that belongs to a subject and does not say to which one.
 //!
 //! ## Owns
-//! - Such a change keeps no content: left behind and late, sealed and plain, on both
-//!   backends
+//! - Such a change keeps no content: stored before the erasure, left behind and late,
+//!   sealed and plain, on both backends
+//! - Such a change without content leaves no dead letter of an unknown owner
 //! - The kinds of change that belong to no subject
 //!
 //! ## Does not own
@@ -31,7 +32,10 @@ use crate::protocol::{
     ENTITY_KIND_BELIEF, ENTITY_KIND_FAILURE, ENTITY_KIND_ITEM, ENTITY_KIND_TASK, OP_UPSERT,
     SyncContent, SyncMutation,
 };
-use clio_store::{ComplianceStore, CopyTable, DekProvider, OWNERLESS_KINDS, Store, SyncStore};
+use clio_store::{
+    ComplianceStore, CopyTable, DeadLetterStatus, DekProvider, OWNERLESS_KINDS, Store, SyncStore,
+    owner_unknown,
+};
 use serde_json::json;
 
 /// A change of `kind` with text of `subject` that does not name it.
@@ -41,22 +45,65 @@ fn unnamed(subject: &Subject, kind: &str) -> SyncMutation {
     change
 }
 
+/// The kinds of change whose content names a subject.
+const KINDS: [&str; 4] = [
+    ENTITY_KIND_ITEM,
+    ENTITY_KIND_BELIEF,
+    ENTITY_KIND_TASK,
+    ENTITY_KIND_FAILURE,
+];
+
+/// A refused change that was stored before the store recorded any erasure.
+fn the_first_erasure_empties_a_refused_change_that_names_no_subject(
+    store: &(impl Store + SyncStore + ComplianceStore),
+    kms: &dyn DekProvider,
+) {
+    let subject = Subject::seed(store);
+    for kind in KINDS {
+        for sealed in [true, false] {
+            let mut change = unnamed(&subject, kind);
+            change.sync_mutation_id = subject.name(&format!("{kind}, sealed: {sealed}"));
+            store_copy(store, kms, CopyTable::DeadLetter, change, sealed);
+        }
+    }
+    let left = || {
+        let mut copies = readable(store, kms, CopyTable::DeadLetter, &subject.bank);
+        assert_eq!(copies.len(), 2 * KINDS.len(), "the rows themselves stay");
+        copies.retain(|copy| copy.contains(&subject.marker));
+        copies
+    };
+    assert!(!store.records_erasure().expect("read"), "no erasure yet");
+    assert_eq!(left().len(), 2 * KINDS.len());
+
+    subject.erase(store);
+
+    let left = left();
+    assert!(left.is_empty(), "changes left readable: {left:#?}");
+}
+
+#[test]
+fn the_first_erasure_empties_a_refused_change_that_names_no_subject_on_sqlite() {
+    let (store, kms) = fixture();
+    the_first_erasure_empties_a_refused_change_that_names_no_subject(store.as_ref(), kms.as_ref());
+}
+
+#[test]
+fn the_first_erasure_empties_a_refused_change_that_names_no_subject_on_postgres() {
+    on_postgres(|store, kms| {
+        the_first_erasure_empties_a_refused_change_that_names_no_subject(store, kms);
+    });
+}
+
 fn an_erasure_leaves_no_refused_change_that_names_no_subject(
     store: &(impl Store + SyncStore + ComplianceStore),
     kms: &dyn DekProvider,
 ) {
-    let kinds = [
-        ENTITY_KIND_ITEM,
-        ENTITY_KIND_BELIEF,
-        ENTITY_KIND_TASK,
-        ENTITY_KIND_FAILURE,
-    ];
     let letters = |subject: &Subject| {
         let copies = readable(store, kms, CopyTable::DeadLetter, &subject.bank);
         assert_eq!(copies.len(), 1, "the row itself stays");
         copies[0].contains(&subject.marker)
     };
-    for kind in kinds {
+    for kind in KINDS {
         let early = Subject::seed(store);
         store_copy(
             store,
@@ -68,7 +115,7 @@ fn an_erasure_leaves_no_refused_change_that_names_no_subject(
         assert!(letters(&early), "{kind}: no erasure yet");
     }
     let mut left = Vec::new();
-    for (kind, sealed) in kinds
+    for (kind, sealed) in KINDS
         .into_iter()
         .flat_map(|kind| [(kind, true), (kind, false)])
     {
@@ -108,6 +155,51 @@ fn an_erasure_leaves_no_refused_change_that_names_no_subject_on_sqlite() {
 #[test]
 fn an_erasure_leaves_no_refused_change_that_names_no_subject_on_postgres() {
     on_postgres(|store, kms| an_erasure_leaves_no_refused_change_that_names_no_subject(store, kms));
+}
+
+/// A refused change with no content, received or given its owner after an erasure,
+/// leaves no dead letter whose stored form has an unknown owner.
+fn no_empty_change_after_an_erasure_has_an_unknown_owner(
+    store: &(impl Store + SyncStore + ComplianceStore),
+    kms: &dyn DekProvider,
+) {
+    let mut left = Vec::new();
+    for kind in KINDS {
+        let subject = Subject::seed(store);
+        subject.erase(store);
+        let mut late = unnamed(&subject, kind);
+        late.content = SyncContent::Plain(json!({}));
+        let mut behind = late.clone();
+        behind.sync_mutation_id = subject.name("left behind");
+        store_copy(store, kms, CopyTable::DeadLetter, late, true);
+        let envelope = serde_json::to_string(&wire(&behind, true)).expect("envelope");
+        let letter = earlier_letter(&subject.bank, &behind.sync_mutation_id, envelope);
+        store.dead_letter_open(&letter).expect("dead letter");
+        record_copy_owners(store, &[&paired_key()], Some(kms)).expect("backfill");
+
+        let letters = store
+            .dead_letter_list(&subject.bank, DeadLetterStatus::Open, 50)
+            .expect("dead letters");
+        assert_eq!(letters.len(), 2, "the rows themselves stay");
+        left.extend(
+            letters
+                .into_iter()
+                .filter(|row| owner_unknown(row.copy_owner.as_ref(), &row.envelope_json))
+                .map(|row| format!("{kind}: {}", row.sync_mutation_id)),
+        );
+    }
+    assert!(left.is_empty(), "changes of an unknown owner: {left:#?}");
+}
+
+#[test]
+fn no_empty_change_after_an_erasure_has_an_unknown_owner_on_sqlite() {
+    let (store, kms) = fixture();
+    no_empty_change_after_an_erasure_has_an_unknown_owner(store.as_ref(), kms.as_ref());
+}
+
+#[test]
+fn no_empty_change_after_an_erasure_has_an_unknown_owner_on_postgres() {
+    on_postgres(|store, kms| no_empty_change_after_an_erasure_has_an_unknown_owner(store, kms));
 }
 
 /// The store's list of kinds without a subject is every kind of the protocol whose

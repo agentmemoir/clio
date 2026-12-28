@@ -112,6 +112,59 @@ fn dead_letter_subjects_reads_the_owner_where_each_kind_records_it() {
     assert_eq!(dead_letter_subjects("not json"), none);
 }
 
+/// The node that recorded the owner opened the sealed change. An owner without a
+/// subject then says that the change names none.
+#[test]
+fn a_sealed_change_with_an_owner_without_a_subject_has_an_unknown_owner() {
+    let recorded = |subjects: &[&str]| CopyOwner {
+        subjects: subjects.iter().map(ToString::to_string).collect(),
+        items: vec!["x".to_owned()],
+        text_name: None,
+    };
+    for (kind, unknown) in [
+        ("item", true),
+        ("belief", true),
+        ("task", true),
+        ("failure", true),
+        ("triple", false),
+        ("persona", false),
+        ("tombstone_meta", false),
+    ] {
+        let sealed = json!({"entity_kind": kind, "content": {"mode": "cipher", "data": "sealed"}})
+            .to_string();
+        assert_eq!(
+            owner_unknown(Some(&recorded(&[])), &sealed),
+            unknown,
+            "{kind}"
+        );
+        assert!(!owner_unknown(Some(&recorded(&["s1"])), &sealed), "{kind}");
+        let unopened = owner_unknown(None, &sealed);
+        assert_eq!(unopened, kind == "triple", "{kind}: no owner recorded");
+    }
+}
+
+/// The close of an item carries no content, sealed or not, so its operation tells
+/// that it holds nothing of an unnamed subject. No other sealed change says so.
+#[test]
+fn only_the_sealed_close_of_an_item_counts_as_empty_by_its_operation() {
+    for (kind, op, unknown) in [
+        ("item", "discard", false),
+        ("item", "invalidate", false),
+        ("item", "upsert", true),
+        ("item", "archive", true),
+        ("task", "discard", true),
+        ("assoc_edge", "discard", true),
+    ] {
+        let sealed = json!({"entity_kind": kind, "op": op, "content": {"mode": "cipher"}});
+        let owner = CopyOwner::default();
+        assert_eq!(
+            owner_unknown(Some(&owner), &sealed.to_string()),
+            unknown,
+            "{kind} {op}"
+        );
+    }
+}
+
 #[test]
 fn only_readable_content_that_names_no_subject_has_an_unknown_owner() {
     let unknown = |kind: &str, data: serde_json::Value| {

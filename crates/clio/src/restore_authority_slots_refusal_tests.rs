@@ -266,20 +266,36 @@ fn the_rows_of_an_archive_without_a_key_member_are_read_as_before() {
 }
 
 /// A graph link that gives no subject does not tell whose it is, so it counts as
-/// one without an owner, as it does for an erasure. A copy of another kind that
-/// names items alone, the close of an item that was never stored here, does not.
+/// one without an owner, as it does for an erasure. So does a sealed dead letter of
+/// an item or a task. A journal row of these kinds that names items alone does not.
 #[test]
-fn a_graph_link_alone_has_no_known_owner_when_it_names_no_subject() {
+fn a_copy_that_names_items_alone_has_the_owner_an_erasure_reads() {
     let columns = ["bank_id", "entity_kind", "content_sealed", "copy_owner"];
     let letter_columns = ["bank_id", "envelope_json", "copy_owner"];
-    for (kind, owner, unknown) in [
-        ("assoc_edge", r#"{"subjects":[],"items":["i-1"]}"#, true),
-        ("assoc_edge", r#"{"subjects":[],"items":[]}"#, true),
-        ("assoc_edge", r#"{"subjects":["x"],"items":["i-1"]}"#, false),
-        ("item", r#"{"subjects":[],"items":["i-1"]}"#, false),
-        ("task", r#"{"subjects":[],"items":["i-1"]}"#, false),
-        ("triple", r#"{"subjects":[],"items":[]}"#, false),
-        ("item", r#"{"subjects":1}"#, true),
+    for (kind, owner, journal_unknown, letter_unknown) in [
+        (
+            "assoc_edge",
+            r#"{"subjects":[],"items":["i-1"]}"#,
+            true,
+            true,
+        ),
+        ("assoc_edge", r#"{"subjects":[],"items":[]}"#, true, true),
+        (
+            "assoc_edge",
+            r#"{"subjects":["x"],"items":["i-1"]}"#,
+            false,
+            false,
+        ),
+        ("item", r#"{"subjects":[],"items":["i-1"]}"#, false, true),
+        (
+            "item",
+            r#"{"subjects":["x"],"items":["i-1"]}"#,
+            false,
+            false,
+        ),
+        ("task", r#"{"subjects":[],"items":["i-1"]}"#, false, true),
+        ("triple", r#"{"subjects":[],"items":[]}"#, false, false),
+        ("item", r#"{"subjects":1}"#, true, true),
     ] {
         let scratch = Scratch::new("slots-items-alone");
         let salt = deployment_salt(&scratch);
@@ -328,7 +344,10 @@ fn a_graph_link_alone_has_no_known_owner_when_it_names_no_subject() {
             let members = classify_archive(&salt, &built.path, &built.manifest)
                 .expect("classify")
                 .members;
-            for bank in ["journal-bank", "letter-bank"] {
+            for (bank, unknown) in [
+                ("journal-bank", journal_unknown),
+                ("letter-bank", letter_unknown),
+            ] {
                 let fact = MemberFacts::UnownedCopy {
                     bank: bank.into(),
                     subjects: None,
