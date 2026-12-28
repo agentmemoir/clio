@@ -214,7 +214,15 @@ def change_entries(root: Path, commit: str) -> list[tuple[str, int, bool]]:
 
 def has_ancestor(root: Path, commit: str) -> bool:
     """Whether HEAD and `commit` share a commit, as `git merge-base` answers."""
-    return _git(root, "merge-base", commit, "HEAD").returncode == 0
+    return merge_base(root, commit) is not None
+
+
+def merge_base(root: Path, commit: str) -> str | None:
+    """The merge base of `commit` and HEAD, or None when they share none."""
+    done = _git(root, "merge-base", commit, "HEAD")
+    if done.returncode != 0:
+        return None
+    return _text(done.stdout).strip() or None
 
 
 def run(root: Path, base: str) -> tuple[int, list[str]]:
@@ -222,8 +230,9 @@ def run(root: Path, base: str) -> tuple[int, list[str]]:
     try:
         commit = resolve(root, base)
         paths = tracked_paths(root)
-        entries = change_entries(root, commit)
-        ancestor = has_ancestor(root, commit)
+        merge_commit = merge_base(root, commit)
+        entries = change_entries(root, merge_commit or commit)
+        ancestor = merge_commit is not None
     except GitFailure as error:
         return EXIT_GIT, [f"git-hygiene: COULD NOT CHECK {error}"]
     return evaluate(paths, entries, ancestor, base)
@@ -389,6 +398,39 @@ def _self_test() -> int:
             EXIT_OK,
             [
                 "git-hygiene: clean (1 tracked file(s), 0 changed binary file(s))",
+                "git-hygiene: history: HEAD shares an ancestor with",
+            ],
+            failures,
+            total,
+        )
+
+        growing = base / "growing"
+        growing.mkdir()
+        _git(growing, "init", "-b", "main")
+        _git(growing, "config", "user.email", "self-test@example.invalid")
+        _git(growing, "config", "user.name", "git hygiene self-test")
+        (growing / "README.md").write_text("one\n", encoding="utf-8")
+        (growing / "big.bin").write_bytes(b"\0" * 600000)
+        _git(growing, "add", "README.md", "big.bin")
+        _commit(growing, "first")
+        _git(growing, "checkout", "-b", "pr")
+        (growing / "README.md").write_text("one\ntwo\n", encoding="utf-8")
+        _git(growing, "add", "README.md")
+        _commit(growing, "change readme")
+        _git(growing, "checkout", "main")
+        with (growing / "big.bin").open("ab") as handle:
+            handle.write(b"\0")
+        _git(growing, "add", "big.bin")
+        _commit(growing, "grow binary")
+        _git(growing, "checkout", "pr")
+        code, lines = run(growing, "main")
+        failures, total = _report(
+            "a moving base branch does not report its own binary",
+            code,
+            lines,
+            EXIT_OK,
+            [
+                "git-hygiene: clean (2 tracked file(s), 0 changed binary file(s))",
                 "git-hygiene: history: HEAD shares an ancestor with",
             ],
             failures,
