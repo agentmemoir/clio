@@ -13,10 +13,12 @@ that cannot run is marked "not run: <reason>" and makes no model call. OpenCode 
 the exception: its cells run through ocl with the real HOME, so its configured
 provider is used, and only the Clio store is throwaway (CLIO_DATA_DIR).
 
-Before and after the job, the real harness config directories are listed. Other
-programs, such as a live Claude Code session, write there too, so the job exits 1
-only for a change of its own: a file that it also wrote under a throwaway HOME, or
-a file that names its job directory.
+Before and after the job, the real harness config directories are listed and the
+items of the real Clio store are counted. Other programs, such as a live Claude
+Code session, write there too, so the job exits 1 only for a change of its own: a
+file that it also wrote under a throwaway HOME, a file that names its job
+directory, or a changed item count when a store call of the job left no memory in
+its throwaway store.
 """
 
 from __future__ import annotations
@@ -352,8 +354,10 @@ def live(args: argparse.Namespace) -> int:
     if not args.keep_runs:
         shutil.rmtree(job_root, ignore_errors=True)
     store_after = clio_items(clio, real_env, scratch)
-    print(f"real Clio store items: before {store_before}, after {store_after}")
-    return 1 if (own or store_after != store_before) else 0
+    # Other programs store memories too. A leak also leaves a store call of the job without a memory in its throwaway store.
+    missing = any(r["store_called"] and r["store_delta"] < 1 for r in records)
+    print(f"real Clio store items: before {store_before}, after {store_after}; a store of this job is missing: {missing}")
+    return 1 if (own or (missing and store_after != store_before)) else 0
 
 
 def run_path(harness: str) -> str:

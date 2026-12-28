@@ -37,7 +37,7 @@ Options:
 - `--keep-runs`: keep the throwaway runs after the job.
 - `--clio PATH`: the Clio binary. Default `target/debug/clio`.
 
-The job exits 1 when it changed a real config file or the real Clio store item count, and 0 otherwise. It exits 2 for a usage error.
+The job exits 1 when it changed a real config file or the real Clio store (see Isolation), and 0 otherwise. It exits 2 for a usage error.
 
 ## Run paths
 
@@ -60,7 +60,7 @@ For Copilot CLI the runner writes `providers.json` under the throwaway `~/.copil
 
 - Each run gets a new throwaway HOME, a new throwaway Clio database and empty working directories outside the repository.
 - The harness starts with only a built environment: HOME, TMPDIR, PATH and LANG. Variables such as `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `COPILOT_HOME` and `APPDATA` never reach it.
-- Before and after the job, the runner lists the files of the real harness config directories (path, size, modification time, inode). It prints each difference. Other programs, such as a live Claude Code session, write there too, so a difference fails the job only when the job made it: the file has a path that the job also wrote under a throwaway HOME, or it names the job directory.
+- Before and after the job, the runner lists the files of the real harness config directories (path, size, modification time, inode). It prints each difference. Other programs, such as a live Claude Code session, write there too, so a difference fails the job only when the job made it: the file has a path that the job also wrote under a throwaway HOME, or it names the job directory. A changed item count of the real Clio store fails the job only when a store call of the job left no memory in its throwaway store.
 - A harness without its credential, or whose CLI is not installed, is marked `not run: <reason>` and makes no model call. The runner never prints a credential and never copies, reads or shares a login file.
 
 ## Output

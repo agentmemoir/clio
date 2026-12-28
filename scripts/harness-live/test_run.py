@@ -191,8 +191,10 @@ class Judge(unittest.TestCase):
 class Job(ThrowawayHome):
     """The whole job with the process runner replaced."""
 
-    def job(self, during_session=None, code: int = 0) -> tuple[list[tuple[list[str], dict]], str, str, str]:
+    def job(self, during_session=None, code: int = 0, events=OUTPUT["codex"], real_counts=(1, 1),
+            ) -> tuple[list[tuple[list[str], dict]], str, str, str]:
         calls: list[tuple[list[str], dict]] = []
+        real = iter(real_counts)
 
         def fake_run(argv, env, cwd, timeout=120):
             calls.append((argv, env))
@@ -204,8 +206,10 @@ class Job(ThrowawayHome):
             if argv[0] == "codex":
                 if during_session:
                     during_session(cwd)
-                return done(argv, OUTPUT["codex"])
-            return subprocess.CompletedProcess(argv, 0, '{"items_total": 1}', "")
+                return done(argv, events)
+            # The first and the last count of the job are of the real store.
+            total = next(real) if argv[1:2] == ["stats"] and env["HOME"] == str(self.home) else 1
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"items_total": total}), "")
 
         clio = self.tmp / "clio"
         clio.write_text("")
@@ -250,6 +254,13 @@ class Job(ThrowawayHome):
         for name, code, change in cases:
             with self.subTest(name):
                 self.job(during_session=change, code=code)
+
+    def test_a_real_store_change_fails_only_when_a_store_of_the_job_is_missing(self) -> None:
+        self.write_key_file()
+        stored = {"type": "item.completed", "item": {"type": "mcp_tool_call", "server": "clio", "tool": "store"}}
+        # The throwaway count never grows, so a store call of these sessions left no memory there.
+        self.job(real_counts=(5, 6), code=0)
+        self.job(real_counts=(5, 6), code=1, events=[stored, *OUTPUT["codex"]])
 
     def test_without_the_key_file_no_session_starts(self) -> None:
         calls, runs, summary, _printed = self.job()
