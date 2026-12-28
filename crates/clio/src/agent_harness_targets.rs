@@ -12,8 +12,8 @@
 //!   layouts read, injectable for tests, and the home directory it resolves
 //!   roots under
 //! - The per-harness resolution: Cursor's home-joined global config, and
-//!   GitHub Copilot's VS Code profile file with its Copilot fallback file
-//!   used only when the profile cannot be resolved
+//!   GitHub Copilot's VS Code profile file, or its Copilot home file when VS
+//!   Code is not on this machine
 //! - The skill root a harness's record names, joined to the home directory
 //!
 //! ## Does not own
@@ -242,23 +242,56 @@ pub(crate) fn direct_write_config(name: &str, env: &DirectWriteEnv) -> Option<Di
     }
 }
 
-/// The GitHub Copilot config file: the VS Code user-profile `mcp.json` when
-/// this machine resolves it, otherwise the Copilot fallback file under
-/// `COPILOT_HOME` or `~/.copilot`. The two files differ in top-level key and
-/// entry shape, so the choice is part of the descriptor.
+/// Every file that can hold Clio's entry for the named harness, so that
+/// uninstall also finds an entry written before VS Code arrived or left.
+pub(crate) fn direct_write_configs(name: &str, env: &DirectWriteEnv) -> Vec<DirectWriteConfig> {
+    if name != "github copilot" {
+        return direct_write_config(name, env).into_iter().collect();
+    }
+    let vs_code = vscode_profile_dir(env).map(|dir| vs_code_config(&dir));
+    [vs_code, copilot_home_config(env)]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// The GitHub Copilot config file install writes: the VS Code user-profile
+/// `mcp.json` when VS Code is on this machine, otherwise `mcp-config.json` under
+/// `COPILOT_HOME` or `~/.copilot`, which Copilot CLI reads. The two files differ
+/// in top-level key and entry shape, so the choice is part of the descriptor.
 fn copilot_config(env: &DirectWriteEnv) -> Option<DirectWriteConfig> {
-    let (path, top_level_key, entry_type) = match vscode_profile_dir(env) {
-        Some(dir) => (dir.join("mcp.json"), "servers", Some("stdio")),
-        None => (
-            env.copilot_fallback_dir()?.join("mcp-config.json"),
-            "mcpServers",
-            Some("local"),
-        ),
-    };
-    Some(DirectWriteConfig {
-        path,
-        top_level_key,
-        entry_type,
+    match vscode_profile_dir(env) {
+        Some(dir) if holds_vs_code_data(&dir) => Some(vs_code_config(&dir)),
+        _ => copilot_home_config(env),
+    }
+}
+
+fn vs_code_config(dir: &Path) -> DirectWriteConfig {
+    DirectWriteConfig {
+        path: dir.join("mcp.json"),
+        top_level_key: "servers",
+        entry_type: Some("stdio"),
+    }
+}
+
+fn copilot_home_config(env: &DirectWriteEnv) -> Option<DirectWriteConfig> {
+    env.copilot_fallback_dir().map(|dir| DirectWriteConfig {
+        path: dir.join("mcp-config.json"),
+        top_level_key: "mcpServers",
+        entry_type: Some("local"),
+    })
+}
+
+/// Whether the VS Code user folder holds anything Clio did not write. An install
+/// writes `mcp.json` there and its backups beside it, so a folder that is
+/// missing or holds only those is not a VS Code install.
+fn holds_vs_code_data(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.filter_map(Result::ok).any(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name != "mcp.json" && !name.starts_with("mcp.json.clio-backup-")
+        })
     })
 }
 
@@ -284,3 +317,7 @@ fn vscode_profile_dir(env: &DirectWriteEnv) -> Option<PathBuf> {
 #[cfg(test)]
 #[path = "agent_harness_targets_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "agent_harness_targets_flow_tests.rs"]
+mod flow_tests;

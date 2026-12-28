@@ -323,6 +323,8 @@ fn install_prints_the_copilot_fallback_path_when_the_profile_is_unresolvable() {
 #[test]
 fn install_github_copilot_writes_the_vs_code_profile_file() {
     let scratch = Scratch::new("install-copilot");
+    fs::create_dir_all(scratch.root.join("Code/User/globalStorage"))
+        .expect("the VS Code user folder can be created");
     let code = run_with(
         Verb::Install,
         &args(&["--harness", "github copilot"]),

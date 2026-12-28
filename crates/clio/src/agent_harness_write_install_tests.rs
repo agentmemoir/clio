@@ -104,18 +104,24 @@ pub(crate) fn cursor_config(scratch: &Scratch) -> DirectWriteConfig {
     )
 }
 
-/// GitHub Copilot's VS Code profile file under the injected XDG root.
+/// GitHub Copilot's VS Code profile file under the injected XDG root. The user
+/// folder exists only while the file resolves, so a test starts with no config.
 pub(crate) fn copilot_profile_config(scratch: &Scratch) -> DirectWriteConfig {
-    config(
+    let xdg = scratch.root.join("xdg");
+    fs::create_dir_all(xdg.join("Code/User/globalStorage"))
+        .expect("the VS Code user folder can be created");
+    let resolved = config(
         "github copilot",
         &DirectWriteEnv::with(
             OsLayout::Linux,
             scratch.root.clone(),
-            Some(scratch.root.join("xdg")),
+            Some(xdg.clone()),
             None,
             None,
         ),
-    )
+    );
+    fs::remove_dir_all(&xdg).expect("the VS Code user folder can be removed");
+    resolved
 }
 
 /// GitHub Copilot's fallback file under the injected Copilot directory,

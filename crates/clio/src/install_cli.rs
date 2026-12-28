@@ -61,15 +61,18 @@
 
 use crate::agent_harness::{self, HarnessRecord, Mechanism, SERVER_NAME};
 use crate::agent_harness_delegate::{self, DelegateEnv, DelegateError};
-use crate::agent_harness_targets::{DirectWriteConfig, DirectWriteEnv};
-use crate::agent_harness_write::{RemoveOutcome, WriteError};
+use crate::agent_harness_targets::{self, DirectWriteConfig, DirectWriteEnv};
+use crate::agent_harness_write::WriteError;
 use crate::agent_harness_write_install::{
-    InstallOutcome, install_server_from_file, remove_server_from_direct_write,
+    install_server_from_file, remove_server_from_direct_write,
 };
 use crate::claude_pointer;
 use crate::cli_top_level::report_surface_usage_error;
 use crate::install_cli_decide::{Decision, Verb, decide};
-use crate::install_cli_help::{print_help, success_text, supported_hint};
+use crate::install_cli_help::{
+    direct_write_install_text, direct_write_uninstall_text, print_help, success_text,
+    supported_hint,
+};
 use crate::install_cli_steps::{Steps, run_block_step};
 use crate::instruction_block;
 #[cfg(test)]
@@ -282,19 +285,25 @@ fn remove_skill_only(record: Option<&HarnessRecord>, env: &DirectWriteEnv) -> Re
     Ok(())
 }
 
-/// The direct-write path: resolve the harness's config file for this machine, build the server argv from the resolved executable, and map the write outcome to a message and exit code. Install needs the executable, because the written entry and the refusal snippet name it. Uninstall removes by name, so a failed executable lookup is not fatal: the lookup only feeds the refusal snippet, and uninstall proceeds without it rather than failing an otherwise valid removal.
+/// The direct-write path: resolve the harness's config file for this machine (on uninstall, every file that can hold the entry), build the server argv from the resolved executable, and map the write outcome to a message and exit code. Install needs the executable, because the written entry and the refusal snippet name it. Uninstall removes by name, so a failed executable lookup is not fatal: the lookup only feeds the refusal snippet, and uninstall proceeds without it rather than failing an otherwise valid removal.
 fn run_direct_write(
     verb: Verb,
     record: &HarnessRecord,
     exe: &dyn Fn() -> std::io::Result<PathBuf>,
     direct_write_env: &dyn Fn() -> DirectWriteEnv,
 ) -> ExitCode {
-    let Some(config) = record.direct_write_config(&direct_write_env()) else {
+    let env = direct_write_env();
+    // Install writes one file. Uninstall looks in every file that can hold the entry.
+    let configs: Vec<DirectWriteConfig> = match verb {
+        Verb::Install => record.direct_write_config(&env).into_iter().collect(),
+        Verb::Uninstall => agent_harness_targets::direct_write_configs(record.name, &env),
+    };
+    if configs.is_empty() {
         return fail(
             verb,
             &format!("cannot resolve the config file for `{}`", record.name),
         );
-    };
+    }
     let argv: Vec<OsString> = match verb {
         Verb::Install => match exe() {
             Ok(path) => agent_harness::server_argv(&path),
@@ -304,13 +313,14 @@ fn run_direct_write(
         // refusal snippet. When it cannot be resolved, uninstall still runs.
         Verb::Uninstall => exe().map_or_default(|path| agent_harness::server_argv(&path)),
     };
-    match direct_write_outcome_text(verb, record, &config, &argv) {
-        Ok(message) => {
-            println!("{message}");
-            ExitCode::SUCCESS
+    let mut code = ExitCode::SUCCESS;
+    for config in &configs {
+        match direct_write_outcome_text(verb, record, config, &argv) {
+            Ok(message) => println!("{message}"),
+            Err(message) => code = fail(verb, &message),
         }
-        Err(message) => fail(verb, &message),
     }
+    code
 }
 
 /// Perform the direct-write install or uninstall and render its message: the success text on `Ok`, the plain failure text on `Err`. The message is returned rather than printed, so a test can check it and the file effects together without capturing stdout.
@@ -329,44 +339,6 @@ fn direct_write_outcome_text(
             Ok(outcome) => Ok(direct_write_uninstall_text(config, &outcome)),
             Err(error) => Err(write_error_message(&error)),
         },
-    }
-}
-
-/// The install success text: the target path, whether the file was created
-/// or merged, and the backup when one was made.
-fn direct_write_install_text(
-    record: &HarnessRecord,
-    config: &DirectWriteConfig,
-    outcome: &InstallOutcome,
-) -> String {
-    match outcome {
-        InstallOutcome::Created => format!(
-            "created {} and registered clio with {}",
-            config.path.display(),
-            record.name
-        ),
-        InstallOutcome::Merged { backup } => format!(
-            "registered clio with {} in {}; the previous file was backed up to {}",
-            record.name,
-            config.path.display(),
-            backup.display()
-        ),
-    }
-}
-
-/// The uninstall success text: what was removed with its backup, or the
-/// clear no-op when Clio's entry was not there.
-fn direct_write_uninstall_text(config: &DirectWriteConfig, outcome: &RemoveOutcome) -> String {
-    match outcome {
-        RemoveOutcome::Removed { backup } => format!(
-            "removed clio from {}; the previous file was backed up to {}",
-            config.path.display(),
-            backup.display()
-        ),
-        RemoveOutcome::Absent => format!(
-            "no clio entry in {}; nothing to remove",
-            config.path.display()
-        ),
     }
 }
 

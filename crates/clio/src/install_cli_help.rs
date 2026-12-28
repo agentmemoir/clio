@@ -29,6 +29,9 @@
 //! Keep this module focused on the install and uninstall text.
 
 use crate::agent_harness::{self, HarnessRecord};
+use crate::agent_harness_targets::DirectWriteConfig;
+use crate::agent_harness_write::RemoveOutcome;
+use crate::agent_harness_write_install::InstallOutcome;
 use crate::cli_error::CliError;
 use crate::install_cli_decide::Verb;
 
@@ -138,6 +141,47 @@ pub(crate) fn help_text(verb: Verb) -> String {
         text.push_str(&note);
     }
     text
+}
+
+/// The install success text: the target path, whether the file was created
+/// or merged, and the backup when one was made.
+pub(crate) fn direct_write_install_text(
+    record: &HarnessRecord,
+    config: &DirectWriteConfig,
+    outcome: &InstallOutcome,
+) -> String {
+    match outcome {
+        InstallOutcome::Created => format!(
+            "created {} and registered clio with {}",
+            config.path.display(),
+            record.name
+        ),
+        InstallOutcome::Merged { backup } => format!(
+            "registered clio with {} in {}; the previous file was backed up to {}",
+            record.name,
+            config.path.display(),
+            backup.display()
+        ),
+    }
+}
+
+/// The uninstall success text: what was removed with its backup, or the
+/// clear no-op when Clio's entry was not there.
+pub(crate) fn direct_write_uninstall_text(
+    config: &DirectWriteConfig,
+    outcome: &RemoveOutcome,
+) -> String {
+    match outcome {
+        RemoveOutcome::Removed { backup } => format!(
+            "removed clio from {}; the previous file was backed up to {}",
+            config.path.display(),
+            backup.display()
+        ),
+        RemoveOutcome::Absent => format!(
+            "no clio entry in {}; nothing to remove",
+            config.path.display()
+        ),
+    }
 }
 
 #[cfg(test)]

@@ -7,8 +7,8 @@
 //! config path, the GitHub Copilot VS Code profile path per OS layout, the
 //! Copilot fallback selection, and the top-level key and entry shape of each
 //! file. Every resolution test injects the environment through
-//! `DirectWriteEnv::with`; no test reads the filesystem or asserts a
-//! host-specific path. One test calls `DirectWriteEnv::production()` and
+//! `DirectWriteEnv::with`; a VS Code profile test makes its user folder under its
+//! own temporary directory, and no test asserts a host-specific path. One test calls `DirectWriteEnv::production()` and
 //! reads the process environment, asserting the resolved path relative to
 //! the host's home instead of a hardcoded one; no test writes the
 //! environment.
@@ -30,6 +30,32 @@ use crate::agent_harness_targets::{DirectWriteEnv, OsLayout, resolve_skill_root}
 use std::path::PathBuf;
 
 const FAKE_HOME: &str = "/home/fake";
+
+/// A temporary root holding one VS Code user folder with data of VS Code's own,
+/// removed when the guard drops.
+struct VsCodeRoot(PathBuf);
+
+impl VsCodeRoot {
+    fn new(label: &str, user_folder: &str) -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "clio-agent-harness-targets-{label}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join(user_folder).join("globalStorage"))
+            .expect("the VS Code user folder can be created");
+        Self(root)
+    }
+
+    fn join(&self, relative: &str) -> String {
+        self.0.join(relative).display().to_string()
+    }
+}
+
+impl Drop for VsCodeRoot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 /// An injected environment built from plain test strings, so no test touches
 /// the real process environment.
@@ -80,11 +106,13 @@ fn cursor_resolves_no_config_without_a_home() {
 
 #[test]
 fn copilot_resolves_the_vs_code_profile_on_macos() {
-    let config = copilot_config(&env(OsLayout::Mac, FAKE_HOME, None, None, None))
+    let root = VsCodeRoot::new("mac", "Library/Application Support/Code/User");
+    let config = copilot_config(&env(OsLayout::Mac, &root.join(""), None, None, None))
         .expect("macos home resolves the profile");
     assert_eq!(
         config.path,
-        PathBuf::from("/home/fake/Library/Application Support/Code/User/mcp.json")
+        root.0
+            .join("Library/Application Support/Code/User/mcp.json")
     );
     assert_eq!(config.top_level_key, "servers");
     assert_eq!(config.entry_type, Some("stdio"));
@@ -92,54 +120,74 @@ fn copilot_resolves_the_vs_code_profile_on_macos() {
 
 #[test]
 fn copilot_prefers_xdg_config_home_on_linux_and_ignores_copilot_home() {
+    let root = VsCodeRoot::new("xdg", "Code/User");
     let config = copilot_config(&env(
         OsLayout::Linux,
         FAKE_HOME,
-        Some("/xdg/config"),
+        Some(&root.join("")),
         None,
         Some("/fake/copilot"),
     ))
     .expect("an xdg root resolves the profile");
-    assert_eq!(config.path, PathBuf::from("/xdg/config/Code/User/mcp.json"));
+    assert_eq!(config.path, root.0.join("Code/User/mcp.json"));
     assert_eq!(config.top_level_key, "servers");
     assert_eq!(config.entry_type, Some("stdio"));
 }
 
 #[test]
 fn copilot_profile_defaults_to_the_home_config_dir_on_linux() {
-    let config = copilot_config(&env(OsLayout::Linux, FAKE_HOME, None, None, None))
+    let root = VsCodeRoot::new("linux-home", ".config/Code/User");
+    let config = copilot_config(&env(OsLayout::Linux, &root.join(""), None, None, None))
         .expect("a home resolves the profile");
-    assert_eq!(
-        config.path,
-        PathBuf::from("/home/fake/.config/Code/User/mcp.json")
-    );
+    assert_eq!(config.path, root.0.join(".config/Code/User/mcp.json"));
 }
 
 #[test]
 fn copilot_prefers_appdata_on_windows() {
+    let root = VsCodeRoot::new("appdata", "Code/User");
     let config = copilot_config(&env(
         OsLayout::Windows,
         FAKE_HOME,
         None,
-        Some("C:/Users/fake/AppData/Roaming"),
+        Some(&root.join("")),
         None,
     ))
     .expect("appdata resolves the profile");
-    assert_eq!(
-        config.path,
-        PathBuf::from("C:/Users/fake/AppData/Roaming/Code/User/mcp.json")
-    );
+    assert_eq!(config.path, root.0.join("Code/User/mcp.json"));
     assert_eq!(config.top_level_key, "servers");
     assert_eq!(config.entry_type, Some("stdio"));
 }
 
 #[test]
 fn copilot_profile_defaults_to_the_home_appdata_on_windows() {
-    let config = copilot_config(&env(OsLayout::Windows, FAKE_HOME, None, None, None))
+    let root = VsCodeRoot::new("windows-home", "AppData/Roaming/Code/User");
+    let config = copilot_config(&env(OsLayout::Windows, &root.join(""), None, None, None))
         .expect("a home resolves the profile");
     assert_eq!(
         config.path,
-        PathBuf::from("/home/fake/AppData/Roaming/Code/User/mcp.json")
+        root.0.join("AppData/Roaming/Code/User/mcp.json")
+    );
+}
+
+#[test]
+fn only_github_copilot_has_a_second_file_that_can_hold_the_entry() {
+    let env = env(OsLayout::Linux, FAKE_HOME, None, None, None);
+    let paths = |name| {
+        super::direct_write_configs(name, &env)
+            .into_iter()
+            .map(|config| config.path)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        paths("cursor"),
+        [PathBuf::from("/home/fake/.cursor/mcp.json")]
+    );
+    assert_eq!(
+        paths("github copilot"),
+        [
+            PathBuf::from("/home/fake/.config/Code/User/mcp.json"),
+            PathBuf::from("/home/fake/.copilot/mcp-config.json"),
+        ]
     );
 }
 
