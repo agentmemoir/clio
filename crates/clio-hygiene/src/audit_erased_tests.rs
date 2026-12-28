@@ -8,8 +8,9 @@
 //!
 //! ## Owns
 //! - Coverage for the skipped-row count over erased subjects and over derived
-//!   rows that an erasure purged
-//! - The read failures that still fail the audit
+//!   rows that an erasure purged, on SQLite and Postgres
+//! - The stored content that still leaves the report incomplete, and the read
+//!   failures that still fail the audit
 //!
 //! ## Does not own
 //! - Which read errors mean "this row is unavailable" (`clio-store`)
@@ -24,9 +25,10 @@
 use crate::audit::{AuditArgs, AuditReport, DEFAULT_MAX_SCAN, hygiene_audit};
 use crate::clean::clean_test_support::{faulty_store, item, store};
 use clio_config::ranking::HygieneWeights;
+use clio_store::pg_skip::pg_url_or_skip;
 use clio_store::{
-    ComplianceStore, DekProvider, DistilledUnitRecord, LocalDevKms, SqliteStore, Store,
-    SubjectEraseSpec, subject_bank_slot,
+    ComplianceStore, DekProvider, DistilledUnitRecord, LocalDevKms, PgTestGuard, PostgresStore,
+    ScopedSchema, SqliteStore, Store, SubjectEraseSpec, lock_pg_test, subject_bank_slot,
 };
 use clio_types::{AmError, ErrorCode};
 use serde_json::{Value, json};
@@ -34,7 +36,7 @@ use std::sync::Arc;
 
 const BANK: &str = "bank-erased";
 
-fn erase(store: &SqliteStore, subject_id: &str) {
+fn erase(store: &dyn ComplianceStore, subject_id: &str) {
     store
         .erase_subject(&SubjectEraseSpec {
             bank_id: BANK,
@@ -51,11 +53,11 @@ fn erase(store: &SqliteStore, subject_id: &str) {
 }
 
 /// The whole report as a caller receives it, every candidate included.
-fn audit(store: &SqliteStore) -> Value {
+fn audit(store: &dyn Store) -> Value {
     serde_json::to_value(try_audit(store).unwrap()).unwrap()
 }
 
-fn try_audit(store: &SqliteStore) -> Result<AuditReport, AmError> {
+fn try_audit(store: &dyn Store) -> Result<AuditReport, AmError> {
     hygiene_audit(&AuditArgs {
         store,
         bank: BANK,
@@ -69,6 +71,16 @@ fn try_audit(store: &SqliteStore) -> Result<AuditReport, AmError> {
     })
 }
 
+/// A Postgres store over a private schema. The guard and the schema must
+/// outlive it, so the caller binds all three.
+fn postgres_store() -> Option<(PgTestGuard, ScopedSchema, PostgresStore)> {
+    let guard = lock_pg_test();
+    let url = pg_url_or_skip("postgres hygiene audit tests")?;
+    let schema = ScopedSchema::new(&url);
+    let store = schema.open();
+    Some((guard, schema, store))
+}
+
 #[test]
 fn the_audit_completes_and_counts_the_rows_of_an_erased_subject() {
     let s = store();
@@ -76,13 +88,13 @@ fn the_audit_completes_and_counts_the_rows_of_an_erased_subject() {
         s.create_memory_item(&item(id, BANK, "scratch note"), "actor")
             .unwrap();
     }
-    let whole = audit(&s);
+    let whole = audit(s.as_ref());
     assert_eq!(whole.get("unreadable"), None, "nothing is skipped yet");
     assert_eq!(whole["incomplete"], json!(false), "{whole}");
 
-    erase(&s, "subj-itm-erased");
+    erase(s.as_ref(), "subj-itm-erased");
 
-    let report = audit(&s);
+    let report = audit(s.as_ref());
     assert_eq!(report["scanned"], json!(1), "{report}");
     assert_eq!(report["unreadable"], json!(1), "{report}");
     assert_eq!(report["incomplete"], json!(false), "no content is left out");
@@ -90,9 +102,9 @@ fn the_audit_completes_and_counts_the_rows_of_an_erased_subject() {
     assert!(!report.to_string().contains("subj-itm-erased"), "{report}");
 }
 
-#[test]
-fn the_audit_completes_over_a_derived_row_that_an_erasure_purged() {
-    let s = store();
+/// A distilled unit over one source whose subject is then erased: the erasure
+/// purges the unit, and the unit's own subject is not erased.
+fn purge_a_derived_unit(s: &(impl Store + ComplianceStore)) {
     for id in ["hub", "source"] {
         s.create_memory_item(&item(id, BANK, "scratch note"), "actor")
             .unwrap();
@@ -115,18 +127,67 @@ fn the_audit_completes_over_a_derived_row_that_an_erasure_purged() {
     );
     s.commit_distilled_unit(&unit, &record, "actor").unwrap();
 
-    erase(&s, "subj-source");
+    erase(s, "subj-source");
+}
 
-    let report = audit(&s);
+fn check_a_purged_row_leaves_the_report_complete(s: &(impl Store + ComplianceStore)) {
+    purge_a_derived_unit(s);
+
+    let report = audit(s);
     assert_eq!(
         report["scanned"],
         json!(1),
         "only the hub is readable: {report}"
     );
     assert_eq!(report["unreadable"], json!(2), "source and unit: {report}");
-    // The purged unit reads like a damaged row: its own subject is not erased.
-    assert_eq!(report["incomplete"], json!(true), "{report}");
+    assert_eq!(report["incomplete"], json!(false), "{report}");
     assert!(!report.to_string().contains("subj-"), "{report}");
+}
+
+/// An erasure leaves no content at all, so any stored text that does not open,
+/// an empty one included, is damage. `execute` runs SQL on the store of `s`.
+fn check_damaged_content_marks_the_report_incomplete(
+    s: &(impl Store + ComplianceStore),
+    execute: impl Fn(&str) -> Result<(), AmError>,
+) {
+    purge_a_derived_unit(s);
+    for damage in ["not an envelope", ""] {
+        execute(&format!(
+            "UPDATE items SET content_ciphertext = '{damage}' WHERE id = 'hub'"
+        ))
+        .unwrap();
+
+        let report = audit(s);
+        assert_eq!(report["unreadable"], json!(3), "{report}");
+        assert_eq!(report["incomplete"], json!(true), "{report}");
+    }
+}
+
+#[test]
+fn the_audit_completes_over_a_derived_row_that_an_erasure_purged() {
+    check_a_purged_row_leaves_the_report_complete(store().as_ref());
+}
+
+#[test]
+fn stored_content_that_cannot_be_opened_marks_the_report_incomplete() {
+    let s = store();
+    check_damaged_content_marks_the_report_incomplete(s.as_ref(), |sql| s.test_execute(sql));
+}
+
+#[test]
+fn postgres_the_audit_completes_over_a_derived_row_that_an_erasure_purged() {
+    let Some((_guard, _schema, s)) = postgres_store() else {
+        return;
+    };
+    check_a_purged_row_leaves_the_report_complete(&s);
+}
+
+#[test]
+fn postgres_stored_content_that_cannot_be_opened_marks_the_report_incomplete() {
+    let Some((_guard, _schema, s)) = postgres_store() else {
+        return;
+    };
+    check_damaged_content_marks_the_report_incomplete(&s, |sql| s.test_execute(sql));
 }
 
 #[test]
@@ -137,9 +198,9 @@ fn a_damaged_row_marks_the_report_incomplete_beside_an_erased_one() {
             .unwrap();
     }
 
-    erase(&s, "subj-itm-erased");
+    erase(s.as_ref(), "subj-itm-erased");
 
-    let report = audit(&s);
+    let report = audit(s.as_ref());
     assert_eq!(report["unreadable"], json!(2), "{report}");
     assert_eq!(report["incomplete"], json!(true), "{report}");
 }
@@ -168,5 +229,5 @@ fn a_backend_failure_fails_the_audit() {
     s.create_memory_item(&item("itm-1", BANK, "scratch note"), "actor")
         .unwrap();
 
-    assert_eq!(try_audit(&s).unwrap_err().code, ErrorCode::Internal);
+    assert_eq!(try_audit(s.as_ref()).unwrap_err().code, ErrorCode::Internal);
 }

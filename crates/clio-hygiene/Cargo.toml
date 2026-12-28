@@ -13,5 +13,10 @@ clio-config = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+[dev-dependencies]
+# The Postgres twins of the audit tests gate on the store's test-support seam,
+# which only a dev-dependency turns on.
+clio-store = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true

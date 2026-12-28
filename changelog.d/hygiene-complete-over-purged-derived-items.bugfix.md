@@ -1,0 +1,1 @@
+The hygiene audit no longer reports `incomplete` because of a derived item that an erasure purged, so `maintenance_status` and `stats` report their counts again. The item is still counted in `unreadable`, and stored content that cannot be opened still marks the report `incomplete`.
