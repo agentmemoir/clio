@@ -381,6 +381,8 @@ pub use clio_types::{
 pub use zeroize::Zeroizing;
 
 #[cfg(test)]
+mod bank_values_fixtures;
+#[cfg(test)]
 mod conflict_id_fixtures;
 #[cfg(test)]
 mod content_writers_tests;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! SQLite file-path helpers.
 
+use crate::migrate::IntoAmError;
 use clio_types::{AmError, ErrorCode};
 use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
@@ -185,9 +186,21 @@ pub(crate) fn resolved_path(path: &Path) -> Result<std::path::PathBuf, AmError> 
 /// itself across each open, the database's and every sidecar's, and refuses a
 /// link or junction in any of them.
 ///
+/// The connection overwrites the bytes it frees. A `DELETE` or an `UPDATE` only
+/// unlinks the old content, and SQLite leaves it in the freed space of the file,
+/// where a copy of the database, a backup, or a volume snapshot still holds it.
+///
 /// # Errors
 /// The path is a link, the parent cannot be resolved, or SQLite cannot open it.
 pub(crate) fn open_sqlite(path: &Path, flags: OpenFlags) -> Result<Connection, AmError> {
+    let conn = open_no_follow(path, flags)?;
+    conn.execute_batch("PRAGMA secure_delete = ON")
+        .am("enable secure_delete")?;
+    Ok(conn)
+}
+
+/// The open of [`open_sqlite`], with the link rule alone.
+fn open_no_follow(path: &Path, flags: OpenFlags) -> Result<Connection, AmError> {
     let refused = |what: String| {
         AmError::new(
             ErrorCode::Internal,

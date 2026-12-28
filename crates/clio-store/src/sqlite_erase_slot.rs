@@ -36,7 +36,7 @@ use crate::erasure_plan::{ErasurePlan, not_found, plan, require_covered, shared_
 use crate::migrate::IntoAmError;
 use crate::sealed_copies::{blank_sqlite, sealed_copy_banks_sqlite};
 use crate::sqlite::SqliteStore;
-use crate::sqlite_erase_purge::bank_has_persona_context;
+use crate::sqlite_erase_purge::bank_has_unnamed_content;
 use crate::sqlite_erase_triples::{owned_copy_banks, sync_erasure};
 use crate::subject_slot::{begin_subject_write, slot_in_use_sqlite};
 use clio_types::AmError;
@@ -117,9 +117,9 @@ impl ErasureSlot {
     }
 
     /// Refuse an erasure as `bank_id` that would find nothing. `with_persona`
-    /// tells whether it takes the persona context of the bank.
+    /// tells whether it takes the persona rows and attribute values of the bank.
     ///
-    /// Persona context is bank-scoped and names no subject, so its rows alone are
+    /// They are bank-scoped and name no subject, so such rows alone are
     /// erasable content. So is a dead-letter envelope whose plaintext the subject
     /// owns: the purge blanks it and the shred marker refuses later writes. So are
     /// a key in the slot and a copy sealed under it, in any bank. Nothing else
@@ -140,7 +140,7 @@ impl ErasureSlot {
         let holders = self.banks(tx, &["items", "beliefs"], subject_id)?;
         if self.key_exists
             || holders.iter().any(|bank| bank == bank_id)
-            || (with_persona && bank_has_persona_context(tx, bank_id)?)
+            || (with_persona && bank_has_unnamed_content(tx, bank_id)?)
             || kms.dek_held(&self.slot)?
             || !owned_copy_banks(tx, kms, &own_copies, subject_id)?.is_empty()
             || !sealed_copy_banks_sqlite(tx, &self.slot)?.is_empty()

@@ -12,7 +12,7 @@
 //! - The SQLite erasure split: the purge and shred marker commit, then the DEK
 //!   destruction, then the tombstones and audit row
 //! - The bank-level persona erase tombstone written for every bank whose
-//!   persona context this erasure purges (fail-closes later persona writes)
+//!   persona content this erasure purges (fail-closes later persona writes)
 //! - Cross-bank fan-out of the derived-structure purge, which commits before
 //!   the DEK is destroyed
 //!
@@ -39,34 +39,6 @@ use crate::sqlite::SqliteStore;
 use rusqlite::params;
 
 impl SqliteStore {
-    /// Run one erasure step with the connection's `secure_delete` enabled.
-    pub(crate) fn with_secure_delete<T>(
-        &self,
-        body: impl FnOnce(&mut Connection) -> Result<T, AmError>,
-    ) -> Result<T, AmError> {
-        self.with_conn(|conn| {
-            // Destroying the DEK makes every sealed body unreadable, but a
-            // DELETE only unlinks a row: SQLite leaves the freed pages' bytes in
-            // the file, where a copy of the database, a backup, or a volume
-            // snapshot would still read them. `secure_delete` overwrites what it
-            // frees, so the attestation is true at the byte level and not just
-            // at the row level. It is scoped to this call, which spans both
-            // erasure transactions (the store's connection lock is held for the
-            // whole call), and restored on the way out, so ordinary writes pay
-            // nothing for it.
-            let prior_secure_delete = read_secure_delete(conn)?;
-            conn.execute_batch("PRAGMA secure_delete = ON")
-                .am("erase enable secure_delete")?;
-            let done = body(conn);
-            let restored = write_secure_delete(conn, prior_secure_delete);
-            match (done, restored) {
-                (Ok(outcome), Ok(())) => Ok(outcome),
-                (Err(e), _) => Err(e),
-                (Ok(_), Err(e)) => Err(e),
-            }
-        })
-    }
-
     fn tombstones_where(
         &self,
         where_sql: &str,
@@ -105,7 +77,8 @@ use crate::sealed_copies::{blank_sqlite, clear_other_keys_sqlite};
 use crate::sqlite_erase_fan_out::fan_out_banks;
 use crate::sqlite_erase_notes::{purge_lost_belief_notes, purge_notes};
 use crate::sqlite_erase_purge::{
-    purge_bank, purge_persona_context, select_items, write_persona_erase_tombstone,
+    purge_bank, purge_continuous_values, purge_persona_content, select_items,
+    write_persona_erase_tombstone,
 };
 use crate::sqlite_erase_slot::{ErasureSlot, close_shared};
 use crate::sqlite_erase_triples::{purge_sync_copies, sync_erasure};
@@ -149,7 +122,7 @@ impl ComplianceStore for SqliteStore {
         key_destroyed: &mut bool,
     ) -> Result<SubjectEraseOutcome, AmError> {
         validate_spec(spec, self.kms().as_ref())?;
-        self.with_secure_delete(|conn| erase_subject_tx(self, conn, spec, key_destroyed))
+        self.with_conn(|conn| erase_subject_tx(self, conn, spec, key_destroyed))
     }
 
     fn erasure_plan(
@@ -202,9 +175,7 @@ impl ComplianceStore for SqliteStore {
         key_destroyed: &mut bool,
     ) -> Result<(), AmError> {
         let kms = self.kms.as_ref();
-        self.with_secure_delete(|conn| {
-            close_shared(kms, conn, subject_id, banks, deleted_at, key_destroyed)
-        })
+        self.with_conn(|conn| close_shared(kms, conn, subject_id, banks, deleted_at, key_destroyed))
     }
 
     fn subject_dek_destroyed(&self, bank_id: &str, subject_id: &str) -> Result<bool, AmError> {
@@ -228,26 +199,7 @@ impl ComplianceStore for SqliteStore {
     }
 }
 
-/// Read the connection's current `secure_delete` setting.
-pub(crate) fn read_secure_delete(conn: &Connection) -> Result<bool, AmError> {
-    let raw: i64 = conn
-        .query_row("PRAGMA secure_delete", [], |r| r.get(0))
-        .am("erase read secure_delete")?;
-    Ok(raw != 0)
-}
-
-/// Restore a previously read `secure_delete` setting.
-pub(crate) fn write_secure_delete(conn: &Connection, on: bool) -> Result<(), AmError> {
-    conn.execute_batch(if on {
-        "PRAGMA secure_delete = ON"
-    } else {
-        "PRAGMA secure_delete = OFF"
-    })
-    .am("erase restore secure_delete")
-}
-
-/// The erasure transactions' body, run with the connection's `secure_delete`
-/// enabled by the caller.
+/// The erasure transactions' body.
 #[allow(clippy::too_many_lines)]
 fn erase_subject_tx(
     store: &SqliteStore,
@@ -297,16 +249,17 @@ fn erase_subject_tx(
         purge_lost_belief_notes(&tx, &sync.banks)?;
     }
 
-    // Persona context is bank-scoped (persona rows carry no subject
-    // attribution): purge it in the banks `persona_banks` names. A bank whose
-    // purge destroyed persona content gets a bank-level
+    // Persona rows and continuous attribute values are bank-scoped (they carry
+    // no subject attribution): purge them in the banks `persona_banks` names. A
+    // bank whose purge destroyed persona content gets a bank-level
     // persona erase tombstone so later persona writes into it fail closed
-    // instead of resurrecting the purged context (persona rows cannot
+    // instead of resurrecting the purged content (persona rows cannot
     // name the erased subject); a bank with nothing purged has no
-    // purged context to resurrect, so it stays writable.
+    // purged content to resurrect, so it stays writable.
     let mut persona_rows = 0;
     for bank in &persona_banks(spec, subject_banks) {
-        let bank_rows = purge_persona_context(&tx, bank)?;
+        purge_continuous_values(&tx, bank)?;
+        let bank_rows = purge_persona_content(&tx, bank)?;
         if bank_rows > 0 {
             write_persona_erase_tombstone(&tx, bank, spec.deleted_at)?;
         }

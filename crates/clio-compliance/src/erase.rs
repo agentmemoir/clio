@@ -175,8 +175,8 @@ pub struct EraseOutcome {
     pub triples_purged: usize,
     /// Derived hub-distilled items purged because they referenced erased data.
     pub derived_items_purged: usize,
-    /// Persona context rows rendered unreadable by this erasure (bank-scoped
-    /// persona context attribution; 0 when unknown during `PROCESSING`).
+    /// Persona rows deleted and persona sync copies blanked by this erasure
+    /// (persona content is bank-scoped; 0 when unknown during `PROCESSING`).
     pub persona_context_rows_purged: usize,
     /// The error that stopped a `PROCESSING` run after a key was destroyed.
     #[serde(default, skip_serializing_if = "Option::is_none")]

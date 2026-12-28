@@ -296,8 +296,7 @@ fn opening_a_file_from_an_earlier_version_lets_its_notes_be_erased() {
     let s = SqliteStore::open(&path, kms.clone()).expect("sqlite");
     let notes = seeded(&s);
     s.test_execute(
-        "DROP TRIGGER IF EXISTS audit_events_no_rewrite;
-         DROP TRIGGER IF EXISTS audit_events_no_update;
+        "DROP TRIGGER audit_events_erasure_only;
          CREATE TRIGGER audit_events_no_update BEFORE UPDATE ON audit_events
          BEGIN SELECT RAISE(ABORT, 'audit_events is append-only: UPDATE rejected'); END;",
     )

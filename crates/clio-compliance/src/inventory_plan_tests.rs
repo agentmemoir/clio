@@ -11,6 +11,7 @@
 //! - The key path of every row that names one
 //! - The `subject_bank_keys` row: its source, its links, and its key path
 //! - The list of sealed schema columns and the key each row must name
+//! - The declared action of the bank-scoped value tables and the kept records
 //!
 //! ## Does not own
 //! - The family set and the subject-link classes (`inventory_tests`)
@@ -21,7 +22,9 @@
 //! Test-only. Never compiled into production builds.
 
 use super::ROW_PLAN;
-use crate::inventory::{InventoryFacts, InventoryInput, ScopeInventory, scope_inventory};
+use crate::inventory::{
+    InventoryFacts, InventoryInput, RetentionAction, ScopeInventory, scope_inventory,
+};
 use crate::inventory_fixture::LedgerFixture;
 use crate::inventory_pg_support_tests::open_pg_ledger_fixture;
 
@@ -147,6 +150,30 @@ fn assert_keys_are_named(ledger: &ScopeInventory) {
             ),
         ]
     );
+}
+
+#[test]
+fn the_action_of_a_table_is_what_an_erasure_does_to_its_rows() {
+    let action = |table: &str| {
+        let row = ROW_PLAN.iter().find(|row| row.tables.contains(&table));
+        row.expect(table).action
+    };
+    for table in [
+        "persona_stable_entries",
+        "persona_preferences",
+        "continuous_state",
+        "continuous_observations",
+    ] {
+        assert_eq!(action(table), RetentionAction::Erase, "{table}");
+    }
+    for table in [
+        "banks",
+        "attribute_schemas",
+        "schema_settings",
+        "durable_requests",
+    ] {
+        assert_eq!(action(table), RetentionAction::Retain, "{table}");
+    }
 }
 
 #[test]

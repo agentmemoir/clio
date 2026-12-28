@@ -13,7 +13,7 @@
 //!   DEK destruction, then the tombstones and audit row
 //! - The repeat of a transaction that Postgres aborts for a concurrent write
 //! - The bank-level persona erase tombstone and per-bank advisory lock taken
-//!   for every bank whose persona context this erasure purges (fail-closes
+//!   for every bank whose persona content this erasure purges (fail-closes
 //!   later persona writes)
 //! - Fan-out of the derived-structure purge to the banks on the erased slot,
 //!   which commits before the DEK is destroyed
@@ -50,7 +50,8 @@ use crate::postgres::PostgresStore;
 use crate::postgres_erase::derived_purge::{purge_bank, select_items};
 use crate::postgres_erase::note_purge::{purge_lost_belief_notes, purge_notes};
 use crate::postgres_erase::persona_purge::{
-    lock_persona_erase, purge_persona_context, write_persona_erase_tombstone,
+    lock_persona_erase, purge_continuous_values, purge_persona_content,
+    write_persona_erase_tombstone,
 };
 use crate::postgres_erase::slot::{ErasureSlot, banks_on_slot, close_shared};
 use crate::postgres_erase::tombstone::insert_tombstone;
@@ -179,21 +180,22 @@ fn purge_subject(
         purge_lost_belief_notes(&mut tx, &sync.banks)?;
     }
 
-    // Persona context is bank-scoped (persona rows carry no subject
-    // attribution): purge it in the banks `persona_banks` names, in
-    // their order. Each bank is serialized under its
+    // Persona rows and continuous attribute values are bank-scoped (they
+    // carry no subject attribution): purge them in the banks
+    // `persona_banks` names, in their order. Each bank is serialized under its
     // `persona-erase` advisory lock above, so a concurrent persona
     // write transaction for that bank commits (or fails closed on the
     // tombstone) before this erase purges it;
     // each purged bank then gets a bank-level persona erase tombstone
     // so later persona writes into it fail closed instead of
-    // resurrecting the purged context (persona rows cannot name the
+    // resurrecting the purged content (persona rows cannot name the
     // erased subject).
     let mut persona_rows = 0usize;
     for bank in &persona_banks {
-        let bank_rows = purge_persona_context(&mut tx, bank)?;
+        purge_continuous_values(&mut tx, bank)?;
+        let bank_rows = purge_persona_content(&mut tx, bank)?;
         // Tombstone only a bank whose purge destroyed persona content:
-        // nothing purged leaves no purged context to resurrect, so the
+        // nothing purged leaves no purged content to resurrect, so the
         // bank stays writable for later persona rows.
         if bank_rows > 0 {
             write_persona_erase_tombstone(&mut tx, bank, spec.deleted_at)?;

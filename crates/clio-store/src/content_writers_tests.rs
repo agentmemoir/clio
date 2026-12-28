@@ -28,6 +28,8 @@ use std::path::{Path, PathBuf};
 /// - `notes`: a row about a record, in the transaction of that record; an erasure waits for
 ///   it and clears its text
 /// - `none`: the statement adds no content
+/// - `bank`: a value that names no subject; an erasure deletes those of the bank, and the
+///   bank accepts later ones
 /// - `clears`: the statement takes content out
 const WRITERS: &str = "
 assoc_edges subject_slot: postgres_assoc sqlite_assoc
@@ -38,11 +40,14 @@ audit_events notes: postgres_memory postgres_persona postgres_triple postgres_tr
 audit_events notes: sqlite_assoc sqlite_attribute sqlite_correct sqlite_discard
 audit_events notes: sqlite_distilled_unit sqlite_history_write sqlite_hygiene sqlite_memory
 audit_events notes: sqlite_persona sqlite_triple sqlite_triple_invalidate
-audit_events clears: postgres_erase/note_purge sqlite_erase_notes
+audit_events clears: postgres_erase/note_purge postgres_erase/persona_purge
+audit_events clears: sqlite_erase_notes sqlite_erase_purge
 audit_events none: postgres_erase sqlite_erase
 belief_confidence_entries caller: belief_entry_insert
 beliefs subject_slot: belief_context_correct belief_subject belief_tx
 beliefs none: belief_key
+continuous_observations bank: postgres_attribute sqlite_attribute
+continuous_state bank: postgres_attribute sqlite_attribute
 distilled_units subject_slot: postgres_distilled_unit sqlite_distilled_unit
 distilled_units subject_slot: sqlite_distilled_unit_store
 distilled_units caller: postgres_distilled_unit_store
@@ -64,10 +69,8 @@ memtree_nodes caller: postgres_memtree sqlite_memtree
 memtree_nodes clears: memtree_erasures
 persona_preferences persona_erase_tombstones: postgres_persona/tx_write
 persona_preferences persona_erase_tombstones: sqlite_persona/tx_write
-persona_preferences clears: postgres_erase/persona_purge sqlite_erase_purge
 persona_stable_entries persona_erase_tombstones: postgres_persona/tx_write
 persona_stable_entries persona_erase_tombstones: sqlite_persona/tx_write
-persona_stable_entries clears: postgres_erase/persona_purge sqlite_erase_purge
 sync_conflicts recheck_conflict: postgres_sync_state sqlite_sync_state
 sync_conflicts clears: erase_notes late_conflict postgres_erase/note_purge
 sync_conflicts clears: sqlite_erase_notes
@@ -89,12 +92,10 @@ triples none: postgres_triple_read sqlite_triple_read
 
 /// The tables that hold keys, settings, counts, and records of requests, and no content of
 /// a data subject.
-const NO_CONTENT: [&str; 18] = [
+const NO_CONTENT: [&str; 16] = [
     "attribute_schemas",
     "banks",
     "compliance_tombstones",
-    "continuous_observations",
-    "continuous_state",
     "copy_inventory",
     "distill_intents",
     "durable_requests",
@@ -212,7 +213,7 @@ fn every_writer_of_content_is_listed_with_its_check() {
                 continue;
             }
             for (check, _) in listed().filter(|(_, at)| *at == (table.clone(), file.clone())) {
-                let is_name = !["caller", "notes", "none", "clears"].contains(&check);
+                let is_name = !["caller", "notes", "none", "bank", "clears"].contains(&check);
                 if is_name && !code.contains(check) {
                     unchecked.push(format!("{table} in {file} without {check}"));
                 }

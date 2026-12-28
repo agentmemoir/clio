@@ -80,7 +80,8 @@ ON items (corrects_item_id);
 -- audit_events immutability: append-only telemetry.
 -- UPDATE and DELETE must fail at the database level. The one accepted UPDATE is
 -- the rewrite a verified compliance erasure makes: the free-text detail keys
--- become a fixed marker, and an explicit edge id is cut before a separator.
+-- become a fixed marker, and an explicit edge id is cut before a separator. In
+-- the row of an attribute observation the values may become the marker too.
 -- Nothing else in the row may change, so no history can be rewritten.
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION audit_detail_without_notes(detail text)
@@ -108,7 +109,25 @@ EXCEPTION WHEN data_exception THEN
 END;
 $$;
 
--- The search_path is fixed and the helper is named through the table's own
+-- The detail of an attribute observation without its values.
+CREATE OR REPLACE FUNCTION audit_detail_without_values(detail text)
+RETURNS text
+LANGUAGE plpgsql
+IMMUTABLE
+AS $$
+DECLARE
+  document jsonb := detail::jsonb;
+  value_key text;
+BEGIN
+  FOREACH value_key IN ARRAY ARRAY['observed_value', 'state', 'trend']
+  LOOP
+    document := jsonb_set(document, ARRAY[value_key], '"[erased]"', false);
+  END LOOP;
+  RETURN document::text;
+END;
+$$;
+
+-- The search_path is fixed and the helpers are named through the table's own
 -- schema, so the caller's search_path cannot change what this function runs.
 CREATE OR REPLACE FUNCTION audit_events_immutable()
 RETURNS trigger
@@ -131,6 +150,13 @@ BEGIN
     END IF;
     IF NEW IS NOT DISTINCT FROM erased THEN
       RETURN NEW;
+    END IF;
+    IF OLD.item_id IS NULL AND OLD.operation IN ('continuous_observe', 'correct') THEN
+      EXECUTE format('SELECT %I.audit_detail_without_values($1)', TG_TABLE_SCHEMA)
+        INTO erased.detail_json USING erased.detail_json;
+      IF NEW IS NOT DISTINCT FROM erased THEN
+        RETURN NEW;
+      END IF;
     END IF;
   END IF;
   RAISE EXCEPTION 'audit_events is append-only: % rejected', TG_OP;

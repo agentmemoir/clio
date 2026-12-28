@@ -10,10 +10,10 @@
 //! - SQLite item selection for erasure
 //! - The SQLite derived-row purge orchestration (FTS/outbox, assoc edges,
 //!   MemTree); the vector leg routes through the seam (`vector_backend`)
-//! - The SQLite persona-context purge for the erasure lifecycle
-//!   including its sync-derived copies (journal payload, dead-letter envelope)
-//! - The SQLite persona-erase eligibility check (live persona rows plus
-//!   sync-derived persona copies) and the bank-level `persona_erase_tombstones`
+//! - The SQLite purge of the persona content of a bank, including its
+//!   sync-derived copies (journal payload, dead-letter envelope), and of the
+//!   values of its continuous attributes
+//! - The SQLite check for that content and the bank-level `persona_erase_tombstones`
 //!   write that fail-closes later persona writes into an erased bank
 //! - Cross-bank fan-out helper for the derived-structure purge
 //!
@@ -35,9 +35,13 @@
 use crate::compliance_store::{BankPurge, EraseRow, PurgedTriples};
 use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, EMPTY_PERSONA_JOURNAL, PERSONA_JOURNAL};
 use crate::distilled_referrer_rows::distilled_referrers_sqlite;
-use crate::erase_notes::BLANK_PERSONA_CONFLICTS;
+use crate::erase_notes::{
+    BLANK_PERSONA_CONFLICTS, CONTINUOUS_TABLES, OBSERVATION_ROWS, holds_bank_values, holds_value,
+    name_trigger_remedy,
+};
 use crate::erase_sync_copies::{KIND_ASSOC, KIND_BELIEF, KIND_ITEM, KIND_TRIPLE, SyncErasure};
 use crate::migrate::IntoAmError;
+use crate::sqlite_erase_notes::detail_without_values;
 use crate::sqlite_erase_records::{delete_item_edges, purge_beliefs, purge_item_records};
 use crate::sqlite_erase_triples::purge_item_triples;
 use crate::vector_backend;
@@ -67,52 +71,26 @@ pub(crate) fn select_items(
     rows.collect::<Result<Vec<_>, _>>().am("erase items rows")
 }
 
-/// Whether the bank holds erasable persona content. Persona context is
-/// bank-scoped (persona rows carry no subject attribution), so these rows are
-/// erasable content for any verified erasure in their bank: an erase that
-/// would otherwise find nothing still proceeds to purge them.
+/// Whether the bank holds content that names no subject: persona rows, or values
+/// of its continuous attributes. They are bank-scoped, so they are erasable
+/// content for any verified erasure in their bank: an erase that would
+/// otherwise find nothing still proceeds to purge them.
 ///
-/// The sealed context lives in more places than the live persona columns: the
+/// Persona content lives in more places than the live persona rows: the
 /// sync journal seals persona payloads in `sync_mutations.content_sealed` and
 /// the dead-letter quarantine stores whole persona mutation envelopes in
 /// `sync_dead_letter.envelope_json`. A bank whose only persona content is one
 /// of those sync-derived copies is still a persona-bearing bank, so
 /// both structures count here — the same rows [`purge_sync_persona_copies`]
 /// blanks.
-pub(crate) fn bank_has_persona_context(
+pub(crate) fn bank_has_unnamed_content(
     tx: &rusqlite::Transaction<'_>,
     bank_id: &str,
 ) -> Result<bool, AmError> {
-    let stable: i64 = tx
-        .query_row(
-            "SELECT COUNT(*) FROM persona_stable_entries
-             WHERE bank_id = ?1 AND context_cipher IS NOT NULL",
-            params![bank_id],
-            |r| r.get(0),
-        )
-        .am("erase persona stable count")?;
-    let preferences: i64 = tx
-        .query_row(
-            "SELECT COUNT(*) FROM persona_preferences
-             WHERE bank_id = ?1 AND context_cipher IS NOT NULL",
-            params![bank_id],
-            |r| r.get(0),
-        )
-        .am("erase persona preference count")?;
-    let journal: i64 = tx
-        .query_row(
-            &format!(
-                "SELECT COUNT(*) FROM sync_mutations
-                 WHERE bank_id = ?1 AND {PERSONA_JOURNAL}"
-            ),
-            params![bank_id],
-            |r| r.get(0),
-        )
-        .am("erase persona journal count")?;
-    if stable > 0 || preferences > 0 || journal > 0 {
-        return Ok(true);
-    }
-    dead_letter_has_persona(tx, bank_id)
+    let stored: bool = tx
+        .query_row(&holds_bank_values(), [bank_id], |r| r.get(0))
+        .am("erase bank values probe")?;
+    Ok(stored || dead_letter_has_persona(tx, bank_id)?)
 }
 
 /// Whether any of the bank's quarantined dead-letter envelopes carries a
@@ -163,8 +141,8 @@ pub(crate) fn envelope_entity_kind(envelope_json: &str) -> Option<String> {
 }
 
 /// Purge the bank's sync-derived persona copies. Erasing a
-/// subject must destroy every subject-owned derived copy of its context, not
-/// only the live persona columns. Two sync structures hold such a copy:
+/// subject must destroy every subject-owned derived copy of its content, not
+/// only the live persona rows. Two sync structures hold such a copy:
 ///
 /// - `sync_mutations.content_sealed` seals a plaintext persona payload under
 ///   the bank's own key slot (an earlier build used the fixed `sync-journal`
@@ -226,35 +204,66 @@ pub(crate) fn purge_sync_persona_copies(
     Ok(purged)
 }
 
-/// Purge the bank's persona sealed context: persona context is sealed
-/// under the bank DEK with no finer subject attribution, so any verified
-/// erasure in this bank clears `context_cipher` on every stable version and
-/// preference row in the bank. The sync-derived copies of that context (the
+/// Purge the bank's persona content: persona rows are bank-scoped with no
+/// finer subject attribution, so any verified erasure in this bank deletes every
+/// stable version and preference row in it. The sync-derived copies (the
 /// sealed journal payload and the dead-letter envelope) are purged here too,
-/// right where the erase transaction clears the live columns (see
-/// [`purge_sync_persona_copies`]). Returns the number of rows rendered
-/// unreadable. Persona reads keep working afterwards and surface
-/// `context: None` (the tolerant open treats a NULL column as absent).
-pub(crate) fn purge_persona_context(
+/// right where the erase transaction deletes the live rows (see
+/// [`purge_sync_persona_copies`]). Returns the number of rows deleted or
+/// blanked.
+pub(crate) fn purge_persona_content(
     tx: &rusqlite::Transaction<'_>,
     bank_id: &str,
 ) -> Result<usize, AmError> {
     let mut purged = tx
         .execute(
-            "UPDATE persona_stable_entries SET context_cipher = NULL
-             WHERE bank_id = ?1 AND context_cipher IS NOT NULL",
+            "DELETE FROM persona_stable_entries WHERE bank_id = ?1",
             params![bank_id],
         )
-        .am("erase persona stable context")?;
+        .am("erase persona stable entries")?;
     purged += tx
         .execute(
-            "UPDATE persona_preferences SET context_cipher = NULL
-             WHERE bank_id = ?1 AND context_cipher IS NOT NULL",
+            "DELETE FROM persona_preferences WHERE bank_id = ?1",
             params![bank_id],
         )
-        .am("erase persona preference purge")?;
+        .am("erase persona preferences")?;
     purged += purge_sync_persona_copies(tx, bank_id)?;
     Ok(purged)
+}
+
+/// Delete the values of the bank's continuous attributes, which are bank-scoped
+/// too, and take them out of the audit rows of the observations. The attribute
+/// stays declared, so the bank accepts new observations.
+pub(crate) fn purge_continuous_values(
+    tx: &rusqlite::Transaction<'_>,
+    bank_id: &str,
+) -> Result<(), AmError> {
+    for table in CONTINUOUS_TABLES {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE bank_id = ?1"),
+            params![bank_id],
+        )
+        .am("erase continuous values")?;
+    }
+    let rows: Vec<(String, String)> = tx
+        .prepare(OBSERVATION_ROWS)
+        .am("erase observation rows prepare")?
+        .query_map([bank_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .am("erase observation rows query")?
+        .collect::<Result<_, _>>()
+        .am("erase observation rows")?;
+    let update = format!(
+        "UPDATE audit_events SET detail_json = {} WHERE id = ?1",
+        detail_without_values()
+    );
+    for (id, detail) in &rows {
+        if holds_value(detail) {
+            tx.execute(&update, [id])
+                .am("erase observation rows update")
+                .map_err(name_trigger_remedy)?;
+        }
+    }
+    Ok(())
 }
 
 /// Purge one bank's index rows for the subject's items and their distilled
@@ -340,3 +349,7 @@ fn purge_derived_item(
 #[cfg(test)]
 #[path = "sqlite_erase_purge_tests.rs"]
 mod sqlite_erase_purge_tests;
+
+#[cfg(test)]
+#[path = "sqlite_erase_purge_values_tests.rs"]
+mod sqlite_erase_purge_values_tests;

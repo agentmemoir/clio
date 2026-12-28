@@ -172,11 +172,10 @@ pub struct SubjectEraseOutcome {
     pub triples_purged: usize,
     /// Derived (hub-distilled) items purged because they referenced an erased item.
     pub derived_items_purged: usize,
-    /// Persona rows whose sealed `context_cipher` this attempt cleared
-    /// (persona context is bank-scoped, so any verified erasure in its bank
-    /// purges it). The count is the rows this attempt cleared, so rows an
-    /// earlier attempt cleared are not counted again and a completion after a
-    /// retry can report zero.
+    /// Persona rows this attempt deleted and persona sync copies it blanked
+    /// (persona content is bank-scoped, so any verified erasure in its bank
+    /// purges it). Rows an earlier attempt cleared are not counted again, so a
+    /// completion after a retry can report zero.
     pub persona_context_rows_purged: usize,
     /// Tombstone rows written.
     pub tombstones_written: usize,
@@ -214,16 +213,16 @@ pub trait ComplianceStore: Send + Sync {
     ///
     /// Returns [`clio_types::ErrorCode::NotFound`] when the requesting bank has
     /// neither items, nor beliefs, nor sync copies of the subject, nor persona
-    /// context rows, and the slot it uses has no key record, no key in the key
+    /// rows, nor continuous attribute values, and the slot it uses has no key record, no key in the key
     /// store, and no sync copy sealed under it in any bank (no invalid
     /// tombstone is written), also when another bank holds the subject under a
-    /// slot of its own. Persona context is bank-scoped, so
-    /// a bank holding persona context rows is treated as holding erasable
-    /// content and the erase proceeds with a context purge.
+    /// slot of its own. Persona rows and
+    /// attribute values are bank-scoped, so a bank holding them is treated as
+    /// holding erasable content and the erase proceeds with their purge.
     ///
     /// The returned outcome counts the rows this attempt cleared, so rows an
     /// earlier attempt's purge already cleared are not counted again; a
-    /// completion after a retry can report zero persona context rows.
+    /// completion after a retry can report zero persona rows.
     ///
     /// # Errors
     /// Missing subject, a slot other than the one of the spec, a bank on the slot

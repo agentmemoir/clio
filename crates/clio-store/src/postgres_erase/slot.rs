@@ -36,7 +36,7 @@ use crate::erase_sync_copies::CopyBanks;
 use crate::erasure_plan::{ErasurePlan, not_found, plan, require_covered, shared_in_use};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
-use crate::postgres_erase::persona_purge::bank_has_persona_context;
+use crate::postgres_erase::persona_purge::bank_has_unnamed_content;
 use crate::postgres_erase::retry_aborted;
 use crate::postgres_erase::triple_purge::{owned_copy_banks, sync_erasure};
 use crate::postgres_memory::lock_subject_write_tx;
@@ -147,7 +147,7 @@ impl ErasureSlot {
         let holders = banks_on_slot(tx, &self.slot, &["items", "beliefs"], subject_id)?;
         if self.key_exists
             || holders.iter().any(|bank| bank == bank_id)
-            || (with_persona && bank_has_persona_context(tx, bank_id)?)
+            || (with_persona && bank_has_unnamed_content(tx, bank_id)?)
             || kms.dek_held(&self.slot)?
             || !owned_copy_banks(tx, kms, &own_copies, subject_id)?.is_empty()
             || !sealed_copy_banks_postgres(tx, &self.slot)?.is_empty()

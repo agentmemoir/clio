@@ -45,6 +45,15 @@ const DETAIL_WITHOUT_NOTES: &str = "CASE
     ELSE json_replace(detail_json, '$.reason', '[erased]', '$.note', '[erased]',
                       '$.relationship', '[erased]', '$.edge_id', '[erased]') END";
 
+/// `detail_json` of an observation without its free text and its values. The audit
+/// trigger compares against the same expression.
+pub(crate) fn detail_without_values() -> String {
+    format!(
+        "json_replace({DETAIL_WITHOUT_NOTES}, '$.observed_value', '[erased]',
+           '$.state', '[erased]', '$.trend', '[erased]')"
+    )
+}
+
 /// Blank the free-text notes in the bank the erasure was asked in and in every
 /// bank it destroyed a record in, except on rows that keep their text. Rows,
 /// operation names, and times stay.

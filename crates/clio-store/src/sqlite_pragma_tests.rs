@@ -87,6 +87,11 @@ fn a_file_backed_open_applies_the_store_pragmas() {
         "the open must state FULL sync rather than inherit the default"
     );
     assert_eq!(
+        pragma_int(&store, "PRAGMA secure_delete"),
+        1,
+        "a statement outside an erasure must overwrite what it frees too"
+    );
+    assert_eq!(
         pragma_text(&store, "PRAGMA journal_mode"),
         "delete",
         "the store must stay in rollback mode, so no -wal or -shm sidecar appears"

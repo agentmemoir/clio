@@ -199,19 +199,19 @@ fn persona_context_detection_and_purge_cover_every_copy() {
         .with_conn(|conn| {
             let tx = conn.transaction().expect("tx");
             assert!(
-                bank_has_persona_context(&tx, &live).expect("live probe"),
+                bank_has_unnamed_content(&tx, &live).expect("live probe"),
                 "stable, preference, journal, and dead-letter copies all count"
             );
             assert!(
-                bank_has_persona_context(&tx, &dl_only).expect("dead-letter probe"),
+                bank_has_unnamed_content(&tx, &dl_only).expect("dead-letter probe"),
                 "a bank whose only persona content is a dead-letter envelope is persona-bearing"
             );
             assert!(
-                !bank_has_persona_context(&tx, &item_dl).expect("item-envelope probe"),
+                !bank_has_unnamed_content(&tx, &item_dl).expect("item-envelope probe"),
                 "a non-persona dead-letter envelope is not persona content"
             );
             assert!(
-                !bank_has_persona_context(&tx, &empty).expect("empty probe"),
+                !bank_has_unnamed_content(&tx, &empty).expect("empty probe"),
                 "a bank with nothing must probe false"
             );
             assert_eq!(
@@ -227,7 +227,7 @@ fn persona_context_detection_and_purge_cover_every_copy() {
     let purged = store
         .with_conn(|conn| {
             let tx = conn.transaction().expect("tx");
-            let n = purge_persona_context(&tx, &live)?;
+            let n = purge_persona_content(&tx, &live)?;
             tx.commit().am("test commit")?;
             Ok(n)
         })
@@ -238,14 +238,8 @@ fn persona_context_detection_and_purge_cover_every_copy() {
     );
 
     let doc = store.get_persona_document(&live).expect("persona doc");
-    assert!(
-        doc.stable[0].context.is_none(),
-        "the stable context must be gone"
-    );
-    assert!(
-        doc.preferences.iter().all(|p| p.context.is_none()),
-        "the preference context must be gone"
-    );
+    assert_eq!(doc.stable.len(), 0, "the stable entry must be gone");
+    assert_eq!(doc.preferences.len(), 0, "the preference must be gone");
     store
         .with_conn(|conn| {
             let sealed: Option<String> = conn
@@ -292,7 +286,7 @@ fn persona_context_detection_and_purge_cover_every_copy() {
     let repurged = store
         .with_conn(|conn| {
             let tx = conn.transaction().expect("tx");
-            let n = purge_persona_context(&tx, &live)?;
+            let n = purge_persona_content(&tx, &live)?;
             tx.commit().am("test commit")?;
             Ok(n)
         })

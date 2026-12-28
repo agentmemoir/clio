@@ -149,18 +149,19 @@ pub(crate) fn not_found(subject_id: &str) -> AmError {
     )
 }
 
-/// Whether `spec` erases a slot as the bank its request names. A persona context
-/// names no subject, so an erasure takes that of the bank it was asked for even
-/// when nothing there names the subject, but not that of another bank.
+/// Whether `spec` erases a slot as the bank its request names. Persona rows
+/// and attribute values name no subject, so an erasure takes those of the bank it
+/// was asked for even when nothing there names the subject, but not those of
+/// another bank.
 pub(crate) fn names_request_bank(spec: &SubjectEraseSpec<'_>) -> bool {
     spec.slot
         .is_none_or(|denied| denied.request_bank == spec.bank_id)
 }
 
-/// The banks whose persona context the erasure of `spec` purges, sorted: every
-/// bank in `item_banks`, which hold an item under the slot, and the bank the
-/// request names. A bank with only a belief or a key row of the subject keeps its
-/// persona context, because that belongs to other subjects.
+/// The banks whose persona rows and attribute values the erasure of `spec`
+/// purges, sorted: every bank in `item_banks`, which hold an item under the slot,
+/// and the bank the request names. A bank with only a belief or a key row of the subject keeps its
+/// rows, because those belong to other subjects.
 pub(crate) fn persona_banks(spec: &SubjectEraseSpec<'_>, item_banks: Vec<String>) -> Vec<String> {
     if names_request_bank(spec) {
         return with_request_bank(item_banks, spec.bank_id);
