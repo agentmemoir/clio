@@ -23,7 +23,7 @@
 
 use super::*;
 use crate::backup_cli_fixtures::{Scratch, archive_with_manifest, key_store_path, populated_store};
-use crate::backup_cli_fixtures_handmade::hand_built_archive;
+use crate::backup_cli_fixtures_handmade::{hand_built_archive, running_as_root};
 use crate::cli_args::{self, FlagSpec};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -310,4 +310,86 @@ fn a_salt_that_changes_after_the_plan_refuses_the_pre_restore_snapshot() {
         error.message()
     );
     assert_eq!(archives(&scratch), before, "no snapshot is written");
+}
+
+/// Take every permission off the journal, so no later step can read it.
+#[cfg(unix)]
+fn block_journal(scratch: &Scratch) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(
+        scratch.join(clio_config::ERASURE_JOURNAL_FILE_NAME),
+        std::fs::Permissions::from_mode(0o000),
+    )
+    .expect("make the journal unreadable");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_journal_that_cannot_be_read_stops_the_plan_as_a_runtime_failure() {
+    if running_as_root() {
+        return;
+    }
+    let scratch = Scratch::new("restore-plan-journal-unreadable");
+    let id = crate::backup_cli_fixtures::snapshot(&scratch, 1);
+    block_journal(&scratch);
+
+    let Err(error) = plan_in(&scratch, &[&id]).0 else {
+        panic!("a journal that cannot be read must stop the plan");
+    };
+
+    assert_eq!(error.exit_code(), ExitCode::from(1), "{}", error.message());
+}
+
+/// The plan read the journal, so only the check under the lock meets the fault.
+#[cfg(unix)]
+#[test]
+fn a_journal_that_turns_unreadable_after_the_plan_replaces_nothing() {
+    use std::os::unix::fs::MetadataExt;
+    if running_as_root() {
+        return;
+    }
+    let scratch = Scratch::new("restore-place-journal-unreadable");
+    let id = crate::backup_cli_fixtures::snapshot(&scratch, 1);
+    let store = scratch.join("clio.db");
+    // A restore puts a new file at the store's path, so the same content is not
+    // enough to show that nothing was replaced.
+    let inode = |path: &Path| std::fs::metadata(path).expect("inspect the store").ino();
+    let before = inode(&store);
+    let plan = plan_in(&scratch, &[&id]).0.expect("the archive plans");
+    block_journal(&scratch);
+
+    let Err(error) = place(plan) else {
+        panic!("a journal that cannot be read must stop the placement");
+    };
+
+    assert_eq!(error.exit_code(), ExitCode::from(1), "{}", error.message());
+    assert!(
+        error.message().contains("authority check could not run"),
+        "{}",
+        error.message()
+    );
+    assert_eq!(inode(&store), before, "the live store stays in place");
+}
+
+#[test]
+fn a_dry_run_reports_the_plan_and_replaces_nothing() {
+    let scratch = Scratch::new("restore-plan-dry-run");
+    let id = crate::backup_cli_fixtures::snapshot(&scratch, 2);
+    let store = scratch.join("clio.db");
+    let bytes = std::fs::read(&store).expect("read the target");
+    let taken = archives(&scratch);
+
+    let report = planned(plan_in(&scratch, &[&id]).0.expect("the archive plans"));
+
+    assert!(report.dry_run);
+    assert_eq!(report.result, RESULT_PLANNED);
+    assert_eq!(report.snapshot_id, id);
+    assert_eq!(report.counts_before.items, 2);
+    let incoming = report.counts_incoming.expect("the archive's counts");
+    assert_eq!(incoming.items, 2);
+    assert_eq!(report.counts_after, None, "nothing was placed to count");
+    assert!(report.key_restored, "the archive carries its key store");
+    assert_eq!(report.key_replaced, None, "no key store was swapped");
+    assert_eq!(archives(&scratch), taken, "no snapshot is written");
+    assert_eq!(std::fs::read(&store).expect("read the target"), bytes);
 }

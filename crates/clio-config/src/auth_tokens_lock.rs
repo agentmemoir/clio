@@ -84,8 +84,8 @@ impl ExclusiveHold {
     ///
     /// # Errors
     /// [`ErrorCode::Internal`] when the lock file cannot be opened or locked,
-    /// [`ErrorCode::InvalidArgument`] when the wait runs out — the same code
-    /// the item store uses to refuse an exclusive hold it cannot take.
+    /// [`ErrorCode::InvalidArgument`], marked as a refusal, when the wait runs
+    /// out — as the item store refuses an exclusive hold it cannot take.
     pub fn acquire(store: &Path) -> Result<Self, AmError> {
         Self::acquire_with_wait(store, LOCK_WAIT)
     }
@@ -216,7 +216,7 @@ fn try_bounded(
             Err(std::fs::TryLockError::WouldBlock) => {}
         }
         if Instant::now() >= deadline {
-            return Err(AmError::new(
+            return Err(AmError::refusal(
                 ErrorCode::InvalidArgument,
                 format!(
                     "refusing to write the {subject} at {} while another writer holds it: the \

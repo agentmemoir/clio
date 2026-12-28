@@ -165,3 +165,14 @@ fn concurrent_callers_have_one_winner() {
         assert_eq!(kept, winners[0], "{tag}: the winner's file is kept");
     }
 }
+
+#[test]
+fn a_held_directory_is_a_refusal() {
+    let dir = TempDir::new("place-new-held-directory");
+    let path = dir.join("final");
+    let _held = hold_directory_names(&path).expect("the first run takes the hold");
+
+    let err = hold_directory_names(&path).expect_err("the second run waits, then refuses");
+
+    assert!(err.is_refusal(), "a held lock is a refusal: {err}");
+}

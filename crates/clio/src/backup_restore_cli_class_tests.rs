@@ -11,6 +11,7 @@
 //! - The held key store and the held journal lock
 //! - The journal lock file that cannot be opened, the restore intent that
 //!   cannot be written, and the deployment salt that cannot be read
+//! - The erasure journal that cannot be read, against the damaged one
 //!
 //! ## Does not own
 //! - The Postgres half (see `backup_restore_postgres_refusal_tests`)
@@ -101,6 +102,44 @@ fn a_restore_intent_that_cannot_be_written_is_a_runtime_failure() {
     let err = stopped_restore(&scratch, &id, 1);
 
     assert!(err.contains("restore event write failed"), "{err}");
+}
+
+/// A host that cannot read its journal does not know what the journal says.
+#[cfg(unix)]
+#[test]
+fn an_erasure_journal_that_cannot_be_read_is_a_runtime_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    if crate::backup_cli_fixtures_handmade::running_as_root() {
+        return;
+    }
+    let scratch = Scratch::new("restore-class-journal-read");
+    let id = snapshot(&scratch, 1);
+    let journal = scratch.join(clio_config::ERASURE_JOURNAL_FILE_NAME);
+    std::fs::set_permissions(&journal, std::fs::Permissions::from_mode(0o000))
+        .expect("make the journal unreadable");
+
+    let err = stopped_restore(&scratch, &id, 1);
+
+    assert!(
+        err.contains("the erasure journal could not be read"),
+        "{err}"
+    );
+    assert!(!err.contains("damaged"), "{err}");
+}
+
+#[test]
+fn a_damaged_erasure_journal_is_a_refusal() {
+    let scratch = Scratch::new("restore-class-journal-damaged");
+    let id = snapshot(&scratch, 1);
+    std::fs::write(
+        scratch.join(clio_config::ERASURE_JOURNAL_FILE_NAME),
+        b"not a journal",
+    )
+    .expect("damage the journal");
+
+    let err = stopped_restore(&scratch, &id, 2);
+
+    assert!(err.contains("the erasure journal is damaged"), "{err}");
 }
 
 /// A host that cannot read its own salt says nothing about the archive.

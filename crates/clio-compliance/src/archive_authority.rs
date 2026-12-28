@@ -107,6 +107,9 @@ pub enum AuthorityRefusal {
     CurrentMissing,
     /// The live journal is damaged.
     CurrentDamaged,
+    /// The file system could not read a journal, so its content is unknown. This
+    /// is a failure of the host, not a refusal of the archive.
+    JournalUnreadable(std::io::ErrorKind),
     /// No authority was presented with the archive.
     PresentedMissing,
     /// The presented authority is damaged.
@@ -141,6 +144,7 @@ impl AuthorityRefusal {
             Self::CurrentDamaged | Self::PresentedDamaged | Self::UnknownMember => {
                 ErrorCode::ConfigCorrupt
             }
+            Self::JournalUnreadable(_) => ErrorCode::Internal,
             Self::PresentedOtherDeployment
             | Self::PresentedOlderGeneration
             | Self::PresentedNewerGeneration
@@ -156,6 +160,9 @@ impl AuthorityRefusal {
 impl std::fmt::Display for AuthorityRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::JournalUnreadable(kind) => {
+                return write!(f, "the erasure journal could not be read: {kind}");
+            }
             Self::CurrentMissing => "the erasure journal is missing",
             Self::CurrentDamaged => "the erasure journal is damaged",
             Self::PresentedMissing => "no authority was presented with the archive",
@@ -213,10 +220,14 @@ pub fn check_archive_authority(
         JournalState::Current(journal) => journal,
         JournalState::Missing => return Err(AuthorityRefusal::CurrentMissing),
         JournalState::Damaged => return Err(AuthorityRefusal::CurrentDamaged),
+        JournalState::Unreadable(kind) => return Err(AuthorityRefusal::JournalUnreadable(*kind)),
     };
     let presented = match presented {
         Some(JournalState::Current(journal)) => journal,
         Some(JournalState::Damaged) => return Err(AuthorityRefusal::PresentedDamaged),
+        Some(JournalState::Unreadable(kind)) => {
+            return Err(AuthorityRefusal::JournalUnreadable(*kind));
+        }
         None | Some(JournalState::Missing) => return Err(AuthorityRefusal::PresentedMissing),
     };
     if presented.deployment_id != current.deployment_id {
