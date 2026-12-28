@@ -5,9 +5,10 @@ Every byte count, digest, and token count is recomputed here from the committed
 pack, so a moved pack, a changed canonicalizer, or a stale row fails. The live
 test re-runs the recorder against a built binary inside a temporary directory, so
 the checks are never satisfied by re-reading what the recorder already wrote.
-That live comparison is skipped, naming the catalog drift, once the live ``all``
-row's ``catalog_hash`` leaves the recorded one: the record is frozen, so later
-measurements belong in a separate record file.
+That live comparison is made against the newest record. It fails, naming the
+catalog drift and the command that records a new dated record, once the live
+``all`` row's ``catalog_hash`` leaves that record's. The frozen record is never
+rewritten, so later measurements belong in a new dated folder beside it.
 """
 
 import copy
@@ -31,6 +32,7 @@ import offline_tokenizer
 RECORDER = HERE / "preset_rows.py"
 PRESETS_DIR = HERE / "presets"
 RECORD = PRESETS_DIR / "frozen-v1.json"
+DATED_RECORD_NAME = "record.json"
 PACKS = PRESETS_DIR / "packs"
 REPO_ROOT = HERE.parents[1]
 
@@ -112,20 +114,32 @@ def catalog_hashes(rows):
     return {row["preset"]: row["catalog_hash"] for row in rows}
 
 
-def catalog_drift_reason(record, live):
-    """Return why a live export cannot be compared with ``record``, or None."""
+def newest_record():
+    """Return the record measured last: the frozen one or a later dated folder's."""
+    candidates = [RECORD, *sorted(PRESETS_DIR.glob(f"*/{DATED_RECORD_NAME}"))]
+    return max(
+        candidates, key=lambda path: (load_record(path)["rows"][0]["date"], str(path))
+    )
+
+
+def catalog_drift_reason(record, live, record_path):
+    """Return why the live catalog moved from ``record``, or None when it did not."""
     live_hash = catalog_hashes(live["rows"])[FULL_PRESET]
     recorded_hash = catalog_hashes(record["rows"])[FULL_PRESET]
     if live_hash == recorded_hash:
         return None
+    shown = Path(record_path).relative_to(REPO_ROOT).as_posix()
     return (
-        "the catalog moved since the measurement: the live 'all' row carries "
-        f"{live_hash}, the recorded 'all' row carries {recorded_hash}; later "
-        "measurements belong in a separate record file"
+        f"the catalog moved since the newest record {shown}: the live 'all' row "
+        f"carries {live_hash}, the recorded 'all' row carries {recorded_hash}. "
+        "Record the live surface as a new dated record: python3 "
+        "benchmarks/mcp_token_budget/preset_rows.py --bin <clio binary> --out "
+        f"benchmarks/mcp_token_budget/presets/<YYYY-MM-DD>/{DATED_RECORD_NAME}, "
+        "then commit that folder. The frozen record is never rewritten."
     )
 
 
-def live_mismatches(record, live, live_packs):
+def live_mismatches(record, live, live_packs, record_packs):
     """Return one message per disagreement between a live export and ``record``."""
     failures = []
     if strip_dates(live["rows"]) != strip_dates(record["rows"]):
@@ -142,7 +156,7 @@ def live_mismatches(record, live, live_packs):
             failures.append(f"the live {key} disagrees with the record")
     for preset in EXPECTED_PRESETS:
         if (Path(live_packs) / f"{preset}.json").read_bytes() != (
-            PACKS / f"{preset}.json"
+            Path(record_packs) / f"{preset}.json"
         ).read_bytes():
             failures.append(f"{preset}: the live pack differs from the committed pack")
     return failures
@@ -256,11 +270,11 @@ class PresetSurfaceTests(unittest.TestCase):
                 "no clio binary to export with: set CLIO_BIN or build "
                 "target/release/clio to compare the live surface with the record"
             )
-        require_tokenizer(self)
         before = pack_digests()
+        newest = newest_record()
         with tempfile.TemporaryDirectory(prefix="clio-preset-live-") as tmp:
             box = Path(tmp)
-            out = box / "frozen-v1.json"
+            out = box / DATED_RECORD_NAME
             completed = subprocess.run(
                 [
                     sys.executable,
@@ -279,19 +293,37 @@ class PresetSurfaceTests(unittest.TestCase):
                 completed.returncode, 0, completed.stderr.decode("utf-8", "replace")
             )
             self.assertEqual(
-                sorted(path.name for path in box.iterdir()), ["frozen-v1.json", "packs"]
+                sorted(path.name for path in box.iterdir()),
+                ["packs", DATED_RECORD_NAME],
             )
             live = load_record(out)
-            committed = load_record()
-            reason = catalog_drift_reason(committed, live)
+            committed = load_record(newest)
+            reason = catalog_drift_reason(committed, live, newest)
             if reason is not None:
-                self.skipTest(reason)
-            self.assertEqual(live_mismatches(committed, live, box / "packs"), [])
+                self.fail(reason)
+            failures = live_mismatches(
+                committed, live, box / "packs", newest.parent / "packs"
+            )
+            self.assertEqual(failures, [])
             self.assertEqual(
                 sorted(path.name for path in (box / "packs").iterdir()),
                 sorted(f"{preset}.json" for preset in EXPECTED_PRESETS),
             )
         self.assertEqual(pack_digests(), before)
+
+
+class DriftReasonTests(unittest.TestCase):
+    def test_a_moved_catalog_names_how_to_record_a_new_one(self):
+        record = load_record()
+        self.assertIsNone(catalog_drift_reason(record, record, RECORD))
+        live = copy.deepcopy(record)
+        for row in live["rows"]:
+            if row["preset"] == FULL_PRESET:
+                row["catalog_hash"] = "fnv1a64:0000000000000000"
+        reason = catalog_drift_reason(record, live, RECORD)
+        self.assertIsNotNone(reason)
+        self.assertIn("preset_rows.py", reason)
+        self.assertIn(f"presets/<YYYY-MM-DD>/{DATED_RECORD_NAME}", reason)
 
 
 class RecomputationGuardTests(unittest.TestCase):
