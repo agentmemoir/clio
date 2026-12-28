@@ -122,7 +122,18 @@ The command writes one bundle file plus its completeness manifest, and refuses a
 
 A readable export is sealed to the recipient key, and only the holder of the matching secret key can open it. Open the delivered file outside Clio with that secret key and the recorded seal construction; the opened bundle is the file `import` consumes. `clio export` writes no plaintext copy and Clio holds no key that opens the seal.
 
-The command prints one line with the destination, the content mode, a `complete` flag, the entity count, and the start of the content hash. Check `complete=true` on that line before you deliver the bundle; the manifest behind it also carries the per-type counts and the full hash. An item derived from another subject's erased record has no stored content left, so the bundle leaves it out: the manifest names the omission with a count, and `complete` is `false`. The manifest hash covers the opened bundle, not the sealed file on disk: the durable custody row records the digest of the sealed bytes actually delivered, so check the delivered file against that recorded delivery digest and the opened bundle against the manifest hash.
+The command prints one line with the destination, the content mode, a `complete` flag, the entity count, and the start of the content hash. Check `complete=true` on that line before you deliver the bundle; the manifest behind it also carries the per-type counts and the full hash. An item derived from another subject's erased record has no stored content left, so the bundle leaves it out: the manifest names the omission with a count, and `complete` is `false`. The next paragraphs say what to do then. The manifest hash covers the opened bundle, not the sealed file on disk: the durable custody row records the digest of the sealed bytes actually delivered, so check the delivered file against that recorded delivery digest and the opened bundle against the manifest hash.
+
+When the line says `complete=false`, read the `omissions` list of the manifest. It holds one entry for each reason, in words. Add `--output json` to the export command to see the manifest. This entry names the items without content:
+
+```text
+2 derived items left out: an erasure purged their stored content
+```
+
+The number is how many items the bundle would hold if their content still existed. They belong to the subject of the export, or to the whole bank when you gave no `--subject`, and they were made from a record of another subject whose erasure removed the text. An item of the erased subject itself is not in this number.
+
+- When this is the only entry, the bundle holds everything Clio can still read. The content does not come back, so another export gives the same answer. Deliver the bundle, and record with the delivery that it leaves out this many items because an erasure removed their content.
+- When the list has other entries, settle those first. An entry about a filter goes away when you export without that filter, and an entry about a truncated history says that the bundle does not hold every row.
 
 Deliver the bundle through the custody route you recorded in Before you start, then declare the delivered copy at the destination the export printed, so the run records it:
 

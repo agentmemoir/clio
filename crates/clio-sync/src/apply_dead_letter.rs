@@ -34,6 +34,7 @@
 
 use crate::apply::apply_freshness::writer_stamp_epoch;
 use crate::apply::{ApplyEngine, ApplyOutcome};
+use crate::apply_history::purged_item;
 use crate::clock::now_utc;
 use crate::copy_owner::{copy_owner, opened_unnamed};
 use crate::protocol::{
@@ -123,7 +124,14 @@ fn open_row(
     } else {
         copy_owner(engine.sync, bank_id, m)?
     };
-    let erased = reason_code == REASON_ERASED_SUBJECT;
+    // A change that names an item whose content an erasure purged keeps none.
+    let mut purged = false;
+    if let Some(owner) = &owner {
+        for bank in [bank_id, m.bank.as_str()] {
+            purged = purged || purged_item(engine, bank, &owner.items)?.is_some();
+        }
+    }
+    let erased = purged || reason_code == REASON_ERASED_SUBJECT;
     // The store judges the stored form by itself, and a refused push holds no content.
     let unnamed = !refused_push && opened_unnamed(m, owner.as_ref());
     let row = SyncDeadLetterRow {
@@ -132,6 +140,9 @@ fn open_row(
         reason_code: reason_code.to_owned(),
         detail: if refused_push {
             bounded(detail)
+        } else if purged {
+            // The refusal's own text can quote the payload.
+            "content erased"
         } else {
             detail
         }

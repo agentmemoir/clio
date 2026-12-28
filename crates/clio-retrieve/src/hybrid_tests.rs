@@ -90,9 +90,10 @@ fn t06_hybrid_includes_lexical_only_exact_hit() {
 }
 
 #[test]
-fn unreadable_candidate_is_skipped_with_a_warning() {
-    // A candidate whose DEK is gone (or crypto-shredded) must not abort the
-    // query: it is skipped with a warning and the readable hits still return.
+fn an_erased_candidate_is_skipped_without_a_warning() {
+    // A candidate whose DEK was destroyed must not abort the query: it is left
+    // out and the readable hits still return. No readable text is missing, so
+    // the answer carries no warning about it.
     let (store, kms) = fx::store_and_kms();
     let mut readable = fx::item("A", "bank", "alpha readable");
     readable.subject_id = "subj-a".into();
@@ -114,7 +115,7 @@ fn unreadable_candidate_is_skipped_with_a_warning() {
         ids(&out)
     );
     assert!(
-        out.warnings.iter().any(|w| w.contains("unreadable")),
+        !out.warnings.iter().any(|w| w.contains("`B`")),
         "warnings: {:?}",
         out.warnings
     );

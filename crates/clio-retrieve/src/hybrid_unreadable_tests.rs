@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - The skippable-code table: each code that must drop a candidate, not abort
+//! - Items an erasure took, on both backends: dropped without a warning
 //! - The fail-closed half: a backend failure must still abort the query
 //!
 //! ## Does not own
@@ -22,7 +23,7 @@
 //!
 //! # Why every code is driven, not just one
 //!
-//! The shredded-DEK case in `hybrid_tests` covers `ErasedSubject`. When #17 added
+//! The erased case in `hybrid_tests` covers `ErasedSubject`. When #17 added
 //! `UnreadableContent` for the other damage shapes, this reader kept a
 //! hand-written two-code list and silently diverged from the write side, so those
 //! shapes aborted the whole query. Driving every skippable code here is what stops
@@ -34,12 +35,14 @@
 //! both backends in `clio-store`.
 
 use crate::fixtures_tests as fx;
+use crate::hybrid::HybridRetriever;
 use crate::types::RetrieveRequest;
 use clio_store::{
-    AssocEdgeRecord, AssocKind, ComplianceStore, HUB_DISTILL_EDGE_RELATIONSHIP, Store,
-    SubjectEraseSpec,
+    AssocEdgeRecord, AssocKind, ComplianceStore, HUB_DISTILL_EDGE_RELATIONSHIP, IndexStore,
+    ScopedSchema, Store, SubjectEraseSpec, lock_pg_test,
 };
 use clio_types::ErrorCode;
+use std::sync::Arc;
 
 fn request(bank: &str, query: &str) -> RetrieveRequest {
     RetrieveRequest::new(bank, query)
@@ -49,14 +52,11 @@ fn ids(out: &crate::types::RetrieveOutcome) -> Vec<String> {
     out.hits.iter().map(|h| h.hit.item_id.clone()).collect()
 }
 
-/// Every skippable content code drops the candidate and keeps the query alive.
+/// Every code of unreadable content that no erasure took drops the candidate and
+/// keeps the query alive.
 #[test]
 fn every_skippable_content_code_skips_the_candidate_with_a_warning() {
-    for code in [
-        ErrorCode::UnreadableContent,
-        ErrorCode::Forbidden,
-        ErrorCode::ErasedSubject,
-    ] {
+    for code in [ErrorCode::UnreadableContent, ErrorCode::Forbidden] {
         let (store, _kms) = fx::store_faulty_for("subj-b", code);
         let mut readable = fx::item("A", "bank", "alpha readable");
         readable.subject_id = "subj-a".into();
@@ -88,11 +88,13 @@ fn every_skippable_content_code_skips_the_candidate_with_a_warning() {
     }
 }
 
-/// A derived item an erasure purged has no content left to read, so a query whose
-/// window reaches its row leaves it out without a warning about damage.
-#[test]
-fn a_purged_derived_item_is_left_out_without_a_warning() {
-    let store = fx::store();
+/// An item of an erased subject and a derived item its erasure purged have no
+/// content left to read, so a query whose window reaches their rows leaves them
+/// out without a warning about damage.
+fn erased_and_purged_items_are_left_out_without_a_warning<S>(store: &Arc<S>)
+where
+    S: Store + IndexStore + ComplianceStore + 'static,
+{
     for (id, subject) in [
         ("kept", "subj-a"),
         ("source", "subj-b"),
@@ -100,7 +102,8 @@ fn a_purged_derived_item_is_left_out_without_a_warning() {
     ] {
         let mut item = fx::item(id, "bank", "note");
         item.subject_id = subject.into();
-        fx::put_lexical(&store, &item, "note");
+        store.create_memory_item(&item, "agent").unwrap();
+        store.put_lexical_doc("bank", id, "note").unwrap();
     }
     store
         .put_assoc_edge(&AssocEdgeRecord {
@@ -130,13 +133,35 @@ fn a_purged_derived_item_is_left_out_without_a_warning() {
     let mut req = request("bank", "what happened this week");
     req.query_anchor = Some("2026-01-01T12:00:00Z".into());
     let (_, window) = crate::hybrid_legs::temporal_leg(store.as_ref(), &req, 10).unwrap();
-    assert!(window.contains(&"derived".to_owned()), "{window:?}");
+    for id in ["source", "derived"] {
+        assert!(window.contains(&id.to_owned()), "{window:?}");
+    }
 
-    let out = fx::retriever(&store).retrieve(&req).expect("retrieve");
+    let retriever = HybridRetriever::new(
+        Arc::clone(store) as Arc<dyn Store>,
+        Arc::clone(store) as Arc<dyn IndexStore>,
+    );
+    let out = retriever.retrieve(&req).expect("retrieve");
 
     assert_eq!(ids(&out), ["kept"]);
     let about = |id: &str| out.warnings.iter().any(|w| w.contains(&format!("`{id}`")));
-    assert!(!about("derived"), "{:?}", out.warnings);
+    assert!(!about("source") && !about("derived"), "{:?}", out.warnings);
+}
+
+#[test]
+fn sqlite_erased_and_purged_items_are_left_out_without_a_warning() {
+    erased_and_purged_items_are_left_out_without_a_warning(&fx::store());
+}
+
+#[test]
+fn postgres_erased_and_purged_items_are_left_out_without_a_warning() {
+    let Ok(url) = std::env::var("CLIO_DATABASE_URL") else {
+        eprintln!("skip the Postgres erased items: CLIO_DATABASE_URL is not set");
+        return;
+    };
+    let _guard = lock_pg_test();
+    let schema = ScopedSchema::new(&url);
+    erased_and_purged_items_are_left_out_without_a_warning(&Arc::new(schema.open()));
 }
 
 /// A backend failure is not skippable: the query must fail rather than answer from

@@ -102,6 +102,7 @@ pub use erase_sync_copies::{
 };
 mod erased_item_note;
 mod erased_row_guard;
+mod erased_subject_rows;
 mod erasure_denial;
 mod erasure_plan;
 mod feed_page;
@@ -281,7 +282,7 @@ pub use compliance_store::{
     BankScopeStore, ComplianceStore, ComplianceTombstoneView, SubjectBankSlot, SubjectEraseOutcome,
     SubjectEraseSpec,
 };
-pub use content_read_errors::{is_purged_content, is_unreadable_content};
+pub use content_read_errors::{is_erased_content, is_purged_content, is_unreadable_content};
 pub use continuous::ContinuousStore;
 pub use copy_inventory::{CopyInventoryRow, CopyInventoryStore};
 pub use dek::{CiphertextEnvelope, DekProvider, LocalDevKms, composite_row_id};

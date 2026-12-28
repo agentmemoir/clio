@@ -63,6 +63,10 @@ impl Planner<'_> {
         for opaque in &self.envelope.entities.opaque_items {
             let mut record = opaque_record(opaque, bank);
             record.id.clone_from(&opaque.id);
+            if self.item_erased(&record.id)? {
+                self.skip_erased("item", &record.id);
+                continue;
+            }
             if args.store.get_item_identity(bank, &record.id)?.is_some() {
                 if args.force {
                     self.overwrite += 1;
