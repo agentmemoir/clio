@@ -76,7 +76,7 @@ pub(crate) fn route(state: &McpState, name: &str, args: &Value) -> Option<Result
     if !enabled(state) {
         return Some(Err(unknown_tool(name)));
     }
-    Some(describe(state, args).map(|payload| structured_envelope(payload, false)))
+    Some(describe(state, args).map(|payload| structured_envelope(&payload, false)))
 }
 
 /// The single `name` field the published schema declares.

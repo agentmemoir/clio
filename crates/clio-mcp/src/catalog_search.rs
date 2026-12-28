@@ -126,8 +126,9 @@ pub(crate) fn enabled(state: &McpState) -> bool {
 /// The `tools/call` success envelope for one result page.
 ///
 /// Success is this function's own fact, never a field of the page.
+#[allow(clippy::needless_pass_by_value)] // the published helper owns the page it advertises
 pub(crate) fn envelope(result: Value) -> Value {
-    structured_envelope(result, false)
+    structured_envelope(&result, false)
 }
 
 /// Route one `tools/call` for this tool.

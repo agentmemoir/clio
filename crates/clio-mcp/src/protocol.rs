@@ -357,7 +357,7 @@ pub(crate) fn unknown_tool(name: &str) -> RpcError {
 pub(crate) fn tool_call_envelope(result: &Value, has_schema: bool) -> Value {
     let is_error = result.get("ok").and_then(Value::as_bool) != Some(true);
     if has_schema {
-        structured_envelope(result.clone(), is_error)
+        structured_envelope(result, is_error)
     } else {
         json!({
             "content": [{ "type": "text", "text": result.to_string() }],
@@ -368,7 +368,7 @@ pub(crate) fn tool_call_envelope(result: &Value, has_schema: bool) -> Value {
 
 /// The envelope of a tool with a declared output schema: the payload is
 /// `structuredContent` and, serialized, the text block.
-pub(crate) fn structured_envelope(payload: Value, is_error: bool) -> Value {
+pub(crate) fn structured_envelope(payload: &Value, is_error: bool) -> Value {
     json!({
         "content": [{ "type": "text", "text": payload.to_string() }],
         "isError": is_error,

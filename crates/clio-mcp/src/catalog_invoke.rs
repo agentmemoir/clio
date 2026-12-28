@@ -100,8 +100,9 @@ pub(crate) fn recursion_refusal(name: &str) -> Option<RpcError> {
 
 /// Answer a failure of ours as a `tools/call` result, shaped for `name`.
 ///
-/// The envelope is the same one a direct call builds: `name` decides whether
-/// the payload travels in `structuredContent` or in the text block.
+/// The envelope is the same one a direct call builds: the text block holds the
+/// serialized payload, and `name` decides whether it is also in
+/// `structuredContent`.
 fn refusal(name: &str, err: AmError) -> Value {
     let result = crate::write_tools::tool_result(Err(err));
     let has_schema = crate::schema_output_defs::output_schema(name).is_some();
