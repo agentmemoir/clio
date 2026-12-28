@@ -1,0 +1,1 @@
+`clio backup restore` stops with exit code 1 and replaces nothing when the erasure journal is missing or cannot be read at the moment it takes the pre-restore snapshot. The snapshot always records the erasure state it was made under, so a later restore can place it.

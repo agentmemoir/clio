@@ -373,6 +373,16 @@ pub(crate) fn authority_failure(error: &AmError) -> RestoreFailure {
     }
 }
 
+/// The failure of a pre-restore snapshot that finds no current erasure journal:
+/// no later restore could place an archive that records no authority.
+pub(crate) fn journal_not_current() -> AmError {
+    AmError::new(
+        ErrorCode::Internal,
+        "the erasure journal is missing or cannot be read, so the pre-restore snapshot cannot \
+         record the erasure state it was made under; nothing was replaced",
+    )
+}
+
 /// The condition an archive that could not be classified maps to.
 #[must_use]
 pub(crate) fn classify_failure(refusal: &ClassifyRefusal) -> RestoreFailure {

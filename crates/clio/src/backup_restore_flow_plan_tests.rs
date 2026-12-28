@@ -3,15 +3,18 @@
 //
 //! # Responsibility
 //!
-//! This module tests the restore plan's refusals at the `plan` boundary: the
-//! backup directory that cannot be read, and the key-size rule the manifest
-//! read enforces.
+//! This module tests what a restore plans, and what stops it at the `plan`
+//! boundary or between the plan and the placement: a backup directory or an
+//! erasure journal that cannot be read, a deployment salt that moved, and the
+//! key-size rule the manifest read enforces.
 //!
 //! ## Owns
 //! - The unreadable-backup-directory refusal assertion
 //! - The keyed and keyless plan round trips, and the reservation each one makes
 //! - The refusal for a keyed manifest whose key size is missing or zero, and
 //!   the proof that such a refusal touches nothing
+//! - The refusals for a journal or a salt that changes after the plan
+//! - The dry run, which reports the plan and replaces nothing
 //!
 //! ## Does not own
 //! - The key-size rule itself (see `clio-backup`'s manifest validation)
@@ -321,6 +324,28 @@ fn block_journal(scratch: &Scratch) {
         std::fs::Permissions::from_mode(0o000),
     )
     .expect("make the journal unreadable");
+}
+
+/// The journal goes after the plan read it, so only the snapshot step finds that
+/// there is no erasure state to record in the archive.
+#[test]
+fn a_journal_that_goes_after_the_plan_refuses_the_pre_restore_snapshot() {
+    let scratch = Scratch::new("restore-plan-journal-gone");
+    let id = crate::backup_cli_fixtures::snapshot(&scratch, 1);
+    let plan = plan_in(&scratch, &[&id]).0.expect("the archive plans");
+    let before = archives(&scratch);
+    std::fs::remove_file(scratch.join(clio_config::ERASURE_JOURNAL_FILE_NAME))
+        .expect("remove the journal");
+
+    let error = take_pre_restore(&plan).expect_err("a missing journal refuses the snapshot");
+
+    assert_eq!(error.exit_code(), ExitCode::from(1), "{}", error.message());
+    assert!(
+        error.message().contains("erasure journal"),
+        "{}",
+        error.message()
+    );
+    assert_eq!(archives(&scratch), before, "no snapshot is written");
 }
 
 #[cfg(unix)]
