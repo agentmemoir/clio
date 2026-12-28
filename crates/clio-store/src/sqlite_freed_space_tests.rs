@@ -69,19 +69,20 @@ fn replaced_and_deleted_content_leaves_no_bytes_in_the_file() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// The first keyed term of the document of `ITEM`.
+/// The one term that the lexical index holds, as the index stores it: the
+/// tokenizer of the table stems the keyed term too, so the text of the document
+/// can end in letters that the index lacks.
 fn term(store: &SqliteStore) -> String {
-    let text: String = store
+    store
         .with_conn(|conn| {
-            conn.query_row(
-                "SELECT content_text FROM items_fts WHERE item_id = ?1",
-                [ITEM],
-                |row| row.get(0),
+            conn.execute_batch(
+                "CREATE VIRTUAL TABLE temp.terms USING fts5vocab(main, items_fts, row)",
             )
-            .am("test term")
+            .am("test vocabulary")?;
+            conn.query_row("SELECT term FROM temp.terms", [], |row| row.get(0))
+                .am("test term")
         })
-        .expect("indexed text");
-    text.split(' ').next().expect("a term").to_owned()
+        .expect("indexed term")
 }
 
 /// How many segments of the lexical index hold `term`.
