@@ -349,52 +349,31 @@ pub(crate) fn unknown_tool(name: &str) -> RpcError {
 
 /// Build a `tools/call` result envelope.
 ///
-/// A tool with a declared output schema carries the payload once, in
-/// `structuredContent`; its `content` is a short status line. A tool with no
-/// declared output schema carries the serialized payload in `content` and no
-/// `structuredContent` key, because that key only means something when a
-/// schema describes its shape.
-///
-/// A client that reads only the text block of a schema-declaring result gets a
-/// status line (`ok`) on success, and the error code and message on failure.
-/// It does not get the payload.
-///
-/// The protocol recommendation for backwards compatibility is to also send the
-/// serialized payload as a JSON text block. This envelope omits that copy on
-/// purpose, so a payload is never sent twice. A content-only client gives up
-/// the result: it sees only the status line, or the error code and message.
+/// The one text block is always the serialized payload, so a client that passes
+/// only that block to its model receives the result. A tool with a declared
+/// output schema also carries the payload in `structuredContent`; a tool with
+/// none omits the key, because it only means something when a schema describes
+/// its shape.
 pub(crate) fn tool_call_envelope(result: &Value, has_schema: bool) -> Value {
     let is_error = result.get("ok").and_then(Value::as_bool) != Some(true);
     if has_schema {
-        let text = if is_error {
-            error_summary(result)
-        } else {
-            "ok".to_owned()
-        };
-        json!({
-            "content": [{ "type": "text", "text": text }],
-            "isError": is_error,
-            "structuredContent": result
-        })
+        structured_envelope(result, is_error)
     } else {
-        let text = serde_json::to_string(result).unwrap_or_else(|_| "{}".into());
         json!({
-            "content": [{ "type": "text", "text": text }],
+            "content": [{ "type": "text", "text": result.to_string() }],
             "isError": is_error
         })
     }
 }
 
-/// A short error line built from the error fields the payload actually holds.
-fn error_summary(result: &Value) -> String {
-    let code = result.get("code").and_then(Value::as_str);
-    let message = result.get("message").and_then(Value::as_str);
-    match (code, message) {
-        (Some(code), Some(message)) => format!("error: {code}: {message}"),
-        (Some(code), None) => format!("error: {code}"),
-        (None, Some(message)) => format!("error: {message}"),
-        (None, None) => "error".to_owned(),
-    }
+/// The envelope of a tool with a declared output schema: the payload is
+/// `structuredContent` and, serialized, the text block.
+pub(crate) fn structured_envelope(payload: &Value, is_error: bool) -> Value {
+    json!({
+        "content": [{ "type": "text", "text": payload.to_string() }],
+        "isError": is_error,
+        "structuredContent": payload
+    })
 }
 
 /// Map an co-activation handoff failure to the `-32001` RPC error.

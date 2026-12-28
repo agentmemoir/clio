@@ -27,10 +27,10 @@
 //!
 //! Keep this module focused on describing one catalog tool.
 
-use crate::protocol::{RpcError, invalid_params, unknown_tool};
+use crate::protocol::{RpcError, invalid_params, structured_envelope, unknown_tool};
 use crate::runtime::McpState;
 use crate::schema::catalog_def;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// The discovery tool that returns one catalog definition.
 pub(crate) const TOOL_DESCRIBE: &str = "tool_describe";
@@ -76,13 +76,7 @@ pub(crate) fn route(state: &McpState, name: &str, args: &Value) -> Option<Result
     if !enabled(state) {
         return Some(Err(unknown_tool(name)));
     }
-    Some(describe(state, args).map(|payload| {
-        json!({
-            "content": [{ "type": "text", "text": "ok" }],
-            "isError": false,
-            "structuredContent": payload
-        })
-    }))
+    Some(describe(state, args).map(|payload| structured_envelope(&payload, false)))
 }
 
 /// The single `name` field the published schema declares.

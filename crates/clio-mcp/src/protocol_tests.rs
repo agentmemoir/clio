@@ -105,61 +105,32 @@ fn tools_call_success_wraps_result() {
     assert_eq!(res["result"]["isError"], json!(false));
     let payload = &res["result"]["structuredContent"];
     assert_eq!(payload["ok"], json!(true));
-    let text = res["result"]["content"][0]["text"].as_str().expect("text");
-    assert_eq!(text, "ok");
-    let serialized_payload = serde_json::to_string(payload).expect("payload JSON");
-    let raw = serde_json::to_string(&res).expect("response JSON");
-    assert_eq!(
-        raw.matches(&serialized_payload).count(),
-        1,
-        "payload must appear exactly once: {raw}"
-    );
 }
 
+/// A client that passes only the text block to its model still gets the result,
+/// on success and on failure.
 #[test]
-fn schema_envelope_summarizes_status_and_carries_payload_once() {
-    let payload = json!({"ok": true, "marker": "payload-once-8f3a", "items": [1, 2, 3]});
-    let envelope = tool_call_envelope(&payload, true);
-    assert_eq!(envelope["structuredContent"], payload);
-    assert_eq!(envelope["content"][0]["text"], json!("ok"));
-    assert_eq!(envelope["isError"], json!(false));
-    let serialized_payload = serde_json::to_string(&payload).expect("payload JSON");
-    let raw = serde_json::to_string(&envelope).expect("envelope JSON");
-    assert_eq!(
-        raw.matches(&serialized_payload).count(),
-        1,
-        "payload must appear exactly once: {raw}"
-    );
-}
-
-#[test]
-fn schema_envelope_success_text_is_status_only() {
-    let payload = json!({"ok": true, "marker": "success-text-6d41", "items": [7, 8]});
-    let envelope = tool_call_envelope(&payload, true);
-    let text = envelope["content"][0]["text"].as_str().expect("text");
-    assert_eq!(text, "ok");
-    assert!(
-        !text.contains("success-text-6d41"),
-        "text must not carry the payload: {text}"
-    );
-}
-
-#[test]
-fn schema_envelope_error_text_is_code_and_message_only() {
-    let payload = json!({
-        "ok": false,
-        "code": "invalid_argument",
-        "message": "bad value",
-        "detail": "error-payload-3e59"
-    });
-    let envelope = tool_call_envelope(&payload, true);
-    assert_eq!(envelope["isError"], json!(true));
-    let text = envelope["content"][0]["text"].as_str().expect("text");
-    assert_eq!(text, "error: invalid_argument: bad value");
-    assert!(
-        !text.contains("error-payload-3e59"),
-        "text must not carry the payload: {text}"
-    );
+fn a_schema_tool_text_block_is_the_serialized_structured_content() {
+    let (h, _) = handler();
+    for (name, arguments, is_error) in [
+        ("ranking_env_get", json!({}), false),
+        (
+            "store",
+            json!({"item": {"id": "x"}, "epistemic_kind": "fact"}),
+            true,
+        ),
+    ] {
+        let res = h
+            .handle_message(&json!({
+                "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                "params": {"name": name, "arguments": arguments}
+            }))
+            .expect("response");
+        assert_eq!(res["result"]["isError"], json!(is_error), "{res}");
+        let text = res["result"]["content"][0]["text"].as_str().expect("text");
+        let parsed: Value = serde_json::from_str(text).expect("text is JSON");
+        assert_eq!(parsed, res["result"]["structuredContent"]);
+    }
 }
 
 #[test]
@@ -177,23 +148,6 @@ fn no_schema_envelope_keeps_payload_in_content_only() {
 }
 
 #[test]
-fn error_summary_drops_missing_parts() {
-    assert_eq!(
-        error_summary(&json!({"ok": false, "code": "invalid_argument", "message": "bad"})),
-        "error: invalid_argument: bad"
-    );
-    assert_eq!(
-        error_summary(&json!({"ok": false, "code": "invalid_argument"})),
-        "error: invalid_argument"
-    );
-    assert_eq!(
-        error_summary(&json!({"ok": false, "message": "bad"})),
-        "error: bad"
-    );
-    assert_eq!(error_summary(&json!({"ok": false})), "error");
-}
-
-#[test]
 fn t05_gated_reject_maps_to_tool_error_result() {
     let (h, _) = handler();
     let res = h.handle_message(&json!({
@@ -204,17 +158,6 @@ fn t05_gated_reject_maps_to_tool_error_result() {
     let structured = &res["result"]["structuredContent"];
     assert_eq!(structured["ok"], json!(false));
     assert_eq!(structured["code"], json!("invalid_argument"));
-    let text = res["result"]["content"][0]["text"].as_str().expect("text");
-    let expected = format!(
-        "error: {}: {}",
-        structured["code"].as_str().expect("code"),
-        structured["message"].as_str().expect("message")
-    );
-    assert_eq!(text, expected);
-    assert!(
-        !text.contains('{'),
-        "text must not carry the payload: {text}"
-    );
 }
 
 #[test]
@@ -404,8 +347,6 @@ fn new_tools_round_trip_over_tools_call() {
             json!(true),
             "{name}: {res}"
         );
-        let text = res["result"]["content"][0]["text"].as_str().expect("text");
-        assert_eq!(text, "ok", "{name}: {res}");
     }
     // `summarize` is bound but needs a configured extraction provider; without
     // one the envelope still round-trips and fails closed with a typed code.

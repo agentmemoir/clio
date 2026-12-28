@@ -5,78 +5,78 @@
     "package": "tiktoken",
     "encoding": "cl100k_base",
     "version": "0.14.0",
-    "interpreter": "CPython 3.12.14"
+    "interpreter": "CPython 3.12.16"
   },
   "rows": [
     {
       "row": "session.before.bytes",
-      "value": 1904,
+      "value": 1691,
       "unit": "bytes",
       "label": "Measured",
-      "input_sha256": "6d63f39a42719f50e64a9145180f0d04a011961ada3d0dc2f886f1d76215961d"
+      "input_sha256": "b9627ada23b1f2d38aeaf49541960dffe34895fbc1a924d68887d598c624dae0"
     },
     {
       "row": "call.before.bytes",
-      "value": 1740,
+      "value": 995,
       "unit": "bytes",
       "label": "Measured",
-      "input_sha256": "3ea3b5cf1b5e04904de332c2ba86b7f0f89f0882605c9984373d7c6f9824767a"
+      "input_sha256": "4e7d7952951e2a40101b27ed48f070209f6f469704039c9b51417bdb78fb891d"
     },
     {
       "row": "call.before.payload_copies",
-      "value": 2,
-      "unit": "count",
-      "label": "Measured",
-      "input_sha256": "3ea3b5cf1b5e04904de332c2ba86b7f0f89f0882605c9984373d7c6f9824767a"
-    },
-    {
-      "row": "session.before.tokens",
-      "value": 629,
-      "unit": "tokens",
-      "label": "Measured",
-      "input_sha256": "6d63f39a42719f50e64a9145180f0d04a011961ada3d0dc2f886f1d76215961d"
-    },
-    {
-      "row": "session.after.bytes",
-      "value": 1050,
-      "unit": "bytes",
-      "label": "Measured",
-      "input_sha256": "55dc2c6db9cc1a381e7103ad65b838c0b6f26647cf95537a514af28de76799a9"
-    },
-    {
-      "row": "call.after.bytes",
-      "value": 886,
-      "unit": "bytes",
-      "label": "Measured",
-      "input_sha256": "abd4aebcfb235c272d0a1d99d69615c95907c081cb0fb2b4268633be6a3ffb1c"
-    },
-    {
-      "row": "call.after.payload_copies",
       "value": 1,
       "unit": "count",
       "label": "Measured",
-      "input_sha256": "abd4aebcfb235c272d0a1d99d69615c95907c081cb0fb2b4268633be6a3ffb1c"
+      "input_sha256": "4e7d7952951e2a40101b27ed48f070209f6f469704039c9b51417bdb78fb891d"
+    },
+    {
+      "row": "session.before.tokens",
+      "value": 495,
+      "unit": "tokens",
+      "label": "Measured",
+      "input_sha256": "b9627ada23b1f2d38aeaf49541960dffe34895fbc1a924d68887d598c624dae0"
+    },
+    {
+      "row": "session.after.bytes",
+      "value": 2545,
+      "unit": "bytes",
+      "label": "Measured",
+      "input_sha256": "e88030cfb7eecd939b7a0f7c0bf8add04cfb8f8edc21dfe058aacd18f2ac0a4e"
+    },
+    {
+      "row": "call.after.bytes",
+      "value": 1849,
+      "unit": "bytes",
+      "label": "Measured",
+      "input_sha256": "a2432bb8918c5690e370db97f576a7a599579139b34e681fc66fdb0a21d1398e"
+    },
+    {
+      "row": "call.after.payload_copies",
+      "value": 2,
+      "unit": "count",
+      "label": "Measured",
+      "input_sha256": "a2432bb8918c5690e370db97f576a7a599579139b34e681fc66fdb0a21d1398e"
     },
     {
       "row": "session.after.tokens",
-      "value": 354,
+      "value": 770,
       "unit": "tokens",
       "label": "Measured",
-      "input_sha256": "55dc2c6db9cc1a381e7103ad65b838c0b6f26647cf95537a514af28de76799a9"
+      "input_sha256": "e88030cfb7eecd939b7a0f7c0bf8add04cfb8f8edc21dfe058aacd18f2ac0a4e"
     },
     {
       "row": "session.delta.bytes",
-      "value": -854,
+      "value": 854,
       "unit": "bytes",
       "label": "Measured",
-      "input_sha256": "cd72709fe7d2e32dc5549e8e8c4f489782020e0835d71fbe3b16670eb861e292"
+      "input_sha256": "6207917270e2459fcbe14973f0cdd6203c881d982653b256f2905c06260a0e39"
     },
     {
       "row": "session.delta.tokens",
-      "value": -275,
+      "value": 275,
       "unit": "tokens",
       "label": "Measured",
-      "input_sha256": "cd72709fe7d2e32dc5549e8e8c4f489782020e0835d71fbe3b16670eb861e292"
+      "input_sha256": "6207917270e2459fcbe14973f0cdd6203c881d982653b256f2905c06260a0e39"
     }
   ]
 }

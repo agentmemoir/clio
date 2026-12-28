@@ -24,7 +24,7 @@
 //!
 //! Keep this module focused on one search request and its page.
 
-use crate::protocol::{RpcError, invalid_params, unknown_tool};
+use crate::protocol::{RpcError, invalid_params, structured_envelope, unknown_tool};
 use crate::runtime::McpState;
 use crate::schema::catalog_defs;
 use crate::schema_defs::ToolDef;
@@ -125,16 +125,10 @@ pub(crate) fn enabled(state: &McpState) -> bool {
 
 /// The `tools/call` success envelope for one result page.
 ///
-/// The tool declares an output schema, so the page travels once in
-/// `structuredContent` and `content` carries the short status line. Success is
-/// this function's own fact, never a field of the page.
+/// Success is this function's own fact, never a field of the page.
 #[allow(clippy::needless_pass_by_value)] // the published helper owns the page it advertises
 pub(crate) fn envelope(result: Value) -> Value {
-    json!({
-        "content": [{ "type": "text", "text": "ok" }],
-        "isError": false,
-        "structuredContent": result,
-    })
+    structured_envelope(&result, false)
 }
 
 /// Route one `tools/call` for this tool.
