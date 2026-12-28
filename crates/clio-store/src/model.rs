@@ -348,7 +348,8 @@ pub struct IndexJob {
 pub struct IndexCoverage {
     /// Scope filter (`None` = whole store).
     pub bank_id: Option<String>,
-    /// Open, non-discarded items carrying indexable dual content.
+    /// Open, non-discarded items with stored content. A derived item whose content
+    /// an erasure purged is not counted: it has nothing to index.
     pub indexable_items: u64,
     /// Dense vector rows.
     pub dense_rows: u64,

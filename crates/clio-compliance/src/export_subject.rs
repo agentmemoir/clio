@@ -42,7 +42,7 @@ use crate::export_mask::{
     mask_assoc_edges, mask_beliefs, mask_failures, mask_item, mask_preference, mask_stable,
     mask_tasks, mask_triples,
 };
-use clio_store::{InspectValidity, ItemInspectFilter, ItemInspectRow};
+use clio_store::{InspectValidity, ItemInspectFilter, ItemInspectRow, is_purged_content};
 use clio_types::{AmError, ErrorCode, ItemKind};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -75,10 +75,11 @@ pub(crate) fn build_payload(args: &ExportArgs<'_>, bank: &str) -> Result<ExportP
 /// The whole-bank bundle: every collected entity plus its completeness manifest.
 fn build_bank_payload(args: &ExportArgs<'_>, bank: &str) -> Result<ExportPayload, AmError> {
     let mut entities = ExportEntities::default();
-    let emitted = collect_items(args, bank, None, &mut entities)?;
+    let (emitted, purged) = collect_items(args, bank, None, &mut entities)?;
     let (truncation, assoc_edges_dropped) =
         collect_bank_entities(args, bank, &emitted, &mut entities)?;
-    let manifest = build_manifest(args, bank, &entities, truncation, assoc_edges_dropped);
+    let (complete, omissions) = completeness(&args.filter, truncation, assoc_edges_dropped, purged);
+    let manifest = build_manifest(args, bank, &entities, complete, omissions);
     let envelope = BundleEnvelope {
         format: BUNDLE_FORMAT.to_owned(),
         format_version: BUNDLE_FORMAT_VERSION,
@@ -95,7 +96,8 @@ fn build_bank_payload(args: &ExportArgs<'_>, bank: &str) -> Result<ExportPayload
 }
 
 /// Page through the inspector and collect items in the requested content mode,
-/// returning the ids of the items actually emitted. With `subject` set, only
+/// returning the ids of the items actually emitted and the number of purged items
+/// left out. With `subject` set, only
 /// the subject's own items are collected, so the selection stays subject-scoped
 /// under the same narrowing filters.
 pub(crate) fn collect_items(
@@ -103,7 +105,7 @@ pub(crate) fn collect_items(
     bank: &str,
     subject: Option<&BTreeSet<String>>,
     entities: &mut ExportEntities,
-) -> Result<BTreeSet<String>, AmError> {
+) -> Result<(BTreeSet<String>, usize), AmError> {
     let mut filter = ItemInspectFilter::new(bank);
     filter.category = args
         .filter
@@ -118,6 +120,7 @@ pub(crate) fn collect_items(
     filter.limit = PAGE;
     let total = args.store.count_items(&filter)?;
     let mut emitted = BTreeSet::new();
+    let mut purged = 0;
     let mut offset = 0;
     while offset < total {
         filter.offset = offset;
@@ -130,29 +133,28 @@ pub(crate) fn collect_items(
             if row.archived && !args.filter.include_archived {
                 continue;
             }
-            match args.content_mode {
-                ExportContentMode::DsarPlaintext => {
-                    match args.store.get_memory_item(bank, &row.item_id) {
-                        Ok(Some(item)) => {
-                            emitted.insert(row.item_id.clone());
-                            entities.items.push(mask_item(item));
-                        }
-                        Ok(None) => return Err(vanished(&row.item_id)),
-                        Err(err) if is_shredded(&err) => {}
-                        Err(err) => return Err(err),
-                    }
+            let item = match args.store.get_memory_item(bank, &row.item_id) {
+                Ok(Some(item)) => item,
+                Ok(None) => return Err(vanished(&row.item_id)),
+                Err(err) if is_shredded(&err) => continue,
+                Err(err) if is_purged_content(args.store, bank, &row.item_id, &err)? => {
+                    purged += 1;
+                    continue;
                 }
+                Err(err) => return Err(err),
+            };
+            match args.content_mode {
+                ExportContentMode::DsarPlaintext => entities.items.push(mask_item(item)),
                 ExportContentMode::CiphertextBackup => {
-                    if let Some(opaque) = opaque_item(args, bank, &row)? {
-                        emitted.insert(opaque.id.clone());
-                        entities.opaque_items.push(opaque);
-                    }
+                    let opaque = opaque_item(args, bank, &row, item.subject_id)?;
+                    entities.opaque_items.push(opaque);
                 }
             }
+            emitted.insert(row.item_id);
         }
         offset += PAGE;
     }
-    Ok(emitted)
+    Ok((emitted, purged))
 }
 
 /// Compliance-shredded rows (subject DEK destroyed) are skipped: their content
@@ -171,20 +173,14 @@ fn vanished(id: &str) -> AmError {
 /// Build one opaque row from inspect metadata plus raw at-rest ciphertext.
 ///
 /// Metadata stays complete the content body is the at-rest ciphertext
-/// with no DEK material. `get_memory_item` supplies only the subject id; its
-/// decrypted content halves are discarded. Returns `Ok(None)` for a
-/// compliance-shredded row: erased content must not reappear in a bundle.
+/// with no DEK material. The item read supplies only the subject id; its
+/// decrypted content halves are discarded.
 fn opaque_item(
     args: &ExportArgs<'_>,
     bank: &str,
     row: &ItemInspectRow,
-) -> Result<Option<OpaqueItem>, AmError> {
-    let meta = match args.store.get_memory_item(bank, &row.item_id) {
-        Ok(Some(meta)) => meta,
-        Ok(None) => return Err(vanished(&row.item_id)),
-        Err(err) if is_shredded(&err) => return Ok(None),
-        Err(err) => return Err(err),
-    };
+    subject_id: String,
+) -> Result<OpaqueItem, AmError> {
     let content_cipher = args
         .store
         .inspect_content_ciphertext(bank, &row.item_id)?
@@ -194,9 +190,9 @@ fn opaque_item(
                 format!("export: no content ciphertext for item `{}`", row.item_id),
             )
         })?;
-    Ok(Some(OpaqueItem {
+    Ok(OpaqueItem {
         id: row.item_id.clone(),
-        subject_id: meta.subject_id,
+        subject_id,
         kind: row.kind.clone(),
         category: row.category.clone(),
         episodic_type: row.episodic_type.clone(),
@@ -212,7 +208,7 @@ fn opaque_item(
         created_at: row.created_at.clone(),
         updated_at: row.updated_at.clone(),
         content_cipher,
-    }))
+    })
 }
 
 /// Collect the bank-wide entities. The knowledge graph follows the exported
@@ -298,10 +294,9 @@ fn build_manifest(
     args: &ExportArgs<'_>,
     bank: &str,
     entities: &ExportEntities,
-    truncation: Truncation,
-    assoc_edges_dropped: usize,
+    complete: bool,
+    omissions: Vec<String>,
 ) -> CompletenessManifest {
-    let (complete, omissions) = completeness(&args.filter, truncation, assoc_edges_dropped);
     CompletenessManifest {
         format_version: BUNDLE_FORMAT_VERSION,
         content_mode: args.content_mode,
@@ -369,6 +364,10 @@ pub(crate) fn counts_by_category(
 #[cfg(test)]
 #[path = "export_subject_scenarios_tests.rs"]
 pub(crate) mod export_subject_scenarios_tests;
+
+#[cfg(test)]
+#[path = "export_subject_purged_tests.rs"]
+mod export_subject_purged_tests;
 
 #[cfg(test)]
 #[path = "export_subject_scenarios_pg_tests.rs"]

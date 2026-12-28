@@ -10,6 +10,7 @@
 //! - The count a node write compares, and the items an erasure cleared
 //! - The leaves and summaries an erasure clears
 //! - A node write that waits for an erasure of its bank
+//! - The first open, which clears the nodes an earlier release stored, once
 //!
 //! ## Does not own
 //! - Dropping erased items from a tree in memory (the MemTree engine)
@@ -22,20 +23,24 @@
 //! Test-only. Never compiled into production builds.
 
 use crate::distilled_source_guard::lock_unit_writes;
+use crate::embedding_space::embedding_space_pg_space_tests::base_url;
 use crate::erase_test_support::{link_hub, local_kms, seed_hub, spec};
 use crate::memtree_erasures::MemTreeErasureStore;
 use crate::memtree_model::{MemTreeNodeRecord, MemTreeQuery};
+use crate::pg_scoped_schema::ScopedSchema;
+use crate::postgres::PostgresStore;
 use crate::postgres_distilled_unit::postgres_distilled_unit_tests::pg_store;
 use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{
     connect, is_waited_for, session_of,
 };
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::subject_slot_fixtures::{
-    SlotStore, give_own_key, shred_own_key, shred_shared_key,
+    SlotStore, give_own_key, on_sqlite, shred_own_key, shred_shared_key,
 };
 use crate::test_unique::unique;
 use crate::{ComplianceStore, Store};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// A leaf of `item`, or a summary when there is none.
 fn node(bank: &str, id: &str, item: Option<&str>) -> MemTreeNodeRecord {
@@ -184,6 +189,125 @@ fn sqlite_an_item_is_erased_by_the_key_row_that_decides() {
 fn postgres_an_item_is_erased_by_the_key_row_that_decides() {
     let (_guard, store) = pg_store();
     check_key_rows(&store);
+}
+
+/// The nodes of `bank`: their id, text, dirty mark and generation.
+fn states(store: &impl Store, bank: &str) -> Vec<(String, Option<String>, bool, i64)> {
+    let query = MemTreeQuery {
+        bank_id: bank.into(),
+        ..MemTreeQuery::default()
+    };
+    let rows = store.query_memtree_nodes(&query).unwrap().into_iter();
+    let mut states: Vec<_> = rows
+        .map(|row| (row.id, row.summary_gist, row.dirty, row.generation))
+        .collect();
+    states.sort();
+    states
+}
+
+/// The statement that takes the setting of the pass back, as an earlier release
+/// left the database.
+const EARLIER: &str = "DELETE FROM schema_settings WHERE key = 'earlier_memtree_summaries_cleared'";
+
+/// The first open of a database an earlier release wrote clears its summaries and
+/// deletes the leaves of erased and absent items, also in a bank without a summary.
+/// A later open, and the first ones of a new database, leave the nodes alone.
+fn check_first_open<S: SlotStore + MemTreeErasureStore>(open: &dyn Fn() -> S) {
+    let text = || Some("a text".to_owned());
+    let id = |bank: &str, name: &str| format!("{bank}-{name}");
+    let names = ["1-kept", "2-shredded", "3-purged", "4-absent"];
+    let store = open();
+    for bank in ["a", "b"] {
+        let items = names.map(|name| match name {
+            "4-absent" => "absent".to_owned(),
+            _ => seed_hub(&store, bank, &id(bank, name)),
+        });
+        shred_own_key(&store, bank, &id(bank, names[1]));
+        store.sql(&format!(
+            "UPDATE items SET content_ciphertext = '' WHERE id = '{}'",
+            items[2]
+        ));
+        for (name, item) in names.iter().zip(&items) {
+            let leaf = node(bank, &id(bank, name), Some(item));
+            assert!(store.upsert_memtree_node(&leaf, 0).unwrap());
+        }
+    }
+    let summary = node("a", "a-summary", None);
+    assert!(store.upsert_memtree_node(&summary, 0).unwrap());
+    let new = ["a", "b"].map(|bank| states(&store, bank));
+    assert_eq!(new.each_ref().map(Vec::len), [5, 4]);
+    drop(store);
+
+    let store = open();
+    assert_eq!(["a", "b"].map(|bank| states(&store, bank)), new);
+    assert_eq!(["a", "b"].map(|bank| count(&store, bank)), [0, 0]);
+    store.sql(EARLIER);
+    drop(store);
+
+    let store = open();
+    let kept = |bank| (id(bank, names[0]), text(), false, 1);
+    let cleared = ("a-summary".to_owned(), None, true, 2);
+    assert_eq!(states(&store, "a"), [kept("a"), cleared]);
+    assert_eq!(states(&store, "b"), [kept("b")], "a bank without a summary");
+    assert_eq!(["a", "b"].map(|bank| count(&store, bank)), [1, 1]);
+    assert!(!store.upsert_memtree_node(&summary, 0).unwrap());
+    assert!(store.upsert_memtree_node(&summary, 1).unwrap());
+    let rebuilt = states(&store, "a");
+    drop(store);
+
+    let store = open();
+    assert_eq!(states(&store, "a"), rebuilt);
+    assert_eq!(count(&store, "a"), 1, "the pass runs once");
+}
+
+#[test]
+fn sqlite_the_first_open_after_an_upgrade_clears_the_stored_memtree_once() {
+    on_sqlite(|open| check_first_open(open));
+}
+
+#[test]
+fn postgres_the_first_open_after_an_upgrade_clears_the_stored_memtree_once() {
+    let _guard = crate::pg_lock::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    let kms = local_kms();
+    check_first_open(&|| PostgresStore::open(schema.url(), Arc::clone(&kms)).unwrap());
+}
+
+/// The setting is pending while the banks are cleared. A restore that replaces the
+/// settings during the pass leaves none, so the next open clears the nodes again.
+#[test]
+fn postgres_settings_replaced_during_the_pass_make_the_next_open_clear_again() {
+    let _guard = crate::pg_lock::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    let kms = local_kms();
+    let open = || PostgresStore::open(schema.url(), Arc::clone(&kms)).unwrap();
+    let setting = |store: &PostgresStore| {
+        let query = "SELECT value FROM schema_settings WHERE key = $1";
+        store.strings(query, "earlier_memtree_summaries_cleared")
+    };
+    let summary = node("a", "a-summary", None);
+    let store = open();
+    assert_eq!(setting(&store), ["done"]);
+    assert!(store.upsert_memtree_node(&summary, 0).unwrap());
+    store.sql(EARLIER);
+    store.sql(&format!(
+        "CREATE FUNCTION replace_settings() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN {EARLIER} AND value = 'pending'; RETURN NULL; END $$;
+         CREATE TRIGGER replace_settings AFTER UPDATE ON memtree_nodes
+         FOR EACH STATEMENT EXECUTE FUNCTION replace_settings()"
+    ));
+    drop(store);
+
+    let store = open();
+    assert_eq!(count(&store, "a"), 1);
+    assert_eq!(setting(&store), [""; 0]);
+    store.sql("DROP TRIGGER replace_settings ON memtree_nodes");
+    assert!(store.upsert_memtree_node(&summary, 1).unwrap());
+    drop(store);
+
+    let store = open();
+    assert_eq!(states(&store, "a"), [("a-summary".into(), None, true, 2)]);
+    assert_eq!(setting(&store), ["done"]);
 }
 
 /// The write reads the count only after the erasure ended, so it does not store

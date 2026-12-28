@@ -72,7 +72,8 @@ pub struct ReindexReport {
     pub orphans_removed: u64,
     /// Items whose stored content could not be opened (damaged or old envelope).
     pub unreadable: u64,
-    /// Items whose subject was crypto-shredded, so the content is gone on purpose.
+    /// Items whose subject was crypto-shredded or whose derived content an erasure
+    /// purged, so the content is gone on purpose.
     pub erased: u64,
 }
 

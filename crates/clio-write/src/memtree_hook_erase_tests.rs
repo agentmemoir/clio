@@ -10,6 +10,8 @@
 //! - An attach, a refresh wave, and a late signal after an erasure the engine was not
 //!   told of
 //! - The nodes that stay are stored again with their summaries
+//! - A forced wave of the process that holds the tree rebuilds the summaries that
+//!   an open after an upgrade cleared, and a process that starts later does not
 //!
 //! ## Does not own
 //! - Detaching a leaf the engine is told of (`memtree_maint_erase_tests`)
@@ -44,7 +46,10 @@ struct Engine {
 
 impl Engine {
     fn new() -> Self {
-        let store = SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).expect("store");
+        Self::over(SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).expect("store"))
+    }
+
+    fn over(store: SqliteStore) -> Self {
         let store = Arc::new(store);
         let seam = CrashSeam::new(Arc::clone(&store) as Arc<dyn Store>);
         let leaves = Arc::new(LeafIndex::new());
@@ -229,4 +234,48 @@ fn the_summaries_an_erasure_did_not_concern_are_stored_again() {
     let summaries = texts.lines().filter(|text| text.starts_with("aggregate"));
     let named: String = summaries.collect();
     assert!(ids.iter().all(|id| named.contains(id)), "{texts}");
+}
+
+/// Another process opens the database for the first time after an upgrade, which
+/// clears its stored summaries. A process that starts then has an empty tree and
+/// builds none. The next forced wave of the process that holds the tree does.
+#[test]
+fn a_forced_wave_rebuilds_the_summaries_an_open_after_an_upgrade_cleared() {
+    let stamp = std::time::UNIX_EPOCH.elapsed().expect("clock").as_nanos();
+    let name = format!("clio-write-upgrade-{}-{stamp}", std::process::id());
+    let dir = std::env::temp_dir().join(name);
+    let kms = Arc::new(LocalDevKms::new());
+    let open = || SqliteStore::open(&dir.join("clio.db"), kms.clone()).expect("store");
+    let engine = Engine::over(open());
+    engine.attach("alpha");
+    engine.attach("beta");
+    engine.maint.refresh_bank(BANK);
+    let built = engine.stored();
+    assert!(
+        built.0.contains("text of alpha | text of beta"),
+        "{built:?}"
+    );
+
+    engine
+        .store
+        .test_execute("DELETE FROM schema_settings WHERE key = 'earlier_memtree_summaries_cleared'")
+        .expect("the shape an earlier release left");
+    drop(open());
+    let cleared = engine.stored().0;
+    assert!(!cleared.contains(" | "), "{cleared}");
+    let later = Engine::over(open());
+    later.maint.refresh_bank(BANK);
+    drop(later);
+    assert_eq!(engine.stored().0, cleared, "an empty tree builds nothing");
+
+    let nodes = {
+        let mut forest = engine.maint.forest.lock().expect("forest");
+        forest.tree_mut(BANK).force_dirty_all_internal()
+    };
+    engine.maint.enqueue_dirty(BANK, &nodes);
+    engine.maint.refresh_bank(BANK);
+    assert_eq!(engine.stored(), built);
+    assert_eq!(engine.maint.persist_failures(), (0, None));
+    drop(engine);
+    let _ = std::fs::remove_dir_all(&dir);
 }

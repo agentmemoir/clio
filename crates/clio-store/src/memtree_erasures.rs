@@ -15,6 +15,7 @@
 //! - The count of erasures of a bank, and the read of the erased items of a tree
 //! - The node write that compares the count, for SQLite and Postgres
 //! - The clearing of the stored MemTree of a bank by an erasure
+//! - The pass the first open runs once over the nodes an earlier release stored
 //!
 //! ## Does not own
 //! - The row SQL (`sqlite_memtree`, `postgres_memtree`)
@@ -26,14 +27,15 @@
 //!
 //! Keep this module focused on MemTree rows and erasures.
 
-use crate::distilled_source_guard::share_unit_writes;
+use crate::distilled_source_guard::{lock_unit_writes, share_unit_writes};
 use crate::memtree_model::MemTreeNodeRecord;
-use crate::migrate::IntoAmError;
+use crate::migrate::{IntoAmError, now_iso};
 use crate::postgres::PostgresStore;
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::begin_subject_write;
 use clio_types::AmError;
 use rusqlite::{OptionalExtension, params};
+use std::collections::BTreeSet;
 
 /// What a tree in memory has to know of the erasures of its bank.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +75,22 @@ const CLEAR_SUMMARIES: &str = "UPDATE memtree_nodes
     SET dirty = 1, summary_gist = NULL, generation = generation + 1
     WHERE bank_id = $1 AND item_id IS NULL AND summary_gist IS NOT NULL";
 
+/// The banks that store a node.
+const NODE_BANKS: &str = "SELECT DISTINCT bank_id FROM memtree_nodes";
+
+/// The setting that says whether the nodes of earlier releases are cleared:
+/// `pending` or `done`. A backup of an earlier release has no such row, so the
+/// first open after its restore clears the restored ones.
+const EARLIER_CLEARED: &str = "earlier_memtree_summaries_cleared";
+
+/// Write the value `$2` of the setting `$1` at the time `$3`, unless it has one.
+const START_CLEARING: &str = "INSERT INTO schema_settings (key, value, created_at, updated_at)
+    VALUES ($1, $2, $3, $3) ON CONFLICT (key) DO NOTHING";
+
+/// Turn the setting `$1` from pending to done at the time `$2`.
+const END_CLEARING: &str = "UPDATE schema_settings SET value = 'done', updated_at = $2
+    WHERE key = $1 AND value = 'pending'";
+
 fn count_key(bank_id: &str) -> String {
     format!("memtree_erasures:{bank_id}")
 }
@@ -90,6 +108,16 @@ fn erased_items(among: &str) -> String {
            AND (COALESCE(i.content_ciphertext, '') = ''
              OR CASE WHEN own.subject_id IS NULL THEN shared.shredded_at
                      ELSE own.shredded_at END IS NOT NULL)"
+    )
+}
+
+/// Delete the leaves of the bank `$1` whose item is erased or has no row.
+fn delete_dead_leaves() -> String {
+    let erased = erased_items("IN (SELECT item_id FROM memtree_nodes WHERE bank_id = $1)");
+    format!(
+        "DELETE FROM memtree_nodes WHERE bank_id = $1 AND item_id IS NOT NULL
+           AND (item_id IN ({erased}) OR NOT EXISTS (
+             SELECT 1 FROM items WHERE items.bank_id = $1 AND items.id = memtree_nodes.item_id))"
     )
 }
 
@@ -242,6 +270,72 @@ pub(crate) fn purge_postgres(
         .execute(CLEAR_SUMMARIES, &[&bank_id])
         .am("erase memtree summaries")?;
     Ok(usize::try_from(leaves + summaries).unwrap_or(usize::MAX))
+}
+
+/// Clear the MemTree an earlier release stored, once for each database: every
+/// summary, the way an erasure clears those of its bank, and each leaf whose item
+/// is erased or has no row.
+///
+/// A process that holds the tree of a bank builds the cleared summaries again. A
+/// process that starts later has an empty tree and does not load the stored nodes,
+/// so a cleared node has no summary until a new node is stored under its id.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn clear_earlier_sqlite(tx: &rusqlite::Transaction<'_>) -> Result<(), AmError> {
+    let first = tx
+        .execute(START_CLEARING, [EARLIER_CLEARED, "done", &now_iso()])
+        .am("earlier memtree setting")?;
+    if first == 0 {
+        return Ok(());
+    }
+    let banks: Vec<String> = tx
+        .prepare(NODE_BANKS)
+        .and_then(|mut rows| rows.query_map([], |row| row.get(0))?.collect())
+        .am("earlier memtree banks")?;
+    for bank in &banks {
+        purge_sqlite(tx, bank, std::iter::empty())?;
+        tx.execute(&delete_dead_leaves(), [bank])
+            .am("earlier memtree leaves")?;
+    }
+    Ok(())
+}
+
+/// The Postgres twin of [`clear_earlier_sqlite`]. Each bank commits alone, so the
+/// pass holds one bank lock at a time. The setting is pending until the last bank is
+/// done, so a pass that stops between two banks starts again at the next open. A
+/// restore replaces the settings too: when one commits during the pass, no pending
+/// row is left to turn to done, and the next open clears the restored nodes.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn clear_earlier_postgres(client: &mut postgres::Client) -> Result<(), AmError> {
+    let done = client
+        .query_opt(
+            "SELECT 1 FROM schema_settings WHERE key = $1 AND value = 'done'",
+            &[&EARLIER_CLEARED],
+        )
+        .am("earlier memtree setting read")?;
+    if done.is_some() {
+        return Ok(());
+    }
+    client
+        .execute(START_CLEARING, &[&EARLIER_CLEARED, &"pending", &now_iso()])
+        .am("earlier memtree setting pending")?;
+    let banks = client.query(NODE_BANKS, &[]).am("earlier memtree banks")?;
+    for row in &banks {
+        let bank: &str = row.get(0);
+        let mut tx = client.transaction().am("earlier memtree begin")?;
+        lock_unit_writes(&mut tx, &BTreeSet::from([bank]))?;
+        purge_postgres(&mut tx, bank, &[])?;
+        tx.execute(&delete_dead_leaves(), &[&bank])
+            .am("earlier memtree leaves")?;
+        tx.commit().am("earlier memtree commit")?;
+    }
+    client
+        .execute(END_CLEARING, &[&EARLIER_CLEARED, &now_iso()])
+        .am("earlier memtree setting done")?;
+    Ok(())
 }
 
 #[cfg(test)]
