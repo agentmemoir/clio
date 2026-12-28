@@ -37,7 +37,7 @@ fn unique(prefix: &str) -> String {
 }
 
 /// Store one item with both of its index rows. The text holds every word of
-/// the recall query: Postgres matches only documents that have them all.
+/// the recall query.
 fn index<S: Store + IndexStore>(store: &S, entry: &MemoryItem) {
     store
         .put_lexical_doc(&entry.bank_id, &entry.id, "zebra crossing yesterday")
