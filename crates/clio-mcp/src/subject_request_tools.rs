@@ -145,7 +145,7 @@ fn retry(state: &McpState, args: &Value) -> Result<Value, AmError> {
         timestamp: &timestamp,
         sink: &StderrSinks,
     };
-    let live_banks = granted_erase_banks(state, &ctx, &request_id, &subject_id)?;
+    let live_banks = granted_erase_banks(state, &e_args)?;
     let report = svc::retry_erasure(&env(state), &ctx, &request_id, &e_args, &live_banks)?;
     Ok(retry_value(&report))
 }

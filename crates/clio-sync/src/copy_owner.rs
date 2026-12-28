@@ -144,6 +144,9 @@ fn content_owner(
             }
             carriers
         }
+        // The entry belongs to its bank, and apply ignores every other field. A sender can
+        // name a subject there, so a copy that names one belongs to that subject too.
+        ENTITY_KIND_PERSONA if clio_store::journal_subject(content).is_some() => Vec::new(),
         _ => return Ok(None),
     };
     items.dedup();
@@ -196,8 +199,8 @@ pub fn record_owners_before_erasure(
     Ok(())
 }
 
-/// Whether a stored copy of `set` is sealed under a sync key. A
-/// persona change belongs to no subject, so no key gives it an owner.
+/// Whether a stored copy of `set` is sealed under a sync key. A persona copy without an
+/// owner goes with the persona content of its bank, so no key is read for it.
 fn sealed_copy(sync: &dyn SyncStore, set: CopySet) -> Result<bool, AmError> {
     let mut after = (String::new(), String::new());
     loop {

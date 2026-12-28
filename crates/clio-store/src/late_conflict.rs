@@ -41,12 +41,14 @@ fn blank_conflict() -> [String; 2] {
     ]
 }
 
-/// The statement that leaves the id `$1` in the conflict `$3` of bank `$2` when the bank
-/// does not store the edge it names and an erasure can have destroyed that edge.
+/// The statement that leaves the id `$1` in the conflict `$3` of bank `$2` when it is about
+/// the edge `$4`, the bank does not store that edge, and an erasure can have destroyed it. A
+/// change keeps the first conflict stored for it, which can be about another edge.
 fn cut_edge() -> String {
     format!(
         "UPDATE sync_conflicts SET entity_id = $1, winner_mutation_id = 'local:' || $1
          WHERE bank_id = $2 AND loser_mutation_id = $3 AND entity_kind = '{KIND_ASSOC}'
+           AND entity_id = $4
            AND NOT EXISTS (SELECT 1 FROM assoc_edges AS e
              WHERE e.bank_id = sync_conflicts.bank_id AND e.id = sync_conflicts.entity_id)
            AND ({RECORDS_ERASURE})"
@@ -66,7 +68,7 @@ pub(crate) fn recheck_conflict_sqlite(
             .am("late sync conflict blank")?;
     }
     if let Some(bare) = cut_explicit_id(&row.entity_id) {
-        let params = [bare, &row.bank_id, &row.loser_mutation_id];
+        let params = [bare, &row.bank_id, &row.loser_mutation_id, &row.entity_id];
         tx.execute(&cut_edge(), params)
             .am("late sync conflict edge")?;
     }
@@ -87,8 +89,8 @@ pub(crate) fn recheck_conflict_postgres(
             .am("late sync conflict blank")?;
     }
     if let Some(bare) = cut_explicit_id(&row.entity_id) {
-        let params: [&(dyn postgres::types::ToSql + Sync); 3] =
-            [&bare, &row.bank_id, &row.loser_mutation_id];
+        let params: [&(dyn postgres::types::ToSql + Sync); 4] =
+            [&bare, &row.bank_id, &row.loser_mutation_id, &row.entity_id];
         tx.execute(&cut_edge(), &params)
             .am("late sync conflict edge")?;
     }

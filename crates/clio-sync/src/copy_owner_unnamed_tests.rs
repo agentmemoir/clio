@@ -203,7 +203,7 @@ fn no_empty_change_after_an_erasure_has_an_unknown_owner_on_postgres() {
 }
 
 /// The store's list of kinds without a subject is every kind of the protocol whose
-/// change gives no owner.
+/// change gives no owner when its payload says that it names none.
 #[test]
 fn the_kinds_without_a_subject_are_the_ones_that_give_no_owner() {
     let (store, _kms) = fixture();
@@ -215,7 +215,7 @@ fn the_kinds_without_a_subject_are_the_ones_that_give_no_owner() {
                 .nth(1)
         })
         .filter(|kind| {
-            let content = json!({"subject_id": "someone"});
+            let content = json!({"subject_id": null});
             let change = env(
                 "m", "bank", kind, "entity", OP_UPSERT, STAMP, "dev-a", content,
             );

@@ -85,8 +85,8 @@ impl Drop for Scratch {
 
 /// An event store that delegates to the real one but fails the outcome write,
 /// so a crash after the protected effect leaves the action pending.
-struct FailingOutcomeEvents {
-    inner: Arc<dyn LocalEventStore>,
+pub(crate) struct FailingOutcomeEvents {
+    pub(crate) inner: Arc<dyn LocalEventStore>,
 }
 
 impl LocalEventStore for FailingOutcomeEvents {
@@ -151,7 +151,7 @@ fn open_file_state(db: &Path, kms: &Path) -> Arc<McpState> {
 
 /// A clone of `base` whose event store is replaced, so one call fails its
 /// outcome write while the durable rows stay in the shared store.
-fn with_events(base: &McpState, events: Arc<dyn LocalEventStore>) -> Arc<McpState> {
+pub(crate) fn with_events(base: &McpState, events: Arc<dyn LocalEventStore>) -> Arc<McpState> {
     let mut clone = base.clone();
     clone.events = events;
     Arc::new(clone)
@@ -190,7 +190,7 @@ fn load_record(state: &McpState, request_id: &str) -> clio_compliance::SubjectRe
 
 /// Add one frozen pending peer to the stored record, the fact the completion
 /// gate reads that no tool sets without a multi-host deployment.
-pub(super) fn add_pending_peer(state: &McpState, request_id: &str, peer: &str) {
+pub(crate) fn add_pending_peer(state: &McpState, request_id: &str, peer: &str) {
     let mut record = load_record(state, request_id);
     record.peers.insert(peer.to_owned(), PeerState::Pending);
     record.peer_banks.insert(peer.to_owned());

@@ -40,13 +40,13 @@ use clio_types::Actor;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-const MINE: &str = "erase-scope-mine";
-const OTHER: &str = "erase-scope-other";
+pub(super) const MINE: &str = "erase-scope-mine";
+pub(super) const OTHER: &str = "erase-scope-other";
 const THIRD: &str = "erase-scope-third";
-const STAMP: &str = "2026-01-01T00:00:00Z";
+pub(super) const STAMP: &str = "2026-01-01T00:00:00Z";
 
 /// A second handle on the store of a state, for rows no tool writes yet.
-trait Raw: SyncStore {
+pub(super) trait Raw: SyncStore {
     fn sql(&self, statement: &str);
 }
 
@@ -62,15 +62,15 @@ impl Raw for PostgresStore {
     }
 }
 
-struct Case {
-    state: Arc<McpState>,
-    raw: Box<dyn Raw>,
+pub(super) struct Case {
+    pub(super) state: Arc<McpState>,
+    pub(super) raw: Box<dyn Raw>,
     /// Part of every id, so no two runs meet in the shared erasure journal.
     run: String,
 }
 
 impl Case {
-    fn subject(&self, name: &str) -> String {
+    pub(super) fn subject(&self, name: &str) -> String {
         format!("{name}-{}", self.run)
     }
 
@@ -95,7 +95,7 @@ impl Case {
     }
 
     /// The same state as a harness credential granted `MINE` alone sees it.
-    fn bound(&self) -> McpState {
+    pub(super) fn bound(&self) -> McpState {
         let banks = vec![MINE.into()];
         self.state
             .with_principal(Principal::new("erase-scope".into(), Actor::Harness, banks))
@@ -376,7 +376,7 @@ fn a_retry_for_another_subject_is_unfinished(case: &Case) {
 }
 
 /// Run one scenario over a new state on `backend`.
-fn run(
+pub(super) fn run(
     backend: &str,
     url: &str,
     open: impl FnOnce(Arc<dyn DekProvider>) -> Box<dyn Raw>,
@@ -402,7 +402,7 @@ fn run(
     let _ = std::fs::remove_file(kms_path);
 }
 
-fn unique(name: &str) -> String {
+pub(super) fn unique(name: &str) -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
