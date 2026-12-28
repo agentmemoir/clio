@@ -288,3 +288,26 @@ fn a_keyed_manifest_with_a_zero_key_size_refuses_the_plan_and_touches_nothing() 
         "no pre-restore snapshot was taken"
     );
 }
+
+/// The salt changes after the plan checked it, so only the snapshot step sees
+/// a journal recorded under another salt.
+#[test]
+fn a_salt_that_changes_after_the_plan_refuses_the_pre_restore_snapshot() {
+    let scratch = Scratch::new("restore-plan-salt-moved");
+    let id = crate::backup_cli_fixtures::snapshot(&scratch, 1);
+    let (planned, _) = plan_in(&scratch, &[&id]);
+    let plan = planned.expect("the archive plans");
+    let before = archives(&scratch);
+    let salt = scratch.join(&format!("{}.salt", clio_config::ERASURE_JOURNAL_FILE_NAME));
+    std::fs::write(&salt, [7u8; 32]).expect("replace the salt");
+
+    let error = take_pre_restore(&plan).expect_err("another salt refuses the snapshot");
+
+    assert_eq!(error.exit_code(), ExitCode::from(2), "{}", error.message());
+    assert!(
+        error.message().contains("different deployment salt"),
+        "{}",
+        error.message()
+    );
+    assert_eq!(archives(&scratch), before, "no snapshot is written");
+}

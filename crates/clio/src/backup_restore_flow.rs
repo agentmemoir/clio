@@ -368,8 +368,13 @@ pub(crate) fn pre_restore_from(plan: &Plan, decided: PreRestore) -> Result<PreRe
 /// rather than leaving a safety copy no later restore can place.
 pub(crate) fn take_pre_restore(plan: &Plan) -> Result<PreRestore, CliError> {
     let label = format!("pre-restore snapshot of {}", plan.snapshot_id);
-    let authority = crate::backup_create_cli::current_authority(&plan.journal_path)
-        .map_err(|error| CliError::from_am_error(&error))?;
+    let authority =
+        crate::backup_create_cli::current_authority(&plan.journal_path).map_err(|error| {
+            backup_restore_exit::from_am_error(
+                backup_restore_exit::authority_failure(&error),
+                &error,
+            )
+        })?;
     let created = take_snapshot(
         &plan.target,
         &plan.backup_dir,

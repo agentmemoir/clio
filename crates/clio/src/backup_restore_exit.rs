@@ -355,19 +355,26 @@ pub(crate) fn guard_failure(refusal: &RestoreGuardRefusal) -> RestoreFailure {
     }
 }
 
-/// The condition an archive that could not be classified maps to. The archive
-/// reader and the classifier give a fault of the content `ArchiveCorrupt`, so
-/// the codes named here are a failure of this host, not of the archive.
+/// The condition a failed read of the archive or of this deployment's own
+/// authority maps to. The archive reader and the classifier give a fault of the
+/// content `ArchiveCorrupt`, so the codes named here are a failure of this host,
+/// not of the archive.
+#[must_use]
+pub(crate) fn authority_failure(error: &AmError) -> RestoreFailure {
+    match error.code {
+        ErrorCode::ArchiveCorrupt => RestoreFailure::ArchiveDamaged,
+        ErrorCode::Internal | ErrorCode::QuotaExceeded | ErrorCode::NotFound => {
+            RestoreFailure::ArchiveUnreadable
+        }
+        _ => RestoreFailure::GuardRefused,
+    }
+}
+
+/// The condition an archive that could not be classified maps to.
 #[must_use]
 pub(crate) fn classify_failure(refusal: &ClassifyRefusal) -> RestoreFailure {
     match refusal {
-        ClassifyRefusal::Io(error) => match error.code {
-            ErrorCode::ArchiveCorrupt => RestoreFailure::ArchiveDamaged,
-            ErrorCode::Internal | ErrorCode::QuotaExceeded | ErrorCode::NotFound => {
-                RestoreFailure::ArchiveUnreadable
-            }
-            _ => RestoreFailure::GuardRefused,
-        },
+        ClassifyRefusal::Io(error) => authority_failure(error),
         ClassifyRefusal::KeyMemberChanged => RestoreFailure::ArchiveDamaged,
         _ => RestoreFailure::GuardRefused,
     }
