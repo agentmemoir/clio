@@ -13,6 +13,8 @@
 //! - `stdio_write_set_matrix_with_parity`, the write-set parity test over stdio.
 //! - `stdio_removed_handshake_is_unknown_and_notifications_are_silent`, the
 //!   removed-method and notification contract over the same transport.
+//! - `stdio_initialize_opens_a_session_that_lists_and_calls_tools`, the session
+//!   a client that opens with `initialize` gets.
 //!
 //! ## Does not own
 //! - The shared write-set fixture and builders (`main`).
@@ -110,9 +112,10 @@ fn stdio_write_set_matrix_with_parity() {
     }
 }
 
-/// The revision removed the handshake: `initialize` and `ping` answer as
-/// unknown methods, a notification is served silently, and a client that sends
-/// the retired revision is refused with the unsupported-version code.
+/// The revision removed the handshake: an `initialize` or `ping` that declares
+/// the served revision answers as an unknown method, a notification is served
+/// silently, and a request that declares the retired revision is refused with
+/// the unsupported-version code.
 #[test]
 fn stdio_removed_handshake_is_unknown_and_notifications_are_silent() {
     let mut frames = String::new();
@@ -158,4 +161,64 @@ fn stdio_removed_handshake_is_unknown_and_notifications_are_silent() {
         json!([clio_mcp::MCP_PROTOCOL_REVISION])
     );
     assert_eq!(refused["error"]["data"]["requested"], json!("2025-11-25"));
+}
+
+/// Cursor and VS Code open with `initialize` and send no request metadata. The
+/// handshake opens a session that answers `ping`, lists the tools and calls one.
+#[test]
+fn stdio_initialize_opens_a_session_that_lists_and_calls_tools() {
+    // The opening frames as Cursor sends them; VS Code declares the same revision.
+    let frames = [
+        rpc(
+            1,
+            "initialize",
+            json!({
+                "protocolVersion": "2025-11-25",
+                "capabilities": { "elicitation": { "form": {} } },
+                "clientInfo": { "name": "Cursor", "version": "1.0.0" }
+            }),
+        ),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
+        rpc(2, "tools/list", json!({})),
+        rpc(3, "ping", json!({})),
+        rpc(
+            4,
+            "tools/call",
+            json!({"name": "persona_get", "arguments": {}}),
+        ),
+    ];
+    let responses = run_stdio(&format!("{}\n", frames.join("\n")));
+    assert_eq!(
+        responses.len(),
+        4,
+        "the notification is silent: {responses:?}"
+    );
+
+    let opened = &responses[0]["result"];
+    assert_eq!(
+        opened["protocolVersion"],
+        json!("2025-11-25"),
+        "{responses:?}"
+    );
+    assert_eq!(opened["serverInfo"]["name"], json!("clio-mcp"));
+    assert_eq!(opened["capabilities"]["tools"]["listChanged"], json!(false));
+    assert!(
+        opened["instructions"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty())
+    );
+
+    let tools = responses[1]["result"]["tools"].as_array().expect("tools");
+    for name in ["retrieve", "store"] {
+        assert!(
+            tools.iter().any(|tool| tool["name"] == json!(name)),
+            "{name}"
+        );
+    }
+    assert_eq!(responses[2]["result"], json!({}));
+    assert_eq!(
+        responses[3]["result"]["isError"],
+        json!(false),
+        "{responses:?}"
+    );
 }

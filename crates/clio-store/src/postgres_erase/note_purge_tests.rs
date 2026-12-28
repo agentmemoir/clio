@@ -20,17 +20,22 @@
 //! Test-only. Never compiled into production builds. Every case runs in a
 //! private schema (`ScopedSchema`).
 
+use super::purge_bank_notes;
 use crate::compliance_store::ComplianceStore;
 use crate::embedding_space::embedding_space_pg_space_tests::base_url;
+use crate::erase_notes::BankNotes;
 use crate::erase_notes_fixtures::{
     NOTE_TABLES, Notes, rows_about_no_stored_record, rows_without_an_object, seed_notes,
     special_parts,
 };
-use crate::erase_test_support::{local_kms, spec, unique};
+use crate::erase_test_support::{local_kms, memory_item, spec, unique};
 use crate::migrate::IntoAmError;
 use crate::pg_scoped_schema::ScopedSchema;
 use crate::postgres::PostgresStore;
+use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{connect, session_of};
 use crate::store::Store;
+use serde_json::json;
+use std::time::{Duration, Instant};
 
 fn strings(s: &PostgresStore, sql: &str) -> Vec<String> {
     s.with_client(|client| {
@@ -112,6 +117,58 @@ fn postgres_erasure_leaves_no_note_about_the_subjects_records_in_any_table() {
     assert_eq!(tables_holding(&s, &notes.removed), [""; 0]);
     assert_eq!(tables_holding(&s, &notes.kept), NOTE_TABLES);
     assert_eq!(events(&s, &notes.bank), before);
+}
+
+/// The purge waits for a locked table between its reads, and a record and its
+/// note are committed while it waits.
+#[test]
+fn postgres_note_purge_keeps_the_note_of_a_record_committed_while_it_runs() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    let (s, writer) = (schema.open(), schema.open());
+    let [bank, item, gone, kept] = ["bank", "item", "gone", "kept"].map(unique);
+    let note = |about: &str, text: &str| {
+        let detail = json!({ "note": text });
+        writer
+            .record_audit_event(&bank, "validate_attest", Some(about), "agent", &detail)
+            .expect("note");
+    };
+    note("no-record", &gone);
+    let mut holder = crate::pg_tls::connect(schema.url()).expect("holder");
+    let mut held = holder.transaction().expect("begin");
+    held.batch_execute("LOCK TABLE assoc_edges IN ACCESS EXCLUSIVE MODE")
+        .expect("lock");
+    let session = session_of(&mut held);
+    std::thread::scope(|scope| {
+        let purge = scope.spawn(|| {
+            s.with_client(|client| {
+                let mut tx = client.transaction().am("begin")?;
+                purge_bank_notes(&mut tx, &bank, &BankNotes::default())?;
+                tx.commit().am("commit")
+            })
+        });
+        let mut observer = connect();
+        let blocked = "SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))";
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while observer
+            .query(blocked, &[&session])
+            .expect("waiters")
+            .is_empty()
+        {
+            assert!(
+                !purge.is_finished() && Instant::now() < deadline,
+                "the purge waits for the lock"
+            );
+        }
+        writer
+            .create_memory_item(&memory_item(&bank, &item, "holder"), "agent")
+            .expect("record");
+        note(&item, &kept);
+        held.commit().expect("release");
+        purge.join().expect("thread").expect("purge");
+    });
+    assert_eq!(tables_holding(&s, &gone), [""; 0]);
+    assert_eq!(tables_holding(&s, &kept), ["audit_events"]);
 }
 
 #[test]

@@ -58,7 +58,7 @@ items holds_live_item: postgres_index
 items item_is_erased: postgres_discard postgres_hygiene sqlite_discard sqlite_hygiene
 items none: migrate_ts_backfill postgres_triple_read sqlite_triple_invalidate
 items clears: postgres_erase/derived_purge postgres_erase/note_purge sealed_copies
-items clears: sqlite_erase_notes sqlite_erase_purge
+items clears: erase_notes sqlite_erase_notes sqlite_erase_purge
 items_fts holds_live_item: sqlite_index
 memtree_nodes caller: postgres_memtree sqlite_memtree
 memtree_nodes clears: memtree_erasures

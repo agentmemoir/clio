@@ -12,6 +12,7 @@
 //!   hold an erased record's content (triples, items, edges, tasks, failures,
 //!   beliefs)
 //! - Dropping the entity id from the stored push watermarks
+//! - The read that says whether a record carries a task id (`task_carried`)
 //! - Reading copies and watermarks only in the banks the erasure covers
 //!
 //! ## Does not own
@@ -28,7 +29,9 @@
 use crate::compliance_store::PurgedTriples;
 use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, CopyOwner, HOLDS_MARK, lookup_mark};
 use crate::dek::DekProvider;
-use crate::erase_sync_copies::{CopyBanks, SyncErasure, UNKNOWN_JOURNAL, owner_unknown};
+use crate::erase_sync_copies::{
+    CARRIED_TASK, CopyBanks, SyncErasure, UNKNOWN_JOURNAL, owner_unknown,
+};
 use crate::migrate::IntoAmError;
 use crate::push_watermark::without_entity;
 use clio_types::AmError;
@@ -117,6 +120,17 @@ pub(crate) fn purge_sync_copies(
             )
             .am("erase sync journal")?;
     }
+    for (bank_id, task_id) in &erasure.tasks {
+        purged += tx
+            .execute(
+                &format!(
+                    "{BLANK_JOURNAL} WHERE bank_id = $1 AND entity_kind = 'task'
+                       AND entity_id = $2 AND NOT EXISTS ({CARRIED_TASK})"
+                ),
+                params![bank_id, task_id],
+            )
+            .am("erase task sync journal")?;
+    }
     let owned_by = erasure.owner_match();
     let mut unreadable = Vec::new();
     for (mutation_id, bank_id, owner) in owned_journal_rows(tx, &erasure.banks)? {
@@ -134,10 +148,12 @@ pub(crate) fn purge_sync_copies(
             banks.insert(bank_id);
         }
     }
-    for (mutation_id, bank_id, envelope, owner) in dead_letters(tx, &erasure.banks)? {
+    let letters = dead_letters(tx, &erasure.banks)?;
+    let now = erasure.with_free_tasks(|bank_id, task_id| task_carried(tx, bank_id, task_id))?;
+    for (mutation_id, bank_id, envelope, owner) in letters {
         let unreadable = CopyOwner::unreadable(owner.as_deref());
         let owner = CopyOwner::decode(owner.as_deref());
-        let named = erasure.names_envelope(&bank_id, &envelope)
+        let named = now.names_envelope(&bank_id, &envelope)
             || owner
                 .as_ref()
                 .is_some_and(|owner| owned_by(&bank_id, owner));
@@ -173,6 +189,17 @@ pub(crate) fn purge_sync_copies(
     }
     purge_push_watermarks(tx, &erasure.banks)?;
     Ok(purged)
+}
+
+/// Whether a record of the bank carries the task id. See [`CARRIED_TASK`].
+pub(crate) fn task_carried(
+    conn: &rusqlite::Connection,
+    bank_id: &str,
+    task_id: &str,
+) -> Result<bool, AmError> {
+    conn.prepare_cached(CARRIED_TASK)
+        .and_then(|mut records| records.exists([bank_id, task_id]))
+        .am("erase task record read")
 }
 
 /// Drop the entity id from every stored push watermark of `banks`.
