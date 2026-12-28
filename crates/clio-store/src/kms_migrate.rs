@@ -74,3 +74,7 @@ pub(crate) const TEST_KEY: [u8; clio_config::secret_key::KEY_LEN] =
 pub(crate) fn install_test_key() {
     clio_config::secret_seal::test_key::install_process_key(TEST_KEY);
 }
+
+#[cfg(test)]
+#[path = "kms_migrate_tests.rs"]
+mod tests;
