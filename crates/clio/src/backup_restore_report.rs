@@ -29,6 +29,7 @@ use crate::backup_restore_flow::{
     RESULT_PLANNED, RESULT_RESTORED, Report,
 };
 use crate::backup_restore_schema::Schema;
+use crate::backup_restore_space::removed_keys_text;
 use crate::count_noun::count_noun;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -86,6 +87,9 @@ pub(super) fn render_plan(plan: &Plan) -> String {
         ),
         None => "  the key store is not part of this restore".to_owned(),
     });
+    if let Some(text) = plan.key.as_ref().and_then(removed_keys_text) {
+        lines.push(format!("  {text}"));
+    }
     lines.push(format!("  {}", pre_restore_plan_text(&plan.pre_restore)));
     lines.join("\n")
 }
@@ -366,6 +370,10 @@ fn counts_json(counts: &Counts) -> Value {
 }
 
 /// The rebuild line and field a placed Postgres restore carries.
+#[cfg(test)]
+#[path = "backup_restore_report_shared_keys_tests.rs"]
+mod shared_keys_tests;
+
 #[cfg(test)]
 #[path = "backup_restore_report_reindex_tests.rs"]
 mod reindex_tests;

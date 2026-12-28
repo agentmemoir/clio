@@ -183,6 +183,7 @@ mod push_watermark;
 pub use push_watermark::{decode_watermark, encode_watermark};
 mod refused_push;
 pub use refused_push::{REFUSED_PUSH_MAX_BYTES, REFUSED_PUSH_MAX_ROWS, REFUSED_SYNC_PAYLOAD};
+mod restore_key_count;
 mod restore_key_swap;
 mod restore_payload_place;
 mod restore_space;
@@ -342,6 +343,7 @@ pub use postgres_restore::{
     PostgresRestoreReport, PostgresRestoreRequest, RestoreTable, restore_postgres,
 };
 pub use postgres_restore_state::{PostgresTargetState, postgres_target_state};
+pub use restore_key_count::live_keys_not_in;
 pub use restore_key_swap::{KeyStoreHold, KeySwapReport};
 pub use restore_space::{DiskSpace, SpaceCheck, SpaceFootprint, preflight_restore};
 pub use restore_state::{SqliteFileState, sqlite_file_state, sqlite_file_state_unheld};
