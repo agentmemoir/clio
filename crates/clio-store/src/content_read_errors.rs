@@ -10,6 +10,7 @@
 //! ## Owns
 //! - `is_unreadable_content`, the single classification every optional-row reader uses
 //! - `is_purged_content`, the single rule that tells purged content from damaged content
+//! - `is_erased_content`, the rule for content that an erasure took in either way
 //! - The documented `Internal` exclusion that keeps backend failures fail-closed
 //! - The novelty consequence of skipping a row, stated in one place
 //!
@@ -93,7 +94,8 @@ pub fn is_unreadable_content(error: &AmError) -> bool {
 /// Erasing a subject also purges the items derived from that subject's records:
 /// the row stays, and its stored content is `NULL`. Stored content that exists
 /// and does not open, an empty value included, is damage. An item of an erased
-/// subject reports [`ErrorCode::ErasedSubject`] and is not a purged one.
+/// subject reports [`ErrorCode::ErasedSubject`], also where the erasure cleared
+/// its content, and is not a purged one.
 ///
 /// # Errors
 /// Storage failures.
@@ -107,6 +109,24 @@ pub fn is_purged_content<S: Store + ?Sized>(
         && store
             .inspect_content_ciphertext(bank_id, item_id)?
             .is_none())
+}
+
+/// Whether a failed read of an item found content that an erasure took: the
+/// item belongs to an erased subject, or [`is_purged_content`] holds. A writer
+/// leaves such an item as it is, and a reader passes over it without a warning.
+///
+/// # Errors
+/// Storage failures.
+pub fn is_erased_content<S: Store + ?Sized>(
+    store: &S,
+    bank_id: &str,
+    item_id: &str,
+    error: &AmError,
+) -> Result<bool, AmError> {
+    Ok(
+        error.code == ErrorCode::ErasedSubject
+            || is_purged_content(store, bank_id, item_id, error)?,
+    )
 }
 
 #[cfg(test)]

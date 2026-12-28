@@ -23,11 +23,11 @@
 //!
 //! # Failure policy
 //!
-//! A candidate whose content is unreadable (missing or crypto-shredded DEK) is
-//! skipped with a warning; one unreadable candidate never aborts the query. A
-//! derived item whose content an erasure purged is skipped without one. A
-//! broken backend still errors, so a query never answers from a store that is
-//! actually broken.
+//! A candidate whose content is unreadable (a missing DEK, a damaged envelope)
+//! is skipped with a warning; one unreadable candidate never aborts the query.
+//! An item of an erased subject, or a derived item whose content an erasure
+//! purged, is skipped without one. A broken backend still errors, so a query
+//! never answers from a store that is actually broken.
 
 use crate::filter::{item_in_domains, item_visible_at};
 use crate::floors::provenance_floor_keeps;
@@ -60,15 +60,14 @@ pub(crate) fn fetch_items(
         let archived = store.item_is_archived(bank, id)?;
         let item = match store.get_memory_item(bank, id) {
             Ok(item) => item,
-            // A purged derived item has no content left, so nothing readable is
-            // missing from the page and no warning is due.
-            Err(e) if clio_store::is_purged_content(store, bank, id, &e)? => continue,
+            // Content an erasure took is gone, so nothing readable is missing
+            // from the page and no warning is due.
+            Err(e) if clio_store::is_erased_content(store, bank, id, &e)? => continue,
             // Unreadable content skips the candidate instead of aborting the
             // whole query. Same predicate as the admission neighbor scan, so
             // the two readers cannot drift apart: a damaged envelope, an
-            // undecodable nonce or ciphertext, a
-            // content version this build cannot read, a missing or shredded
-            // DEK. A broken backend still errors, so a query never answers
+            // undecodable nonce or ciphertext, a content version this build
+            // cannot read, a missing DEK. A broken backend still errors, so a query never answers
             // from a store that is actually broken. `get` on the id still
             // reports the error.
             Err(e) if clio_store::is_unreadable_content(&e) => {

@@ -37,6 +37,7 @@ use clio_admission::gated::{GateRequest, gated_create_raw};
 use clio_admission::is_exact_duplicate_reason;
 use clio_compliance::ImportReport;
 use clio_config::secret::scrub_inline_secrets;
+use clio_store::is_erased_content;
 use clio_types::{
     AmError, EpistemicKind, ErrorCode, ItemKind, MemoryItem, OpContext, SemanticCategory,
     SourceType,
@@ -56,7 +57,8 @@ pub(crate) type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 enum ItemOutcome {
     Created,
-    Skipped,
+    /// The bank holds the item, with a note when an erasure took its content.
+    Skipped(Option<String>),
     SkippedDuplicate(String),
     Rejected(Option<String>),
 }
@@ -99,8 +101,7 @@ pub(crate) fn import_mem0(
     let signals = StoreSignals::new(Arc::clone(&state.store), Arc::clone(&state.index));
 
     let mut would_create = 0usize;
-    let (mut would_skip, mut would_skip_duplicate) = (0usize, 0usize);
-    let mut would_reject = 0usize;
+    let (mut would_skip, mut would_skip_duplicate, mut would_reject) = (0usize, 0usize, 0usize);
     let mut rejection_samples = Vec::new();
     let mut notes = Vec::new();
 
@@ -136,12 +137,13 @@ pub(crate) fn import_mem0(
                 &mut seen_external_ids,
             )? {
                 ItemOutcome::Created => would_create += 1,
-                ItemOutcome::Skipped => would_skip += 1,
+                ItemOutcome::Skipped(note) => {
+                    would_skip += 1;
+                    push_note(&mut notes, note);
+                }
                 ItemOutcome::SkippedDuplicate(reason) => {
                     would_skip_duplicate += 1;
-                    if notes.len() < 10 {
-                        notes.push(format!("skipped duplicate: {reason}"));
-                    }
+                    push_note(&mut notes, Some(format!("skipped duplicate: {reason}")));
                 }
                 ItemOutcome::Rejected(reason) => {
                     would_reject += 1;
@@ -189,6 +191,32 @@ pub(crate) fn import_mem0(
     }))
 }
 
+/// Add one skip note to the report, which carries nine and says when more exist.
+fn push_note(notes: &mut Vec<String>, note: Option<String>) {
+    match notes.len() {
+        0..9 => notes.extend(note),
+        9 if note.is_some() => notes.push("(further notes truncated)".to_owned()),
+        _ => {}
+    }
+}
+
+/// The outcome of an item the bank already holds, or `None` for a new one.
+fn skip_stored_item(
+    state: &McpState,
+    bank: &str,
+    item_id: &str,
+) -> Result<Option<ItemOutcome>, AmError> {
+    match state.store.get_memory_item(bank, item_id) {
+        Ok(stored) => Ok(stored.map(|_| ItemOutcome::Skipped(None))),
+        Err(err) if is_erased_content(&*state.store, bank, item_id, &err)? => {
+            Ok(Some(ItemOutcome::Skipped(Some(format!(
+                "item {item_id} skipped: an erasure removed the stored content"
+            )))))
+        }
+        Err(err) => Err(err),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn process_mem0_item(
     state: &McpState,
@@ -211,13 +239,11 @@ fn process_mem0_item(
     };
 
     let item_id = format!("item-mem0-{ext_id}");
-    if seen_external_ids.contains(ext_id)
-        || state
-            .store
-            .get_memory_item(ctx.bank.as_str(), &item_id)?
-            .is_some()
-    {
-        return Ok(ItemOutcome::Skipped);
+    if seen_external_ids.contains(ext_id) {
+        return Ok(ItemOutcome::Skipped(None));
+    }
+    if let Some(skipped) = skip_stored_item(state, ctx.bank.as_str(), &item_id)? {
+        return Ok(skipped);
     }
 
     let text = raw
@@ -410,6 +436,10 @@ fn determine_category(raw: &Value, options: &Value) -> String {
 #[cfg(test)]
 #[path = "provider_adapter_tests.rs"]
 mod provider_adapter_tests;
+
+#[cfg(test)]
+#[path = "provider_adapter_erased_tests.rs"]
+mod provider_adapter_erased_tests;
 
 #[cfg(test)]
 #[path = "provider_adapter_edge_tests.rs"]

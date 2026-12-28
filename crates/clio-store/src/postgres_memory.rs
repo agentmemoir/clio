@@ -18,6 +18,7 @@
 //! Changes to Postgres item SQL should normally require changes here.
 //! Changes to SQLite item SQL should not require changes here.
 
+use crate::erased_subject_rows::refuse_erased_row_postgres;
 use crate::item_persist::{
     gist_missing, kind_columns, missing_ciphertext, open_dual, require_actor, seal_dual,
     snapshot_missing, source_type_sql,
@@ -58,6 +59,19 @@ const ITEM_COLUMNS_SELECT: &str = "SELECT id, bank_id, subject_id, kind, categor
         epistemic_kind, source_type, confidence::float8, admission_score::float8, source_ref,
         content_ciphertext, valid_from, valid_until, tx_from, tx_until, created_at, updated_at
  FROM items";
+
+/// Pass `row` on unless it has no content because its subject is erased.
+fn refuse_erased(
+    client: &mut postgres::Client,
+    row: Option<postgres::Row>,
+) -> Result<Option<postgres::Row>, AmError> {
+    if let Some(row) = &row
+        && row.get::<_, Option<&str>>(11).is_none()
+    {
+        refuse_erased_row_postgres(client, row.get(1), row.get(0))?;
+    }
+    Ok(row)
+}
 
 /// Type-map one items row into the decrypted [`MemoryItem`] (or `None`).
 fn map_item_row(
@@ -274,6 +288,7 @@ impl PostgresStore {
                     &[&item_id, &bank_id],
                 )
                 .am("memory item get")
+                .and_then(|row| refuse_erased(client, row))
         })?;
         map_item_row(self.kms().as_ref(), row)
     }
@@ -297,13 +312,13 @@ impl PostgresStore {
             "{ITEM_COLUMNS_SELECT} WHERE bank_id = $1 AND subject_id = $2 AND {filter}
              ORDER BY tx_from DESC LIMIT 1"
         );
-        let row = self.with_client(|client| match arg {
-            Some(at) => client
-                .query_opt(&sql, &[&bank_id, &subject_id, &at])
-                .am("item by subject get"),
-            None => client
-                .query_opt(&sql, &[&bank_id, &subject_id])
-                .am("item by subject get"),
+        let row = self.with_client(|client| {
+            match arg {
+                Some(at) => client.query_opt(&sql, &[&bank_id, &subject_id, &at]),
+                None => client.query_opt(&sql, &[&bank_id, &subject_id]),
+            }
+            .am("item by subject get")
+            .and_then(|row| refuse_erased(client, row))
         })?;
         map_item_row(self.kms().as_ref(), row)
     }

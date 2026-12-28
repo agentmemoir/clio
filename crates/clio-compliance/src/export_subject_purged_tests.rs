@@ -170,6 +170,29 @@ fn check_a_purged_item_is_left_out_and_named(target: &Target<'_>) {
     }
 }
 
+/// The erased subject's own item is no derived item, also where the erasure
+/// cleared its content: only the one derived item is counted.
+fn check_a_cleared_item_of_the_erased_subject_is_not_counted(
+    target: &Target<'_>,
+    execute: impl Fn(&str) -> Result<(), AmError>,
+) {
+    target.seed_derived();
+    target.erase_source();
+    execute(&format!(
+        "UPDATE items SET content_ciphertext = NULL \
+         WHERE bank_id = '{}' AND subject_id = '{SOURCE_SUBJECT}'",
+        target.bank
+    ))
+    .unwrap();
+    for scope in SCOPES {
+        let omissions = target.exported(scope).1.manifest.omissions;
+        assert!(
+            omissions.iter().any(|o| o == PURGED_NOTE),
+            "{scope:?}: {omissions:?}"
+        );
+    }
+}
+
 /// An erasure leaves no stored content at all, so any stored text that does not
 /// open, an empty one included, is damage.
 fn check_damaged_content_fails_the_export(
@@ -225,6 +248,24 @@ fn export_leaves_out_and_names_a_purged_derived_item() {
 fn export_fails_on_stored_content_that_cannot_be_opened() {
     let fixture = MapFixture::create();
     check_damaged_content_fails_the_export(&sqlite_target(&fixture), |sql| {
+        fixture.store.test_execute(sql)
+    });
+}
+
+#[test]
+fn export_does_not_count_a_cleared_item_of_the_erased_subject() {
+    let fixture = MapFixture::create();
+    check_a_cleared_item_of_the_erased_subject_is_not_counted(&sqlite_target(&fixture), |sql| {
+        fixture.store.test_execute(sql)
+    });
+}
+
+#[test]
+fn postgres_export_does_not_count_a_cleared_item_of_the_erased_subject() {
+    let Some((_guard, fixture)) = postgres_fixture() else {
+        return;
+    };
+    check_a_cleared_item_of_the_erased_subject_is_not_counted(&postgres_target(&fixture), |sql| {
         fixture.store.test_execute(sql)
     });
 }
