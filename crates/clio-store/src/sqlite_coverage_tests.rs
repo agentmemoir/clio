@@ -30,15 +30,15 @@ fn sqlite_coverage_counts_only_rows_with_stored_content() {
     let live = seed_hub(&store, &bank, &unique("s-live"));
     purged_derivative(&store, &bank);
     let indexable = |scope: Option<&str>| store.index_coverage(scope).unwrap().indexable_items;
-    // The live item and the erased source are counted, the derived item is not.
-    assert_eq!(indexable(Some(&bank)), 2);
-    assert_eq!(indexable(None), 2);
+    // Neither the erased source nor the item derived from it is counted.
+    assert_eq!(indexable(Some(&bank)), 1);
+    assert_eq!(indexable(None), 1);
     for damage in ["not an envelope", ""] {
         store
             .test_execute(&format!(
                 "UPDATE items SET content_ciphertext = '{damage}' WHERE id = '{live}'"
             ))
             .unwrap();
-        assert_eq!(indexable(Some(&bank)), 2, "damaged content stays counted");
+        assert_eq!(indexable(Some(&bank)), 1, "damaged content stays counted");
     }
 }

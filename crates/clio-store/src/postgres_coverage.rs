@@ -20,6 +20,7 @@
 //!
 //! Keep this module focused on Postgres coverage counts.
 
+use crate::erased_subject_rows::SUBJECT_ERASED;
 use crate::migrate::IntoAmError;
 use crate::model::IndexCoverage;
 use clio_types::AmError;
@@ -47,7 +48,8 @@ pub(crate) fn index_coverage_pg(
         &format!(
             "SELECT COUNT(*) FROM items
              WHERE items.tx_until IS NULL AND items.discarded_at IS NULL
-               AND items.content_ciphertext IS NOT NULL{bank_where}"
+               AND items.content_ciphertext IS NOT NULL
+               AND NOT {SUBJECT_ERASED}{bank_where}"
         ),
     )?;
     let dense = count(

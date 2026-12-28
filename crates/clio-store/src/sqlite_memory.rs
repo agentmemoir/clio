@@ -17,6 +17,7 @@
 //! Changes to SQLite item SQL should normally require changes here.
 //! Changes to Postgres item SQL should not require changes here.
 
+use crate::erased_subject_rows::refuse_erased_row_sqlite;
 use crate::item_persist::{
     gist_missing, kind_columns, map_item_insert, missing_ciphertext, open_dual, require_actor,
     seal_dual, snapshot_missing, source_type_sql,
@@ -27,7 +28,7 @@ use crate::subject_slot::{begin_subject_write, record_subject_key_sqlite};
 use clio_types::{
     AmError, EpisodicType, EpistemicKind, ItemKind, MemoryItem, SemanticCategory, SourceType,
 };
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 
 /// Shared items column list (id … updated_at).
@@ -62,6 +63,14 @@ type ItemRow = (
     String,
     String,
 );
+
+/// Pass `row` on unless it has no content because its subject is erased.
+fn refuse_erased(conn: &Connection, row: Option<ItemRow>) -> Result<Option<ItemRow>, AmError> {
+    if let Some((id, bank, .., None, _, _, _, _, _, _)) = &row {
+        refuse_erased_row_sqlite(conn, bank, id)?;
+    }
+    Ok(row)
+}
 
 /// Read the shared column projection from one row.
 fn map_item_columns(r: &rusqlite::Row<'_>) -> rusqlite::Result<ItemRow> {
@@ -290,6 +299,7 @@ impl SqliteStore {
             )
             .optional()
             .am("memory item get")
+            .and_then(|row| refuse_erased(conn, row))
         })?;
         map_item_row(self.kms().as_ref(), row)
     }
@@ -313,15 +323,16 @@ impl SqliteStore {
             "{ITEM_COLUMNS_SELECT} WHERE bank_id = ?1 AND subject_id = ?2 AND {filter}
              ORDER BY tx_from DESC LIMIT 1"
         );
-        let row = self.with_conn(|conn| match arg {
-            Some(at) => conn
-                .query_row(&sql, params![bank_id, subject_id, at], map_item_columns)
-                .optional()
-                .am("item by subject get"),
-            None => conn
-                .query_row(&sql, params![bank_id, subject_id], map_item_columns)
-                .optional()
-                .am("item by subject get"),
+        let row = self.with_conn(|conn| {
+            match arg {
+                Some(at) => {
+                    conn.query_row(&sql, params![bank_id, subject_id, at], map_item_columns)
+                }
+                None => conn.query_row(&sql, params![bank_id, subject_id], map_item_columns),
+            }
+            .optional()
+            .am("item by subject get")
+            .and_then(|row| refuse_erased(conn, row))
         })?;
         map_item_row(self.kms().as_ref(), row)
     }
