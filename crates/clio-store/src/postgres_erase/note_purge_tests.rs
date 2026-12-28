@@ -41,7 +41,7 @@ fn strings(s: &PostgresStore, sql: &str) -> Vec<String> {
 }
 
 /// Every table with a row that holds `text` in any column.
-fn tables_holding(s: &PostgresStore, text: &str) -> Vec<String> {
+pub(crate) fn tables_holding(s: &PostgresStore, text: &str) -> Vec<String> {
     let probes: Vec<String> = strings(
         s,
         "SELECT table_name::text FROM information_schema.tables

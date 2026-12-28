@@ -66,7 +66,7 @@ pub(crate) mod note_purge;
 mod persona_purge;
 mod slot;
 mod tombstone;
-mod triple_purge;
+pub(crate) mod triple_purge;
 
 #[cfg(test)]
 #[path = "postgres_erase_tests.rs"]

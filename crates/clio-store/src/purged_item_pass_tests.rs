@@ -12,6 +12,7 @@
 //! - That the pass runs once, and again after a stop or a restore
 //!
 //! ## Does not own
+//! - The notes, watermarks, and emptied journal rows (`purged_item_pass_notes_tests`)
 //! - What an erasure clears (`sqlite_erase_records_derived_tests`, `late_copy_items_tests`)
 //! - Completing a marked owner (the sync crate)
 //!
@@ -23,6 +24,7 @@
 
 use crate::bank_slot::subject_bank_slot;
 use crate::compliance_store::ComplianceStore;
+use crate::conflict_id_fixtures::contest;
 use crate::copy_owner::{CopyOwner, CopySet};
 use crate::copy_owner_fixtures::{dead_letter, journal, journal_blanked, letter_blanked, owned_by};
 use crate::dek::composite_row_id;
@@ -37,7 +39,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// What a database of an earlier release has for the setting of the pass.
-const NO_SETTING: &str = "DELETE FROM schema_settings WHERE key = 'purged_items_cleared'";
+pub(super) const NO_SETTING: &str =
+    "DELETE FROM schema_settings WHERE key = 'purged_items_cleared'";
 /// What a pass that stopped leaves.
 const STOPPED: &str = "UPDATE schema_settings SET value = 'pending'
     WHERE key = 'purged_items_cleared'";
@@ -69,11 +72,12 @@ impl Scene {
         }
     }
 
-    /// Add a task and a failure record of each item.
-    fn add_records(&self, store: &impl SlotStore) {
+    /// Add a task and a failure record of each item, each in a conflict. Returns the id
+    /// the records of the live item share.
+    fn add_records(&self, store: &impl SlotStore) -> String {
         let Self { bank, kept, .. } = self;
-        for item in [&self.derived, &self.live] {
-            let id = unique("record");
+        let ids = ["purged-record", "live-record"].map(unique);
+        for (item, id) in [&self.derived, &self.live].into_iter().zip(&ids) {
             store.sql(&format!(
                 "INSERT INTO task_records (id, bank_id, item_id, task_id, subject_id, version,
                    status, definition_cipher, steps_cipher, admission_score, created_at)
@@ -87,7 +91,20 @@ impl Scene {
                  VALUES ('{id}', '{bank}', '{item}', '{id}', '{kept}', 1, 'c', 'c', 1, 0.5,
                    'belief', 't0')"
             ));
+            contest(store, bank, "task", id);
+            contest(store, bank, "failure", id);
         }
+        let [_, live] = ids;
+        live
+    }
+
+    /// The record ids the conflicts of the bank name.
+    fn contested(&self, store: &impl SlotStore) -> Vec<String> {
+        let query = "SELECT entity_id || '|' || winner_mutation_id FROM sync_conflicts
+             WHERE bank_id = $1";
+        let mut ids = store.strings(query, &self.bank);
+        ids.sort_unstable();
+        ids
     }
 
     /// The items that have a task record, and those that have a failure record.
@@ -183,7 +200,8 @@ fn the_first_open_clears_what_names_a_purged_item<S: SlotStore + ComplianceStore
     let store = open();
     let scene = Scene::seed(&store);
     let (derived, live) = (&scene.derived, &scene.live);
-    scene.add_records(&store);
+    let live_record = scene.add_records(&store);
+    let contested = scene.contested(&store);
     let both = scene.recorded(&store);
     assert_eq!(both.each_ref().map(Vec::len), [2, 2]);
     let cases = [
@@ -236,6 +254,7 @@ fn the_first_open_clears_what_names_a_purged_item<S: SlotStore + ComplianceStore
 
     let store = open();
     assert_eq!(scene.recorded(&store), both, "the pass ran before");
+    assert_eq!(scene.contested(&store), contested, "the pass ran before");
     for (id, ..) in &cases {
         assert_eq!(blanked(&store, id), [false; 2], "{id}: the pass ran before");
     }
@@ -245,6 +264,9 @@ fn the_first_open_clears_what_names_a_purged_item<S: SlotStore + ComplianceStore
 
     let store = open();
     assert_eq!(scene.recorded(&store), [[live.as_str()], [live.as_str()]]);
+    let kept = format!("{live_record}|local:{live_record}");
+    let blank = "[erased]|local:[erased]";
+    assert_eq!(scene.contested(&store), [blank, blank, &kept, &kept]);
     for (id, _, _, gone) in &cases {
         assert_eq!(blanked(&store, id), [*gone; 2], "{id}");
     }
