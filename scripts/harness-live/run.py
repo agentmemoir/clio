@@ -13,8 +13,10 @@ that cannot run is marked "not run: <reason>" and makes no model call. OpenCode 
 the exception: its cells run through ocl with the real HOME, so its configured
 provider is used, and only the Clio store is throwaway (CLIO_DATA_DIR).
 
-Before and after the job, the real harness config directories are listed. The
-job exits 1 when that listing changes.
+Before and after the job, the real harness config directories are listed. Other
+programs, such as a live Claude Code session, write there too, so the job exits 1
+only for a change of its own: a file that it also wrote under a throwaway HOME, or
+a file that names its job directory.
 """
 
 from __future__ import annotations
@@ -58,14 +60,15 @@ def real_roots() -> list[str]:
     """Real harness config directories whose files must not change."""
     home = pathlib.Path.home()
     candidates = [home / ".claude", home / ".codex", home / ".config" / "opencode", home / ".gemini",
-                  home / ".copilot", home / ".hermes"]
+                  home / ".copilot", home / ".hermes", home / ".agents"]
     if os.environ.get("CLAUDE_CONFIG_DIR"):
         candidates.append(pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"]))
-    roots: list[str] = []
+    # Keyed by target, so a linked directory is listed once and keeps its name under HOME.
+    roots: dict[pathlib.Path, str] = {}
     for path in candidates:
-        if path.exists() and str(path.resolve()) not in roots:
-            roots.append(str(path.resolve()))
-    return roots
+        if path.exists():
+            roots.setdefault(path.resolve(), str(path))
+    return list(roots.values())
 
 
 def snapshot(roots: list[str]) -> set[str]:
@@ -81,6 +84,22 @@ def snapshot(roots: list[str]) -> set[str]:
                     continue
                 entries.add(f"{path}|{st.st_size}|{st.st_mtime_ns}|{st.st_ino}")
     return entries
+
+
+def home_files(home: pathlib.Path) -> set[str]:
+    """The files under a throwaway HOME, as paths relative to it."""
+    return {os.path.relpath(os.path.join(dirpath, name), home)
+            for dirpath, _dirs, files in os.walk(home) for name in files}
+
+
+def made_by_job(path: str, written: set[str], job_name: str) -> bool:
+    """Whether a changed real file is the work of this job and not of another program."""
+    if os.path.relpath(path, pathlib.Path.home()) in written:
+        return True
+    try:
+        return job_name in pathlib.Path(path).read_text(errors="replace")
+    except OSError:
+        return False
 
 
 def isolated_env(home: pathlib.Path, tmp: pathlib.Path, harness: str) -> dict[str, str]:
@@ -253,6 +272,7 @@ def live(args: argparse.Namespace) -> int:
     go_key = go_gateway.load_key()
     records: list[dict] = []
     rows: list[str] = []
+    written: set[str] = set()
     calls = 0
     for harness in HARNESSES:
         base, home, tmp = new_home(job_root, harness, "probe")
@@ -263,6 +283,7 @@ def live(args: argparse.Namespace) -> int:
                 seed_only(clio, opencode_store_env(base, home, tmp), base / "work-a")
             else:
                 install_and_seed(clio, harness, env, base / "work-a")
+            written |= home_files(home)
             inside_all = all(inside(path, home) for path in config_paths(home, harness))
             print(f"  {harness} config paths resolve inside throwaway HOME: {inside_all}")
             status = cell_status(harness, env, args.ocl, go_key)
@@ -292,6 +313,7 @@ def live(args: argparse.Namespace) -> int:
                 else:
                     result = go_gateway.session(harness, prompt, cwd, renv, clio, go_key, run)
                 calls += 1
+                written |= home_files(rhome)
                 store_delta = clio_items(clio, renv, rbase / "work-a") - items_before
                 record = {
                     "harness": harness, "prompt": prompt_id, "run": run_no,
@@ -313,9 +335,14 @@ def live(args: argparse.Namespace) -> int:
                         f"{tally['store']} | {tally['correct']} | ready |")
     after = snapshot(real_roots())
     added, removed = sorted(after - before), sorted(before - after)
-    print(f"real-config snapshot after: {len(after)} file entries; changed: {len(added)} added or modified, {len(removed)} removed")
+    changed = sorted({entry.rsplit("|", 3)[0] for entry in added + removed})
+    own = [path for path in changed if made_by_job(path, written, job_root.name)]
+    print(f"real-config snapshot after: {len(after)} file entries; changed: {len(added)} added or modified, "
+          f"{len(removed)} removed; made by this job: {len(own)}")
     for line in (removed[:20] + added[:20]):
         print(f"  diff: {line}")
+    for path in own[:20]:
+        print(f"  made by this job: {path}")
     (out_dir / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
     table = ["| Harness | Prompt | Runs | Retrieve called | Store called | Answer correct | Status |",
              "|---|---|---|---|---|---|---|", *rows]
@@ -326,7 +353,7 @@ def live(args: argparse.Namespace) -> int:
         shutil.rmtree(job_root, ignore_errors=True)
     store_after = clio_items(clio, real_env, scratch)
     print(f"real Clio store items: before {store_before}, after {store_after}")
-    return 1 if (added or removed or store_after != store_before) else 0
+    return 1 if (own or store_after != store_before) else 0
 
 
 def run_path(harness: str) -> str:
@@ -346,7 +373,7 @@ def dry_run(args: argparse.Namespace) -> int:
     print("child environment: built from scratch, holds HOME, TMPDIR, PATH, LANG and passed key names only")
     print("unset in the child environment: " + ", ".join(UNSET_NAMES))
     print("real config directories snapshotted before and after: ~/.claude, ~/.codex, ~/.config/opencode, ~/.gemini, "
-          "~/.copilot, ~/.hermes, CLAUDE_CONFIG_DIR")
+          "~/.copilot, ~/.hermes, ~/.agents, CLAUDE_CONFIG_DIR")
     print(f"OpenCode Go key file: {go_gateway.key_path()} "
           f"({'present' if go_gateway.key_path().is_file() else 'missing'}; not read by a dry run)")
     print("run paths:")

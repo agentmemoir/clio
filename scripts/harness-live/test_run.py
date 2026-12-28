@@ -191,12 +191,19 @@ class Judge(unittest.TestCase):
 class Job(ThrowawayHome):
     """The whole job with the process runner replaced."""
 
-    def job(self) -> tuple[list[tuple[list[str], dict]], str, str, str]:
+    def job(self, during_session=None, code: int = 0) -> tuple[list[tuple[list[str], dict]], str, str, str]:
         calls: list[tuple[list[str], dict]] = []
 
         def fake_run(argv, env, cwd, timeout=120):
             calls.append((argv, env))
+            if argv[1:2] == ["install"]:
+                for written in (".codex/config.toml", ".agents/skills/clio-recall/SKILL.md"):
+                    path = pathlib.Path(env["HOME"]) / written
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("clio\n")
             if argv[0] == "codex":
+                if during_session:
+                    during_session(cwd)
                 return done(argv, OUTPUT["codex"])
             return subprocess.CompletedProcess(argv, 0, '{"items_total": 1}', "")
 
@@ -204,10 +211,10 @@ class Job(ThrowawayHome):
         clio.write_text("")
         out = io.StringIO()
         which = lambda cli: cli if cli in ("claude", "codex") else None
-        with mock.patch.object(runner, "run", fake_run), mock.patch.object(runner, "real_roots", list), \
-                mock.patch.object(runner.shutil, "which", which), contextlib.redirect_stdout(out):
-            code = runner.main(["--scratch-dir", str(self.tmp / "scratch"), "--clio", str(clio)])
-        self.assertEqual(code, 0)
+        with mock.patch.object(runner, "run", fake_run), mock.patch.object(runner.shutil, "which", which), \
+                contextlib.redirect_stdout(out):
+            exit_code = runner.main(["--scratch-dir", str(self.tmp / "scratch"), "--clio", str(clio)])
+        self.assertEqual(exit_code, code, out.getvalue())
         results = self.tmp / "scratch" / "out"
         return calls, (results / "runs.jsonl").read_text(), (results / "summary.md").read_text(), out.getvalue()
 
@@ -226,6 +233,23 @@ class Job(ThrowawayHome):
                     "| opencode | recall | 0 | - | - | - | not run: no --ocl launcher given |",
                     "| antigravity | recall | 0 | - | - | - | not run: agy is not installed |"):
             self.assertIn(row, summary)
+
+    def test_only_a_change_the_job_made_fails_it(self) -> None:
+        self.write_key_file()
+        codex, agents = self.home / ".codex", self.home / ".agents" / "skills" / "clio-recall"
+        codex.mkdir()
+        agents.mkdir(parents=True)
+        (codex / "config.toml").write_text("# the user's own\n")
+        (agents / "SKILL.md").write_text("the user's own\n")
+        cases = (
+            ("another program wrote a session file", 0, lambda cwd: (codex / "other.jsonl").write_text("x\n")),
+            ("a file names the job directory", 1, lambda cwd: (codex / "session.jsonl").write_text(f"{cwd}\n")),
+            ("the config the install wrote changed", 1, lambda cwd: (codex / "config.toml").write_text("clio\n")),
+            ("a skill the install wrote changed", 1, lambda cwd: (agents / "SKILL.md").write_text("clio\n")),
+        )
+        for name, code, change in cases:
+            with self.subTest(name):
+                self.job(during_session=change, code=code)
 
     def test_without_the_key_file_no_session_starts(self) -> None:
         calls, runs, summary, _printed = self.job()
