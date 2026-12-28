@@ -37,12 +37,13 @@
 //! recipient's X25519 secret key opens it, and Clio keeps no part of that key.
 
 use base64::Engine as _;
-use chacha20poly1305::aead::{Aead, Key, KeyInit, Payload};
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use clio_types::{AmError, ErrorCode};
 use hkdf::Hkdf;
 use sha2::Sha256;
-use x25519_dalek::{X25519_BASEPOINT_BYTES, x25519};
+use x25519_dalek::{EphemeralSecret, PublicKey};
+use zeroize::Zeroizing;
 
 /// File magic for a sealed readable export.
 pub const MAGIC: &[u8] = b"CLIO-SUBJECT-EXPORT-SEALED-V1";
@@ -52,6 +53,9 @@ const KEY_INFO: &[u8] = b"clio-subject-export-seal-v1";
 
 /// Length of an X25519 public key.
 const PUBLIC_KEY_LEN: usize = 32;
+
+/// Length of the derived `XChaCha20Poly1305` key.
+const SEAL_KEY_LEN: usize = 32;
 
 /// Length of an `XChaCha20Poly1305` nonce.
 const NONCE_LEN: usize = 24;
@@ -67,15 +71,15 @@ const NONCE_LEN: usize = 24;
 /// agreed shared secret is all zero. RFC 7748 section 6.1 requires that abort.
 pub(crate) fn seal_to_recipient(bytes: &[u8], recipient: &str) -> Result<Vec<u8>, AmError> {
     let recipient_public = decode_recipient(recipient)?;
-    let ephemeral_secret: [u8; PUBLIC_KEY_LEN] = rand::random();
-    let ephemeral_public = x25519(ephemeral_secret, X25519_BASEPOINT_BYTES);
-    let shared = x25519(ephemeral_secret, recipient_public);
-    if shared == [0u8; PUBLIC_KEY_LEN] {
+    let ephemeral_secret = EphemeralSecret::random_from_rng(&mut rand::rng());
+    let ephemeral_public = PublicKey::from(&ephemeral_secret).to_bytes();
+    let shared = ephemeral_secret.diffie_hellman(&PublicKey::from(recipient_public));
+    if !shared.was_contributory() {
         return Err(low_order_recipient());
     }
 
     let salt = [ephemeral_public, recipient_public].concat();
-    let key = derive_key(&shared, &salt);
+    let key = derive_key(shared.as_bytes(), &salt);
 
     let mut aad = Vec::with_capacity(MAGIC.len() + PUBLIC_KEY_LEN * 2);
     aad.extend_from_slice(MAGIC);
@@ -83,7 +87,7 @@ pub(crate) fn seal_to_recipient(bytes: &[u8], recipient: &str) -> Result<Vec<u8>
     aad.extend_from_slice(&recipient_public);
 
     let nonce: [u8; NONCE_LEN] = rand::random();
-    let cipher = XChaCha20Poly1305::new(&key);
+    let cipher = XChaCha20Poly1305::new((&*key).into());
     // XChaCha20Poly1305 encryption cannot fail for a valid key and nonce; the
     // only documented failure is a plaintext over 256 GiB.
     let ciphertext = cipher
@@ -130,10 +134,10 @@ fn low_order_recipient() -> AmError {
 }
 
 /// Derive the 32-byte seal key with HKDF-SHA256.
-fn derive_key(shared: &[u8; PUBLIC_KEY_LEN], salt: &[u8]) -> Key<XChaCha20Poly1305> {
-    let mut key = Key::<XChaCha20Poly1305>::default();
+fn derive_key(shared: &[u8; PUBLIC_KEY_LEN], salt: &[u8]) -> Zeroizing<[u8; SEAL_KEY_LEN]> {
+    let mut key = Zeroizing::new([0u8; SEAL_KEY_LEN]);
     Hkdf::<Sha256>::new(Some(salt), shared)
-        .expand(KEY_INFO, &mut key)
+        .expand(KEY_INFO, key.as_mut_slice())
         .expect("32 bytes is a valid HKDF-SHA256 output length");
     key
 }

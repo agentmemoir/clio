@@ -77,14 +77,14 @@ where
 /// No archived key has that fingerprint ([`ErrorCode::NotFound`]), or the
 /// archive cannot be read or replaced, on the rules the rotation reports.
 fn retire_entry(key_file: Option<&Path>, fingerprint: &str) -> Result<(), AmError> {
-    let mut archive = Vec::new();
+    let mut kept = Vec::new();
     let mut retired = false;
     for entry in rotation::read_stored_entries(key_file)? {
         let plain = rotation::opened_key(&entry.key_b64)?;
         if crate::sync_key_value::fingerprint_of_base64(&plain)?.eq_ignore_ascii_case(fingerprint) {
             retired = true;
         } else {
-            rotation::push_line(&mut archive, &entry);
+            kept.push(rotation::archive_line(&entry));
         }
     }
     let (true, Some(path)) = (retired, rotation::archive_path(key_file)) else {
@@ -98,7 +98,7 @@ fn retire_entry(key_file: Option<&Path>, fingerprint: &str) -> Result<(), AmErro
     };
     crate::secret_key_file::publish_replace(
         &path,
-        |file| file.write_all(&archive),
+        |file| kept.iter().try_for_each(|line| file.write_all(line)),
         rotation::archive_io_error,
     )
 }

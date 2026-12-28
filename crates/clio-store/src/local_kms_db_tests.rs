@@ -115,7 +115,7 @@ fn a_memory_row_is_returned_exactly_as_stored() {
     insert_slot_if_absent(conn(&db), "s", 1, &stored).unwrap();
     assert_eq!(
         db.get("s").unwrap().unwrap().key_b64.as_deref(),
-        Some(stored.as_str())
+        Some(&stored)
     );
 }
 
@@ -355,7 +355,7 @@ fn concurrent_create_and_shred_stays_consistent() {
         let mut db = KmsDb::open(path.clone()).unwrap();
         let slot = db.get(&subject).unwrap().unwrap();
         if let Some(encoded) = slot.key_b64 {
-            assert_eq!(decode_key(&encoded).unwrap(), [9u8; KEY_LEN]);
+            assert_eq!(*decode_key(&encoded).unwrap(), [9u8; KEY_LEN]);
         } else {
             // A shred is terminal: a later create must not resurrect it.
             db.insert_if_absent(&subject, 1, &encode_key(&[7u8; KEY_LEN]))

@@ -52,6 +52,7 @@ use std::path::{Path, PathBuf};
 use base64::Engine;
 use clio_types::{AmError, ErrorCode};
 use serde::{Deserialize, Serialize};
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::secret_key::KEY_LEN;
 use crate::secret_key_source::KeySource;
@@ -75,7 +76,9 @@ pub(crate) const ARCHIVE_STORE_LABEL: &str = "archive file";
 pub(crate) const ARCHIVE_SUBJECT: &str = "sync key archive";
 
 /// One superseded sync key as the archive file holds it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// The record is cleared from memory when it is dropped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZeroizeOnDrop)]
 pub(crate) struct ArchivedSyncKey {
     /// The key as standard base64, the one form the transfer path feeds on.
     pub key_b64: String,
@@ -110,18 +113,20 @@ pub(crate) fn archive_path(key_file: Option<&Path>) -> Option<PathBuf> {
 pub(crate) fn read_entries(key_file: Option<&Path>) -> Result<Vec<ArchivedSyncKey>, AmError> {
     let mut entries = read_stored_entries(key_file)?;
     for entry in &mut entries {
-        entry.key_b64 = opened_key(&entry.key_b64)?;
+        // Swapped rather than assigned, so the replaced text is cleared as well.
+        let mut opened = opened_key(&entry.key_b64)?;
+        std::mem::swap(&mut entry.key_b64, &mut *opened);
     }
     Ok(entries)
 }
 
 /// An archived key as standard base64: a keystore key is archived sealed under
 /// the Clio encryption key and opens here; a file-store key is stored as is.
-pub(crate) fn opened_key(stored: &str) -> Result<String, AmError> {
+pub(crate) fn opened_key(stored: &str) -> Result<Zeroizing<String>, AmError> {
     if crate::secret_seal::is_sealed(stored) {
         crate::secret_seal::open(stored)
     } else {
-        Ok(stored.to_owned())
+        Ok(Zeroizing::new(stored.to_owned()))
     }
 }
 
@@ -135,15 +140,17 @@ pub(crate) fn read_stored_entries(
     let Some(mut file) = open_archive_for_read(&path)? else {
         return Ok(Vec::new());
     };
-    let raw = crate::sync_key_gate::read_string(&mut file).map_err(|err| {
-        AmError::new(
-            ErrorCode::Internal,
-            format!(
-                "cannot read the Clio sync key archive {}: {err}",
-                path.display()
-            ),
-        )
-    })?;
+    let raw = crate::sync_key_gate::read_string(&mut file)
+        .map(Zeroizing::new)
+        .map_err(|err| {
+            AmError::new(
+                ErrorCode::Internal,
+                format!(
+                    "cannot read the Clio sync key archive {}: {err}",
+                    path.display()
+                ),
+            )
+        })?;
     let mut entries = Vec::new();
     for line in raw.lines().filter(|line| !line.trim().is_empty()) {
         let entry: ArchivedSyncKey = serde_json::from_str(line).map_err(|err| {
@@ -206,7 +213,7 @@ pub(crate) fn append_entry(
         })?;
         crate::sync_key_gate::ensure_owner_only_dir(parent)?;
     }
-    let mut archive = Vec::new();
+    let mut archive = Zeroizing::new(Vec::new());
     if let Some(mut file) =
         crate::sync_key_gate::open_read_no_follow(&path, ARCHIVE_SUBJECT, |err| {
             archive_io_error(&path, "read", err)
@@ -215,18 +222,25 @@ pub(crate) fn append_entry(
         file.read_to_end(&mut archive)
             .map_err(|err| archive_io_error(&path, "read", &err))?;
     }
-    push_line(&mut archive, entry);
+    let line = archive_line(entry);
     crate::secret_key_file::publish_replace(
         &path,
-        |file| file.write_all(&archive),
+        |file| {
+            file.write_all(&archive)
+                .and_then(|()| file.write_all(&line))
+        },
         archive_io_error,
     )
 }
 
-pub(crate) fn push_line(archive: &mut Vec<u8>, entry: &ArchivedSyncKey) {
-    let line = serde_json::to_string(entry).expect("serialize archived sync key");
-    archive.extend_from_slice(line.as_bytes());
-    archive.push(b'\n');
+/// One archive record as the line the file holds.
+pub(crate) fn archive_line(entry: &ArchivedSyncKey) -> Zeroizing<Vec<u8>> {
+    // Room for a whole record up front: a buffer that grew would leave an
+    // uncleared copy of the key behind.
+    let mut line = Zeroizing::new(Vec::with_capacity(512));
+    serde_json::to_writer(&mut *line, entry).expect("serialize archived sync key");
+    line.push(b'\n');
+    line
 }
 
 /// Open the archive for reading, judged on the descriptor the open returned.
@@ -353,7 +367,8 @@ pub(crate) fn rotate_existing(
                 .cloned();
             // A keystore key was kept off disk on purpose, so its archived copy
             // is sealed under the Clio encryption key rather than written raw.
-            let key_b64 = base64::engine::general_purpose::STANDARD.encode(raw.as_slice());
+            let key_b64 =
+                Zeroizing::new(base64::engine::general_purpose::STANDARD.encode(raw.as_slice()));
             append_entry(
                 file,
                 &ArchivedSyncKey {
@@ -371,14 +386,14 @@ pub(crate) fn rotate_existing(
 /// # Errors
 /// The archive exists but cannot be read, on the same rule [`read_entries`]
 /// reports.
-pub fn load_archive_base64<F>(get: &F) -> Result<Vec<String>, AmError>
+pub fn load_archive_base64<F>(get: &F) -> Result<Vec<Zeroizing<String>>, AmError>
 where
     F: Fn(&str) -> Option<String>,
 {
     let file = file_store::key_file_path(get);
     let mut out = Vec::new();
-    for entry in read_entries(file.as_deref())?.into_iter().rev() {
-        out.push(entry.key_b64);
+    for mut entry in read_entries(file.as_deref())?.into_iter().rev() {
+        out.push(Zeroizing::new(std::mem::take(&mut entry.key_b64)));
     }
     Ok(out)
 }
@@ -394,7 +409,7 @@ where
 /// # Errors
 /// The recorded store is unreachable, an existing key file is damaged, or the
 /// archive cannot be read.
-pub fn load_all_base64<F>(get: &F) -> Result<Vec<String>, AmError>
+pub fn load_all_base64<F>(get: &F) -> Result<Vec<Zeroizing<String>>, AmError>
 where
     F: Fn(&str) -> Option<String>,
 {

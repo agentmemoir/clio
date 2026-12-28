@@ -70,7 +70,10 @@ fn a_file_store_seals_at_rest_and_opens_through_the_opener() {
         clio_config::secret_seal::is_sealed(&stored),
         "the key is raw at rest: {stored}"
     );
-    assert!(!stored.contains(&plain), "the plaintext is in the row");
+    assert!(
+        !stored.contains(plain.as_str()),
+        "the plaintext is in the row"
+    );
     assert_eq!(
         db.get("s").unwrap(),
         Some(PersistedSlot {
@@ -99,11 +102,28 @@ fn a_malformed_sealed_row_fails_without_a_plaintext_fallback() {
     let error = db.get("s").unwrap_err();
     assert_eq!(error.code, ErrorCode::ConfigCorrupt);
     assert!(
-        !error.message.contains(&encode_key(&[4u8; KEY_LEN])),
+        !error.message.contains(encode_key(&[4u8; KEY_LEN]).as_str()),
         "the message echoes the key: {}",
         error.message
     );
     // No fallback: the broken row never comes back as if it were plaintext.
     assert!(db.get("s").is_err());
     cleanup(&dir);
+}
+
+/// The types are the contract: every opened or encoded subject key clears
+/// itself when dropped.
+#[test]
+fn copies_of_a_subject_key_are_cleared_when_dropped() {
+    let _: fn(&PersistedSlot) -> &Option<Zeroizing<String>> = |slot| &slot.key_b64;
+    let _: fn(&str) -> Result<Zeroizing<String>, AmError> = unwrap_key_b64;
+    let _: fn(&[u8; KEY_LEN]) -> Zeroizing<String> = encode_key;
+    let _: fn(&str) -> Result<Zeroizing<[u8; KEY_LEN]>, AmError> = decode_key;
+}
+
+#[test]
+fn a_stored_key_of_the_wrong_length_is_refused() {
+    let short = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [7_u8; 31]);
+    let error = decode_key(&short).expect_err("a short key is refused");
+    assert_eq!(error.message, "invalid DEK length in store");
 }

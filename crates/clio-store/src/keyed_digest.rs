@@ -29,6 +29,7 @@
 
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
+use zeroize::{Zeroize, Zeroizing};
 
 /// HMAC block size for SHA-256. A key no longer than this is used as is.
 const HMAC_BLOCK: usize = 64;
@@ -53,18 +54,26 @@ const HMAC_BLOCK: usize = 64;
 pub fn keyed_digest_hex(key: &[u8], domain: &[u8], message: &[u8], out_bytes: usize) -> String {
     let bytes = keyed_digest(key, domain, message, out_bytes);
     let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
+    for byte in bytes.iter() {
         let _ = write!(out, "{byte:02x}");
     }
     out
 }
 
 /// The same digest as `keyed_digest_hex`, as raw bytes.
+///
+/// A caller can use the digest as a derived key, so it is cleared from memory
+/// when it is dropped, like the padded key it was made from.
 #[must_use]
-pub fn keyed_digest(key: &[u8], domain: &[u8], message: &[u8], out_bytes: usize) -> Vec<u8> {
+pub fn keyed_digest(
+    key: &[u8],
+    domain: &[u8],
+    message: &[u8],
+    out_bytes: usize,
+) -> Zeroizing<Vec<u8>> {
     let shortened = shorten_key(key);
-    let mut inner_pad = [0x36_u8; HMAC_BLOCK];
-    let mut outer_pad = [0x5c_u8; HMAC_BLOCK];
+    let mut inner_pad = Zeroizing::new([0x36_u8; HMAC_BLOCK]);
+    let mut outer_pad = Zeroizing::new([0x5c_u8; HMAC_BLOCK]);
     for (pad, byte) in inner_pad.iter_mut().zip(shortened.as_slice()) {
         *pad ^= byte;
     }
@@ -72,26 +81,29 @@ pub fn keyed_digest(key: &[u8], domain: &[u8], message: &[u8], out_bytes: usize)
         *pad ^= byte;
     }
     let mut inner = Sha256::new();
-    inner.update(inner_pad);
+    inner.update(inner_pad.as_slice());
     inner.update(domain);
     inner.update(message);
     let mut outer = Sha256::new();
-    outer.update(outer_pad);
+    outer.update(outer_pad.as_slice());
     outer.update(inner.finalize());
-    let digest = outer.finalize();
+    let mut digest = outer.finalize();
     let take = out_bytes.min(digest.len());
-    digest[..take].to_vec()
+    let out = Zeroizing::new(digest[..take].to_vec());
+    digest.as_mut_slice().zeroize();
+    out
 }
 
 /// The key as the construction consumes it: a key longer than the block is
 /// hashed down, anything shorter is returned as is.
-fn shorten_key(key: &[u8]) -> Vec<u8> {
+fn shorten_key(key: &[u8]) -> Zeroizing<Vec<u8>> {
     if key.len() > HMAC_BLOCK {
-        let mut hasher = Sha256::new();
-        hasher.update(key);
-        return hasher.finalize().to_vec();
+        let mut digest = Sha256::digest(key);
+        let short = Zeroizing::new(digest.to_vec());
+        digest.as_mut_slice().zeroize();
+        return short;
     }
-    key.to_vec()
+    Zeroizing::new(key.to_vec())
 }
 
 #[cfg(test)]

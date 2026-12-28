@@ -39,6 +39,7 @@ use crate::protocol::{
     ENTITY_KIND_ASSOC, ENTITY_KIND_FAILURE, ENTITY_KIND_PERSONA, ENTITY_KIND_TASK,
 };
 use clio_store::keyed_digest_hex;
+use zeroize::Zeroizing;
 
 /// Domain label of the role whose key seals content.
 pub(crate) const ROLE_SEAL: &[u8] = b"clio-sync-role-seal-v1\0";
@@ -197,7 +198,7 @@ pub fn mutation_id(
 /// keyed-digest construction rather than a hash of a bare secret, which is what
 /// the key-separation requirement asks for.
 #[must_use]
-pub fn role_subkey(key: &SyncCipherKey, role: &[u8]) -> Vec<u8> {
+pub fn role_subkey(key: &SyncCipherKey, role: &[u8]) -> Zeroizing<Vec<u8>> {
     clio_store::keyed_digest(key.key_bytes(), role, &[], 32)
 }
 

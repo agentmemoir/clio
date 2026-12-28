@@ -49,6 +49,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use clio_types::{AmError, ErrorCode};
+use zeroize::Zeroizing;
 
 use crate::auth_tokens_lock::ExclusiveHold;
 use crate::secret_key_source::{self, KeySource};
@@ -157,7 +158,7 @@ where
 ///
 /// # Errors
 /// The same failures [`load`] reports.
-pub fn load_base64<F>(get: &F) -> Result<Option<String>, AmError>
+pub fn load_base64<F>(get: &F) -> Result<Option<Zeroizing<String>>, AmError>
 where
     F: Fn(&str) -> Option<String>,
 {
@@ -173,9 +174,11 @@ where
 /// # Errors
 /// The file is missing, not owner-only, unreadable, or not
 /// [`KEY_LEN`](crate::secret_key::KEY_LEN) bytes.
-pub fn read_key_file_base64(path: &Path) -> Result<String, AmError> {
+pub fn read_key_file_base64(path: &Path) -> Result<Zeroizing<String>, AmError> {
     let key = file_store::read_key(path)?;
-    Ok(base64::engine::general_purpose::STANDARD.encode(key.as_slice()))
+    Ok(Zeroizing::new(
+        base64::engine::general_purpose::STANDARD.encode(key.as_slice()),
+    ))
 }
 
 /// Generate and store a new sync key, rotating any key already held.

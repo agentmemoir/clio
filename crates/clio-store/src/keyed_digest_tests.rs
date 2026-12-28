@@ -22,7 +22,7 @@
 //!
 //! Keep this module focused on keyed-digest construction tests.
 
-use super::{keyed_digest, keyed_digest_hex};
+use super::{Zeroizing, keyed_digest, keyed_digest_hex, shorten_key};
 
 /// The published HMAC-SHA256 test vectors, so the construction is pinned to the
 /// standard rather than only to itself. Both cases use a key shorter than the
@@ -130,4 +130,12 @@ fn a_key_longer_than_the_block_is_hashed_first() {
         keyed_digest_hex(&short, b"d", b"m", 16),
         "a short key is deterministic"
     );
+}
+
+/// The types are the contract: a derived key and the shortened input key clear
+/// themselves when dropped.
+#[test]
+fn derived_and_shortened_keys_are_cleared_when_dropped() {
+    let _: fn(&[u8], &[u8], &[u8], usize) -> Zeroizing<Vec<u8>> = keyed_digest;
+    let _: fn(&[u8]) -> Zeroizing<Vec<u8>> = shorten_key;
 }

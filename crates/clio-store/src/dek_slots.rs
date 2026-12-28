@@ -52,7 +52,7 @@ impl KeySlot {
             Some(encoded) => Ok(Self::Active {
                 version: slot.version,
                 key: DekMaterial {
-                    bytes: Zeroizing::new(decode_key(&encoded)?),
+                    bytes: decode_key(&encoded)?,
                 },
             }),
             None => Ok(Self::Destroyed {

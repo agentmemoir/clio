@@ -44,7 +44,8 @@ use crate::cli_output::{self, OutputMode};
 use crate::cli_read::{CliIo, emit, fail};
 use clio_config::KeySource;
 use clio_config::sync_key::{self, SyncKeyEntry, SyncKeyLocation, SyncKeyReport};
-use serde_json::json;
+use clio_store::Zeroizing;
+use serde_json::{Value, json};
 use std::process::ExitCode;
 
 /// The note retire prints: what the removal changed on this node.
@@ -269,22 +270,21 @@ fn keygen(io: &mut CliIo, parsed: &ParsedArgs, mode: OutputMode) -> ExitCode {
     // holds one.
     let report = sync_key::report(&env_fn).ok();
     let rotated = report.as_ref().is_some_and(|rep| rep.count > 1);
-    let mut text = format!("{key}\n{RECOVERY_NOTE}");
     let mut payload = json!({
         "ok": true,
         "store": source.as_str(),
         "fingerprint": loaded.fingerprint(),
         "created_at": report.as_ref().and_then(|rep| rep.created_at.clone()),
         "count": report.as_ref().map(|report| report.count),
-        "key": key,
+        "key": key.as_str(),
         "note": RECOVERY_NOTE,
     });
+    let mut lines = vec![key.as_str(), RECOVERY_NOTE];
     if rotated {
-        text.push('\n');
-        text.push_str(ROTATION_NOTE);
+        lines.push(ROTATION_NOTE);
         payload["rotation_note"] = json!(ROTATION_NOTE);
     }
-    emit(io, mode, &payload, &text);
+    emit_key(io, mode, payload, &Zeroizing::new(lines.join("\n")));
     ExitCode::from(EXIT_OK)
 }
 
@@ -313,16 +313,31 @@ fn export(io: &mut CliIo, parsed: &ParsedArgs, mode: OutputMode) -> ExitCode {
         Err(error) => return fail(io, mode, &CliError::from_am_error(&error)),
     };
     let key = loaded.base64();
-    let text = key.clone();
     let payload = json!({
         "ok": true,
         "store": store_of(&loaded.location).as_str(),
         "fingerprint": loaded.fingerprint(),
-        "key": key,
+        "key": key.as_str(),
         "note": EXPORT_NOTE,
     });
-    emit(io, mode, &payload, &text);
+    emit_key(io, mode, payload, &key);
     ExitCode::from(EXIT_OK)
+}
+
+/// Print a result that carries the key, then clear the copy the payload holds.
+///
+/// JSON is written straight to the output, so no rendered copy is built.
+fn emit_key(io: &mut CliIo, mode: OutputMode, mut payload: Value, text: &str) {
+    match mode {
+        OutputMode::Json => {
+            let _ = serde_json::to_writer(&mut io.out, &payload);
+            let _ = writeln!(io.out);
+        }
+        OutputMode::Text => emit(io, mode, &payload, text),
+    }
+    if let Some(Value::String(key)) = payload.get_mut("key") {
+        drop(Zeroizing::new(std::mem::take(key)));
+    }
 }
 
 /// `sync key retire FINGERPRINT`.

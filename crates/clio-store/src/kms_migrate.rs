@@ -38,6 +38,7 @@
 //! unwraps it is sitting in.
 
 use clio_types::AmError;
+use zeroize::Zeroizing;
 
 /// The stored form of one plaintext slot value.
 ///
@@ -55,7 +56,7 @@ pub(crate) fn wrap_key_b64(plain: &str) -> Result<String, AmError> {
 /// # Errors
 /// The value is not sealed at all, the envelope is malformed, or was sealed
 /// under a different Clio key.
-pub(crate) fn unwrap_key_b64(stored: &str) -> Result<String, AmError> {
+pub(crate) fn unwrap_key_b64(stored: &str) -> Result<Zeroizing<String>, AmError> {
     clio_config::secret_seal::open(stored)
 }
 

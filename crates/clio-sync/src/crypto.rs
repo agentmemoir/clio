@@ -109,13 +109,18 @@ impl SyncCipherKey {
         // hold only the secret string, so each must reach the same key and
         // identifier from it alone, with no wire-format change. It stays
         // unique per secret, and Argon2id's cost applies to every guess.
-        let salt_hex = clio_store::sha256_hex(secret.as_bytes(), Self::SALT_DOMAIN);
+        let salt_hex = Zeroizing::new(clio_store::sha256_hex(secret.as_bytes(), Self::SALT_DOMAIN));
         let salt_slice = salt_hex
             .get(..32)
             .expect("sha256_hex returns 64 lowercase hex characters, so the first 32 exist");
-        let salt = hex_to_bytes(salt_slice)
-            .expect("sha256_hex returns 64 lowercase hex characters, so the first 32 are hex");
-        let mut key = [0u8; 32];
+        let salt = Zeroizing::new(
+            hex_to_bytes(salt_slice)
+                .expect("sha256_hex returns 64 lowercase hex characters, so the first 32 are hex"),
+        );
+        // Derived in the allocation that keeps the key, so no copy is left on
+        // the stack.
+        let mut key = std::sync::Arc::new(Zeroizing::new([0u8; 32]));
+        let buffer = std::sync::Arc::get_mut(&mut key).expect("a new Arc has one owner");
         // `Argon2::hash_password_into` documents these errors: `PwdTooLong`
         // (password above 4 GiB - 1 bytes), `SaltTooShort` and `SaltTooLong`
         // (salt outside 8 bytes to 4 GiB - 1), `OutputTooShort` and
@@ -127,11 +132,9 @@ impl SyncCipherKey {
         // working buffer only fails to allocate under system-wide memory
         // exhaustion, where the process dies on its next allocation anyway.
         Argon2::default()
-            .hash_password_into(secret.as_bytes(), &salt, &mut key)
+            .hash_password_into(secret.as_bytes(), &salt, buffer.as_mut_slice())
             .expect("argon2 key derivation with default parameters");
-        Self {
-            key: std::sync::Arc::new(Zeroizing::new(key)),
-        }
+        Self { key }
     }
 
     /// The key bytes, for the role derivations that take this key as their
@@ -145,7 +148,7 @@ impl SyncCipherKey {
     /// than the sync key itself, so the content digest and the identifier
     /// handle — which use their own roles' subkeys — never share key material
     /// with the AEAD.
-    pub(crate) fn seal_key(&self) -> Vec<u8> {
+    pub(crate) fn seal_key(&self) -> Zeroizing<Vec<u8>> {
         crate::keyed_roles::role_subkey(self, crate::keyed_roles::ROLE_SEAL)
     }
 

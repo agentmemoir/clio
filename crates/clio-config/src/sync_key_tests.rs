@@ -195,7 +195,7 @@ fn a_file_report_names_the_store_the_fingerprint_the_time_and_the_count() {
         "a UTC RFC 3339 stamp, whatever second it names: {stamp}"
     );
     assert!(
-        !stamp.contains(&key.base64()),
+        !stamp.contains(key.base64().as_str()),
         "the report must not hold the key"
     );
 }

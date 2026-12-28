@@ -94,8 +94,8 @@ impl LoadedSyncKey {
 
     /// The key as standard base64, the one printed form this build uses.
     #[must_use]
-    pub fn base64(&self) -> String {
-        base64::engine::general_purpose::STANDARD.encode(self.expose().as_slice())
+    pub fn base64(&self) -> Zeroizing<String> {
+        Zeroizing::new(base64::engine::general_purpose::STANDARD.encode(self.expose().as_slice()))
     }
 
     /// The non-reversible fingerprint: truncated, domain-separated hex.
@@ -220,11 +220,12 @@ pub(crate) fn report_of(
 pub(crate) fn fingerprint_of_base64(key_b64: &str) -> Result<String, AmError> {
     let raw = base64::engine::general_purpose::STANDARD
         .decode(key_b64)
+        .map(Zeroizing::new)
         .map_err(|_| damaged_archive_error(key_b64.len()))?;
-    let Ok(raw): Result<[u8; KEY_LEN], _> = raw.as_slice().try_into() else {
+    let Ok(raw): Result<&[u8; KEY_LEN], _> = raw.as_slice().try_into() else {
         return Err(damaged_archive_error(key_b64.len()));
     };
-    Ok(fingerprint_of(&Zeroizing::new(raw)))
+    Ok(fingerprint_of(raw))
 }
 
 /// The refusal for an archived key that is not a well-formed key.

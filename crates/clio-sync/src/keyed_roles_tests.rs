@@ -287,3 +287,10 @@ fn only_caller_chosen_identifier_kinds_use_a_handle() {
         assert!(!kind_uses_handle(kind), "{kind} is machine-generated");
     }
 }
+
+/// The types are the contract: a role's subkey clears itself when dropped.
+#[test]
+fn role_subkeys_are_cleared_when_dropped() {
+    let _: fn(&SyncCipherKey, &[u8]) -> zeroize::Zeroizing<Vec<u8>> = role_subkey;
+    let _: fn(&SyncCipherKey) -> zeroize::Zeroizing<Vec<u8>> = SyncCipherKey::seal_key;
+}

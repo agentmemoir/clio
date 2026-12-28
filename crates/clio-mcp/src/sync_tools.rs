@@ -303,7 +303,9 @@ pub(crate) fn client_cfg(
 /// # Errors
 /// The explicit file is missing, not owner-only, unreadable, or the wrong
 /// length; or the recorded store is unreachable; or the archive cannot be read.
-fn custody_secrets(get: &dyn Fn(&str) -> Option<String>) -> Result<Vec<String>, AmError> {
+fn custody_secrets(
+    get: &dyn Fn(&str) -> Option<String>,
+) -> Result<Vec<clio_store::Zeroizing<String>>, AmError> {
     let explicit = get(clio_config::SYNC_KEY_FILE_ENV)
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());

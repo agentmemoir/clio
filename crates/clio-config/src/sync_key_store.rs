@@ -245,10 +245,10 @@ fn with_archived(
 ) -> Result<crate::sync_key_value::SyncKeyReport, AmError> {
     // The archive file is oldest first; the report is newest first, like the
     // key list a transfer loads.
-    for entry in rotation::read_entries(file)?.into_iter().rev() {
+    for mut entry in rotation::read_entries(file)?.into_iter().rev() {
         report.keys.push(crate::sync_key_value::SyncKeyEntry {
             fingerprint: crate::sync_key_value::fingerprint_of_base64(&entry.key_b64)?,
-            created_at: entry.created_at,
+            created_at: entry.created_at.take(),
             current: false,
             store: rotation::ARCHIVE_STORE_LABEL.to_owned(),
         });

@@ -76,7 +76,7 @@ fn a_second_keygen_rotates_prints_the_new_key_once_and_keeps_older_content_reada
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     let second = out.lines().next().expect("the new key is the first line");
     assert!(!second.is_empty(), "{out}");
-    assert_ne!(second, first, "a rotation writes a new key: {out}");
+    assert_ne!(second, first.as_str(), "a rotation writes a new key: {out}");
     assert_eq!(
         out.matches(second).count(),
         1,

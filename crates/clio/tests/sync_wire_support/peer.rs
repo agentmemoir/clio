@@ -120,7 +120,7 @@ pub fn shared_key_secret() -> String {
             let secret = clio_config::sync_key::read_key_file_base64(&path)
                 .expect("the shared sync key file reads back as the CLI's secret form");
             let _ = std::fs::remove_file(&path);
-            secret
+            secret.to_string()
         })
         .clone()
 }
