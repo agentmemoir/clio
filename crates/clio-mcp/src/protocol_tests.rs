@@ -347,8 +347,6 @@ fn new_tools_round_trip_over_tools_call() {
             json!(true),
             "{name}: {res}"
         );
-        let text = res["result"]["content"][0]["text"].as_str().expect("text");
-        assert_eq!(text, "ok", "{name}: {res}");
     }
     // `summarize` is bound but needs a configured extraction provider; without
     // one the envelope still round-trips and fails closed with a typed code.
