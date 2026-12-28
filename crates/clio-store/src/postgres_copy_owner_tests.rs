@@ -204,3 +204,19 @@ fn pg_an_unreadable_row_is_blanked_as_it_was_read() {
     let schema = ScopedSchema::new(&base_url());
     rules::an_unreadable_row_is_blanked_as_it_was_read(&schema.open());
 }
+
+#[test]
+fn pg_a_reopened_dead_letter_takes_nothing_from_another_envelope() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    unclear::a_reopened_dead_letter_takes_nothing_from_another_envelope(&schema.open());
+}
+
+#[test]
+fn pg_a_refused_change_that_names_no_subject_keeps_no_content_in_a_store_with_an_erasure() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    unclear::a_refused_change_that_names_no_subject_keeps_no_content_in_a_store_with_an_erasure(
+        &schema.open(),
+    );
+}

@@ -116,13 +116,20 @@ fn an_erasure_leaves_no_readable_copy_on_postgres() {
 /// tests, and a triple is not looked up in a database whose beliefs this key
 /// store did not seal.
 pub(crate) fn on_postgres(check: impl FnOnce(&PostgresStore, &dyn DekProvider)) {
+    on_postgres_schema(|_, store, kms| check(store, kms));
+}
+
+/// [`on_postgres`] for a check that also runs SQL in the schema.
+pub(crate) fn on_postgres_schema(
+    check: impl FnOnce(&ScopedSchema, &PostgresStore, &dyn DekProvider),
+) {
     let _guard = clio_store::lock_pg_test();
     let url =
         std::env::var("CLIO_DATABASE_URL").expect("CLIO_DATABASE_URL names the test database");
     let schema = ScopedSchema::new(&url);
     let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
     let store = PostgresStore::open(schema.url(), Arc::clone(&kms)).expect("postgres");
-    check(&store, kms.as_ref());
+    check(&schema, &store, kms.as_ref());
 }
 
 /// A plain link's id holds its relationship. One link that was applied,

@@ -139,3 +139,15 @@ fn a_reopened_dead_letter_keeps_its_owner_with_its_envelope() {
 fn an_unreadable_row_is_blanked_as_it_was_read() {
     rules::an_unreadable_row_is_blanked_as_it_was_read(&store());
 }
+
+#[test]
+fn a_reopened_dead_letter_takes_nothing_from_another_envelope() {
+    unclear::a_reopened_dead_letter_takes_nothing_from_another_envelope(&store());
+}
+
+#[test]
+fn a_refused_change_that_names_no_subject_keeps_no_content_in_a_store_with_an_erasure() {
+    unclear::a_refused_change_that_names_no_subject_keeps_no_content_in_a_store_with_an_erasure(
+        &store(),
+    );
+}
