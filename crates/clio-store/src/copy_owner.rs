@@ -240,8 +240,11 @@ pub(crate) const RECORDS_ERASURE: &str = "SELECT
 pub(crate) const READ_ROW: &str =
     "WHERE bank_id = $1 AND sync_mutation_id = $2 AND content_sealed = $3";
 
-/// The persona journal rows of a bank that still hold a payload. A row a client
-/// recorded without content is not one.
+/// The persona journal rows of a bank whose key an erasure removes although they hold no
+/// payload. They are no persona content, so they do not count as purged.
+pub(crate) const EMPTY_PERSONA_JOURNAL: &str = "entity_kind = 'persona' AND content_sealed IS NULL";
+
+/// The persona journal rows of a bank that still hold a payload.
 pub(crate) const PERSONA_JOURNAL: &str = r#"entity_kind = 'persona'
     AND (content_sealed <> '{"erased":true}' OR encrypted <> 0)"#;
 

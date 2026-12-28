@@ -33,7 +33,7 @@
 //! Keep this module focused on the SQLite erasure purge SQL.
 
 use crate::compliance_store::{BankPurge, EraseRow, PurgedTriples};
-use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, PERSONA_JOURNAL};
+use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, EMPTY_PERSONA_JOURNAL, PERSONA_JOURNAL};
 use crate::distilled_referrer_rows::distilled_referrers_sqlite;
 use crate::erase_notes::BLANK_PERSONA_CONFLICTS;
 use crate::erase_sync_copies::{KIND_ASSOC, KIND_BELIEF, KIND_ITEM, KIND_TRIPLE, SyncErasure};
@@ -189,6 +189,11 @@ pub(crate) fn purge_sync_persona_copies(
             params![bank_id],
         )
         .am("erase sync journal persona")?;
+    tx.execute(
+        &format!("{BLANK_JOURNAL} WHERE bank_id = ?1 AND {EMPTY_PERSONA_JOURNAL}"),
+        params![bank_id],
+    )
+    .am("erase sync journal persona key")?;
     // The dead-letter table stores the whole mutation envelope and has no
     // `entity_kind` column, so match the persona rows in Rust.
     let rows = {

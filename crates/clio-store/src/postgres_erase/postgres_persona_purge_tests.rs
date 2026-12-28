@@ -113,6 +113,9 @@ fn pg_a_persona_row_without_content_is_not_persona_content() {
         .journal_get(&bank, &empty.sync_mutation_id)
         .expect("read")
         .expect("row");
-    assert_eq!(row.content_sealed, None);
-    assert_eq!(row.entity_id, empty.entity_id);
+    assert_eq!(row.entity_id, "", "the key goes all the same");
+    assert_eq!(
+        row.content_sealed.as_deref(),
+        Some(crate::ERASED_SYNC_PAYLOAD)
+    );
 }

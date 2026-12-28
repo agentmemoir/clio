@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - One contested task, failure, and persona entry per case, and the ids kept
+//! - The key of a persona journal row that holds no payload
 //!
 //! ## Does not own
 //! - Contested links, whose id is cut instead (`erase_notes_fixtures`)
@@ -18,6 +19,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
+use crate::copy_owner_fixtures::journal;
 use crate::erase_test_support::{memory_item, spec, unique};
 use crate::sqlite::sqlite_history_tests::{failure_draft, item, task_draft};
 use crate::sqlite_erase_slot::sqlite_erase_slot_fixtures::EraseStore;
@@ -112,4 +114,31 @@ pub(crate) fn an_erasure_takes_the_ids_of_lost_records(store: &impl EraseStore) 
     expected.sort();
     assert_eq!(ids(&bank), expected);
     assert_eq!(ids(&other), elsewhere);
+}
+
+/// An erasure takes the key out of a persona journal row that holds no payload. The row
+/// is no persona content, so the bank stays open to persona writes.
+pub(crate) fn an_erasure_takes_the_key_of_an_empty_persona_row(store: &impl EraseStore) {
+    let [bank, other] = ["empty-persona", "empty-persona-other"].map(unique);
+    let subject = unique("subject");
+    let item = memory_item(&bank, &unique("item"), &subject);
+    store.create_memory_item(&item, "agent").unwrap();
+    for bank in [&bank, &other] {
+        let mut row = journal(bank, "empty", "persona", None);
+        row.content_sealed = None;
+        row.client_encrypted = false;
+        store.journal_append(&row).unwrap();
+    }
+
+    let outcome = store
+        .erase_subject(&spec(&bank, &subject, &unique("request")))
+        .unwrap();
+
+    let key = |bank: &str| {
+        let row = store.journal_get(bank, &format!("{bank}-empty")).unwrap();
+        row.unwrap().entity_id
+    };
+    assert_eq!([key(&bank), key(&other)], ["", "entity-empty"]);
+    assert_eq!(outcome.persona_context_rows_purged, 0);
+    assert!(!store.persona_context_erased(&bank).unwrap());
 }
