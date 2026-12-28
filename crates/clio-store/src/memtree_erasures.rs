@@ -15,6 +15,7 @@
 //! - The count of erasures of a bank, and the read of the erased items of a tree
 //! - The node write that compares the count, for SQLite and Postgres
 //! - The clearing of the stored MemTree of a bank by an erasure
+//! - The pass an open runs once over the summaries an earlier release stored
 //!
 //! ## Does not own
 //! - The row SQL (`sqlite_memtree`, `postgres_memtree`)
@@ -26,14 +27,15 @@
 //!
 //! Keep this module focused on MemTree rows and erasures.
 
-use crate::distilled_source_guard::share_unit_writes;
+use crate::distilled_source_guard::{lock_unit_writes, share_unit_writes};
 use crate::memtree_model::MemTreeNodeRecord;
-use crate::migrate::IntoAmError;
+use crate::migrate::{IntoAmError, now_iso};
 use crate::postgres::PostgresStore;
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::begin_subject_write;
 use clio_types::AmError;
 use rusqlite::{OptionalExtension, params};
+use std::collections::BTreeSet;
 
 /// What a tree in memory has to know of the erasures of its bank.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +74,19 @@ const RAISE: &str = "INSERT INTO schema_settings (key, value, created_at)
 const CLEAR_SUMMARIES: &str = "UPDATE memtree_nodes
     SET dirty = 1, summary_gist = NULL, generation = generation + 1
     WHERE bank_id = $1 AND item_id IS NULL AND summary_gist IS NOT NULL";
+
+/// The banks that store a summary.
+const SUMMARY_BANKS: &str = "SELECT DISTINCT bank_id FROM memtree_nodes
+    WHERE item_id IS NULL AND summary_gist IS NOT NULL";
+
+/// The setting that says the summaries of earlier releases are cleared. A backup
+/// of an earlier release has no such row, so the first open after its restore
+/// clears the restored ones.
+const EARLIER_CLEARED: &str = "earlier_memtree_summaries_cleared";
+
+/// Write the setting `$1` at the time `$2`, unless it is there.
+const MARK_CLEARED: &str = "INSERT INTO schema_settings (key, value, created_at, updated_at)
+    VALUES ($1, '1', $2, $2) ON CONFLICT (key) DO NOTHING";
 
 fn count_key(bank_id: &str) -> String {
     format!("memtree_erasures:{bank_id}")
@@ -242,6 +257,60 @@ pub(crate) fn purge_postgres(
         .execute(CLEAR_SUMMARIES, &[&bank_id])
         .am("erase memtree summaries")?;
     Ok(usize::try_from(leaves + summaries).unwrap_or(usize::MAX))
+}
+
+/// Clear every summary an earlier release stored, once for each database, the way
+/// an erasure clears those of its bank. The nodes are left dirty, to be rebuilt.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn clear_earlier_sqlite(tx: &rusqlite::Transaction<'_>) -> Result<(), AmError> {
+    let first = tx
+        .execute(MARK_CLEARED, [EARLIER_CLEARED, &now_iso()])
+        .am("earlier memtree summaries setting")?;
+    if first == 0 {
+        return Ok(());
+    }
+    let banks: Vec<String> = tx
+        .prepare(SUMMARY_BANKS)
+        .and_then(|mut rows| rows.query_map([], |row| row.get(0))?.collect())
+        .am("earlier memtree summaries banks")?;
+    for bank in &banks {
+        purge_sqlite(tx, bank, std::iter::empty())?;
+    }
+    Ok(())
+}
+
+/// The Postgres twin of [`clear_earlier_sqlite`]. Each bank commits alone, so the
+/// pass holds one bank lock at a time. The setting comes last: a pass that stops
+/// between two banks starts again at the next open.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn clear_earlier_postgres(client: &mut postgres::Client) -> Result<(), AmError> {
+    let done = client
+        .query_opt(
+            "SELECT 1 FROM schema_settings WHERE key = $1",
+            &[&EARLIER_CLEARED],
+        )
+        .am("earlier memtree summaries setting read")?;
+    if done.is_some() {
+        return Ok(());
+    }
+    let banks = client
+        .query(SUMMARY_BANKS, &[])
+        .am("earlier memtree summaries banks")?;
+    for row in &banks {
+        let bank: &str = row.get(0);
+        let mut tx = client.transaction().am("earlier memtree summaries begin")?;
+        lock_unit_writes(&mut tx, &BTreeSet::from([bank]))?;
+        purge_postgres(&mut tx, bank, &[])?;
+        tx.commit().am("earlier memtree summaries commit")?;
+    }
+    client
+        .execute(MARK_CLEARED, &[&EARLIER_CLEARED, &now_iso()])
+        .am("earlier memtree summaries setting")?;
+    Ok(())
 }
 
 #[cfg(test)]

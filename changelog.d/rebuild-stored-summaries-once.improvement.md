@@ -1,0 +1,1 @@
+The first open of a store after this upgrade clears its stored MemTree summaries once and marks their nodes for a rebuild, on SQLite and PostgreSQL. A store restored from a backup of an earlier release gets the same step at its first open. A node has a summary again after the next maintenance wave of the process that holds its tree.
