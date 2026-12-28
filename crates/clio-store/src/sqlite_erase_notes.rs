@@ -7,7 +7,8 @@
 //! wrote about records, in each bank an erasure works in.
 //!
 //! ## Owns
-//! - The discard reason and hygiene flag note of erased and derived items
+//! - The source reference, discard reason and hygiene flag note of erased and
+//!   derived items
 //! - The read of the records a bank still stores
 //! - The free-text detail keys of the audit and hygiene-log rows that do not
 //!   keep their text
@@ -55,6 +56,7 @@ pub(crate) fn purge_notes(
         for item_id in &notes.items {
             tx.execute(
                 "UPDATE items SET
+                   source_ref = CASE WHEN source_ref IS NOT NULL THEN ?3 END,
                    discard_reason = CASE WHEN discard_reason IS NOT NULL THEN ?3 END,
                    hygiene_flag = CASE WHEN hygiene_flag IS NOT NULL THEN ?3 END
                  WHERE bank_id = ?1 AND id = ?2",

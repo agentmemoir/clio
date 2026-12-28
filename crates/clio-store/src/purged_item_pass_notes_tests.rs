@@ -121,7 +121,8 @@ fn rows_with(store: &impl SlotStore, bank: &str, text: &str) -> Vec<String> {
            UNION ALL SELECT bank_id, id || '|' || item_id || '|' || detail_json
              FROM hygiene_audit_logs
            UNION ALL SELECT bank_id, id || '|' || COALESCE(discard_reason, '') || '|'
-             || COALESCE(hygiene_flag, '') || '|' || COALESCE(content_ciphertext, '') FROM items
+             || COALESCE(hygiene_flag, '') || '|' || COALESCE(source_ref, '') || '|'
+             || COALESCE(content_ciphertext, '') FROM items
            UNION ALL SELECT bank_id, entity_id || '|' || winner_mutation_id FROM sync_conflicts
            UNION ALL SELECT bank_id, id || '|' || COALESCE(relationship, '') FROM assoc_edges
          ) AS found WHERE bank_id = $1 AND line LIKE '%{text}%'"
