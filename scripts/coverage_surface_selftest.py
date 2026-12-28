@@ -19,6 +19,7 @@ from coverage_surface_core import (
 from coverage_surface_hygiene_cases import hygiene_cases
 from coverage_surface_fixtures import (
     ANY_MODE_RUNNER,
+    BACKSLASH_HEREDOC_MAKEFILE,
     CLEAN_MAKEFILE,
     CLEAN_RUNNER,
     CLEAN_WORKFLOW,
@@ -27,6 +28,7 @@ from coverage_surface_fixtures import (
     COMMENTED_MARKER_WORKFLOW,
     EXPANSION_HASH_MAKEFILE,
     HEREDOC_MAKEFILE,
+    HERESTRING_WORKFLOW,
     NO_MODE_RUNNER,
     NO_RUN_RUNNER,
     NO_SUBCOMMAND_BOUNDARY,
@@ -39,6 +41,7 @@ from coverage_surface_fixtures import (
     SPACED_MODE_RUNNER,
     SUBSET_REPORT_MAKEFILE,
     UNPROTECTED_MAKEFILE,
+    UNUSUAL_DELIMITER_SCRIPT,
     WORKSPACE_AND_PACKAGE,
     WORKSPACE_ONE_COMMAND,
     _fixture,
@@ -267,6 +270,28 @@ def _cases(base: Path) -> list[tuple[str, int, Path, list[str]]]:
             "a makefile holding a here-document is refused, not judged",
             EXIT_UNREADABLE,
             _fixture(base, "heredoc", {MAKEFILE: HEREDOC_MAKEFILE}),
+            [],
+        ),
+        # A here-string is one word of a command, so the file is read and passes.
+        # Before the fix the pattern refused it as a here-document.
+        (
+            "a workflow holding a here-string is read, not refused as a here-document",
+            EXIT_OK,
+            _fixture(base, "herestring", {wf: HERESTRING_WORKFLOW}),
+            [],
+        ),
+        # A here-document with a backslash-quoted delimiter, and one with a delimiter
+        # the old pattern did not name, are both refused rather than read as commands.
+        (
+            "a makefile holding a backslash-quoted here-document is refused, not judged",
+            EXIT_UNREADABLE,
+            _fixture(base, "backslash-heredoc", {MAKEFILE: BACKSLASH_HEREDOC_MAKEFILE}),
+            [],
+        ),
+        (
+            "a shell script holding a here-document with a digit-led delimiter is refused",
+            EXIT_UNREADABLE,
+            _fixture(base, "digit-heredoc", {"scripts/digit-heredoc.sh": UNUSUAL_DELIMITER_SCRIPT}),
             [],
         ),
         *hygiene_cases(base),

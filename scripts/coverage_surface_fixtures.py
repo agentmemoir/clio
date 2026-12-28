@@ -366,6 +366,32 @@ NOTES
 """
 
 
+#: A here-string, which is one word of a command and has no body. The step greps a
+#: log through `<<<`, the shape four CI workflows had, and the check reads each line
+#: of it like any other. The second line passes an unquoted word, the form the old
+#: pattern refused too, so both halves of that pattern have a case.
+HERESTRING_WORKFLOW = (
+    CLEAN_WORKFLOW
+    + "      - name: Scan the log\n"
+    + '        run: grep -q FAIL <<<"$log" && sort <<<words\n'
+)
+
+
+#: A here-document whose delimiter is backslash-quoted. Its body names the directory
+#: marker, so a reader that took the body for commands would pass the per-package run
+#: below as protected.
+BACKSLASH_HEREDOC_MAKEFILE = """coverage cov:
+\tcat <<\\NOTES
+CARGO_LLVM_COV_TARGET_DIR is set per package, not by hand
+NOTES
+\tcargo llvm-cov nextest -p clio-store --locked --no-report
+"""
+
+#: A shell script whose here-document delimiter starts with a digit, a form the old
+#: pattern did not name, so the body was read as commands.
+UNUSUAL_DELIMITER_SCRIPT = "#!/bin/sh\ncat <<1NOTES\nbody line\n1NOTES\n"
+
+
 def _fixture(base: Path, label: str, changes: dict[str, str | None] | None = None) -> Path:
     """One case's tree: the clean files, with `changes` applied over them.
 
