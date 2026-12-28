@@ -181,10 +181,7 @@ pub fn owner_unknown(owner: Option<&CopyOwner>, envelope_json: &str) -> bool {
     };
     let kind = envelope.get("entity_kind").and_then(Value::as_str);
     if let Some(owner) = owner {
-        return owner.is_link_without_subject(kind)
-            || (owner.subjects.is_empty()
-                && (names_no_subject(kind, &envelope)
-                    || (kind.is_some_and(names_its_subject) && may_hold_sealed(&envelope))));
+        return owner.is_link_without_subject(kind) || holds_unnamed(owner, kind, &envelope);
     }
     match kind {
         Some(KIND_ASSOC) => true,
@@ -195,6 +192,24 @@ pub fn owner_unknown(owner: Option<&CopyOwner>, envelope_json: &str) -> bool {
         }
         kind => kind.is_none() || names_no_subject(kind, &envelope),
     }
+}
+
+/// Whether a dead letter that records `owner` holds a change that names no subject,
+/// which no later pass gives another owner. A graph link is not one, because the items
+/// it names can still arrive.
+pub(crate) fn unattributable(owner: Option<&CopyOwner>, envelope_json: &str) -> bool {
+    let (Some(owner), Ok(envelope)) = (owner, serde_json::from_str::<Value>(envelope_json)) else {
+        return false;
+    };
+    let kind = envelope.get("entity_kind").and_then(Value::as_str);
+    kind != Some(KIND_ASSOC) && holds_unnamed(owner, kind, &envelope)
+}
+
+/// Whether `owner` has no subject and the envelope can hold content that names none.
+fn holds_unnamed(owner: &CopyOwner, kind: Option<&str>, envelope: &Value) -> bool {
+    owner.subjects.is_empty()
+        && (names_no_subject(kind, envelope)
+            || (kind.is_some_and(names_its_subject) && may_hold_sealed(envelope)))
 }
 
 /// The kinds of change that belong to no subject.
@@ -243,7 +258,12 @@ pub fn dead_letter_subjects(envelope_json: &str) -> Vec<String> {
 }
 
 /// Whether an envelope holds client ciphertext of a change that can have content. The
-/// close of an item has none, and its operation is readable beside the ciphertext.
+/// close of an item has none, and its operation is readable beside the ciphertext. The
+/// operation alone decides: a sealed close whose opened content is not empty counts as
+/// empty here, while [`names_no_subject`] reads the content of a plain one. The senders
+/// of this repository seal an empty object there, with the admission receipt at most.
+/// The sync, which has the opened content, keeps none of such a close that arrives
+/// after an erasure.
 fn may_hold_sealed(envelope: &Value) -> bool {
     let closes_item = envelope["entity_kind"] == KIND_ITEM
         && (envelope["op"] == "invalidate" || envelope["op"] == "discard");

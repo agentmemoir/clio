@@ -14,6 +14,8 @@
 //! - Dead letters of a graph link with no known subject
 //! - Dead letters whose readable content names no subject
 //! - Sealed dead letters whose recorded owner has no subject
+//! - A reopened dead letter whose later delivery has another envelope
+//! - A dead letter without a subject in a store that records an erasure
 //!
 //! ## Does not own
 //! - Copies whose owner is recorded or missing (`copy_owner_fixtures`)
@@ -25,10 +27,11 @@
 //! Test-only. Never compiled into production builds.
 
 use crate::compliance_store::ComplianceStore;
-use crate::copy_owner::{CopyOwner, CopyTable};
+use crate::copy_owner::{CopyOwner, CopyTable, OwnedCopy};
 use crate::copy_owner_fixtures::{dead_letter, journal, journal_blanked, letter_blanked, owned_by};
 use crate::erase_test_support::{memory_item, on_shared_slot, spec, unique};
 use crate::subject_slot::subject_slot_fixtures::SlotStore;
+use crate::sync_store::{DeadLetterStatus, SyncDeadLetterRow};
 
 /// No later pass records an owner over one that does not parse, so such a copy
 /// goes like one of unknown owner: a dead letter with every erasure that covers
@@ -308,5 +311,109 @@ pub(crate) fn a_sealed_refused_change_that_names_no_subject_is_blanked_by_any_co
     for (n, (kind, owner, goes)) in cases.iter().enumerate() {
         let blanked = letter_blanked(store, &bank, &n.to_string());
         assert_eq!(blanked, *goes, "{kind} {owner:?}");
+    }
+}
+
+/// A reopened dead letter keeps its first envelope. A later delivery of the id with
+/// another envelope gives it no owner and no text, so the erasure of the subject of
+/// that delivery keeps the row.
+pub(crate) fn a_reopened_dead_letter_takes_nothing_from_another_envelope(
+    store: &(impl SlotStore + ComplianceStore),
+) {
+    let (bank, subject) = (unique("reopen-other"), unique("subject"));
+    store
+        .create_memory_item(&memory_item(&bank, &unique("item"), &subject), "tester")
+        .expect("item");
+    let first = dead_letter(&bank, "sealed", "task", None);
+    let mut later = first.clone();
+    later.envelope_json = serde_json::json!({
+        "entity_kind": "item",
+        "entity_id": "another-record",
+        "content": {"mode": "plain", "data": {"subject_id": subject}},
+    })
+    .to_string();
+    later.reason_code = "plaintext_refused".into();
+    later.detail = "text of the later delivery".into();
+    later.last_error = Some("error of the later delivery".into());
+    later.copy_owner = Some(owned_by(&subject));
+    for letter in [&first, &later] {
+        store.dead_letter_open(letter).expect("dead letter");
+    }
+
+    let stored = || {
+        let rows = store.dead_letter_list(&bank, DeadLetterStatus::Open, 50);
+        rows.expect("dead letters").remove(0)
+    };
+    let kept = stored();
+    assert_eq!(kept.copy_owner, None);
+    assert_eq!(kept.reason_code, later.reason_code);
+    let text = |row: &SyncDeadLetterRow| {
+        let (detail, last_error) = (row.detail.clone(), row.last_error.clone());
+        (row.envelope_json.clone(), detail, last_error)
+    };
+    assert_eq!(text(&kept), text(&first));
+
+    store
+        .erase_subject(&spec(&bank, &subject, &unique("request")))
+        .expect("erase");
+    assert_eq!(text(&stored()), text(&first));
+}
+
+/// In a store that records an erasure, the write of a dead letter whose change names no
+/// subject keeps no content, and neither does the write of an owner that has none.
+pub(crate) fn a_refused_change_that_names_no_subject_keeps_no_content_in_a_store_with_an_erasure(
+    store: &(impl SlotStore + ComplianceStore),
+) {
+    let (bank, subject) = (unique("unnamed-behind"), unique("subject"));
+    store
+        .create_memory_item(&memory_item(&bank, &unique("item"), &subject), "tester")
+        .expect("item");
+    store
+        .erase_subject(&spec(&bank, &subject, &unique("request")))
+        .expect("erase");
+
+    let cases = [
+        ("item", CopyOwner::default(), true),
+        ("belief", CopyOwner::default(), true),
+        ("task", CopyOwner::default(), true),
+        ("failure", CopyOwner::default(), true),
+        ("assoc_edge", CopyOwner::default(), false),
+        ("triple", CopyOwner::default(), false),
+        ("item", owned_by("another"), false),
+    ];
+    for (n, (kind, owner, goes)) in cases.into_iter().enumerate() {
+        for sealed in [true, false] {
+            let [opened, recorded] =
+                ["opened", "recorded"].map(|way| format!("{way}-{n}-{sealed}"));
+            let letter = |id: &str, owner| {
+                let mut letter = dead_letter(&bank, id, kind, owner);
+                if !sealed {
+                    letter.envelope_json = serde_json::json!({
+                        "entity_kind": kind,
+                        "entity_id": "entity",
+                        "content": {"mode": "plain", "data": {"text": "text of someone"}},
+                    })
+                    .to_string();
+                }
+                letter
+            };
+            store
+                .dead_letter_open(&letter(&opened, Some(owner.clone())))
+                .expect("dead letter");
+            let unowned = letter(&recorded, None);
+            store.dead_letter_open(&unowned).expect("dead letter");
+            let found = OwnedCopy {
+                bank_id: bank.clone(),
+                sync_mutation_id: unowned.sync_mutation_id,
+                owner: owner.clone(),
+            };
+            store
+                .record_copy_owners(CopyTable::DeadLetter, &[found])
+                .expect("record");
+            for id in [&opened, &recorded] {
+                let blanked = letter_blanked(store, &bank, id);
+                assert_eq!(blanked, goes, "{kind} {owner:?} {id}");
+            }
+        }
     }
 }

@@ -11,6 +11,7 @@
 //!   journal rows, dead letters, and the record of a row too large for a pull
 //!   page, on both backends
 //! - A close that still matches a triple is kept
+//! - The transaction that writes the dead letter of a close checks for an erasure
 //!
 //! ## Does not own
 //! - What an erasure leaves of the copies it can attribute
@@ -20,7 +21,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::copy_owner_erase_tests::{on_postgres, readable};
+use super::copy_owner_erase_tests::{on_postgres, on_postgres_schema, readable};
 use super::copy_owner_tests::{earlier_letter, earlier_row};
 use super::record_copy_owners;
 use crate::apply_fixtures::fixture;
@@ -146,4 +147,38 @@ fn an_erasure_keeps_a_close_of_a_triple_another_subject_still_has_on_postgres() 
     on_postgres(|store, kms| {
         an_erasure_keeps_a_close_of_a_triple_another_subject_still_has(store, kms);
     });
+}
+
+/// A trigger records an erasure inside the transaction that writes the dead letter. The
+/// close that matches no triple keeps no content there.
+#[test]
+fn the_write_of_an_unmatched_close_checks_for_an_erasure_on_postgres() {
+    for sealed in [true, false] {
+        on_postgres_schema(|schema, store, kms| {
+            schema
+                .execute(
+                    "CREATE FUNCTION record_erasure() RETURNS trigger LANGUAGE plpgsql AS $$
+                     BEGIN
+                       INSERT INTO subject_keys (subject_id, dek_ref, status, shredded_at, created_at)
+                       VALUES ('erased', 'ref', 'shredded', NEW.first_seen, NEW.first_seen);
+                       RETURN NEW;
+                     END $$;
+                     CREATE TRIGGER record_erasure BEFORE INSERT ON sync_dead_letter
+                       FOR EACH ROW EXECUTE FUNCTION record_erasure();",
+                )
+                .expect("trigger");
+            let subject = Subject::seed(store);
+            let mut close = subject.change(EARLIER_TRIPLE);
+            close.bank = subject.name("a bank without the triple");
+            let bank = close.bank.clone();
+            let sync: &dyn SyncStore = store;
+            assert!(!sync.records_erasure().expect("read"), "no erasure yet");
+
+            store_copy(store, kms, CopyTable::DeadLetter, close, sealed);
+
+            let rows = store.dead_letter_list(&bank, DeadLetterStatus::Open, 50);
+            let kept = rows.expect("dead letters").remove(0).envelope_json;
+            assert_eq!(kept, ERASED_SYNC_PAYLOAD, "sealed: {sealed}");
+        });
+    }
 }

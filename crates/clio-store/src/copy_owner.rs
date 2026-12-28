@@ -262,22 +262,29 @@ pub(crate) const BLANK_DEAD_LETTER: &str = r#"UPDATE sync_dead_letter
       detail = 'content erased', last_error = NULL "#;
 
 /// The text of a reopened dead letter, for its `SET` list. A row without content
-/// keeps its own text, so it stays without content; only its reason code follows
-/// the later refusal.
+/// keeps its own text, so it stays without content. So does a row that keeps its
+/// first envelope when the later delivery had another one, because the text can
+/// quote that delivery. Only the reason code follows the later refusal then.
 pub(crate) const REOPENED_TEXT: &str = r#"detail = CASE
       WHEN sync_dead_letter.envelope_json IN ('{"erased":true}', '{"refused":true}')
+        OR excluded.envelope_json NOT IN ('{"erased":true}', sync_dead_letter.envelope_json)
       THEN sync_dead_letter.detail ELSE excluded.detail END,
     last_error = CASE
-      WHEN sync_dead_letter.envelope_json IN ('{"erased":true}', '{"refused":true}')
-      THEN NULL ELSE excluded.last_error END"#;
+      WHEN sync_dead_letter.envelope_json IN ('{"erased":true}', '{"refused":true}') THEN NULL
+      WHEN excluded.envelope_json NOT IN ('{"erased":true}', sync_dead_letter.envelope_json)
+      THEN sync_dead_letter.last_error ELSE excluded.last_error END"#;
 
 /// What a reopened dead letter records as its owner. It follows the envelope: a
 /// content-free row has none, and a row that keeps its first envelope keeps the
-/// first owner recorded for it.
+/// first owner recorded for it. A later delivery gives an owner to a row without one
+/// only when it has the envelope the row stores; the owner of another envelope says
+/// nothing about the stored one.
 pub(crate) const REOPENED_OWNER: &str = r#"CASE
     WHEN excluded.envelope_json = '{"erased":true}'
       OR sync_dead_letter.envelope_json IN ('{"erased":true}', '{"refused":true}') THEN NULL
-    ELSE COALESCE(sync_dead_letter.copy_owner, excluded.copy_owner) END"#;
+    WHEN sync_dead_letter.copy_owner IS NULL
+      AND sync_dead_letter.envelope_json = excluded.envelope_json THEN excluded.copy_owner
+    ELSE sync_dead_letter.copy_owner END"#;
 
 /// One copy and the owner found for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -340,11 +347,20 @@ pub trait CopyOwnerStore {
 
     /// Record the owner of each copy that still holds content and names none,
     /// in one transaction. A copy whose subject is already erased is blanked
-    /// instead: that erasure could not tell whose copy it was.
+    /// instead: that erasure could not tell whose copy it was. So is a dead letter
+    /// that names no subject, in a store that records any erasure.
     ///
     /// # Errors
     /// Storage failures.
     fn record_copy_owners(&self, table: CopyTable, copies: &[OwnedCopy]) -> Result<(), AmError>;
+
+    /// [`SyncStore::dead_letter_open`](crate::SyncStore::dead_letter_open) for a change
+    /// the caller opened and found no owner for. The transaction that writes the row
+    /// blanks it in a store that records any erasure.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn dead_letter_open_unowned(&self, row: &SyncDeadLetterRow) -> Result<(), AmError>;
 
     /// Whether the store records an erasure of any subject, in any bank.
     ///
