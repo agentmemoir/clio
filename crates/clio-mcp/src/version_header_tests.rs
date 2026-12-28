@@ -308,7 +308,8 @@ fn both_optional_metadata_fields_may_be_absent() {
 #[test]
 fn a_removed_method_is_answered_before_the_version_header_and_the_metadata() {
     let state = state();
-    for &method in REMOVED_METHODS {
+    // HTTP `initialize` has its own refusal (see `initialize_refusal`).
+    for &method in REMOVED_METHODS.iter().filter(|&&name| name != "initialize") {
         let frame = frame(&json!({
             "jsonrpc": "2.0", "id": 7, "method": method,
             "params": { "protocolVersion": "2025-11-25" }

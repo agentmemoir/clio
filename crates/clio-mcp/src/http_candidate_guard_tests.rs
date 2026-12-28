@@ -160,7 +160,7 @@ fn http_no_session_identifier_minted_or_required() {
 #[test]
 fn http_removed_methods_are_refused() {
     let port = spawn_candidate();
-    for method in ["initialize", "ping", "logging/setLevel"] {
+    for method in ["ping", "logging/setLevel"] {
         let response = post(
             port,
             &request(method, &required_meta(CANDIDATE_FIXTURE_REVISION)),
@@ -175,16 +175,14 @@ fn http_removed_methods_are_refused() {
 #[test]
 fn http_bare_removed_methods_answer_not_found_before_the_metadata_rule() {
     let port = spawn_candidate();
-    for method in ["initialize", "ping"] {
-        let frame = json!({
-            "jsonrpc": "2.0", "id": 1, "method": method,
-            "params": { "protocolVersion": "2025-11-25" }
-        });
-        let response = post(port, &frame, &format!("Mcp-Method: {method}\r\n"));
-        let answer = body(&response);
-        check_removed_method_refusal(response.status, &answer, method)
-            .unwrap_or_else(|error| panic!("{method}: {error}"));
-    }
+    let frame = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "ping",
+        "params": { "protocolVersion": "2025-11-25" }
+    });
+    let response = post(port, &frame, "Mcp-Method: ping\r\n");
+    let answer = body(&response);
+    check_removed_method_refusal(response.status, &answer, "ping")
+        .unwrap_or_else(|error| panic!("ping: {error}"));
 }
 
 #[test]

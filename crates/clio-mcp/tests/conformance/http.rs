@@ -163,12 +163,12 @@ fn t06_http_discovery_and_removed_handshake() {
     );
     assert!(result.get("serverInfo").is_none(), "no top-level identity");
 
-    // The retired handshake answers as an unknown method, at the not-found
-    // status, and never mints a session.
-    for method in ["initialize", "ping"] {
+    // The retired handshake is refused with the supported revisions, and `ping`
+    // answers as an unknown method; neither mints a session.
+    for (method, expected, code) in [("initialize", 400, -32022), ("ping", 404, -32601)] {
         let (status, refused) = post_admitted(&addr, method, None, &request(2, method), "");
-        assert_eq!(status, 404, "`{method}` is not served");
-        assert_eq!(refused["error"]["code"], json!(-32601), "`{method}`");
+        assert_eq!(status, expected, "`{method}` is not served");
+        assert_eq!(refused["error"]["code"], json!(code), "`{method}`");
         assert!(refused.get("result").is_none(), "`{method}` served");
     }
 
