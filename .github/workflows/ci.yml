@@ -202,7 +202,12 @@ jobs:
       # from outside prints nothing, which is the case this was added for.
       - name: Out-of-memory check
         if: failure()
-        run: dmesg --ctime 2>/dev/null | grep -i -E 'out of memory|killed process' | tail -5 || true
+        run: |
+          if ! log=$(sudo dmesg --ctime 2>&1); then
+            echo "::warning::the kernel log cannot be read: $log"
+          else
+            grep -i -E 'out of memory|killed process' <<<"$log" | tail -5 || true
+          fi
 
   scripts:
     name: scripts
