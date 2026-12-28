@@ -211,11 +211,17 @@ impl MemTreeMaint {
         format!("aggregate[{}]: {}", children.len(), parts.join(" | "))
     }
 
-    /// Drain the queued dirty ids for a bank. Marks enqueued during the wave
-    /// therefore survive for the next wave instead of being dropped.
+    /// Drain the queued dirty ids for a bank, and those a read marked. Marks
+    /// enqueued during the wave therefore survive for the next wave instead of
+    /// being dropped.
     fn drain_dirty(&self, bank_id: &str) -> HashSet<String> {
-        let mut guard = self.dirty_set.lock().expect("dirty set");
-        guard.remove(bank_id).unwrap_or_default()
+        let queued = self.dirty_set.lock().expect("dirty set").remove(bank_id);
+        let mut pending = queued.unwrap_or_default();
+        let mut forest = self.forest.lock().expect("forest");
+        if forest.tree(bank_id).is_some() {
+            pending.extend(forest.tree_mut(bank_id).unqueued.drain());
+        }
+        pending
     }
 
     /// Claim an in-flight wave slot before scheduling the work.

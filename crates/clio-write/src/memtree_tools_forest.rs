@@ -61,7 +61,7 @@ pub(super) fn candidates(
 }
 
 /// Take the summary off an internal node of a tree that is behind, and mark the
-/// node dirty. A leaf that is left holds only the text of its own item.
+/// node dirty for the next refresh wave. A leaf that is left holds only the text of its own item.
 pub(super) fn withhold_summary(forest: &SharedMemForest, node: &mut MemTreeNode) {
     if node.is_leaf() {
         return;
@@ -69,11 +69,13 @@ pub(super) fn withhold_summary(forest: &SharedMemForest, node: &mut MemTreeNode)
     node.summary_gist = None;
     node.dirty = true;
     let mut forest = forest.lock().expect("forest");
-    if let Some(held) = forest.tree_mut(&node.bank_id).node_mut(&node.id)
+    let tree = forest.tree_mut(&node.bank_id);
+    if let Some(held) = tree.node_mut(&node.id)
         && !held.dirty
     {
         held.dirty = true;
         held.generation = held.generation.saturating_add(1);
+        tree.unqueued.insert(node.id.clone());
     }
 }
 

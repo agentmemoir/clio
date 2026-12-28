@@ -36,6 +36,7 @@ use clio_types::{
     TripleRecord,
 };
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Forward every trait method to the wrapped store, so the seam adds exactly
@@ -79,6 +80,10 @@ pub(crate) struct CrashSeam {
     state: Mutex<SeamState>,
     /// What runs once, after the next read of the erasures of a bank.
     after_erasure_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Set by `fail_erasure_reads`: every read of the erasures then fails.
+    erasure_reads_fail: AtomicBool,
+    /// How many single MemTree rows were read.
+    node_reads: AtomicUsize,
 }
 
 impl CrashSeam {
@@ -94,7 +99,19 @@ impl CrashSeam {
                 claim_fired: 0,
             }),
             after_erasure_read: Mutex::new(None),
+            erasure_reads_fail: AtomicBool::new(false),
+            node_reads: AtomicUsize::new(0),
         })
+    }
+
+    /// Fail every read of the erasures of a bank from now on.
+    pub(crate) fn fail_erasure_reads(&self) {
+        self.erasure_reads_fail.store(true, Ordering::Relaxed);
+    }
+
+    /// How many single MemTree rows were read through the seam.
+    pub(crate) fn node_reads(&self) -> usize {
+        self.node_reads.load(Ordering::Relaxed)
     }
 
     /// Run `action` once, between the next read of the erasures of a bank and
@@ -166,6 +183,15 @@ impl CrashSeam {
 }
 
 impl Store for CrashSeam {
+    fn get_memtree_node(
+        &self,
+        bank_id: &str,
+        node_id: &str,
+    ) -> Result<Option<MemTreeNodeRecord>, AmError> {
+        self.node_reads.fetch_add(1, Ordering::Relaxed);
+        self.inner.get_memtree_node(bank_id, node_id)
+    }
+
     forward_store! {
         delete_item(bank_id: &str, item_id: &str) -> Result<bool, AmError>;
         create_memory_item(item: &MemoryItem, actor: &str) -> Result<(), AmError>;
@@ -224,10 +250,6 @@ impl Store for CrashSeam {
             item_id: &str,
         ) -> Result<Option<String>, AmError>;
         upsert_memtree_node(node: &MemTreeNodeRecord, seen: i64) -> Result<bool, AmError>;
-        get_memtree_node(
-            bank_id: &str,
-            node_id: &str,
-        ) -> Result<Option<MemTreeNodeRecord>, AmError>;
         query_memtree_nodes(
             query: &MemTreeQuery,
         ) -> Result<Vec<MemTreeNodeRecord>, AmError>;
@@ -377,6 +399,12 @@ impl clio_store::MemTreeErasureStore for CrashSeam {
         bank_id: &str,
         item_ids: &[String],
     ) -> Result<clio_store::MemTreeErasures, AmError> {
+        if self.erasure_reads_fail.load(Ordering::Relaxed) {
+            return Err(AmError::new(
+                ErrorCode::StorageBusy,
+                "crash seam refused the erasure read",
+            ));
+        }
         let erasures = self.inner.memtree_erasures(bank_id, item_ids);
         let action = self.after_erasure_read.lock().expect("seam").take();
         if let Some(action) = action {

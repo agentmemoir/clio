@@ -124,6 +124,9 @@ pub struct BankMemTree {
     pub(crate) seen_erasures: Option<i64>,
     /// Items placed since that check: one of them can have been erased before it.
     pub(crate) unchecked: HashSet<String>,
+    /// Nodes a read marked dirty. A read has no hold on the refresh queue, so
+    /// the next wave takes them from here.
+    pub(crate) unqueued: HashSet<String>,
     pub(crate) seq: AtomicU64,
 }
 
@@ -141,6 +144,7 @@ impl BankMemTree {
             split: HashSet::new(),
             seen_erasures: None,
             unchecked: HashSet::new(),
+            unqueued: HashSet::new(),
             seq: AtomicU64::new(1),
         }
     }

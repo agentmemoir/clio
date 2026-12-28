@@ -323,17 +323,15 @@ pub fn memtree_query(
     if bank_id.is_empty() {
         return ToolResult::failure(AmError::new(ErrorCode::MissingBank, "bank is required"));
     }
-    let rows = match store.query_memtree_nodes(&query_from_filter(bank_id, filter)) {
-        Ok(rows) => rows,
+    let stored = |filter: &MemTreeQueryFilter| -> Result<HashMap<String, MemTreeNode>, AmError> {
+        let rows = store.query_memtree_nodes(&query_from_filter(bank_id, filter))?;
+        let nodes = rows.into_iter().map(node_from_record);
+        Ok(nodes.map(|node| (node.id.clone(), node)).collect())
+    };
+    let mut by_id = match stored(filter) {
+        Ok(by_id) => by_id,
         Err(error) => return ToolResult::failure(error),
     };
-    let mut by_id: HashMap<String, MemTreeNode> = rows
-        .into_iter()
-        .map(|record| {
-            let node = node_from_record(record);
-            (node.id.clone(), node)
-        })
-        .collect();
     // The forest applies the depth, task and time-range predicates itself, so
     // only a node the filter selects reaches this map. It is asked for as many
     // nodes as it answers, so an erased leaf does not take the place of another.
@@ -346,6 +344,14 @@ pub fn memtree_query(
         Ok(held) => held,
         Err(error) => return ToolResult::failure(error),
     };
+    if behind {
+        // A row past the caller's limit wins over its copy too, and one query
+        // reads all of them instead of one read for each copy.
+        by_id = match stored(&widest) {
+            Ok(by_id) => by_id,
+            Err(error) => return ToolResult::failure(error),
+        };
+    }
     for mut node in held {
         if behind {
             if by_id.contains_key(&node.id) {
