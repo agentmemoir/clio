@@ -7,8 +7,8 @@ environment this script builds, so exported variables such as CLAUDE_CONFIG_DIR
 never reach it.
 
 Claude Code runs live only when an API key variable is already set in the shell.
-Codex, Copilot CLI and Hermes run live against the OpenCode Go API, with the key
-from a file (see go_gateway.py). A login is never copied, read or shared. A harness
+Codex, Copilot CLI, Hermes and Antigravity run live against the OpenCode Go API,
+with the key from a file (see go_gateway.py). A login is never copied, read or shared. A harness
 that cannot run is marked "not run: <reason>" and makes no model call. OpenCode is
 the exception: its cells run through ocl with the real HOME, so its configured
 provider is used, and only the Clio store is throwaway (CLIO_DATA_DIR).
@@ -98,6 +98,7 @@ def config_paths(home: pathlib.Path, harness: str) -> list[pathlib.Path]:
         "codex": [home / ".codex"],
         "copilot": [home / ".copilot"],
         "hermes": [home / ".hermes"],
+        "antigravity": [home / ".gemini"],
         "opencode": [home / ".config" / "opencode", home / ".local" / "share" / "opencode"],
     }[harness]
 
@@ -127,12 +128,15 @@ def install_and_seed(clio: pathlib.Path, harness: str, env: dict[str, str], cwd:
         raise RuntimeError(f"{harness}: seeding the synthetic preference failed")
 
 
+def cli_name(harness: str) -> str:
+    go = go_gateway.HARNESSES.get(harness)
+    return go.cli if go else harness
+
+
 def unavailable(harness: str) -> str | None:
     """Why this machine cannot start the harness, or None. Such a harness is not installed into."""
-    if harness in go_gateway.NO_PATH:
-        return go_gateway.NO_PATH[harness]
-    if harness != "opencode" and shutil.which(harness) is None:
-        return f"not run: {harness} is not installed"
+    if harness != "opencode" and shutil.which(cli_name(harness)) is None:
+        return f"not run: {cli_name(harness)} is not installed"
     return None
 
 
@@ -325,11 +329,9 @@ def live(args: argparse.Namespace) -> int:
 
 def run_path(harness: str) -> str:
     """One line for the dry run: how a cell of this harness reaches a model."""
-    if harness in go_gateway.NO_PATH:
-        return go_gateway.NO_PATH[harness]
     if harness == "opencode":
         return "ocl launcher (--ocl), real HOME"
-    installed = "yes" if shutil.which(harness) else "no"
+    installed = "yes" if shutil.which(cli_name(harness)) else "no"
     if harness == "claude":
         return f"claude -p, key {' or '.join(KEY_NAMES[harness])} from the shell; installed: {installed}"
     go = go_gateway.HARNESSES[harness]

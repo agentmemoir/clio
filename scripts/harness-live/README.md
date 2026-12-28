@@ -39,14 +39,14 @@ The job exits 0 when the real config listing is unchanged, and 1 when it changed
 |---|---|---|
 | `claude` | `claude -p --model haiku` | `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` set in the shell |
 | `codex` | `codex exec` against the OpenCode Go Responses API | Go key file |
-| `copilot` | `copilot -p` against the OpenCode Go Messages API | Go key file |
+| `copilot` | `copilot -p` against the OpenCode Go Chat Completions API | Go key file |
 | `hermes` | `hermes chat` with its `opencode-go` provider | Go key file |
+| `antigravity` | `agy -p` in gateway mode against the OpenCode Go Gemini API | Go key file |
 | `opencode` | `ocl`, given with `--ocl` | its configured provider |
-| `antigravity` | none: `agy` cannot send the `x-opencode-session` header that Go requires | none |
 
-The Go key file is `~/.config/clio-tests/opencode-go.env` and holds one line, `OPENCODE_API_KEY=<key>`. The Codex, Copilot CLI and Hermes sessions use the model `claude-haiku-5-5`. No OpenCode program is needed for them.
+The Go key file is `~/.config/clio-tests/opencode-go.env` and holds one line, `OPENCODE_API_KEY=<key>`. The four Go sessions use the model `deepseek-v4.1-flash`, which the Go workspace of the key must have enabled. No OpenCode program is needed for them.
 
-The key is set only in the environment of the harness's model session. It is not passed as an argument, not given to the `clio` commands of the runner and not written to a file, and it is redacted from the recorded answer. The sessions are started without a shell tool.
+Codex, Hermes and Antigravity get the key in the environment of their model session, and Copilot CLI reads the key file itself with its `apiKeyCommand`. The key is not passed as an argument, not given to the `clio` commands of the runner and not written to a file, and it is redacted from the recorded answer. No session can run a shell command: Codex starts without the tool, and Copilot CLI and `agy` deny it. Hermes starts with only the Clio tools.
 
 For Copilot CLI the runner writes `providers.json` and `mcp-config.json` under the throwaway `~/.copilot`, because `clio install --harness "github copilot"` writes the VS Code file on macOS and Linux.
 
@@ -64,6 +64,7 @@ For Copilot CLI the runner writes `providers.json` and `mcp-config.json` under t
 ## Limits
 
 - The Claude Code run path sends `claude -p --model haiku` with built-in tools off and only Clio tools allowed. It was not exercised live by the change that added this file.
-- The Go run paths have not run with a key. The Codex arguments and output parsing were checked with Codex 0.167.0 against a local stub of the Responses API. The Copilot CLI and Hermes paths follow their documentation and have not run.
+- The Go run paths have not run with a key. Codex 0.167.0 and `agy` 1.6.4 were checked against local stubs of the Responses and Gemini APIs. The Copilot CLI and Hermes paths follow their documentation and have not run.
+- Go does not list Copilot CLI or Antigravity among the clients it has validated.
 - OpenCode runs through `ocl` with the real HOME and a throwaway Clio store (`CLIO_DATA_DIR`). Its own session files are not isolated. `clio install` is not run for OpenCode, because it starts the OpenCode service on a fixed port.
 - The snapshot compares file listings, not file contents. A session that writes to a listed directory while the job runs can change the listing.

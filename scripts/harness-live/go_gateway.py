@@ -1,25 +1,25 @@
 """Run paths that point a harness CLI at the OpenCode Go API with a key.
 
-The key comes from a file outside the repository. It reaches a harness only as an
-environment variable of its model session, never as an argument or in a config file.
-The final answer is redacted before it is recorded.
+The key comes from a file outside the repository. A harness gets it as an environment
+variable of its model session, or reads that file itself, so it is never an argument
+or the content of a config file. The final answer is redacted before it is recorded.
 """
 
 from __future__ import annotations
 
 import json
 import pathlib
+import shlex
 import subprocess
 import uuid
 from typing import Callable, NamedTuple
 
 BASE_URL = "https://opencode.ai/inference/go"
-MODEL = "claude-haiku-5-5"
+# One of the models that the Go workspace of the key has enabled.
+MODEL = "deepseek-v4.1-flash"
 PROVIDER = "opencode-go"
 KEY_NAME = "OPENCODE_API_KEY"
 NOT_RUN_NO_KEY = f"not run: no {KEY_NAME} in ~/.config/clio-tests/opencode-go.env"
-# Harnesses that `clio install` supports and that cannot reach Go.
-NO_PATH = {"antigravity": "not run: agy cannot send the x-opencode-session header that Go requires"}
 
 
 def key_path() -> pathlib.Path:
@@ -49,7 +49,13 @@ def json_lines(output: str) -> list[dict]:
     return events
 
 
-def codex_argv(prompt: str, home: pathlib.Path, clio: pathlib.Path) -> list[str]:
+def session_id() -> str:
+    """Go requires one stable ID for each conversation."""
+    return f"ses_{uuid.uuid4().hex}"
+
+
+# Each prepare function returns the command of one model session and its own environment.
+def codex_prepare(prompt: str, home: pathlib.Path, clio: pathlib.Path) -> tuple[list[str], dict[str, str]]:
     provider = f"model_providers.{PROVIDER}"
     settings = {
         "model_provider": PROVIDER,
@@ -66,7 +72,7 @@ def codex_argv(prompt: str, home: pathlib.Path, clio: pathlib.Path) -> list[str]
             "--model", MODEL]
     for name, value in settings.items():
         argv += ["-c", f"{name}={json.dumps(value)}"]
-    return [*argv, prompt]
+    return [*argv, prompt], {}
 
 
 def codex_result(events: list[dict]) -> tuple[list[str], str, bool]:
@@ -77,14 +83,14 @@ def codex_result(events: list[dict]) -> tuple[list[str], str, bool]:
     return tools, answers[-1] if answers else "", not completed
 
 
-def copilot_argv(prompt: str, home: pathlib.Path, clio: pathlib.Path) -> list[str]:
+def copilot_prepare(prompt: str, home: pathlib.Path, clio: pathlib.Path) -> tuple[list[str], dict[str, str]]:
     config = home / ".copilot"
     config.mkdir(parents=True, exist_ok=True)
     provider = {
-        "name": PROVIDER, "type": "anthropic", "baseUrl": f"{BASE_URL}/anthropic",
-        # The file holds the command, not the key.
-        "apiKeyCommand": f'printf %s "${KEY_NAME}"',
-        "headers": {"x-opencode-session": f"ses_{uuid.uuid4().hex}"},
+        "name": PROVIDER, "type": "openai", "baseUrl": f"{BASE_URL}/openai/v1",
+        # The file holds the command that reads the key file, not the key.
+        "apiKeyCommand": f'. {shlex.quote(str(key_path()))}; printf %s "${KEY_NAME}"',
+        "headers": {"x-opencode-session": session_id()},
     }
     (config / "providers.json").write_text(json.dumps(
         {"providers": [provider], "models": [{"id": MODEL, "provider": PROVIDER}]}))
@@ -92,9 +98,10 @@ def copilot_argv(prompt: str, home: pathlib.Path, clio: pathlib.Path) -> list[st
     server = {"type": "local", "command": str(clio), "args": ["mcp", "stdio"], "env": {"HOME": str(home)},
               "tools": ["*"]}
     (config / "mcp-config.json").write_text(json.dumps({"mcpServers": {"clio": server}}))
-    return ["copilot", "-p", prompt, "--model", f"{PROVIDER}/{MODEL}", "--output-format", "json",
+    argv = ["copilot", "-p", prompt, "--model", f"{PROVIDER}/{MODEL}", "--output-format", "json",
             "--allow-tool=clio", "--deny-tool=shell,read,write,url", "--disable-builtin-mcps", "--no-ask-user",
-            "--no-auto-update", f"--secret-env-vars={KEY_NAME}"]
+            "--no-auto-update"]
+    return argv, {"COPILOT_OFFLINE": "true"}
 
 
 def copilot_result(events: list[dict]) -> tuple[list[str], str, bool]:
@@ -106,9 +113,9 @@ def copilot_result(events: list[dict]) -> tuple[list[str], str, bool]:
     return tools, answers[-1] if answers else "", failed
 
 
-def hermes_argv(prompt: str, home: pathlib.Path, clio: pathlib.Path) -> list[str]:
+def hermes_prepare(prompt: str, home: pathlib.Path, clio: pathlib.Path) -> tuple[list[str], dict[str, str]]:
     return ["hermes", "chat", "--oneshot", "-q", prompt, "--format", "stream-json", "--provider", PROVIDER,
-            "--model", MODEL, "--toolsets", "mcp-clio"]
+            "--model", MODEL, "--toolsets", "mcp-clio"], {}
 
 
 def hermes_result(events: list[dict]) -> tuple[list[str], str, bool]:
@@ -118,22 +125,53 @@ def hermes_result(events: list[dict]) -> tuple[list[str], str, bool]:
     return tools, result.get("text") or "", not result or bool(result.get("error"))
 
 
+def antigravity_prepare(prompt: str, home: pathlib.Path, clio: pathlib.Path) -> tuple[list[str], dict[str, str]]:
+    # Print mode cannot ask, so the Clio tools are allowed and the other tool classes denied.
+    rules = {"permissions": {
+        "allow": ["mcp(clio/*)"],
+        "deny": ["command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)"],
+    }}
+    env = {
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+        # Gateway mode: agy needs no sign-in and sends the key as a bearer token.
+        "AGY_LLM_GATEWAY_URL": f"{BASE_URL}/google",
+        "AGY_LLM_GATEWAY_WIRE_PROTOCOL": "genai",
+        "AGY_LLM_GATEWAY_HEADERS": f"x-opencode-session: {session_id()}",
+        "AGY_LLM_GATEWAY_MODELS": MODEL,
+        **{f"AGY_LLM_GATEWAY_TIER_{tier}": MODEL for tier in ("FLASH_LITE", "FLASH", "PRO")},
+    }
+    argv = ["agy", "--no-server", "--model", MODEL, "--output-format", "stream-json",
+            "--settings", json.dumps(rules), "-p", prompt]
+    return argv, env
+
+
+def antigravity_result(events: list[dict]) -> tuple[list[str], str, bool]:
+    steps = [e.get("step_update", {}) for e in events if e.get("event") == "step_update"]
+    calls = [s.get("tool_info", {}) for s in steps if s.get("step_type") == "tool" and s.get("state") != "ACTIVE"]
+    targets = [c.get("parameters", {}) for c in calls if c.get("name") == "call_mcp_tool"]
+    tools = [f"mcp__{t.get('ServerName')}__{t.get('ToolName')}" for t in targets]
+    result = next((e.get("result", {}) for e in events if e.get("event") == "result"), {})
+    return tools, result.get("response") or "", result.get("status") != "SUCCESS"
+
+
 class Harness(NamedTuple):
+    cli: str
     install_name: str  # for `clio install --harness`
-    key_env: str
-    extra_env: dict[str, str]
+    key_env: str | None  # None: the harness reads the key file itself
     summary: str  # for the dry run
-    argv: Callable[[str, pathlib.Path, pathlib.Path], list[str]]
+    prepare: Callable[[str, pathlib.Path, pathlib.Path], tuple[list[str], dict[str, str]]]
     result: Callable[[list[dict]], tuple[list[str], str, bool]]
 
 
 HARNESSES = {
-    "codex": Harness("codex", KEY_NAME, {}, f"codex exec, Responses API at {BASE_URL}/openai/v1",
-                     codex_argv, codex_result),
-    "copilot": Harness("github copilot", KEY_NAME, {"COPILOT_OFFLINE": "true"},
-                       f"copilot -p, Messages API at {BASE_URL}/anthropic", copilot_argv, copilot_result),
-    "hermes": Harness("hermes", "OPENCODE_GO_API_KEY", {}, f"hermes chat, provider {PROVIDER}",
-                      hermes_argv, hermes_result),
+    "codex": Harness("codex", "codex", KEY_NAME, f"codex exec, Responses API at {BASE_URL}/openai/v1",
+                     codex_prepare, codex_result),
+    "copilot": Harness("copilot", "github copilot", None,
+                       f"copilot -p, Chat Completions API at {BASE_URL}/openai/v1", copilot_prepare, copilot_result),
+    "hermes": Harness("hermes", "hermes", "OPENCODE_GO_API_KEY", f"hermes chat, provider {PROVIDER}",
+                      hermes_prepare, hermes_result),
+    "antigravity": Harness("agy", "antigravity", "AGY_LLM_GATEWAY_API_KEY",
+                           f"agy -p, Gemini API at {BASE_URL}/google", antigravity_prepare, antigravity_result),
 }
 
 
@@ -141,9 +179,11 @@ def session(name: str, prompt: str, cwd: pathlib.Path, env: dict[str, str], clio
             run: Callable[..., subprocess.CompletedProcess]) -> dict:
     """One model session of a harness. Only this process receives the key."""
     harness = HARNESSES[name]
-    argv = harness.argv(prompt, pathlib.Path(env["HOME"]), clio)
+    argv, own_env = harness.prepare(prompt, pathlib.Path(env["HOME"]), clio)
+    if harness.key_env:
+        own_env[harness.key_env] = key
     try:
-        proc = run(argv, {**env, **harness.extra_env, harness.key_env: key}, cwd, 240)
+        proc = run(argv, {**env, **own_env}, cwd, 240)
     except subprocess.TimeoutExpired:
         return {"rc": "timeout", "tools": [], "answer": "", "is_error": True}
     tools, answer, failed = harness.result(json_lines(proc.stdout))
