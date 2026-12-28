@@ -1,0 +1,1 @@
+The Claude Code plugin now recalls stored memory when a session starts, so the agent has it before its first prompt without calling a tool. The session starts as usual when Clio is missing or cannot answer, with a one-line note.

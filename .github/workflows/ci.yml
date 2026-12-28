@@ -35,7 +35,7 @@ name: CI
 on:
   push:
     branches: [master, main]
-    # The shared entries plus `integrations/**`, whose tests are a script suite here, and `.github/workflows/**`, so an edit to any workflow file runs the workflow-expression check. This is also the list the `changes` job reads for a pull request.
+    # The shared entries plus `hooks/**` and `integrations/**`, whose tests are script suites here, and `.github/workflows/**`, so an edit to any workflow file runs the workflow-expression check. This is also the list the `changes` job reads for a pull request.
     paths:
       - 'crates/**'
       - 'Cargo.toml'
@@ -50,6 +50,7 @@ on:
       - 'changelog.d/**'
       - 'CHANGELOG.md'
       - 'server.json'
+      - 'hooks/**'
       - 'integrations/**'
       - '.github/workflows/ci.yml'
       - '.github/workflows/scoped-coverage.yml'
@@ -414,6 +415,10 @@ jobs:
       - name: Policy checker self-tests
         if: always()
         run: make scripts-check-policy-checkers
+
+      - name: Claude plugin hook tests
+        if: always()
+        run: make scripts-check-claude-plugin
 
       - name: Hermes memory provider plugin
         if: always()
