@@ -185,6 +185,7 @@ The first open of this release changes stored data once:
 
 - It clears the stored MemTree summaries, and deletes the stored MemTree leaves of erased items and of items without a row. The items stay as they are. A store restored from a backup of an earlier release gets this step at its first open.
 - It empties the content of the refused sync pushes that a release before 0.4.0 stored whole.
+- It deletes beliefs left over from erased subjects, clears the free-text notes about them in the audit records, and empties the content of their sync copies.
 - It rewrites values that an earlier release stored in an older form, such as timestamps and key slots, into the current form.
 
 ### Upgrading from release 0.3.2
@@ -414,6 +415,10 @@ Do this for databases that use one key store file:
 3. Set `CLIO_KMS_FILE` to the copy of each database, for every process that opens that database.
 4. Each copy still holds every key of the file. For each database, run `clio backup create`, then `clio backup restore` with the id that the create printed. The restore replaces the copy with a key store that keeps, of the keys of one bank and subject, only those that this database records. The restore plan counts the keys that it takes out; no other database uses the copy. When the report prints a command that rebuilds the index, run it.
 5. Start the processes and check that each database reads its content. Then delete the shared file, and keep each copy and each archive under recorded custody.
+
+After these steps some keys are still in more than one copy: the key of a bank and subject that more than one of these databases records, and every key that is not of one bank and subject, such as the shared key of a subject from a release before 0.3.0. An erasure that destroys one of these keys does so only in the copy that you erase through. So after an erasure through one of these databases, erase the same subject of the same bank through each of the others, also one that you expect to hold nothing of it, and then take a new backup of each.
+
+These databases need no erasure journals of their own. Keep the journal that each one uses, and do not give one a new, empty journal: it holds none of the erasures made before. When they use one journal, a new backup of a database that still holds the key of an erased subject is refused at restore with `an archive member carries usable key material for a currently denied subject`, until you erase the subject through that database. When they use separate journals, the journal of that database does not record the erasure: its backups restore as before, and it still reads the content until you erase the subject through it. An archive that any of these copies made before the erasure holds the key too, and a journal that records the erasure refuses it.
 
 ## Peers
 

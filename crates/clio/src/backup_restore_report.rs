@@ -152,7 +152,7 @@ fn report_text(report: &Report, removed_keys: Option<&str>) -> String {
     } else {
         lines.push(format!(
             "  {}",
-            pre_restore_result_text(&report.pre_restore)
+            pre_restore_result_text(&report.pre_restore, report.key_restored)
         ));
     }
     if report.directory_synced == Some(false) {
@@ -260,10 +260,18 @@ fn pre_restore_plan_text(pre: &PreRestore) -> String {
 }
 
 /// The pre-restore line for a report: the id and path, or why it was skipped.
-fn pre_restore_result_text(pre: &PreRestore) -> String {
+/// When the archive's key store replaces the live one, the line says which keys
+/// the snapshot does not hold: `--yes` shows no prompt that says it.
+fn pre_restore_result_text(pre: &PreRestore, key_restored: bool) -> String {
+    let limit = if key_restored {
+        " for this database; it does not hold a key of one bank and subject that only another \
+         database uses"
+    } else {
+        ""
+    };
     match (&pre.id, &pre.path) {
         (Some(id), Some(path)) => format!(
-            "pre-restore snapshot: {id} ({}) - the way back",
+            "pre-restore snapshot: {id} ({}) - the way back{limit}",
             path.display()
         ),
         _ => format!(
