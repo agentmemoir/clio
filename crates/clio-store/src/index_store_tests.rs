@@ -35,7 +35,7 @@ impl<T: Store + IndexStore> IndexBackend for T {}
 
 use crate::test_unique::unique;
 
-fn item(id: &str, bank: &str, kind: ItemKind, gist: &str) -> MemoryItem {
+pub(crate) fn item(id: &str, bank: &str, kind: ItemKind, gist: &str) -> MemoryItem {
     MemoryItem {
         id: id.into(),
         bank_id: bank.into(),

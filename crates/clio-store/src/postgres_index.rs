@@ -7,7 +7,7 @@
 //!
 //! ## Owns
 //! - Postgres `items.content_tsv` (tsvector + GIN) and `index_pending` SQL
-//! - Postgres lexical search (`websearch_to_tsquery` + `ts_rank_cd`) and
+//! - Postgres lexical search (any-term `tsquery` + `ts_rank_cd`) and
 //!   domain-filtered dense search with widening fetch
 //!
 //! ## Does not own
@@ -171,15 +171,21 @@ impl IndexStore for PostgresStore {
         }
         let dom = domain_predicate(domains);
         let visible = candidate_predicate(as_of.map(|(axis, _)| (axis, INSTANT)));
+        // Any term matches, as on SQLite. The terms are space-joined digests, so
+        // `|` can join them. A row with every term comes first and keeps the
+        // all-terms score, which counts how close the terms are.
         let sql = format!(
-            "WITH q AS (SELECT websearch_to_tsquery('simple', $2) AS tsq)
-             SELECT items.id, ts_rank_cd(items.content_tsv, q.tsq) AS score
+            "WITH q AS (SELECT websearch_to_tsquery('simple', $2) AS every_term,
+                               to_tsquery('simple', replace($2, ' ', '|')) AS any_term)
+             SELECT items.id, ts_rank_cd(items.content_tsv,
+                        CASE WHEN items.content_tsv @@ q.every_term
+                             THEN q.every_term ELSE q.any_term END) AS score
              FROM items, q
              WHERE items.bank_id = $1
-               AND items.content_tsv @@ q.tsq
+               AND items.content_tsv @@ q.any_term
                AND {visible}
                AND {dom}
-             ORDER BY score DESC
+             ORDER BY items.content_tsv @@ q.every_term DESC, score DESC
              LIMIT $3"
         );
         let instant = as_of.map(|(_, instant)| instant);
