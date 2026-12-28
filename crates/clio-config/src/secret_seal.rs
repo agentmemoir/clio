@@ -303,7 +303,9 @@ fn load_key() -> Result<Zeroizing<[u8; KEY_LEN]>, AmError> {
         return Ok(key.clone());
     }
     let loaded = load_or_create()?;
-    let key = Zeroizing::new(*loaded.expose());
+    // Copied buffer to buffer, so no plain array holds the key on the way.
+    let mut key = Zeroizing::new([0_u8; KEY_LEN]);
+    key.copy_from_slice(loaded.expose());
     *cached = Some(key.clone());
     Ok(key)
 }

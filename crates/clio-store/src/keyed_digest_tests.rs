@@ -139,3 +139,10 @@ fn derived_and_shortened_keys_are_cleared_when_dropped() {
     let _: fn(&[u8], &[u8], &[u8], usize) -> Zeroizing<Vec<u8>> = keyed_digest;
     let _: fn(&[u8]) -> Zeroizing<Vec<u8>> = shorten_key;
 }
+
+/// The hash state takes in the padded key, so it clears itself too.
+#[test]
+fn the_hash_state_is_cleared_when_dropped() {
+    fn clears_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+    clears_on_drop::<sha2::Sha256>();
+}

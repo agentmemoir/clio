@@ -154,7 +154,10 @@ pub struct SyncKeyEntry {
 }
 
 pub(crate) fn generate_bytes() -> Zeroizing<[u8; KEY_LEN]> {
-    Zeroizing::new(rand::random::<[u8; KEY_LEN]>())
+    // Filled in place, so no plain array holds the key on the way.
+    let mut key = Zeroizing::new([0_u8; KEY_LEN]);
+    rand::fill(key.as_mut_slice());
+    key
 }
 
 /// The exact-length check for a key that came from the keystore.

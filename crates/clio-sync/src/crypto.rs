@@ -30,7 +30,7 @@
 //!
 //! Keep this module focused on the client-side sync encryption adapter.
 
-use argon2::Argon2;
+use argon2::{Argon2, Block};
 use base64::Engine;
 use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
@@ -96,13 +96,13 @@ impl SyncCipherKey {
     /// hex characters, because the first 32 are taken as the salt. It also
     /// panics if `Argon2::hash_password_into` returns an error. The crate
     /// documents six errors: `PwdTooLong`, `SaltTooShort`, `SaltTooLong`,
-    /// `OutputTooShort`, `OutputTooLong`, and `OutOfMemory`. The salt errors
+    /// `OutputTooShort`, `OutputTooLong`, and `MemoryTooLittle`. The salt errors
     /// need a salt outside 8 bytes to 4 GiB - 1, and the output errors an
     /// output outside 4 bytes to 4 GiB - 1; this call always passes a 16-byte
     /// salt and a 32-byte output, so those four cannot happen. `PwdTooLong`
-    /// needs a password above 4 GiB - 1 bytes, and `OutOfMemory` a failed
-    /// ~19 MiB working-buffer allocation; neither fits a profile secret or
-    /// normal memory conditions.
+    /// needs a password above 4 GiB - 1 bytes, which no profile secret is, and
+    /// `MemoryTooLittle` fewer working blocks than the parameters ask for,
+    /// which this call takes from those parameters.
     #[must_use]
     pub fn from_secret(secret: &str) -> Self {
         // The salt is derived deterministically instead of stored: both peers
@@ -121,18 +121,25 @@ impl SyncCipherKey {
         // the stack.
         let mut key = std::sync::Arc::new(Zeroizing::new([0u8; 32]));
         let buffer = std::sync::Arc::get_mut(&mut key).expect("a new Arc has one owner");
-        // `Argon2::hash_password_into` documents these errors: `PwdTooLong`
+        // `Argon2::hash_password_into_with_memory` documents these errors: `PwdTooLong`
         // (password above 4 GiB - 1 bytes), `SaltTooShort` and `SaltTooLong`
         // (salt outside 8 bytes to 4 GiB - 1), `OutputTooShort` and
         // `OutputTooLong` (output outside 4 bytes to 4 GiB - 1), and
-        // `OutOfMemory` when the working-buffer allocation fails. The salt
+        // `MemoryTooLittle` when there are too few working blocks. The salt
         // here is always 16 bytes and the output always 32, both inside their
         // bounds, so the salt and output errors cannot happen. The password
-        // is a profile secret, not a multi-gibibyte string, and the ~19 MiB
-        // working buffer only fails to allocate under system-wide memory
-        // exhaustion, where the process dies on its next allocation anyway.
-        Argon2::default()
-            .hash_password_into(secret.as_bytes(), &salt, buffer.as_mut_slice())
+        // is a profile secret, not a multi-gibibyte string, and the block
+        // count comes from the same parameters.
+        let argon2 = Argon2::default();
+        // Argon2 leaves its working blocks to the caller to clear.
+        let mut blocks = Zeroizing::new(vec![Block::default(); argon2.params().block_count()]);
+        argon2
+            .hash_password_into_with_memory(
+                secret.as_bytes(),
+                &salt,
+                buffer.as_mut_slice(),
+                blocks.as_mut_slice(),
+            )
             .expect("argon2 key derivation with default parameters");
         Self { key }
     }
