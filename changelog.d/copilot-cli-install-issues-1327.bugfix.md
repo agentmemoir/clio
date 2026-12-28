@@ -1,0 +1,1 @@
+`clio install --harness "github copilot"` now writes `mcp-config.json` in the Copilot home, which Copilot CLI reads, when the VS Code user folder is missing or holds only files that Clio wrote there; `clio uninstall` removes the Clio entry from whichever of the two files holds it.
