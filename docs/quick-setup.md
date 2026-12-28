@@ -52,9 +52,9 @@ To remove Clio: `clio uninstall --harness cursor`
 
 Run: `clio install --harness "github copilot"`
 
-Quote the name, because it has a space. On macOS this writes the VS Code user `mcp.json`. If no VS Code profile folder is found, it writes `~/.copilot/mcp-config.json` instead.
+Quote the name, because it has a space. Install writes the VS Code user `mcp.json` when that folder holds anything besides Clio's own files (`mcp.json` and its backups). Otherwise it writes `mcp-config.json` in the Copilot home, `~/.copilot` by default.
 
-To remove Clio: `clio uninstall --harness "github copilot"`
+To remove Clio: `clio uninstall --harness "github copilot"`. Uninstall removes the entry from whichever of the two files holds it.
 
 ## Antigravity
 

@@ -44,7 +44,7 @@ Run the command for your agent, then restart the agent.
 | Codex | `clio install --harness codex` | Runs `codex mcp add` (`~/.codex/config.toml`) |
 | OpenCode | `clio install --harness opencode` | Runs `opencode mcp add --global` (`~/.config/opencode/opencode.json`) |
 | Cursor | `clio install --harness cursor` | Writes `~/.cursor/mcp.json` |
-| GitHub Copilot | `clio install --harness "github copilot"` | Writes the VS Code user `mcp.json`, or `~/.copilot/mcp-config.json` when no VS Code profile folder resolves |
+| GitHub Copilot | `clio install --harness "github copilot"` | Writes the VS Code user `mcp.json` when that folder holds anything besides Clio's own files, otherwise `mcp-config.json` in the Copilot home (`~/.copilot`). Uninstall removes the entry from whichever file holds it |
 | Antigravity | `clio install --harness antigravity` | Runs `agy mcp add` (`~/.gemini/config/mcp_config.json`) |
 | Hermes | `clio install --harness hermes` | Runs `hermes mcp add` (`~/.hermes/config.yaml`) |
 

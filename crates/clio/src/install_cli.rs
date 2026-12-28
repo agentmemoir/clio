@@ -333,23 +333,28 @@ fn direct_write_outcome_text(
     match verb {
         Verb::Install => match install_server_from_file(config, SERVER_NAME, argv) {
             Ok(outcome) => Ok(direct_write_install_text(record, config, &outcome)),
-            Err(error) => Err(write_error_message(&error)),
+            Err(error) => Err(write_error_message(Verb::Install, &error)),
         },
         Verb::Uninstall => match remove_server_from_direct_write(config, SERVER_NAME, argv) {
             Ok(outcome) => Ok(direct_write_uninstall_text(config, &outcome)),
-            Err(error) => Err(write_error_message(&error)),
+            Err(error) => Err(write_error_message(Verb::Uninstall, &error)),
         },
     }
 }
 
-/// The plain message for a direct-write failure. An unparseable file was not changed, so the message carries the manual snippet the user can paste by hand; the writer already combined the entry snippet with the offending line's number.
-fn write_error_message(error: &WriteError) -> String {
+/// The plain message for a direct-write failure. An unparseable file was not changed, so the message carries the manual snippet, and the verb sets the instruction: install adds the entry by hand, uninstall removes it. The writer already combined the entry snippet with the offending line's number.
+fn write_error_message(verb: Verb, error: &WriteError) -> String {
     match error {
-        WriteError::Unparseable { path, snippet } => format!(
-            "{} could not be parsed as JSON, so it was not changed; add this entry by hand:\n{}",
-            path.display(),
-            snippet
-        ),
+        WriteError::Unparseable { path, snippet } => {
+            let action = match verb {
+                Verb::Install => "add this entry by hand",
+                Verb::Uninstall => "remove the `clio` entry by hand",
+            };
+            format!(
+                "{} could not be parsed as JSON, so it was not changed; {action}:\n{snippet}",
+                path.display()
+            )
+        }
         WriteError::Io { detail } => detail.clone(),
     }
 }
