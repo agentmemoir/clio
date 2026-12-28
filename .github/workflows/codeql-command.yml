@@ -4,7 +4,8 @@ name: codeql-command
 # required. Nothing from the comment reaches a shell: the gate job below reads
 # the author association, and then asks the API for the commenter's permission.
 # It refuses every commenter without repository write access, and it refuses
-# when the permission lookup itself fails.
+# when the permission lookup itself fails. On a pull request it also refuses a
+# head that is not in this repository.
 #
 # The command only works once this file exists on the default branch: GitHub
 # reads the `issue_comment` workflow from the default branch, not from the pull
@@ -71,7 +72,14 @@ jobs:
           esac
 
           if [ "$IS_PR" = "true" ]; then
-            if ! ref=$(gh api "repos/$GH_REPO/pulls/$NUMBER" --jq .head.sha) || [ -z "$ref" ]; then
+            if ! head=$(gh api "repos/$GH_REPO/pulls/$NUMBER" --jq '(.head.repo.full_name // "") + " " + (.head.sha // "")'); then
+              deny "the pull request head could not be resolved"
+            fi
+            ref=${head#* }
+            if [ "${head%% *}" != "$GH_REPO" ]; then
+              deny "the pull request head is not in this repository"
+            fi
+            if [ -z "$ref" ]; then
               deny "the pull request head could not be resolved"
             fi
             echo "ref=$ref" >> "$GITHUB_OUTPUT"
