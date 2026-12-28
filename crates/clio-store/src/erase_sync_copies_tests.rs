@@ -143,6 +143,28 @@ fn a_sealed_change_with_an_owner_without_a_subject_has_an_unknown_owner() {
     }
 }
 
+/// The close of an item carries no content, sealed or not, so its operation tells
+/// that it holds nothing of an unnamed subject. No other sealed change says so.
+#[test]
+fn only_the_sealed_close_of_an_item_counts_as_empty_by_its_operation() {
+    for (kind, op, unknown) in [
+        ("item", "discard", false),
+        ("item", "invalidate", false),
+        ("item", "upsert", true),
+        ("item", "archive", true),
+        ("task", "discard", true),
+        ("assoc_edge", "discard", true),
+    ] {
+        let sealed = json!({"entity_kind": kind, "op": op, "content": {"mode": "cipher"}});
+        let owner = CopyOwner::default();
+        assert_eq!(
+            owner_unknown(Some(&owner), &sealed.to_string()),
+            unknown,
+            "{kind} {op}"
+        );
+    }
+}
+
 #[test]
 fn only_readable_content_that_names_no_subject_has_an_unknown_owner() {
     let unknown = |kind: &str, data: serde_json::Value| {

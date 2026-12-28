@@ -125,18 +125,19 @@ fn open_row(
     };
     let banks = [bank_id, m.bank.as_str()];
     // A refused push holds no content, so it keeps its own marker.
-    let envelope =
-        if !refused_push && unattributable_refusal(engine.sync, bank_id, m, owner.as_ref())? {
-            ERASED_ENVELOPE
-        } else {
-            kept_envelope(
-                engine.sync,
-                banks,
-                reason_code,
-                owner.as_ref(),
-                envelope_json,
-            )?
-        };
+    let envelope = if !refused_push
+        && unattributable_refusal(engine.sync, bank_id, m, owner.as_ref(), envelope_json)?
+    {
+        ERASED_ENVELOPE
+    } else {
+        kept_envelope(
+            engine.sync,
+            banks,
+            reason_code,
+            owner.as_ref(),
+            envelope_json,
+        )?
+    };
     let row = SyncDeadLetterRow {
         sync_mutation_id: m.sync_mutation_id.clone(),
         bank_id: bank_id.to_owned(),

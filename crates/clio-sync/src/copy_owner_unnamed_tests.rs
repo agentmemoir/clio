@@ -9,6 +9,7 @@
 //! ## Owns
 //! - Such a change keeps no content: stored before the erasure, left behind and late,
 //!   sealed and plain, on both backends
+//! - Such a change without content leaves no dead letter of an unknown owner
 //! - The kinds of change that belong to no subject
 //!
 //! ## Does not own
@@ -31,7 +32,10 @@ use crate::protocol::{
     ENTITY_KIND_BELIEF, ENTITY_KIND_FAILURE, ENTITY_KIND_ITEM, ENTITY_KIND_TASK, OP_UPSERT,
     SyncContent, SyncMutation,
 };
-use clio_store::{ComplianceStore, CopyTable, DekProvider, OWNERLESS_KINDS, Store, SyncStore};
+use clio_store::{
+    ComplianceStore, CopyTable, DeadLetterStatus, DekProvider, OWNERLESS_KINDS, Store, SyncStore,
+    owner_unknown,
+};
 use serde_json::json;
 
 /// A change of `kind` with text of `subject` that does not name it.
@@ -151,6 +155,51 @@ fn an_erasure_leaves_no_refused_change_that_names_no_subject_on_sqlite() {
 #[test]
 fn an_erasure_leaves_no_refused_change_that_names_no_subject_on_postgres() {
     on_postgres(|store, kms| an_erasure_leaves_no_refused_change_that_names_no_subject(store, kms));
+}
+
+/// A refused change with no content, received or given its owner after an erasure,
+/// leaves no dead letter whose stored form has an unknown owner.
+fn no_empty_change_after_an_erasure_has_an_unknown_owner(
+    store: &(impl Store + SyncStore + ComplianceStore),
+    kms: &dyn DekProvider,
+) {
+    let mut left = Vec::new();
+    for kind in KINDS {
+        let subject = Subject::seed(store);
+        subject.erase(store);
+        let mut late = unnamed(&subject, kind);
+        late.content = SyncContent::Plain(json!({}));
+        let mut behind = late.clone();
+        behind.sync_mutation_id = subject.name("left behind");
+        store_copy(store, kms, CopyTable::DeadLetter, late, true);
+        let envelope = serde_json::to_string(&wire(&behind, true)).expect("envelope");
+        let letter = earlier_letter(&subject.bank, &behind.sync_mutation_id, envelope);
+        store.dead_letter_open(&letter).expect("dead letter");
+        record_copy_owners(store, &[&paired_key()], Some(kms)).expect("backfill");
+
+        let letters = store
+            .dead_letter_list(&subject.bank, DeadLetterStatus::Open, 50)
+            .expect("dead letters");
+        assert_eq!(letters.len(), 2, "the rows themselves stay");
+        left.extend(
+            letters
+                .into_iter()
+                .filter(|row| owner_unknown(row.copy_owner.as_ref(), &row.envelope_json))
+                .map(|row| format!("{kind}: {}", row.sync_mutation_id)),
+        );
+    }
+    assert!(left.is_empty(), "changes of an unknown owner: {left:#?}");
+}
+
+#[test]
+fn no_empty_change_after_an_erasure_has_an_unknown_owner_on_sqlite() {
+    let (store, kms) = fixture();
+    no_empty_change_after_an_erasure_has_an_unknown_owner(store.as_ref(), kms.as_ref());
+}
+
+#[test]
+fn no_empty_change_after_an_erasure_has_an_unknown_owner_on_postgres() {
+    on_postgres(|store, kms| no_empty_change_after_an_erasure_has_an_unknown_owner(store, kms));
 }
 
 /// The store's list of kinds without a subject is every kind of the protocol whose

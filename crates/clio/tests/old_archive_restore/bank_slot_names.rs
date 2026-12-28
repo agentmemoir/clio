@@ -14,6 +14,7 @@
 //! - The scenario of a sync copy with no recorded owner after the erasure of one
 //!   bank
 //! - The scenario of sync copies that name an item no store ever held
+//! - The scenario of refused changes that arrived sealed and name no subject
 //!
 //! ## Does not own
 //! - The store fixture (see `bank_slots`)
@@ -32,7 +33,9 @@ use crate::support::{Archive, Readback, Scratch};
 use clio::store::shared_slot_test_support::{RELEASED_SCHEMA, as_released, on_shared_slot};
 use clio::store::{DekProvider, LocalDevKms};
 use clio_compliance::record_denial;
-use clio_sync::prelude::{ApplyEngine, ApplyOutcome, SyncContent, SyncMutation, apply_mutation};
+use clio_sync::prelude::{
+    ApplyEngine, ApplyOutcome, SyncCipher, SyncContent, SyncMutation, apply_mutation,
+};
 use clio_types::subject_bank_key_slot;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -224,11 +227,9 @@ fn postgres_unowned_copy_after_the_erasure_of_one_bank_blocks_a_new_backup() {
     on_postgres(an_unowned_copy_after_the_erasure_of_one_bank_blocks_a_new_backup);
 }
 
-/// Bank A receives one change from a peer, as a sync server applies it.
-fn receive(site: &Site, id: &str, kind: &str, op: &str, content: Value) -> ApplyOutcome {
-    let store = site.open();
-    let kms = LocalDevKms::open_persistent(&site.kms).expect("open the key store");
-    let change = SyncMutation {
+/// One change of bank A by a peer.
+fn change(id: &str, kind: &str, op: &str, content: Value) -> SyncMutation {
+    SyncMutation {
         sync_mutation_id: id.into(),
         bank: A.into(),
         entity_kind: kind.into(),
@@ -239,7 +240,34 @@ fn receive(site: &Site, id: &str, kind: &str, op: &str, content: Value) -> Apply
         content: SyncContent::Plain(content),
         content_hash: format!("hash-{id}"),
         admission_receipt: None,
+    }
+}
+
+/// The stored form of `change` when it arrives sealed under a sync key.
+fn sealed_envelope(change: &SyncMutation) -> String {
+    let sealed = SyncMutation {
+        content: SyncContent::Cipher(SyncCipher {
+            alg: "xchacha20poly1305".into(),
+            key_id: None,
+            nonce_b64: "nonce".into(),
+            ciphertext_b64: "sealed".into(),
+        }),
+        ..change.clone()
     };
+    serde_json::to_string(&sealed).expect("serialize the change")
+}
+
+/// Bank A receives one change from a peer, as a sync server applies it.
+fn receive(site: &Site, id: &str, kind: &str, op: &str, content: Value) -> ApplyOutcome {
+    let change = change(id, kind, op, content);
+    let envelope = serde_json::to_string(&change).expect("serialize the change");
+    apply(site, &change, &envelope)
+}
+
+/// Apply an opened change that arrived as `envelope`.
+fn apply(site: &Site, change: &SyncMutation, envelope: &str) -> ApplyOutcome {
+    let store = site.open();
+    let kms = LocalDevKms::open_persistent(&site.kms).expect("open the key store");
     let engine = ApplyEngine {
         store: store.as_ref(),
         sync: store.as_ref(),
@@ -248,8 +276,7 @@ fn receive(site: &Site, id: &str, kind: &str, op: &str, content: Value) -> Apply
         clock: &|| 1_789_639_200,
         max_envelope_skew_secs: 0,
     };
-    let envelope = serde_json::to_string(&change).expect("serialize the change");
-    apply_mutation(&engine, &change, &envelope).expect("apply the change")
+    apply_mutation(&engine, change, envelope).expect("apply the change")
 }
 
 /// An item written and closed between two pushes reaches a peer as its close
@@ -300,4 +327,79 @@ fn sqlite_close_of_an_item_never_stored_leaves_a_new_backup_restorable() {
 #[test]
 fn postgres_close_of_an_item_never_stored_leaves_a_new_backup_restorable() {
     on_postgres(the_close_of_an_item_never_stored_leaves_a_new_backup_restorable);
+}
+
+/// A refused change of an item never stored that arrived sealed and holds nothing
+/// leaves a new backup restorable, received before the erasure of one bank or after
+/// it.
+fn a_sealed_change_without_content_leaves_a_new_backup_restorable(pg: Option<&str>) {
+    let case = Case::new("slot-names-sealed", pg);
+    let source = &case.source;
+    for bank in [A, B] {
+        source.write(bank, SUBJECT);
+    }
+    let refuse = |when: &str| {
+        for op in ["discard", "invalidate", "archive"] {
+            let mut change = change(&format!("{when}-{op}"), "item", op, json!({}));
+            // A change without a stamp is refused.
+            change.transaction_time.clear();
+            let outcome = apply(source, &change, &sealed_envelope(&change));
+            assert!(matches!(outcome, ApplyOutcome::DeadLettered { .. }), "{op}");
+        }
+    };
+
+    refuse("before");
+    source.erase(&case.journal, A, SUBJECT);
+    refuse("after");
+
+    let archive = case.archive();
+    assert_verify(source, &case.backups, &case.journal, &archive, None);
+    case.assert_restore("sealed", &archive, true);
+}
+
+#[test]
+fn sqlite_sealed_change_without_content_leaves_a_new_backup_restorable() {
+    a_sealed_change_without_content_leaves_a_new_backup_restorable(None);
+}
+
+#[test]
+fn postgres_sealed_change_without_content_leaves_a_new_backup_restorable() {
+    on_postgres(a_sealed_change_without_content_leaves_a_new_backup_restorable);
+}
+
+/// Sealed dead letters already in the store after the erasure of one bank, with an
+/// owner that has no subject: the close of an item leaves a new backup restorable,
+/// and a write of one blocks it.
+fn a_stored_sealed_close_leaves_a_new_backup_restorable(pg: Option<&str>) {
+    let case = Case::new("slot-names-stored", pg);
+    let source = &case.source;
+    for bank in [A, B] {
+        source.write(bank, SUBJECT);
+    }
+    source.erase(&case.journal, A, SUBJECT);
+    let store = |op: &str| {
+        let envelope = sealed_envelope(&change(op, "item", op, json!({})));
+        source.execute(&format!(
+            "INSERT INTO sync_dead_letter (sync_mutation_id, bank_id, reason_code, detail,
+               envelope_json, status, first_seen, copy_owner)
+             VALUES ('{op}', '{A}', 'malformed', 'refused', '{envelope}', 'open', 't0',
+               '{{\"subjects\":[],\"items\":[\"{op}-never-stored\"]}}')"
+        ));
+    };
+
+    store("discard");
+    store("invalidate");
+    case.assert_restore("closes", &case.archive(), true);
+    store("upsert");
+    case.assert_restore("write", &case.archive(), false);
+}
+
+#[test]
+fn sqlite_stored_sealed_close_leaves_a_new_backup_restorable() {
+    a_stored_sealed_close_leaves_a_new_backup_restorable(None);
+}
+
+#[test]
+fn postgres_stored_sealed_close_leaves_a_new_backup_restorable() {
+    on_postgres(a_stored_sealed_close_leaves_a_new_backup_restorable);
 }

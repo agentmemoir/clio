@@ -167,9 +167,10 @@ impl SyncErasure {
 /// no subject while the recorded owner has none, or, when no owner is recorded, a
 /// triple change whose sender did not name one or an envelope this server sealed
 /// whole. Sealed content is not read here: a recorded owner without a subject tells
-/// that the node that opened it found none. Every erasure that covers its bank blanks
-/// such a dead letter, because it is never served and nothing can say whose it is. A
-/// restore reads it the same way.
+/// that the node that opened it found none, and the operation tells that the close of an
+/// item holds nothing. Every erasure that covers its bank blanks such a dead letter,
+/// because it is never served and nothing can say whose it is. A sync that stores one
+/// after an erasure and a restore judge the stored envelope the same way.
 #[must_use]
 pub fn owner_unknown(owner: Option<&CopyOwner>, envelope_json: &str) -> bool {
     if [ERASED_SYNC_PAYLOAD, crate::REFUSED_SYNC_PAYLOAD].contains(&envelope_json) {
@@ -183,7 +184,7 @@ pub fn owner_unknown(owner: Option<&CopyOwner>, envelope_json: &str) -> bool {
         return owner.is_link_without_subject(kind)
             || (owner.subjects.is_empty()
                 && (names_no_subject(kind, &envelope)
-                    || (kind.is_some_and(names_its_subject) && is_sealed(&envelope))));
+                    || (kind.is_some_and(names_its_subject) && may_hold_sealed(&envelope))));
     }
     match kind {
         Some(KIND_ASSOC) => true,
@@ -241,9 +242,12 @@ pub fn dead_letter_subjects(envelope_json: &str) -> Vec<String> {
     }
 }
 
-/// Whether an envelope holds client ciphertext.
-fn is_sealed(envelope: &Value) -> bool {
-    envelope["content"]["mode"] == "cipher"
+/// Whether an envelope holds client ciphertext of a change that can have content. The
+/// close of an item has none, and its operation is readable beside the ciphertext.
+fn may_hold_sealed(envelope: &Value) -> bool {
+    let closes_item = envelope["entity_kind"] == KIND_ITEM
+        && (envelope["op"] == "invalidate" || envelope["op"] == "discard");
+    envelope["content"]["mode"] == "cipher" && !closes_item
 }
 
 /// The plaintext `content.data` of an envelope, or `None` for client

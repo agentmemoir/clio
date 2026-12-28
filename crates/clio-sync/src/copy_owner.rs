@@ -68,8 +68,10 @@ pub(crate) fn keeps_no_content(
 /// [`keeps_no_content`] for a refused `change`, which no later apply can give an
 /// owner. It also takes a change of a record that belongs to a subject and does not
 /// say to which one: every erasure of its bank blanks such a dead letter
-/// ([`owner_unknown`]), so one that arrives after an erasure keeps no content. A
-/// graph link stays, because the items it names can still arrive.
+/// ([`owner_unknown`]), so one that arrives after an erasure keeps no content. The
+/// opened change and `envelope_json`, the form the row stores, are both judged: a later
+/// erasure or backup reads the stored form alone. A graph link stays, because the items
+/// it names can still arrive.
 ///
 /// The check is store-wide on purpose: an erasure of any subject in any bank counts,
 /// not only one that covers `bank_id`.
@@ -81,6 +83,7 @@ pub(crate) fn unattributable_refusal(
     bank_id: &str,
     change: &SyncMutation,
     owner: Option<&CopyOwner>,
+    envelope_json: &str,
 ) -> Result<bool, AmError> {
     if keeps_no_content(sync, bank_id, change, owner)? {
         return Ok(true);
@@ -88,10 +91,11 @@ pub(crate) fn unattributable_refusal(
     let names_no_one = matches!(change.content, SyncContent::Plain(_))
         && change.entity_kind != ENTITY_KIND_ASSOC
         && owner.is_some()
-        && owner_unknown(
-            owner,
-            &serde_json::to_string(change).expect("serialize a change"),
-        );
+        && (owner_unknown(owner, envelope_json)
+            || owner_unknown(
+                owner,
+                &serde_json::to_string(change).expect("serialize a change"),
+            ));
     Ok(names_no_one && sync.records_erasure()?)
 }
 
@@ -327,7 +331,13 @@ pub(crate) fn record_copy_owners(
                     Some(content) => {
                         m.content = SyncContent::Plain(content);
                         let owner = copy_owner(sync, &row.bank_id, &m)?;
-                        let blank = unattributable_refusal(sync, &row.bank_id, &m, owner.as_ref())?;
+                        let blank = unattributable_refusal(
+                            sync,
+                            &row.bank_id,
+                            &m,
+                            owner.as_ref(),
+                            &row.envelope_json,
+                        )?;
                         (owner, blank)
                     }
                     None => (None, false),
