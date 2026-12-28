@@ -96,6 +96,11 @@ class CoverageGateStep(CodeqlGateStep):
     workflow = "coverage-command.yml"
     step = "Check the commenter may run full coverage"
 
+    def test_the_run_checks_out_the_commit_the_gate_read(self) -> None:
+        lines = (WORKFLOWS / "coverage-full.yml").read_text(encoding="utf-8").splitlines()
+        refs = [line.strip() for line in lines if line.strip().startswith("ref: ")]
+        self.assertEqual(refs, ["ref: ${{ inputs.ref || github.sha }}"] * 2)
+
 
 if __name__ == "__main__":
     unittest.main()

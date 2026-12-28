@@ -126,9 +126,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          # A pull request request checks out its head ref, so the run measures
-          # the code the comment asked about.
-          ref: ${{ inputs.request_is_pr == 'true' && format('refs/pull/{0}/head', inputs.request_number) || inputs.ref || github.sha }}
+          # A pull request request checks out the commit the gate step read, which
+          # is the commit its check is attached to. Other runs check out the
+          # event commit.
+          ref: ${{ inputs.ref || github.sha }}
 
       # The same pin the other jobs use.
       - name: Install Rust toolchain
@@ -282,7 +283,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ inputs.request_is_pr == 'true' && format('refs/pull/{0}/head', inputs.request_number) || inputs.ref || github.sha }}
+          ref: ${{ inputs.ref || github.sha }}
 
       # The same pin the other jobs use.
       - name: Install Rust toolchain

@@ -153,7 +153,7 @@ scripts-check-diff-sentry-filter:
 scripts-check-diff-scan-allow:
 	python3 scripts/test_diff_scan_allow.py
 
-# Whether a pull request policy check runs its checker and reads its allow-list from the base branch, and whether the coverage report job takes its verdict from the job result. A pull request can edit the files it is checked by, so a policy read from its checkout passes itself. It also runs the `/run-codeql` and `/coverage-full` gate steps with a stub `gh`: each admits a pull request only when its head is in this repository. Reads the workflows; runs no build.
+# Whether a pull request policy check runs its checker and reads its allow-list from the base branch, and whether the coverage report job takes its verdict from the job result. A pull request can edit the files it is checked by, so a policy read from its checkout passes itself. It also runs the `/run-codeql` and `/coverage-full` gate steps with a stub `gh`: each admits a pull request only when its head is in this repository, and the `coverage-full.yml` checkouts take the commit the gate step read. Reads the workflows; runs no build.
 scripts-check-workflow-trust:
 	python3 scripts/workflow_trust_check.py --self-test
 	python3 scripts/workflow_trust_check.py
