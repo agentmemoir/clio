@@ -294,7 +294,8 @@ pub(crate) fn place_postgres(
             ));
         }
     };
-    let key_swap = key_hold.as_ref().map(|(_, names)| names.place());
+    let (_store_hold, key_hold) = key_hold.unzip();
+    let key_swap = key_hold.map(clio_store::KeyStoreHold::place);
     let key_replaced = key_swap.as_ref().map(|report| report.replaced);
     let key_failure = key_swap.as_ref().and_then(|report| report.failure.clone());
     let counts_after = Counts::of_rows(&restored.table_counts, &restored.banks);

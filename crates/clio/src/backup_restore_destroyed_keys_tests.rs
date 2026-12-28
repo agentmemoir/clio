@@ -3,15 +3,16 @@
 //
 //! # Responsibility
 //!
-//! This module tests which keys a key store holds after `clio backup restore`,
-//! on SQLite and on Postgres.
+//! This module tests that a key stays destroyed through `clio backup restore`, on
+//! SQLite and on Postgres.
 //!
 //! ## Owns
-//! - A key that only another database uses, and a key destroyed after the archive
-//! - The counts a dry run gives for both
+//! - A key destroyed after the archive was made, over a key store that two
+//!   databases use
+//! - What the restored database reads, and what the dry run says
 //!
 //! ## Does not own
-//! - The rule for each slot (`clio-store`'s `restore_key_merge`)
+//! - The rule for each slot (`clio-store`'s `restore_key_destroyed`)
 //! - The questions and texts around a shared key store
 //!   (`backup_restore_report_shared_keys_tests`)
 //!
@@ -61,22 +62,18 @@ fn restore_the_first(
 
     let planned = run(&["restore", id, "--dry-run"]);
     assert_eq!(planned["key_store"]["keys_not_in_archive"], json!(1));
-    assert_eq!(planned["key_store"]["keys_replaced"], json!(0));
-    assert_eq!(planned["key_store"]["keys_stay_destroyed"], json!(1));
     let restored = run(&["restore", id, "--yes"]);
 
     assert_eq!(restored["key_store"]["replaced"], json!(true), "{restored}");
     assert!(keys().dek_destroyed(DESTROYED).expect("read the key"));
-    for (index, id) in [(0, "archived"), (1, "other")] {
-        let found = open(index, Arc::new(keys())).get_memory_item("demo", id);
-        let found = found.expect("read the item").expect("the item is there");
-        assert!(found.gist.is_some(), "{id}");
-    }
+    let found = open(0, Arc::new(keys())).get_memory_item("demo", "archived");
+    let found = found.expect("read the item").expect("the item is there");
+    assert!(found.gist.is_some());
 }
 
 #[test]
-fn a_sqlite_restore_keeps_other_keys_and_destroyed_ones_stay_destroyed() {
-    let scratch = Scratch::new("restore-kept-keys-sqlite");
+fn a_destroyed_key_stays_destroyed_through_a_sqlite_restore() {
+    let scratch = Scratch::new("restore-destroyed-keys-sqlite");
     restore_the_first(&scratch, &[], |index, keys| {
         let path = scratch.join(["clio.db", "other.db"][index]);
         Box::new(SqliteStore::open(&path, keys).expect("open the store"))
@@ -84,10 +81,10 @@ fn a_sqlite_restore_keeps_other_keys_and_destroyed_ones_stay_destroyed() {
 }
 
 #[test]
-fn a_postgres_restore_keeps_other_keys_and_destroyed_ones_stay_destroyed() {
+fn a_destroyed_key_stays_destroyed_through_a_postgres_restore() {
     let _guard = lock_pg_test();
     let databases = [(); 2].map(|()| ScopedSchema::new(&pg_base_url()));
-    let scratch = Scratch::new("restore-kept-keys-pg");
+    let scratch = Scratch::new("restore-destroyed-keys-pg");
     let env = [("CLIO_DATABASE_URL", databases[0].url())];
     restore_the_first(&scratch, &env, |index, keys| {
         Box::new(PostgresStore::open(databases[index].url(), keys).expect("open the store"))

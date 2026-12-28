@@ -85,7 +85,7 @@ fn the_text_plan_and_report_are_pinned_byte_for_byte() {
             "  incoming archive: 3 items, 0 triples, 53 tables, banks: demo\n",
             "  schema: archive 1 vs build 1 - none\n",
             "  the store is replaced, not merged\n",
-            "  the archive's keys go into the key store at <scratch>/clio.db.kms.json; a key that only it holds is kept, and a destroyed key stays destroyed\n",
+            "  the key store at <scratch>/clio.db.kms.json is replaced too; a key that is destroyed there stays destroyed\n",
             "  pre-restore snapshot: skipped (--no-pre-backup was given)\n",
         ),
         "the plan"
@@ -98,7 +98,7 @@ fn the_text_plan_and_report_are_pinned_byte_for_byte() {
             "  counts before: 3 items, 0 triples, 53 tables, banks: demo\n",
             "  counts after: 3 items, 0 triples, 53 tables, banks: demo\n",
             "  the store is replaced, not merged\n",
-            "  key store: <scratch>/clio.db.kms.json holds the archive's keys\n",
+            "  key store: <scratch>/clio.db.kms.json was replaced\n",
             "  pre-restore snapshot: skipped (--no-pre-backup was given)\n",
             "  result: restored\n",
         ),

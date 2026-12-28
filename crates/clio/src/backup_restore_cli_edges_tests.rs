@@ -173,11 +173,29 @@ fn a_prompt_with_a_pre_restore_snapshot_still_names_the_way_back() {
     assert!(!prompt.contains("no way back"), "{prompt}");
 }
 
-/// The keys of an archive that carries a key member go into the live key store,
-/// and the prompt says so before the operator confirms rather than only in the report
+/// An archive that carries a key member replaces the live key store, and the
+/// prompt says so before the operator confirms rather than only in the report
 /// afterwards.
 #[test]
-fn a_prompt_names_the_key_store_when_the_archive_carries_one() {
+fn a_report_names_what_the_pre_restore_snapshot_does_not_hold() {
+    let limit = "does not hold a key of one bank and subject that only another database uses";
+    let mut report = not_durable_report();
+    report.pre_restore = PreRestore {
+        reason: None,
+        id: Some("snap-0".to_owned()),
+        path: Some(PathBuf::from("/data/backups/snap-0")),
+    };
+    let without_key = render(&report);
+    assert!(without_key.contains("the way back"), "{without_key}");
+    assert!(!without_key.contains(limit), "{without_key}");
+    report.key_restored = true;
+    report.key_replaced = Some(true);
+    let with_key = render(&report);
+    assert!(with_key.contains(limit), "{with_key}");
+}
+
+#[test]
+fn a_prompt_names_the_key_store_replacement_when_the_archive_carries_one() {
     let with_key = prompt_text("snap-1", "/data/clio.db", &taking(), true);
     let without_key = prompt_text("snap-1", "/data/clio.db", &taking(), false);
 
@@ -189,10 +207,9 @@ fn a_prompt_names_the_key_store_when_the_archive_carries_one() {
         !without_key.contains("key store"),
         "an archive with no key member must not claim one: {without_key}"
     );
-    assert!(
-        with_key.contains("keeps the keys that only it holds"),
-        "{with_key}"
-    );
+    let limit = "does not hold a key of one bank and subject that only another database uses";
+    assert!(with_key.contains(limit), "{with_key}");
+    assert!(!without_key.contains(limit), "{without_key}");
 }
 
 /// A pre-restore decision that will be taken.

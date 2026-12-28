@@ -9,7 +9,7 @@
 //!
 //! ## Owns
 //! - `key_destination` behavior and its `missing_key_store` refusal
-//! - `key_change_lines` for a key store that cannot be read
+//! - `removed_keys_text` for a key store that cannot be read
 //! - `preflight`'s footprints: which members it reserves room for
 //!
 //! ## Does not own
@@ -19,7 +19,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::{key_change_lines, key_destination, preflight};
+use super::{key_destination, preflight, removed_keys_text};
 use crate::backup_cli::ResolvedTarget;
 use clio_store::SpaceCheck;
 use clio_types::{AmError, ErrorCode};
@@ -121,16 +121,15 @@ fn a_key_store_in_place_that_cannot_be_read_is_named_as_not_counted() {
     let dir = crate::setup_support_tests::temp_dir("removed-keys-unread");
     let destination = dir.join("live.kms.db");
     std::fs::write(&destination, "not a database").expect("write the damaged key store");
-    let (changes, lines) = key_change_lines(&clio_store::KeyPlacement {
+    let text = removed_keys_text(&clio_store::KeyPlacement {
         staged: staged_key_store(&dir),
         destination,
-    });
-    assert_eq!(changes, None);
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].contains("could not be counted"), "{lines:?}");
+    })
+    .expect("a text");
+    assert!(text.contains("could not be counted"), "{text}");
     assert!(
-        lines[0].contains("a damaged key store is replaced"),
-        "{lines:?}"
+        text.contains("removes them when that key store is damaged"),
+        "{text}"
     );
 }
 

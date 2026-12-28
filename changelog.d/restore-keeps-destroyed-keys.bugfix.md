@@ -1,0 +1,1 @@
+`clio backup restore` keeps a key destroyed when it is destroyed in the key store that the restore replaces, also when the archive holds that key. The restore plan and the dry run say so. A key store in place that is locked, that cannot be read, or that has an unknown format refuses the restore before anything changes; a damaged one is replaced.

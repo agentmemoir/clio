@@ -10,7 +10,7 @@
 //! ## Owns
 //! - `render_plan`, the pre-confirmation blast radius
 //! - `render` and `payload`, the text report and the JSON payload
-//! - `dry_run`, both forms of a dry run, with the counts of the changed keys
+//! - `dry_run`, both forms of a dry run, with the count of removed keys
 //! - The one-line helpers they compose, including what happened to the key store
 //!
 //! ## Does not own
@@ -30,7 +30,7 @@ use crate::backup_restore_flow::{
     RESULT_PLANNED, RESULT_RESTORED, Report, planned,
 };
 use crate::backup_restore_schema::Schema;
-use crate::backup_restore_space::key_change_lines;
+use crate::backup_restore_space::{removed_keys, removed_keys_text};
 use crate::count_noun::count_noun;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -83,41 +83,37 @@ pub(super) fn render_plan(plan: &Plan) -> String {
     lines.push("  the store is replaced, not merged".to_owned());
     lines.push(match &plan.key {
         Some(placement) => format!(
-            "  the archive's keys go into the key store at {}; a key that only it holds is kept, and a \
-             destroyed key stays destroyed",
+            "  the key store at {} is replaced too; a key that is destroyed there stays destroyed",
             placement.destination.display()
         ),
         None => "  the key store is not part of this restore".to_owned(),
     });
-    if let Some(key) = &plan.key {
-        let (_, changes) = key_change_lines(key);
-        lines.extend(changes.iter().map(|line| format!("  {line}")));
+    if let Some(text) = plan.key.as_ref().and_then(removed_keys_text) {
+        lines.push(format!("  {text}"));
     }
     lines.push(format!("  {}", pre_restore_plan_text(&plan.pre_restore)));
     lines.join("\n")
 }
 
-/// What a dry run reports, as JSON and as text: the restore as planned, and what
-/// it does to the keys of the key store in place.
+/// What a dry run reports, as JSON and as text: the restore as planned, and how
+/// many keys its key-store replacement takes out of the key store in place.
 pub(super) fn dry_run(plan: Plan) -> (Value, String) {
-    let (changes, lines) = plan.key.as_ref().map_or_default(key_change_lines);
+    let keys = plan.key.as_ref().map(removed_keys);
     let report = planned(plan);
     let mut payload = payload(&report);
-    let key_store = &mut payload["key_store"];
-    key_store["keys_not_in_archive"] = json!(changes.map(|changes| changes.not_in_archive));
-    key_store["keys_replaced"] = json!(changes.map(|changes| changes.replaced));
-    key_store["keys_stay_destroyed"] = json!(changes.map(|changes| changes.stay_destroyed));
-    let text = report_text(&report, &lines);
+    payload["key_store"]["keys_not_in_archive"] =
+        json!(keys.as_ref().and_then(|(count, _)| *count));
+    let text = report_text(&report, keys.as_ref().map(|(_, text)| text.as_str()));
     (payload, text)
 }
 
 /// The human report: the essentials, then the result.
 pub(super) fn render(report: &Report) -> String {
-    report_text(report, &[])
+    report_text(report, None)
 }
 
-/// [`render`], with the lines on the changed keys under the key-store line.
-fn report_text(report: &Report, key_changes: &[String]) -> String {
+/// [`render`], with the line on the removed keys under the key-store line.
+fn report_text(report: &Report, removed_keys: Option<&str>) -> String {
     let mut lines = vec![format!(
         "restore {} over {} ({}, {})",
         report.snapshot_id, report.target.display, report.target.backend, report.target.database
@@ -138,14 +134,16 @@ fn report_text(report: &Report, key_changes: &[String]) -> String {
     }
     lines.push("  the store is replaced, not merged".to_owned());
     lines.push(key_store_text(report));
-    lines.extend(key_changes.iter().map(|line| format!("  {line}")));
+    if let Some(text) = removed_keys {
+        lines.push(format!("  {text}"));
+    }
     if let Some(command) = reindex_command(report) {
         lines.push(format!("  rebuild the derived index: {command}"));
         lines.push(format!("  {REINDEX_NOTICE}"));
     }
     if report.dry_run {
         lines.push(format!(
-            "  would change: {}",
+            "  would replace: {}",
             would_replace(report).join(", ")
         ));
     }
@@ -154,7 +152,7 @@ fn report_text(report: &Report, key_changes: &[String]) -> String {
     } else {
         lines.push(format!(
             "  {}",
-            pre_restore_result_text(&report.pre_restore)
+            pre_restore_result_text(&report.pre_restore, report.key_restored)
         ));
     }
     if report.directory_synced == Some(false) {
@@ -226,17 +224,17 @@ fn key_store_text(report: &Report) -> String {
     }
     if report.dry_run {
         return format!(
-            "  key store: {} would get the archive's keys",
+            "  key store: {} would be replaced; a key that is destroyed there stays destroyed",
             path.display()
         );
     }
     if report.result == RESULT_PARTIAL && report.key_replaced == Some(false) {
         return format!(
-            "  key store: {} did NOT get the archive's keys",
+            "  key store: {} was NOT replaced, so it still holds the old keys",
             path.display()
         );
     }
-    format!("  key store: {} holds the archive's keys", path.display())
+    format!("  key store: {} was replaced", path.display())
 }
 
 /// The counts, in one phrase; the bank list is named when the store holds any.
@@ -265,10 +263,18 @@ fn pre_restore_plan_text(pre: &PreRestore) -> String {
 }
 
 /// The pre-restore line for a report: the id and path, or why it was skipped.
-fn pre_restore_result_text(pre: &PreRestore) -> String {
+/// When the archive's key store replaces the live one, the line says which keys
+/// the snapshot does not hold: `--yes` shows no prompt that says it.
+fn pre_restore_result_text(pre: &PreRestore, key_restored: bool) -> String {
+    let limit = if key_restored {
+        " for this database; it does not hold a key of one bank and subject that only another \
+         database uses"
+    } else {
+        ""
+    };
     match (&pre.id, &pre.path) {
         (Some(id), Some(path)) => format!(
-            "pre-restore snapshot: {id} ({}) - the way back",
+            "pre-restore snapshot: {id} ({}) - the way back{limit}",
             path.display()
         ),
         _ => format!(
@@ -352,7 +358,7 @@ fn is_durable(report: &Report) -> bool {
     report.directory_synced != Some(false)
 }
 
-/// The files a dry run would replace or write: the store, its sidecars, and the key
+/// The files a dry run would replace: the store, its sidecars, and the key
 /// store when the archive carries one. Empty for a real run, whose report
 /// describes what happened rather than what would happen.
 fn would_replace(report: &Report) -> Vec<String> {
@@ -395,15 +401,15 @@ fn counts_json(counts: &Counts) -> Value {
     })
 }
 
+/// The rebuild line and field a placed Postgres restore carries.
 #[cfg(test)]
 #[path = "backup_restore_report_shared_keys_tests.rs"]
 mod shared_keys_tests;
 
 #[cfg(test)]
-#[path = "backup_restore_kept_keys_tests.rs"]
-mod kept_keys_tests;
+#[path = "backup_restore_destroyed_keys_tests.rs"]
+mod destroyed_keys_tests;
 
-/// The rebuild line and field a placed Postgres restore carries.
 #[cfg(test)]
 #[path = "backup_restore_report_reindex_tests.rs"]
 mod reindex_tests;
