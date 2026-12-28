@@ -198,7 +198,7 @@ impl ExclusiveHold {
             let holds = holds().lock().expect("store-lock registry poisoned");
             let counts = holds.get(&lock_path);
             if counts.is_some_and(|counts| counts.exclusive) {
-                return Err(AmError::new(
+                return Err(AmError::refusal(
                     ErrorCode::Internal,
                     format!(
                         "the store lock {} is already held exclusively by this process",
@@ -210,7 +210,7 @@ impl ExclusiveHold {
                 // The restore refuses this case through the open-handle
                 // count, which names the leaked handle precisely; the lock
                 // cannot be taken past this process's own shared holds.
-                return Err(AmError::new(
+                return Err(AmError::refusal(
                     ErrorCode::InvalidArgument,
                     format!(
                         "refusing to take the store lock {} exclusively while this process holds \
@@ -329,7 +329,7 @@ impl Mode {
             ),
         };
         match self {
-            Mode::Shared => AmError::new(
+            Mode::Shared => AmError::refusal(
                 ErrorCode::Internal,
                 format!(
                     "the store at {} cannot be opened because a restore is replacing it: the \
@@ -338,7 +338,7 @@ impl Mode {
                     lock_path.display()
                 ),
             ),
-            Mode::Exclusive => AmError::new(
+            Mode::Exclusive => AmError::refusal(
                 ErrorCode::InvalidArgument,
                 format!(
                     "refusing to replace the store at {} while another process holds it: the \

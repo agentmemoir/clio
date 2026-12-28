@@ -10,8 +10,8 @@
 //! ## Owns
 //! - `RestoreFailure`, every condition a restore can fail or degrade on
 //! - `RESTORE_EXIT_CODES`, the condition-to-exit-code table, and `exit_code_for`
-//! - The `AmError`-code classifiers that turn a subsystem error into a condition
-//!   before the table is consulted
+//! - The classifiers that turn a subsystem error into a condition before the
+//!   table is consulted
 //!
 //! ## Does not own
 //! - The restore sequence and where each failure is raised (see
@@ -33,6 +33,8 @@ use crate::backup_restore_flow::{
 use crate::cli_error::{
     CliError, EXIT_OK, EXIT_OPERATIONAL, EXIT_PARTIAL, EXIT_TEMPORARY, EXIT_USAGE,
 };
+use crate::restore_authority::ClassifyRefusal;
+use clio_compliance::RestoreGuardRefusal;
 use clio_types::{AmError, ErrorCode};
 
 /// One condition a `clio backup restore` run can fail or degrade on.
@@ -92,6 +94,9 @@ pub(crate) enum RestoreFailure {
     /// The Postgres load, or a hold on the key store it needs, was refused
     /// before truncating the target.
     PostgresLoadRefused,
+    /// The authority or copy-custody check refused the archive, or another run
+    /// holds the journal lock.
+    GuardRefused,
 
     // Operational failures: the machine could not do it now. Exit 1.
     /// The process could not determine the directory it was launched in.
@@ -120,6 +125,9 @@ pub(crate) enum RestoreFailure {
     StoreSwapFailed,
     /// The Postgres load failed; its own transaction rolled the target back.
     PostgresLoadFailed,
+    /// The journal lock file could not be opened, or the durable restore intent
+    /// could not be written.
+    GuardFailed,
 }
 
 /// The table: the one place a restore condition becomes a process exit code.
@@ -149,6 +157,7 @@ const RESTORE_EXIT_CODES: &[(RestoreFailure, u8)] = &[
     (RestoreFailure::StoreSwapRefused, EXIT_USAGE),
     (RestoreFailure::PostgresTargetRefused, EXIT_USAGE),
     (RestoreFailure::PostgresLoadRefused, EXIT_USAGE),
+    (RestoreFailure::GuardRefused, EXIT_USAGE),
     (
         RestoreFailure::CurrentDirectoryUnavailable,
         EXIT_OPERATIONAL,
@@ -161,6 +170,7 @@ const RESTORE_EXIT_CODES: &[(RestoreFailure, u8)] = &[
     (RestoreFailure::PreRestoreSnapshotFailed, EXIT_OPERATIONAL),
     (RestoreFailure::StoreSwapFailed, EXIT_OPERATIONAL),
     (RestoreFailure::PostgresLoadFailed, EXIT_OPERATIONAL),
+    (RestoreFailure::GuardFailed, EXIT_OPERATIONAL),
 ];
 
 /// The exit code one restore condition maps to.
@@ -280,50 +290,94 @@ pub(crate) fn manifest_failure(error: &AmError) -> RestoreFailure {
     }
 }
 
-/// The condition a store swap maps to, from the error's own code. The swap's
-/// refusals all happen before it replaces anything.
+/// The condition a store swap maps to, from the class the raiser set, else from
+/// the error's own code. The swap's refusals all happen before it replaces
+/// anything.
 #[must_use]
 pub(crate) fn swap_failure(error: &AmError) -> RestoreFailure {
-    if matches!(
-        error.code,
-        ErrorCode::InvalidArgument | ErrorCode::ArchiveCorrupt
-    ) {
+    if error.is_refusal()
+        || matches!(
+            error.code,
+            ErrorCode::InvalidArgument | ErrorCode::ArchiveCorrupt
+        )
+    {
         RestoreFailure::StoreSwapRefused
     } else {
         RestoreFailure::StoreSwapFailed
     }
 }
 
-/// The condition the pre-restore snapshot maps to, from the error's own code.
+/// The condition the pre-restore snapshot maps to, from the class the raiser
+/// set, else from the error's own code.
 ///
-/// `InvalidArgument` is the same class as every other refusal in the plan half,
+/// A store or key store another run holds is a refusal although its code is
+/// `Internal`, so the lock marks it. `InvalidArgument` is the same class as every other refusal in the plan half,
 /// so it exits 2 here too rather than the 1 the bare mapping gave it.
 #[must_use]
 pub(crate) fn snapshot_failure(error: &AmError) -> RestoreFailure {
-    if error.code == ErrorCode::InvalidArgument {
+    if error.is_refusal() || error.code == ErrorCode::InvalidArgument {
         RestoreFailure::PreRestoreSnapshotRefused
     } else {
         RestoreFailure::PreRestoreSnapshotFailed
     }
 }
 
-/// The condition a Postgres load, or a hold it needs, maps to, from the error's
-/// own code. The store half's `Forbidden` is its deliberate refusal to truncate
+/// The condition a Postgres load, or a hold it needs, maps to, from the class
+/// the raiser set, else from the error's own code. The store half's `Forbidden` is its deliberate refusal to truncate
 /// a target the connected role does not own. `InvalidArgument` is a refusal as
 /// it is for a store swap: another run keeps a hold, or the table sets differ.
 /// Both are raised before anything is replaced.
 #[must_use]
 pub(crate) fn postgres_load_failure(error: &AmError) -> RestoreFailure {
-    if matches!(
-        error.code,
-        ErrorCode::Forbidden | ErrorCode::InvalidArgument
-    ) {
+    if error.is_refusal()
+        || matches!(
+            error.code,
+            ErrorCode::Forbidden | ErrorCode::InvalidArgument
+        )
+    {
         RestoreFailure::PostgresLoadRefused
     } else {
         RestoreFailure::PostgresLoadFailed
     }
 }
 
+/// The condition a restore guard that did not begin maps to. A lock another run
+/// holds is a refusal; a lock file that cannot be opened, or an event that
+/// cannot be written, is the machine's condition.
+#[must_use]
+pub(crate) fn guard_failure(refusal: &RestoreGuardRefusal) -> RestoreFailure {
+    match refusal {
+        RestoreGuardRefusal::Authority(_) | RestoreGuardRefusal::Custody(_) => {
+            RestoreFailure::GuardRefused
+        }
+        RestoreGuardRefusal::Lock(error) if error.is_refusal() => RestoreFailure::GuardRefused,
+        RestoreGuardRefusal::Lock(_) | RestoreGuardRefusal::Event(_) => RestoreFailure::GuardFailed,
+    }
+}
+
+/// The condition an archive that could not be classified maps to. The archive
+/// reader and the classifier give a fault of the content `ArchiveCorrupt`, so
+/// the codes named here are a failure of this host, not of the archive.
+#[must_use]
+pub(crate) fn classify_failure(refusal: &ClassifyRefusal) -> RestoreFailure {
+    match refusal {
+        ClassifyRefusal::Io(error) => match error.code {
+            ErrorCode::ArchiveCorrupt => RestoreFailure::ArchiveDamaged,
+            ErrorCode::Internal | ErrorCode::QuotaExceeded | ErrorCode::NotFound => {
+                RestoreFailure::ArchiveUnreadable
+            }
+            _ => RestoreFailure::GuardRefused,
+        },
+        ClassifyRefusal::KeyMemberChanged => RestoreFailure::ArchiveDamaged,
+        _ => RestoreFailure::GuardRefused,
+    }
+}
+
 #[cfg(test)]
 #[path = "backup_restore_exit_tests.rs"]
 mod tests;
+
+/// The classifiers that read the class a raiser set, or a typed refusal.
+#[cfg(test)]
+#[path = "backup_restore_exit_class_tests.rs"]
+mod class_tests;

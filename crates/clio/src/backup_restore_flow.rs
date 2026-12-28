@@ -328,16 +328,14 @@ pub(crate) fn place(plan: Plan) -> Result<Report, CliError> {
     }
 }
 
-/// A classification refusal as a clear restore refusal, keeping its own code.
+/// An archive that could not be classified, with its own code and the table's
+/// exit code and hint.
 pub(crate) fn classify_refusal(refusal: &ClassifyRefusal) -> CliError {
-    let code = refusal.code();
-    let error = CliError::refusal(code.as_str(), refusal.to_string());
-    match code {
-        clio_types::ErrorCode::ArchiveCorrupt | clio_types::ErrorCode::Internal => {
-            error.with_hint(HINT_ARCHIVE_DAMAGED)
-        }
-        _ => error,
-    }
+    backup_restore_exit::error(
+        backup_restore_exit::classify_failure(refusal),
+        refusal.code().as_str(),
+        refusal.to_string(),
+    )
 }
 
 /// An authority refusal as a clear restore refusal, keeping its own code.
