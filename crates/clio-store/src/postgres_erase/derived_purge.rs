@@ -35,6 +35,7 @@ use crate::erase_sync_copies::{
 use crate::migrate::IntoAmError;
 use crate::postgres_erase::triple_purge::purge_item_triples;
 use clio_types::AmError;
+use std::collections::BTreeSet;
 
 /// Item rows (metadata only) for one subject in one bank.
 pub(crate) fn select_items(
@@ -78,9 +79,7 @@ pub(crate) fn purge_bank(
         KIND_ITEM,
         erased_ids.iter().chain(&derived).cloned(),
     );
-    for item_id in &erased_ids {
-        purge_item_records(tx, bank_id, item_id, sync)?;
-    }
+    purge_item_records(tx, bank_id, erased_ids.iter().chain(&derived), sync)?;
     for row in items {
         // The item row is locked before its index row, as in an item update.
         tx.execute(
@@ -124,39 +123,38 @@ pub(crate) fn purge_bank(
     Ok(out)
 }
 
-/// Delete the task and failure records an erased item carries, and name them
-/// with the item for the sync purge. See
-/// `crate::sqlite_erase_records::purge_item_records` for why a task id another
-/// subject shares is not used as a name.
-fn purge_item_records(
+/// Delete the task and failure records the purged `items` of a bank carry, and
+/// name them for the sync purge. See
+/// `crate::sqlite_erase_records::purge_item_records` for why a task id that a
+/// version on another item shares is not used as a name.
+fn purge_item_records<'i>(
     tx: &mut postgres::Transaction<'_>,
     bank_id: &str,
-    item_id: &str,
+    items: impl Iterator<Item = &'i String>,
     sync: &mut SyncErasure,
 ) -> Result<(), AmError> {
-    let tasks = string_column(
-        tx,
-        "SELECT DISTINCT task_id FROM task_records t
-         WHERE bank_id = $1 AND item_id = $2
-           AND NOT EXISTS (SELECT 1 FROM task_records o
-                           WHERE o.bank_id = t.bank_id AND o.task_id = t.task_id
-                             AND o.subject_id <> t.subject_id)",
-        bank_id,
-        item_id,
-    )?;
-    sync.add(bank_id, KIND_TASK, tasks);
-    let failures = string_column(
-        tx,
-        "DELETE FROM failure_records WHERE bank_id = $1 AND item_id = $2 RETURNING id",
-        bank_id,
-        item_id,
-    )?;
-    sync.add(bank_id, KIND_FAILURE, failures);
-    tx.execute(
-        "DELETE FROM task_records WHERE bank_id = $1 AND item_id = $2",
-        &[&bank_id, &item_id],
-    )
-    .am("erase task records")?;
+    let mut tasks = BTreeSet::new();
+    for item_id in items {
+        let failures = string_column(
+            tx,
+            "DELETE FROM failure_records WHERE bank_id = $1 AND item_id = $2 RETURNING id",
+            bank_id,
+            item_id,
+        )?;
+        sync.add(bank_id, KIND_FAILURE, failures);
+        tasks.extend(string_column(
+            tx,
+            "DELETE FROM task_records WHERE bank_id = $1 AND item_id = $2 RETURNING task_id",
+            bank_id,
+            item_id,
+        )?);
+    }
+    for task_id in tasks {
+        let kept = "SELECT id FROM task_records WHERE bank_id = $1 AND task_id = $2 LIMIT 1";
+        if string_column(tx, kept, bank_id, &task_id)?.is_empty() {
+            sync.add(bank_id, KIND_TASK, [task_id]);
+        }
+    }
     Ok(())
 }
 

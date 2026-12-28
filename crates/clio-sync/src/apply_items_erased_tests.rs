@@ -13,6 +13,8 @@
 //!   both backends
 //!
 //! ## Does not own
+//! - A purge between the check and the write, and records and payloads that name
+//!   another item (`apply_items_purged_tests.rs`)
 //! - Last-writer-wins between live items (`apply_items_tests.rs`)
 //! - The refusal of an edge of an erased subject (`apply_edges_tests.rs`)
 //!
@@ -39,17 +41,21 @@ use clio_store::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-const LATER: &str = "2026-01-02T00:00:00Z";
+pub(super) const LATER: &str = "2026-01-02T00:00:00Z";
 
 /// Each kind of change that carries an item, with the name of that item.
-const KINDS: [(&str, &str); 3] = [
+pub(super) const KINDS: [(&str, &str); 3] = [
     (ENTITY_KIND_ITEM, "item"),
     (ENTITY_KIND_TASK, "task-carrier"),
     (ENTITY_KIND_FAILURE, "failure-carrier"),
 ];
 
 /// `change` under another mutation id and a later stamp, with `edit` on its content.
-fn again(change: &SyncMutation, id: &str, edit: impl FnOnce(&mut Value)) -> SyncMutation {
+pub(super) fn again(
+    change: &SyncMutation,
+    id: &str,
+    edit: impl FnOnce(&mut Value),
+) -> SyncMutation {
     let mut content = change.content_value().clone();
     edit(&mut content);
     SyncMutation {
@@ -62,12 +68,11 @@ fn again(change: &SyncMutation, id: &str, edit: impl FnOnce(&mut Value)) -> Sync
 }
 
 /// A subject whose item, task carrier and failure carrier are derived from an
-/// item of another subject, and that other subject, erased. The erasure purges
-/// the three. Its own item is the last value.
-fn purged(
+/// item of another subject, that other subject, and its own item.
+pub(super) fn derived(
     store: &(impl Store + SyncStore + ComplianceStore),
     engine: &ApplyEngine<'_>,
-) -> (Subject, String) {
+) -> (Subject, Subject, String) {
     let subject = Subject::seed(store);
     let source = Subject {
         bank: subject.bank.clone(),
@@ -89,15 +94,23 @@ fn purged(
             })
             .unwrap();
     }
+    (subject, source, origin.id)
+}
+
+/// [`derived`] with the other subject erased, which purges the three items.
+pub(super) fn purged(
+    store: &(impl Store + SyncStore + ComplianceStore),
+    engine: &ApplyEngine<'_>,
+) -> (Subject, String) {
+    let (subject, source, origin) = derived(store, engine);
     source.erase(store);
-    (subject, origin.id)
+    (subject, origin)
 }
 
 /// Every change that reaches an item without content, by what it does.
 fn changes(subject: &Subject, origin: &str) -> Vec<(&'static str, SyncMutation)> {
     let bank = subject.bank.as_str();
     let [item, task, failure] = KINDS.map(|(kind, _)| subject.change(kind));
-    let other = subject.name("source");
     let close = |op: &str| SyncMutation {
         op: op.into(),
         ..again(&item, op, |content| {
@@ -144,20 +157,12 @@ fn changes(subject: &Subject, origin: &str) -> Vec<(&'static str, SyncMutation)>
             again(&task, "same", |c| c["item"]["updated_at"] = LATER.into()),
         ),
         (
-            "the stored task with another carrier",
-            again(&task, "moved", |c| c["item"]["id"] = json!(other)),
-        ),
-        (
             "a later failure",
             again(&failure, "later", |c| c["failure"]["attempt_n"] = 2.into()),
         ),
         (
             "the stored failure",
             again(&failure, "same", |c| c["item"]["updated_at"] = LATER.into()),
-        ),
-        (
-            "the stored failure with another carrier",
-            again(&failure, "moved", |c| c["item"]["id"] = json!(other)),
         ),
         ("a new edge", edge_change(OP_UPSERT)),
         ("an edge prune", edge_change(OP_PRUNE)),
