@@ -32,7 +32,7 @@ use crate::compliance_store::{BankScopeStore, SubjectBankSlot, banks_under, with
 use crate::dek::DekProvider;
 use crate::erase_key::{destroy_slot, require_sealing_key_store};
 use crate::erase_sync_copies::CopyBanks;
-use crate::erasure_plan::{ErasurePlan, not_found, plan, require_covered, shared_in_use};
+use crate::erasure_plan::{ErasurePlan, FoundContent, plan, require_covered, shared_in_use};
 use crate::migrate::IntoAmError;
 use crate::sealed_copies::{blank_sqlite, sealed_copy_banks_sqlite};
 use crate::sqlite::SqliteStore;
@@ -116,8 +116,35 @@ impl ErasureSlot {
         require_sealing_key_store(kms, &self.slot, self.key_exists && !self.already_shredded)
     }
 
-    /// Refuse an erasure as `bank_id` that would find nothing. `with_persona`
-    /// tells whether it takes the persona rows and attribute values of the bank.
+    /// What an erasure as `bank_id` finds. See
+    /// [`crate::ComplianceStore::check_found`].
+    ///
+    /// # Errors
+    /// Key-store or storage failures.
+    pub(crate) fn found(
+        &self,
+        tx: &Transaction<'_>,
+        kms: &dyn DekProvider,
+        [bank_id, subject_id, request_bank]: [&str; 3],
+        allow_unknown: bool,
+    ) -> Result<FoundContent, AmError> {
+        let requested = bank_id == request_bank;
+        let holder = |held: &SubjectBankSlot| held.bank_id == bank_id;
+        let takes =
+            requested && (allow_unknown || holders(tx, kms, subject_id)?.iter().any(holder));
+        let mut value_banks = self.banks(tx, &["items"], subject_id)?;
+        if takes {
+            value_banks = with_request_bank(value_banks, bank_id);
+        }
+        Ok(FoundContent {
+            nothing: !self.finds(tx, kms, bank_id, subject_id, takes)?,
+            value_banks,
+            values_kept: requested && !takes && bank_has_unnamed_content(tx, bank_id)?,
+        })
+    }
+
+    /// Whether an erasure as `bank_id` finds content. `takes_values` tells whether
+    /// it takes the persona rows and attribute values of the bank.
     ///
     /// They are bank-scoped and name no subject, so such rows alone are
     /// erasable content. So is a dead-letter envelope whose plaintext the subject
@@ -127,27 +154,23 @@ impl ErasureSlot {
     /// its own is answered like an unknown one.
     ///
     /// # Errors
-    /// [`clio_types::ErrorCode::NotFound`], or key-store or storage failures.
-    pub(crate) fn require_found(
+    /// Key-store or storage failures.
+    pub(crate) fn finds(
         &self,
         tx: &Transaction<'_>,
         kms: &dyn DekProvider,
         bank_id: &str,
         subject_id: &str,
-        with_persona: bool,
-    ) -> Result<(), AmError> {
+        takes_values: bool,
+    ) -> Result<bool, AmError> {
         let own_copies = CopyBanks::Only(bank_id.to_owned());
         let holders = self.banks(tx, &["items", "beliefs"], subject_id)?;
-        if self.key_exists
+        Ok(self.key_exists
             || holders.iter().any(|bank| bank == bank_id)
-            || (with_persona && bank_has_unnamed_content(tx, bank_id)?)
+            || (takes_values && bank_has_unnamed_content(tx, bank_id)?)
             || kms.dek_held(&self.slot)?
             || !owned_copy_banks(tx, kms, &own_copies, subject_id)?.is_empty()
-            || !sealed_copy_banks_sqlite(tx, &self.slot)?.is_empty()
-        {
-            return Ok(());
-        }
-        Err(not_found(subject_id))
+            || !sealed_copy_banks_sqlite(tx, &self.slot)?.is_empty())
     }
 
     /// The banks that hold rows of the subject in one of `tables` and use this

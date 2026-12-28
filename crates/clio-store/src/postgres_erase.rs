@@ -42,7 +42,9 @@ use crate::distilled_source_guard::lock_unit_writes;
 use crate::erase_hash::sha256_hex;
 use crate::erase_key::destroy_slot;
 use crate::erase_ledger::{audit_id, old_audit_id};
-use crate::erasure_plan::{ErasurePlan, names_request_bank, persona_banks, require_denied_slot};
+use crate::erasure_plan::{
+    ErasurePlan, FoundContent, not_found, persona_banks, require_denied_slot, takes_values,
+};
 use crate::late_copy::await_unnamed_copies;
 use crate::migrate::IntoAmError;
 use crate::model::ItemIdentity;
@@ -120,13 +122,20 @@ fn purge_subject(
     let key = ErasureSlot::lock(&mut tx, spec.bank_id, spec.subject_id)?;
     require_denied_slot(spec.slot, &key.slot)?;
     key.require_erasable(&mut tx, kms, spec.subject_id, spec.banks)?;
-    key.require_found(
-        &mut tx,
-        kms,
-        spec.bank_id,
-        spec.subject_id,
-        names_request_bank(spec),
-    )?;
+    // A caller that decided about the values of the bank has found content already,
+    // and an earlier run of its request can have deleted that content.
+    let decided = spec.slot.is_some() && takes_values(spec);
+    if !decided
+        && !key.finds(
+            &mut tx,
+            kms,
+            spec.bank_id,
+            spec.subject_id,
+            takes_values(spec),
+        )?
+    {
+        return Err(not_found(spec.subject_id));
+    }
     let mut all_rows = select_items(&mut tx, spec.bank_id, spec.subject_id)?;
     let subject_banks = banks_on_slot(&mut tx, &key.slot, &["items"], spec.subject_id)?;
     let belief_banks = banks_on_slot(&mut tx, &key.slot, &["beliefs"], spec.subject_id)?;
@@ -367,16 +376,17 @@ impl ComplianceStore for PostgresStore {
         bank_id: &str,
         subject_id: &str,
         request_bank: &str,
-    ) -> Result<(), AmError> {
-        let (kms, with_persona) = (self.kms.as_ref(), request_bank == bank_id);
+        allow_unknown: bool,
+    ) -> Result<FoundContent, AmError> {
+        let kms = self.kms.as_ref();
         self.with_client(|client| {
             let mut tx = client.transaction().am("erase check begin")?;
-            ErasureSlot::lock(&mut tx, bank_id, subject_id)?.require_found(
+            let names = [bank_id, subject_id, request_bank];
+            ErasureSlot::lock(&mut tx, bank_id, subject_id)?.found(
                 &mut tx,
                 kms,
-                bank_id,
-                subject_id,
-                with_persona,
+                names,
+                allow_unknown,
             )
         })
     }

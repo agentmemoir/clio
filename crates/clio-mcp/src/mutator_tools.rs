@@ -341,6 +341,7 @@ fn erase_request(state: &McpState, args: &Value) -> Result<Value, AmError> {
         request_id: &request_id,
         reason_code: opt_str(args, "reason_code"),
         confirm,
+        allow_unknown_subject: opt_bool(args, "allow_unknown_subject", false)?,
         salt: &salt,
         timestamp: &ts,
         sink: &StderrSinks,

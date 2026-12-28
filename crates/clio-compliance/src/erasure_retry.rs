@@ -40,6 +40,7 @@
 //!
 //! Keep this module focused on the confirmed-erasure retry contract.
 
+use crate::bank_value_denial::keeps_values;
 use crate::erase::{EraseArgs, EraseOutcome, authorize};
 use crate::erase_slots::{completed_outcome, erase_banks, refresh_banks};
 use crate::erasure_not_found::{close_not_found, refuse_not_found};
@@ -50,7 +51,7 @@ use crate::subject_request_events::ProtectedAction;
 use crate::subject_request_store_wiring::{peer_row_closure_facts, row_to_record};
 use clio_store::{
     DurableRequestStore, LocalEventIntent, LocalEventState, LocalEventStore, LocalEventView,
-    PeerActionRow, PeerActionStore,
+    PeerActionRow, PeerActionStore, VALUES_KEPT,
 };
 use clio_types::{AmError, ErrorCode};
 
@@ -321,7 +322,14 @@ pub(crate) fn run_erasure_steps(
     let ran = if steps.only_refresh_remains() {
         // The irreversible work and the store work are done: refresh the
         // derived structures and never repeat a destructive step.
-        refresh_banks(args, &steps.slots, banks)
+        refresh_banks(args, &steps.slots, banks).and_then(|outcome| {
+            // The flag comes too late for a request that is done.
+            let kept = args.allow_unknown_subject && keeps_values(args)?;
+            Ok(EraseOutcome {
+                bank_values_kept: kept.then(|| VALUES_KEPT.to_owned()),
+                ..outcome
+            })
+        })
     } else {
         erase_banks(args, banks)
     };

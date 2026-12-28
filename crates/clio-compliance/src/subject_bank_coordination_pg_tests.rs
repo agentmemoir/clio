@@ -198,6 +198,7 @@ fn erase_args<'a>(
         request_id,
         reason_code: None,
         confirm: true,
+        allow_unknown_subject: false,
         salt,
         timestamp: "2026-01-01T00:00:00Z",
         sink,

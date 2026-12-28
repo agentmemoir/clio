@@ -181,7 +181,12 @@ fn import_call(parsed: &ParsedArgs) -> Result<WriteCall, CliError> {
     })
 }
 
-/// `erase --subject S --basis B --request R [--reason-code C] --confirm` →
+/// What a confirmed erasure removes besides the content of its subject.
+const BANK_WIDE_EFFECT: &str =
+    "remove every persona and attribute row of the bank, whoever they describe";
+
+/// `erase --subject S --basis B --request R [--reason-code C]
+/// [--allow-unknown-subject] --confirm` →
 /// `erase_request`: verified compliance crypto-shred. `--dry-run` previews the
 /// irreversibility with zero writes; the confirm gate refuses without
 /// `--confirm` (exit 2). Erasure is never `discard` and never hygiene cleanup.
@@ -190,7 +195,13 @@ fn erase_call(parsed: &ParsedArgs) -> Result<WriteCall, CliError> {
     let subject = flag(parsed, "subject");
     let basis = flag(parsed, "basis");
     let request = flag(parsed, "request");
+    let allow_unknown = parsed.has("allow-unknown-subject");
     if parsed.has("dry-run") {
+        let unknown = if allow_unknown {
+            "--allow-unknown-subject is set, so those rows are removed too"
+        } else {
+            "those rows stay unless --allow-unknown-subject is set"
+        };
         return Ok(WriteCall::Preview {
             payload: json!({
                 "dry_run": true,
@@ -198,10 +209,14 @@ fn erase_call(parsed: &ParsedArgs) -> Result<WriteCall, CliError> {
                 "irreversible": true,
                 "subject": subject,
                 "would": "destroy the subject's DEK and write content-free tombstones",
+                "bank_wide_effect": BANK_WIDE_EFFECT,
+                "unknown_subject_effect": unknown,
             }),
             text: format!(
                 "dry-run: would erase subject {subject}\n  \
                  effect: destroy the subject's DEK and write content-free tombstones\n  \
+                 bank-wide effect: {BANK_WIDE_EFFECT}\n  \
+                 subject id that owns nothing in the bank: {unknown}\n  \
                  warning: compliance erasure is IRREVERSIBLE and is distinct from `discard` \
                  and from hygiene cleanup (hygiene never aliases erasure)\n  \
                  pass --confirm to apply"
@@ -217,6 +232,9 @@ fn erase_call(parsed: &ParsedArgs) -> Result<WriteCall, CliError> {
         args.insert("reason_code".into(), Value::from(reason_code));
     }
     args.insert("confirm".into(), Value::Bool(true));
+    if allow_unknown {
+        args.insert("allow_unknown_subject".into(), Value::Bool(true));
+    }
     Ok(WriteCall::Tool {
         tool: "erase_request",
         args: Value::Object(args),
@@ -392,6 +410,10 @@ fn review_export_write(io: &CliIo, parsed: &ParsedArgs) -> Result<(), CliError> 
 #[cfg(test)]
 #[path = "cli_write_portability_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cli_write_portability_erase_tests.rs"]
+mod erase_tests;
 
 #[cfg(test)]
 #[path = "cli_write_portability_category_tests.rs"]

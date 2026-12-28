@@ -358,6 +358,7 @@ impl<T: AcceptanceStore + 'static> Run<T> {
             request_id,
             reason_code: None,
             confirm: true,
+            allow_unknown_subject: false,
             salt: &self.salt,
             timestamp: super::support::NOW,
             sink,

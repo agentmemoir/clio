@@ -23,8 +23,9 @@
 //!
 //! Keep this module focused on choosing slots.
 
-use crate::compliance_store::{SubjectBankSlot, SubjectEraseSpec, with_request_bank};
+use crate::compliance_store::{SubjectBankSlot, SubjectEraseSpec};
 use clio_types::{AmError, ErrorCode};
+use std::collections::BTreeSet;
 
 /// The key slots one erasure destroys.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,9 +50,45 @@ pub struct ErasurePlan {
 pub struct DeniedSlot<'a> {
     /// The slot the caller recorded a denial for.
     pub slot: &'a str,
-    /// The bank the request names. A request that erases several slots erases
-    /// each as one bank that uses it, which can be another bank.
-    pub request_bank: &'a str,
+    /// The banks whose persona rows and attribute values the erasure takes, from
+    /// [`FoundContent::value_banks`].
+    pub value_banks: &'a [String],
+}
+
+/// Why an erasure keeps the persona rows and attribute values of its bank.
+pub const VALUES_KEPT: &str = "the subject id owns nothing in the bank, so the persona and \
+     attribute rows of the bank were kept; to erase them too, check the id and use a new request \
+     id with --allow-unknown-subject (allow_unknown_subject in the MCP tools)";
+
+/// What an erasure as one bank would find now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FoundContent {
+    /// There is nothing to erase.
+    pub nothing: bool,
+    /// The banks whose persona rows and attribute values the erasure takes, sorted:
+    /// each bank that holds an item under the slot, and the bank of the request when
+    /// the subject owns something there or the caller allowed an unknown subject.
+    pub value_banks: Vec<String>,
+    /// The bank of the request holds such rows and the erasure keeps them.
+    pub values_kept: bool,
+}
+
+impl FoundContent {
+    /// The answer to an erasure that finds nothing.
+    ///
+    /// # Errors
+    /// [`ErrorCode::NotFound`] when there is nothing to erase. It names the way to
+    /// erase the rows that are kept.
+    pub fn require(self, subject_id: &str) -> Result<Self, AmError> {
+        if !self.nothing {
+            return Ok(self);
+        }
+        let mut err = not_found(subject_id);
+        if self.values_kept {
+            err.message = format!("{}; {VALUES_KEPT}", err.message);
+        }
+        Err(err)
+    }
 }
 
 impl ErasurePlan {
@@ -149,24 +186,27 @@ pub(crate) fn not_found(subject_id: &str) -> AmError {
     )
 }
 
-/// Whether `spec` erases a slot as the bank its request names. Persona rows
-/// and attribute values name no subject, so an erasure takes those of the bank it
-/// was asked for even when nothing there names the subject, but not those of
-/// another bank.
-pub(crate) fn names_request_bank(spec: &SubjectEraseSpec<'_>) -> bool {
+/// Whether the erasure of `spec` takes the persona rows and attribute values of its
+/// bank. They name no subject, so the caller decides it ([`DeniedSlot::value_banks`]).
+/// Without a denied slot the erasure takes them.
+pub(crate) fn takes_values(spec: &SubjectEraseSpec<'_>) -> bool {
     spec.slot
-        .is_none_or(|denied| denied.request_bank == spec.bank_id)
+        .is_none_or(|denied| denied.value_banks.iter().any(|bank| bank == spec.bank_id))
 }
 
 /// The banks whose persona rows and attribute values the erasure of `spec`
-/// purges, sorted: every bank in `item_banks`, which hold an item under the slot,
-/// and the bank the request names. A bank with only a belief or a key row of the subject keeps its
-/// rows, because those belong to other subjects.
+/// purges, sorted: those the caller decided, and every bank in `item_banks`, which
+/// hold an item under the slot. A bank with only a belief or a key row of the subject
+/// keeps its rows, because those belong to other subjects.
 pub(crate) fn persona_banks(spec: &SubjectEraseSpec<'_>, item_banks: Vec<String>) -> Vec<String> {
-    if names_request_bank(spec) {
-        return with_request_bank(item_banks, spec.bank_id);
-    }
+    let named = [spec.bank_id.to_owned()];
+    let decided = spec.slot.map_or(&named[..], |denied| denied.value_banks);
     item_banks
+        .into_iter()
+        .chain(decided.iter().cloned())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 /// Refuse to erase `slot` when the denial was recorded for another one.

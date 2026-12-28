@@ -112,7 +112,7 @@ fn erase_own(store: &impl FirstWrites, bank: &str, subject: &str) {
     let mut spec = spec(bank, subject, "request");
     spec.slot = Some(DeniedSlot {
         slot: &slot,
-        request_bank: bank,
+        value_banks: &banks,
     });
     spec.banks = Some(&banks);
     store.erase_subject(&spec).unwrap();

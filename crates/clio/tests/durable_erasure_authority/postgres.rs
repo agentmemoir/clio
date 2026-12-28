@@ -60,8 +60,9 @@ fn postgres_restart_keeps_the_durable_denial_and_the_journal_query_mints_no_key(
     );
     let before = observe_journal("pg-restart-before", &journal);
     assert_eq!(
-        before.generation, 2,
-        "one denial for the slot of the bank and one for the closed shared slot"
+        before.generation, 3,
+        "the denials of the slot of the bank and of the shared slot, and the marker of the \
+         rows the bank lost"
     );
     drop(store);
     let inventory_before_restart = keys_inventory_digest(&kms);

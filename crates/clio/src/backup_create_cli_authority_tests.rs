@@ -22,7 +22,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::current_authority;
+use super::{create_authority, current_authority};
 use crate::backup_cli_fixtures::Scratch;
 use clio_compliance::{DenialRecord, ErasureJournal, SCHEMA_VERSION};
 use clio_types::ErrorCode;
@@ -146,4 +146,25 @@ fn a_missing_or_damaged_journal_records_no_authority() {
         None,
         "a damaged journal is never labelled with the live fingerprint"
     );
+}
+
+/// While an erasure holds the journal, its denial may be recorded and its rows not
+/// deleted yet. A create reads no authority then. A restore holds the journal itself
+/// and still reads it for the snapshot it takes first.
+#[test]
+fn a_held_journal_gives_a_create_no_authority() {
+    let scratch = Scratch::new("authority-held");
+    let journal_path = scratch.join("erasure-journal.json");
+    let live = clio_compliance::tombstone_salt_fingerprint_at(&journal_path)
+        .expect("resolve the deployment salt");
+    seed_journal(&journal_path, &journal_under(Some(&live), "subject-a"));
+
+    let hold = clio_compliance::JournalHold::acquire(&journal_path).expect("hold the journal");
+    create_authority(&journal_path).expect_err("the journal is held");
+    let restoring = current_authority(&journal_path).expect("the holder reads it");
+    assert!(restoring.is_some());
+    drop(hold);
+
+    let authority = create_authority(&journal_path).expect("the journal is free");
+    assert_eq!(authority, restoring);
 }

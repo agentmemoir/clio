@@ -64,6 +64,10 @@ pub struct EraseArgs<'a> {
     pub reason_code: Option<&'a str>,
     /// `true` performs the erasure; `false` is rejected (no dry-run path).
     pub confirm: bool,
+    /// Whether an erasure whose subject owns nothing in the bank takes the persona
+    /// rows and attribute values of the bank. They name no subject. An erasure whose
+    /// subject owns something there takes them without it.
+    pub allow_unknown_subject: bool,
     /// Deployment salt for the one-way tombstone hashes. It must be at least
     /// 32 bytes, as the deployment salt resolver returns it.
     pub salt: &'a [u8],
@@ -187,6 +191,9 @@ pub struct EraseOutcome {
     /// The covered banks whose key this run destroyed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub erased_banks: Vec<String>,
+    /// Why the persona rows and attribute values of the bank were kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bank_values_kept: Option<String>,
 }
 
 impl EraseOutcome {
@@ -282,6 +289,7 @@ pub(crate) fn erase_slot(
     };
     // Denial precedes key loss: the journal write fsyncs the file and its
     // directory, and a failure here aborts before `erase_subject` runs.
+    crate::bank_value_denial::deny_bank_values(args, slot.value_banks)?;
     deny(args, text_mark, denied_bank, banks)?;
     let subject_hash = sha256_hex(args.salt, args.subject_id);
     let mut key_destroyed = false;
@@ -319,6 +327,7 @@ pub(crate) fn erase_slot(
                 unfinished_reason: None,
                 unfinished_code: None,
                 erased_banks: banks.to_vec(),
+                bank_values_kept: None,
             })
         }
         Err(err) => {
@@ -361,6 +370,7 @@ pub(crate) fn erase_slot(
                     unfinished_reason: Some(err.to_string()),
                     unfinished_code: Some(err.code),
                     erased_banks: banks.to_vec(),
+                    bank_values_kept: None,
                 })
             } else {
                 Err(err)

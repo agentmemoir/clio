@@ -47,6 +47,8 @@ mod audit_model;
 mod bank_key_rekey;
 mod bank_registration;
 mod bank_slot;
+mod bank_value_rows;
+pub use bank_value_rows::{BANK_VALUE_COLUMNS, holds_bank_value};
 mod batch_model;
 mod batch_postgres;
 mod batch_sqlite;
@@ -308,7 +310,7 @@ pub use embedding_space::{
 };
 pub use erase_hash::sha256_hex;
 pub use erasure_denial::{DenialCheck, DenialVerdict, ErasureDenial};
-pub use erasure_plan::{DeniedSlot, ErasurePlan};
+pub use erasure_plan::{DeniedSlot, ErasurePlan, FoundContent, VALUES_KEPT};
 pub use history_store::HistoryStore;
 pub use hygiene_store::{HygieneLogEntry, HygieneStore};
 pub use index_store::IndexStore;

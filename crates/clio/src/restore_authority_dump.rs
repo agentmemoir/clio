@@ -159,7 +159,7 @@ pub(super) fn classify_dump_sealed(
 }
 
 /// Where the dump table declares `column`, if it does.
-fn position(table: &clio_backup::dump_meta::DumpTable, column: &str) -> Option<usize> {
+pub(super) fn position(table: &clio_backup::dump_meta::DumpTable, column: &str) -> Option<usize> {
     table
         .columns
         .iter()
@@ -203,7 +203,7 @@ fn unowned_journal_banks(
 }
 
 /// The `COPY` text of one dump table. A table whose member is missing is refused.
-fn open_table(
+pub(super) fn open_table(
     table: &clio_backup::dump_meta::DumpTable,
     extracted: &ExtractedArchive,
 ) -> Result<std::io::BufReader<std::fs::File>, ClassifyRefusal> {

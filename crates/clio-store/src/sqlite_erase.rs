@@ -71,7 +71,9 @@ impl SqliteStore {
     }
 }
 use crate::erase_key::destroy_slot;
-use crate::erasure_plan::{ErasurePlan, names_request_bank, persona_banks, require_denied_slot};
+use crate::erasure_plan::{
+    ErasurePlan, FoundContent, not_found, persona_banks, require_denied_slot, takes_values,
+};
 use crate::model::ItemIdentity;
 use crate::sealed_copies::{blank_sqlite, clear_other_keys_sqlite};
 use crate::sqlite_erase_fan_out::fan_out_banks;
@@ -153,17 +155,13 @@ impl ComplianceStore for SqliteStore {
         bank_id: &str,
         subject_id: &str,
         request_bank: &str,
-    ) -> Result<(), AmError> {
-        let (kms, with_persona) = (self.kms.as_ref(), request_bank == bank_id);
+        allow_unknown: bool,
+    ) -> Result<FoundContent, AmError> {
+        let kms = self.kms.as_ref();
         self.with_conn(|conn| {
             let tx = conn.transaction().am("erase check begin")?;
-            ErasureSlot::resolve(&tx, bank_id, subject_id)?.require_found(
-                &tx,
-                kms,
-                bank_id,
-                subject_id,
-                with_persona,
-            )
+            let names = [bank_id, subject_id, request_bank];
+            ErasureSlot::resolve(&tx, bank_id, subject_id)?.found(&tx, kms, names, allow_unknown)
         })
     }
 
@@ -211,13 +209,20 @@ fn erase_subject_tx(
     let key = ErasureSlot::resolve(&tx, spec.bank_id, spec.subject_id)?;
     require_denied_slot(spec.slot, &key.slot)?;
     key.require_erasable(&tx, store.kms.as_ref(), spec.subject_id, spec.banks)?;
-    key.require_found(
-        &tx,
-        store.kms.as_ref(),
-        spec.bank_id,
-        spec.subject_id,
-        names_request_bank(spec),
-    )?;
+    // A caller that decided about the values of the bank has found content already,
+    // and an earlier run of its request can have deleted that content.
+    let decided = spec.slot.is_some() && takes_values(spec);
+    if !decided
+        && !key.finds(
+            &tx,
+            store.kms.as_ref(),
+            spec.bank_id,
+            spec.subject_id,
+            takes_values(spec),
+        )?
+    {
+        return Err(not_found(spec.subject_id));
+    }
     let items = select_items(&tx, spec.bank_id, spec.subject_id)?;
     let subject_banks = key.banks(&tx, &["items"], spec.subject_id)?;
     let belief_banks = key.banks(&tx, &["beliefs"], spec.subject_id)?;

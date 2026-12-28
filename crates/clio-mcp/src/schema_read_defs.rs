@@ -27,7 +27,9 @@
 //!
 //! Keep this module focused on read-tool schema definitions.
 
-use crate::schema_defs::{DOMAINS, TIME_AXES, ToolDef, arr, b, context_prop, en, num, s};
+use crate::schema_defs::{
+    ALLOW_UNKNOWN_SUBJECT, DOMAINS, TIME_AXES, ToolDef, arr, b, context_prop, en, num, s,
+};
 use crate::schema_read_props::{
     entity_summary_prop, fidelity_prop, include_entities_prop, include_exact_prop, min_scores_prop,
     provenance_floor_prop,
@@ -408,7 +410,8 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "erase_request",
-            "Clio runs the compliance crypto-shred request path (never aliases discard).",
+            "Clio runs the compliance crypto-shred request path (never aliases discard). It also \
+             removes all persona and attribute rows of the bank.",
             &["subject_id", "legal_basis", "request_id"],
             vec![
                 ("subject_id", s("Data subject to erase.")),
@@ -422,6 +425,7 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
                     "confirm",
                     b("Perform the erasure; default false (unconfirmed calls never mutate)."),
                 ),
+                ("allow_unknown_subject", b(ALLOW_UNKNOWN_SUBJECT)),
             ],
         ),
     ]

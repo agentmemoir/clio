@@ -52,6 +52,10 @@ pub const DOMAINS: [&str; 6] = [
     "semantic", "episodic", "task", "failure", "temporal", "persona",
 ];
 
+/// The `allow_unknown_subject` argument of every tool that confirms an erasure.
+pub(crate) const ALLOW_UNKNOWN_SUBJECT: &str = "Also remove the persona and attribute rows of the \
+     bank when the subject owns nothing in it; default false (they stay).";
+
 /// One published tool: MCP `tools/list` entry shape.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolDef {

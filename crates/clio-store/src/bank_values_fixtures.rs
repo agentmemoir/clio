@@ -27,6 +27,7 @@
 use crate::compliance_store::ComplianceStore;
 use crate::continuous::ContinuousStore;
 use crate::erase_test_support::{memory_item, spec, unique};
+use crate::erasure_plan::FoundContent;
 use crate::persona_store::PersonaStore;
 use crate::store::Store;
 use clio_types::{
@@ -173,8 +174,8 @@ fn subject_of(bank: &str, subject: &str) -> String {
     format!("{subject}-{bank}")
 }
 
-/// Each kind of row alone is content an erasure finds, and it leaves nothing for a
-/// second one.
+/// Each kind of row alone is content an erasure finds when the caller allows an unknown
+/// subject, and it leaves nothing for a second one.
 pub(crate) fn an_erasure_finds_a_bank_that_holds_only_values(store: &impl ValuesStore) {
     let seeds: [fn(&_, &str); 3] = [
         |store, bank| put_stable(store, bank, "source").expect("stable entry"),
@@ -184,9 +185,20 @@ pub(crate) fn an_erasure_finds_a_bank_that_holds_only_values(store: &impl Values
     for (at, seed) in seeds.into_iter().enumerate() {
         let [bank, subject] = ["values-only", "subject"].map(unique);
         seed(store, &bank);
-        store
-            .check_found(&bank, &subject, &bank)
-            .unwrap_or_else(|err| panic!("seed {at}: {err:?}"));
+        let kept = store.check_found(&bank, &subject, &bank, false).unwrap();
+        let nothing = FoundContent {
+            nothing: true,
+            values_kept: true,
+            ..FoundContent::default()
+        };
+        assert_eq!(kept, nothing, "seed {at}");
+        let taken = store.check_found(&bank, &subject, &bank, true).unwrap();
+        let banks = vec![bank.clone()];
+        assert_eq!(
+            (taken.nothing, taken.value_banks),
+            (false, banks),
+            "seed {at}"
+        );
         erase(store, &bank, &subject);
         for table in VALUE_TABLES {
             assert_eq!(store.rows_in(table, &bank), 0, "seed {at}: {table}");

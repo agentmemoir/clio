@@ -112,6 +112,7 @@ impl Attempt {
             request_id: &self.request_id,
             reason_code: None,
             confirm: true,
+            allow_unknown_subject: false,
             salt: &self.salt,
             timestamp: NOW,
             sink,

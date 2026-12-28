@@ -6,12 +6,12 @@ IRREVERSIBLE compliance erasure (DEK destruction); distinct from `discard` and h
 ## Usage
 
 ```
-clio erase --subject S --basis B --request R [--reason-code C] --confirm [--actor harness|system] [--bank BANK] [--output json|text]
+clio erase --subject S --basis B --request R [--reason-code C] [--allow-unknown-subject] --confirm [--actor harness|system] [--bank BANK] [--output json|text]
 ```
 
 ## Description
 
-compliance erasure is IRREVERSIBLE (DEK destruction) and is distinct from `discard` and hygiene cleanup
+compliance erasure is IRREVERSIBLE (DEK destruction) and is distinct from `discard` and hygiene cleanup; it also removes every persona and attribute row of the bank, whoever they describe
 
 ## Options
 
@@ -22,6 +22,7 @@ compliance erasure is IRREVERSIBLE (DEK destruction) and is distinct from `disca
 | `--request R` | text |  | Identifies the erasure request; `cli_write_portability::erase_call` passes it to the `erase_request` tool as `request_id`. |
 | `--reason-code C` | text | `COMPLIANCE_CRYPTO_SHRED` | Records the reason code for erasure; `cli_write_portability::erase_call` passes it to the `erase_request` tool as `reason_code`, and `clio_compliance` defaults it to `DEFAULT_REASON_CODE`. |
 | `--confirm` |  |  | Passes the confirmation gate that `cli_confirm::require_confirm` enforces before `cli_write_portability::erase_call` runs the erasure. |
+| `--allow-unknown-subject` |  |  | Also removes the persona and attribute rows of the bank when the subject id owns nothing in it; without it those rows stay and the answer says so. |
 | `--dry-run` |  |  | Previews the irreversible erasure with zero writes; `cli_write_portability::erase_call` returns a `WriteCall::Preview`. |
 | `--actor harness\|system` | enum: harness, system |  | Selects the erasure actor that the `erase_request` tool accepts as `harness` or `system`; `cli_write_portability::erase_call` passes it through `cli_read_args::base_args`. |
 | `--bank BANK` | text |  | Scopes the command to one bank; `cli_read_args::base_args` passes it to the tool and the write scope defaults to `default`. |

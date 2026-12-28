@@ -26,7 +26,7 @@
 //!
 //! Keep this module focused on the erasure persistence contract.
 
-use crate::erasure_plan::{DeniedSlot, ErasurePlan};
+use crate::erasure_plan::{DeniedSlot, ErasurePlan, FoundContent};
 use crate::model::ItemIdentity;
 use clio_types::{AmError, ErrorCode};
 
@@ -278,21 +278,23 @@ pub trait ComplianceStore: Send + Sync {
         Ok(())
     }
 
-    /// Refuse an erasure as `bank_id` that would find nothing now, and change
-    /// nothing. A caller asks before it records a denial; the erasure checks again
-    /// in its own transaction. Persona context counts when `bank_id` is
-    /// `request_bank`. A store that does not override it refuses nothing here.
+    /// What an erasure as `bank_id` would find now. The erasure checks again.
+    /// `allow_unknown` takes the bank rows also for a subject that owns nothing there.
     ///
     /// # Errors
-    /// [`ErrorCode::NotFound`] as in [`Self::erase_subject`], or a key-store or
-    /// storage failure.
+    /// A key-store or storage failure.
     fn check_found(
         &self,
-        _bank_id: &str,
+        bank_id: &str,
         _subject_id: &str,
-        _request_bank: &str,
-    ) -> Result<(), AmError> {
-        Ok(())
+        request_bank: &str,
+        _allow_unknown: bool,
+    ) -> Result<FoundContent, AmError> {
+        let mut found = FoundContent::default();
+        found
+            .value_banks
+            .extend((bank_id == request_bank).then(|| bank_id.to_owned()));
+        Ok(found)
     }
 
     /// The first step of an erasure of every slot: mark the shared slot shredded,

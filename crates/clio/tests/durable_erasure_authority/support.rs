@@ -236,6 +236,7 @@ pub fn erase_subject(
         request_id,
         reason_code: None,
         confirm: true,
+        allow_unknown_subject: false,
         salt: &salt,
         timestamp: "2026-09-17T11:00:00Z",
         sink: &sink,
