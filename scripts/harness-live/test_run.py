@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Tests of the live runner. No harness CLI is started and no model is called."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import go_gateway  # noqa: E402
+import run as runner  # noqa: E402
+
+KEY = "oc_sk_test_not_a_real_key"
+ANSWER = f"You prefer tea. {KEY}"
+# A session that calls retrieve and then answers with the key in the text, per CLI output format.
+OUTPUT = {
+    # Shape of `codex exec --json` 0.167.0 output against a local stub of the Responses API.
+    "codex": [
+        {"type": "item.completed", "item": {"type": "error", "message": "Under-development features enabled"}},
+        {"type": "item.completed", "item": {"type": "mcp_tool_call", "server": "clio", "tool": "retrieve"}},
+        {"type": "item.completed", "item": {"type": "agent_message", "text": ANSWER}},
+        {"type": "turn.completed"},
+    ],
+    # Field names from the Copilot session events reference.
+    "copilot": [
+        {"type": "tool.execution_start", "data": {"toolName": "clio-retrieve", "mcpServerName": "clio",
+                                                  "mcpToolName": "retrieve"}},
+        {"type": "assistant.message", "data": {"content": ANSWER}},
+    ],
+    # Event names from the Hermes `--format stream-json` reference.
+    "hermes": [
+        {"type": "tool_use", "name": "mcp_clio_retrieve"},
+        {"type": "result", "exit_code": 0, "text": ANSWER},
+    ],
+    # Shape of `agy --output-format stream-json` 1.6.4 output against a local stub of the Gemini API.
+    "antigravity": [
+        {"event": "step_update", "step_update": {"step_type": "tool", "state": "DONE", "tool_info": {
+            "name": "call_mcp_tool", "parameters": {"ServerName": "clio", "ToolName": "retrieve"}}}},
+        {"event": "result", "result": {"status": "SUCCESS", "response": ANSWER}},
+    ],
+}
+
+
+def done(argv: list[str], events: list[dict], code: int = 0) -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess(argv, code, "".join(json.dumps(e) + "\n" for e in events), "")
+
+
+class ThrowawayHome(unittest.TestCase):
+    """HOME is a temporary directory, so no test reads the real key file."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = pathlib.Path(tmp.name).resolve()
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        env = mock.patch.dict(os.environ, {"HOME": str(self.home), "PATH": os.environ.get("PATH", "")}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def write_key_file(self, text: str = f"OPENCODE_API_KEY={KEY}\n") -> None:
+        path = self.home / ".config" / "clio-tests" / "opencode-go.env"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def files_with_key(self) -> list[pathlib.Path]:
+        key_file = go_gateway.key_path()
+        return [p for p in self.tmp.rglob("*") if p.is_file() and p != key_file and KEY in p.read_text()]
+
+
+class DryRun(ThrowawayHome):
+    def test_shows_each_run_path_and_no_key(self) -> None:
+        self.write_key_file()
+        proc = subprocess.run([sys.executable, str(HERE / "run.py"), "--dry-run"], capture_output=True,
+                              text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for line in ("codex: codex exec, Responses API at https://opencode.ai/inference/go/openai/v1",
+                     "copilot: copilot -p, Chat Completions API at https://opencode.ai/inference/go/openai/v1",
+                     "hermes: hermes chat, provider opencode-go",
+                     "antigravity: agy -p, Gemini API at https://opencode.ai/inference/go/google"):
+            self.assertIn(line, proc.stdout)
+        self.assertNotIn(KEY, proc.stdout + proc.stderr)
+
+
+class KeyFile(ThrowawayHome):
+    def test_reads_the_value_of_the_key_line(self) -> None:
+        self.assertIsNone(go_gateway.load_key())
+        self.write_key_file(f'# comment\nOTHER=1\nexport OPENCODE_API_KEY="{KEY}"\n')
+        self.assertEqual(go_gateway.load_key(), KEY)
+        self.write_key_file("OPENCODE_API_KEY=\n")
+        self.assertIsNone(go_gateway.load_key())
+
+
+class Session(ThrowawayHome):
+    def session(self, name: str, events: list[dict], code: int = 0) -> tuple[dict, list[str], dict[str, str]]:
+        seen: list = []
+
+        def fake_run(argv, env, cwd, timeout):
+            seen.extend((argv, env))
+            return done(argv, events, code)
+
+        result = go_gateway.session(name, "a prompt", self.tmp, {"HOME": str(self.home)},
+                                    pathlib.Path("/bin/clio"), KEY, fake_run)
+        return result, seen[0], seen[1]
+
+    def test_key_reaches_only_the_environment_and_is_redacted(self) -> None:
+        for name, harness in go_gateway.HARNESSES.items():
+            with self.subTest(name):
+                result, argv, env = self.session(name, OUTPUT[name])
+                if harness.key_env:
+                    self.assertEqual(env[harness.key_env], KEY)
+                else:
+                    self.assertNotIn(KEY, env.values())
+                self.assertNotIn(KEY, " ".join(argv))
+                self.assertEqual(self.files_with_key(), [])
+                self.assertEqual(result, {"rc": 0, "tools": ["mcp__clio__retrieve"],
+                                          "answer": "You prefer tea. [redacted]", "is_error": False})
+
+    def test_no_answer_or_a_failed_exit_is_an_error(self) -> None:
+        for name in go_gateway.HARNESSES:
+            with self.subTest(name):
+                self.assertTrue(self.session(name, [])[0]["is_error"])
+                self.assertTrue(self.session(name, OUTPUT[name], code=1)[0]["is_error"])
+
+    def test_codex_uses_the_go_provider_without_a_shell(self) -> None:
+        argv = self.session("codex", OUTPUT["codex"])[1]
+        self.assertEqual(argv[:2], ["codex", "exec"])
+        for setting in ('model_provider="opencode-go"',
+                        'model_providers.opencode-go.base_url="https://opencode.ai/inference/go/openai/v1"',
+                        'model_providers.opencode-go.env_key="OPENCODE_API_KEY"',
+                        'model_providers.opencode-go.wire_api="responses"',
+                        "features.shell_tool=false"):
+            self.assertIn(setting, argv)
+
+    def test_copilot_config_reads_the_key_file_and_names_clio(self) -> None:
+        self.write_key_file()
+        sessions = []
+        for _ in range(2):
+            argv, env = self.session("copilot", OUTPUT["copilot"])[1:]
+            provider = json.loads((self.home / ".copilot" / "providers.json").read_text())["providers"][0]
+            sessions.append(provider["headers"]["x-opencode-session"])
+        self.assertNotEqual(*sessions)
+        self.assertEqual(provider["type"], "openai")
+        self.assertEqual(provider["baseUrl"], "https://opencode.ai/inference/go/openai/v1")
+        command = subprocess.run(["sh", "-c", provider["apiKeyCommand"]], capture_output=True, text=True)
+        self.assertEqual(command.stdout, KEY)
+        self.assertEqual(env["COPILOT_OFFLINE"], "true")
+        self.assertIn("--allow-tool=clio", argv)
+        servers = json.loads((self.home / ".copilot" / "mcp-config.json").read_text())["mcpServers"]
+        self.assertEqual(servers["clio"]["env"], {"HOME": str(self.home)})
+
+    def test_antigravity_uses_the_gateway_and_denies_other_tools(self) -> None:
+        argv, env = self.session("antigravity", OUTPUT["antigravity"])[1:]
+        self.assertEqual(env["AGY_LLM_GATEWAY_URL"], "https://opencode.ai/inference/go/google")
+        self.assertTrue(env["AGY_LLM_GATEWAY_HEADERS"].startswith("x-opencode-session: ses_"))
+        rules = json.loads(argv[argv.index("--settings") + 1])["permissions"]
+        self.assertEqual(rules["allow"], ["mcp(clio/*)"])
+        self.assertIn("command(*)", rules["deny"])
+
+
+class Job(ThrowawayHome):
+    """The whole job with the process runner replaced."""
+
+    def job(self) -> tuple[list[tuple[list[str], dict]], str, str, str]:
+        calls: list[tuple[list[str], dict]] = []
+
+        def fake_run(argv, env, cwd, timeout=120):
+            calls.append((argv, env))
+            if argv[0] == "codex":
+                return done(argv, OUTPUT["codex"])
+            return subprocess.CompletedProcess(argv, 0, '{"items_total": 1}', "")
+
+        clio = self.tmp / "clio"
+        clio.write_text("")
+        out = io.StringIO()
+        which = lambda cli: cli if cli in ("claude", "codex") else None
+        with mock.patch.object(runner, "run", fake_run), mock.patch.object(runner, "real_roots", list), \
+                mock.patch.object(runner.shutil, "which", which), contextlib.redirect_stdout(out):
+            code = runner.main(["--scratch-dir", str(self.tmp / "scratch"), "--clio", str(clio)])
+        self.assertEqual(code, 0)
+        results = self.tmp / "scratch" / "out"
+        return calls, (results / "runs.jsonl").read_text(), (results / "summary.md").read_text(), out.getvalue()
+
+    def test_codex_runs_with_the_key_file_and_no_output_holds_the_key(self) -> None:
+        self.write_key_file()
+        calls, runs, summary, printed = self.job()
+        self.assertEqual({argv[0] for argv, _env in calls}, {str(self.tmp / "clio"), "codex"})
+        records = [json.loads(line) for line in runs.splitlines()]
+        self.assertEqual([r["harness"] for r in records], ["codex"] * 8)
+        self.assertTrue(all(r["retrieve_called"] for r in records))
+        for argv, env in calls:
+            self.assertEqual(KEY in env.values(), argv[0] == "codex")
+        self.assertNotIn(KEY, runs + summary + printed)
+        for row in ("| copilot | recall | 0 | - | - | - | not run: copilot is not installed |",
+                    "| hermes | recall | 0 | - | - | - | not run: hermes is not installed |",
+                    "| opencode | recall | 0 | - | - | - | not run: no --ocl launcher given |",
+                    "| antigravity | recall | 0 | - | - | - | not run: agy is not installed |"):
+            self.assertIn(row, summary)
+
+    def test_without_the_key_file_no_session_starts(self) -> None:
+        calls, runs, summary, _printed = self.job()
+        self.assertEqual({argv[0] for argv, _env in calls}, {str(self.tmp / "clio")})
+        self.assertEqual(runs, "")
+        self.assertIn("not run: no OPENCODE_API_KEY", summary)
+
+
+if __name__ == "__main__":
+    unittest.main()

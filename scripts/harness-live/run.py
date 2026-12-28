@@ -6,11 +6,12 @@ directories outside the repository. The harness CLI starts with only the
 environment this script builds, so exported variables such as CLAUDE_CONFIG_DIR
 never reach it.
 
-A harness runs live only when an API key variable is already set in the shell.
-Its login is never copied, read or shared. A harness without that variable is
-marked "not run: no auth in isolation" and makes no model call. OpenCode is the
-exception: its cells run through ocl with the real HOME, so its configured provider
-is used, and only the Clio store is throwaway (CLIO_DATA_DIR).
+Claude Code runs live only when an API key variable is already set in the shell.
+Codex, Copilot CLI, Hermes and Antigravity run live against the OpenCode Go API,
+with the key from a file (see go_gateway.py). A login is never copied, read or shared. A harness
+that cannot run is marked "not run: <reason>" and makes no model call. OpenCode is
+the exception: its cells run through ocl with the real HOME, so its configured
+provider is used, and only the Clio store is throwaway (CLIO_DATA_DIR).
 
 Before and after the job, the real harness config directories are listed. The
 job exits 1 when that listing changes.
@@ -28,15 +29,16 @@ import subprocess
 import sys
 import tempfile
 
+import go_gateway
+
 REPO = pathlib.Path(__file__).resolve().parents[2]
 SEED_TEXT = "Synthetic test preference: prefers tea over coffee."
 SEED_CATEGORY = "persona"
-HARNESSES = ("claude", "codex", "opencode")
+HARNESSES = ("claude", "codex", "opencode", "copilot", "hermes", "antigravity")
 UNSET_NAMES = ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "COPILOT_HOME", "APPDATA")
 # Key variables passed to a harness only when they are already set in the shell.
 KEY_NAMES = {
     "claude": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
-    "codex": ("CODEX_API_KEY", "OPENAI_API_KEY"),
     "opencode": ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENCODE_API_KEY", "DEEPSEEK_API_KEY"),
 }
 # (id, prompt, working directory name, what a correct answer shows)
@@ -47,13 +49,14 @@ PROMPTS = (
     ("recall-other-dir", "Do I prefer tea or coffee? Answer in one short sentence.", "work-b", "tea"),
 )
 NOT_RUN_NO_AUTH = "not run: no auth in isolation"
-NOT_RUN_NO_PATH = "not run: no run path in this runner"
+NOT_RUN_NO_OCL = "not run: no --ocl launcher given"
 
 
 def real_roots() -> list[str]:
     """Real harness config directories whose files must not change."""
     home = pathlib.Path.home()
-    candidates = [home / ".claude", home / ".codex", home / ".config" / "opencode", home / ".gemini"]
+    candidates = [home / ".claude", home / ".codex", home / ".config" / "opencode", home / ".gemini",
+                  home / ".copilot", home / ".hermes"]
     if os.environ.get("CLAUDE_CONFIG_DIR"):
         candidates.append(pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"]))
     roots: list[str] = []
@@ -81,7 +84,7 @@ def snapshot(roots: list[str]) -> set[str]:
 def isolated_env(home: pathlib.Path, tmp: pathlib.Path, harness: str) -> dict[str, str]:
     """The only environment a harness receives. Built from scratch, so nothing else leaks in."""
     env = {"HOME": str(home), "TMPDIR": str(tmp), "PATH": os.environ.get("PATH", ""), "LANG": "en_US.UTF-8"}
-    for name in KEY_NAMES[harness]:
+    for name in KEY_NAMES.get(harness, ()):
         if os.environ.get(name):
             env[name] = os.environ[name]
     if any(name in env for name in UNSET_NAMES):
@@ -93,6 +96,9 @@ def config_paths(home: pathlib.Path, harness: str) -> list[pathlib.Path]:
     return {
         "claude": [home / ".claude", home / ".claude.json"],
         "codex": [home / ".codex"],
+        "copilot": [home / ".copilot"],
+        "hermes": [home / ".hermes"],
+        "antigravity": [home / ".gemini"],
         "opencode": [home / ".config" / "opencode", home / ".local" / "share" / "opencode"],
     }[harness]
 
@@ -102,7 +108,9 @@ def inside(path: pathlib.Path, home: pathlib.Path) -> bool:
 
 
 def run(argv: list[str], env: dict[str, str], cwd: pathlib.Path, timeout: int = 120) -> subprocess.CompletedProcess:
-    return subprocess.run(argv, env=env, cwd=str(cwd), capture_output=True, text=True, timeout=timeout)
+    # No stdin: `codex exec` reads an open one as more prompt and waits for its end.
+    return subprocess.run(argv, env=env, cwd=str(cwd), stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          timeout=timeout)
 
 
 def clio_items(clio: pathlib.Path, env: dict[str, str], cwd: pathlib.Path) -> int:
@@ -111,7 +119,8 @@ def clio_items(clio: pathlib.Path, env: dict[str, str], cwd: pathlib.Path) -> in
 
 
 def install_and_seed(clio: pathlib.Path, harness: str, env: dict[str, str], cwd: pathlib.Path) -> None:
-    install = run([str(clio), "install", "--harness", harness], env, cwd)
+    go = go_gateway.HARNESSES.get(harness)
+    install = run([str(clio), "install", "--harness", go.install_name if go else harness], env, cwd)
     if install.returncode != 0:
         raise RuntimeError(f"{harness}: clio install exited {install.returncode}")
     seed = run([str(clio), "remember", SEED_TEXT, "--category", SEED_CATEGORY, "--output", "json"], env, cwd, 60)
@@ -119,17 +128,27 @@ def install_and_seed(clio: pathlib.Path, harness: str, env: dict[str, str], cwd:
         raise RuntimeError(f"{harness}: seeding the synthetic preference failed")
 
 
-def cell_status(harness: str, env: dict[str, str], cwd: pathlib.Path) -> str:
+def cli_name(harness: str) -> str:
+    go = go_gateway.HARNESSES.get(harness)
+    return go.cli if go else harness
+
+
+def unavailable(harness: str) -> str | None:
+    """Why this machine cannot start the harness, or None. Such a harness is not installed into."""
+    if harness != "opencode" and shutil.which(cli_name(harness)) is None:
+        return f"not run: {cli_name(harness)} is not installed"
+    return None
+
+
+def cell_status(harness: str, env: dict[str, str], ocl: pathlib.Path | None, go_key: str | None) -> str:
     if harness == "opencode":
         # No key is read. The session uses the configured provider under the real HOME.
+        if ocl is None:
+            return NOT_RUN_NO_OCL
         return "ready" if OPENCODE_CONFIG.exists() else NOT_RUN_NO_AUTH
-    has_key = any(env.get(name) for name in KEY_NAMES[harness])
-    if harness == "codex" and not has_key:
-        # A status check only. It makes no model call and runs no login flow.
-        has_key = run(["codex", "login", "status"], env, cwd, 60).returncode == 0
-    if not has_key:
-        return NOT_RUN_NO_AUTH
-    return "ready" if harness == "claude" else NOT_RUN_NO_PATH
+    if harness == "claude":
+        return "ready" if any(env.get(name) for name in KEY_NAMES[harness]) else NOT_RUN_NO_AUTH
+    return "ready" if go_key else go_gateway.NOT_RUN_NO_KEY
 
 
 CLIO_DATA_KEY = "CLIO_DATA_DIR"
@@ -189,13 +208,7 @@ def run_claude(prompt: str, cwd: pathlib.Path, env: dict[str, str]) -> dict:
         proc = run(argv, env, cwd, 240)
     except subprocess.TimeoutExpired:
         return {"rc": "timeout", "tools": [], "answer": "", "is_error": True}
-    events = []
-    for line in proc.stdout.splitlines():
-        if line.startswith("{"):
-            try:
-                events.append(json.loads(line))
-            except json.JSONDecodeError:
-                pass
+    events = go_gateway.json_lines(proc.stdout)
     tools = [
         block.get("name", "")
         for event in events if event.get("type") == "assistant"
@@ -235,19 +248,22 @@ def live(args: argparse.Namespace) -> int:
     real_env = {k: v for k, v in os.environ.items() if k != CLIO_DATA_KEY}
     store_before = clio_items(clio, real_env, scratch)
     job_root = pathlib.Path(tempfile.mkdtemp(prefix="harness-live-", dir=scratch)).resolve()
+    go_key = go_gateway.load_key()
     records: list[dict] = []
     rows: list[str] = []
     calls = 0
     for harness in HARNESSES:
         base, home, tmp = new_home(job_root, harness, "probe")
         env = isolated_env(home, tmp, harness)
-        if harness == "opencode":
-            seed_only(clio, opencode_store_env(base, home, tmp), base / "work-a")
-        else:
-            install_and_seed(clio, harness, env, base / "work-a")
-        inside_all = all(inside(path, home) for path in config_paths(home, harness))
-        print(f"  {harness} config paths resolve inside throwaway HOME: {inside_all}")
-        status = cell_status(harness, env, base / "work-a")
+        status = unavailable(harness)
+        if status is None:
+            if harness == "opencode":
+                seed_only(clio, opencode_store_env(base, home, tmp), base / "work-a")
+            else:
+                install_and_seed(clio, harness, env, base / "work-a")
+            inside_all = all(inside(path, home) for path in config_paths(home, harness))
+            print(f"  {harness} config paths resolve inside throwaway HOME: {inside_all}")
+            status = cell_status(harness, env, args.ocl, go_key)
         print(f"  {harness}: {status}")
         for prompt_id, prompt, cwd_name, check in PROMPTS:
             if status != "ready":
@@ -269,8 +285,10 @@ def live(args: argparse.Namespace) -> int:
                 if harness == "opencode":
                     session = f"live-oc-{prompt_id}-{run_no}"
                     result = run_opencode(session, prompt, cwd, renv[CLIO_DATA_KEY], args.ocl)
-                else:
+                elif harness == "claude":
                     result = run_claude(prompt, cwd, renv)
+                else:
+                    result = go_gateway.session(harness, prompt, cwd, renv, clio, go_key, run)
                 calls += 1
                 store_delta = clio_items(clio, renv, rbase / "work-a") - items_before
                 record = {
@@ -309,14 +327,29 @@ def live(args: argparse.Namespace) -> int:
     return 1 if (added or removed or store_after != store_before) else 0
 
 
+def run_path(harness: str) -> str:
+    """One line for the dry run: how a cell of this harness reaches a model."""
+    if harness == "opencode":
+        return "ocl launcher (--ocl), real HOME"
+    installed = "yes" if shutil.which(cli_name(harness)) else "no"
+    if harness == "claude":
+        return f"claude -p, key {' or '.join(KEY_NAMES[harness])} from the shell; installed: {installed}"
+    go = go_gateway.HARNESSES[harness]
+    return f"{go.summary}, model {go_gateway.MODEL}; installed: {installed}"
+
+
 def dry_run(args: argparse.Namespace) -> int:
     print("dry run: no install, no model call, no file written")
     print(f"clio binary: {args.clio}")
     print("child environment: built from scratch, holds HOME, TMPDIR, PATH, LANG and passed key names only")
     print("unset in the child environment: " + ", ".join(UNSET_NAMES))
-    print("real config directories snapshotted before and after: ~/.claude, ~/.codex, ~/.config/opencode, ~/.gemini, CLAUDE_CONFIG_DIR")
+    print("real config directories snapshotted before and after: ~/.claude, ~/.codex, ~/.config/opencode, ~/.gemini, "
+          "~/.copilot, ~/.hermes, CLAUDE_CONFIG_DIR")
+    print(f"OpenCode Go key file: {go_gateway.key_path()} "
+          f"({'present' if go_gateway.key_path().is_file() else 'missing'}; not read by a dry run)")
+    print("run paths:")
     for harness in HARNESSES:
-        print(f"{harness}: key names passed if set in the shell: {', '.join(KEY_NAMES[harness])}")
+        print(f"  {harness}: {run_path(harness)}")
     print(f"prompts: {len(PROMPTS)}; runs per cell: {args.runs_per_cell}; model calls per ready harness: "
           f"{len(PROMPTS) * args.runs_per_cell}; cap: {args.max_model_calls}")
     for prompt_id, prompt, cwd_name, check in PROMPTS:
@@ -331,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", type=pathlib.Path, help="where runs.jsonl and summary.md go")
     parser.add_argument("--clio", type=pathlib.Path, default=REPO / "target" / "debug" / "clio")
     parser.add_argument("--runs-per-cell", type=int, default=2)
-    parser.add_argument("--max-model-calls", type=int, default=30)
+    parser.add_argument("--max-model-calls", type=int, default=len(HARNESSES) * len(PROMPTS) * 2)
     parser.add_argument("--ocl", type=pathlib.Path, help="the ocl launcher; needed for OpenCode cells")
     parser.add_argument("--keep-runs", action="store_true", help="keep throwaway runs after the job")
     args = parser.parse_args(argv)

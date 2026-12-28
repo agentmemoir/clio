@@ -25,20 +25,37 @@ python3 scripts/harness-live/run.py --scratch-dir <empty scratch directory>
 Options:
 
 - `--runs-per-cell N`: runs per harness and prompt. Default 2.
-- `--max-model-calls N`: model call cap for the job. Default 30.
+- `--max-model-calls N`: model call cap for the job. Default 48, two runs of each prompt for each of the six harnesses.
+- `--ocl PATH`: the launcher for OpenCode cells. Without it they are marked `not run`.
 - `--out-dir DIR`: where `runs.jsonl` and `summary.md` are written. Default `<scratch>/out`.
 - `--keep-runs`: keep the throwaway runs after the job.
 - `--clio PATH`: the Clio binary. Default `target/debug/clio`.
 
 The job exits 0 when the real config listing is unchanged, and 1 when it changed. It exits 2 for a usage error.
 
+## Run paths
+
+| Harness | Live run | Credential |
+|---|---|---|
+| `claude` | `claude -p --model haiku` | `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` set in the shell |
+| `codex` | `codex exec` against the OpenCode Go Responses API | Go key file |
+| `copilot` | `copilot -p` against the OpenCode Go Chat Completions API | Go key file |
+| `hermes` | `hermes chat` with its `opencode-go` provider | Go key file |
+| `antigravity` | `agy -p` in gateway mode against the OpenCode Go Gemini API | Go key file |
+| `opencode` | `ocl`, given with `--ocl` | its configured provider |
+
+The Go key file is `~/.config/clio-tests/opencode-go.env` and holds one line, `OPENCODE_API_KEY=<key>`. The four Go sessions use the model `deepseek-v4.1-flash`, which the Go workspace of the key must have enabled. No OpenCode program is needed for them.
+
+Codex, Hermes and Antigravity get the key in the environment of their model session, and Copilot CLI reads the key file itself with its `apiKeyCommand`. The key is not passed as an argument, not given to the `clio` commands of the runner and not written to a file, and it is redacted from the recorded answer. No session can run a shell command: Codex starts without the tool, and Copilot CLI and `agy` deny it. Hermes starts with only the Clio tools.
+
+For Copilot CLI the runner writes `providers.json` and `mcp-config.json` under the throwaway `~/.copilot`, because `clio install --harness "github copilot"` writes the VS Code file on macOS and Linux.
+
 ## Isolation
 
 - Each run gets a new throwaway HOME, a new throwaway Clio database and empty working directories outside the repository.
 - The harness starts with only a built environment: HOME, TMPDIR, PATH and LANG. Variables such as `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `COPILOT_HOME` and `APPDATA` never reach it.
 - Before and after the job, the runner lists the files of the real harness config directories (path, size, modification time, inode). It prints each difference.
-- A harness runs live only when an API key variable is already set in the shell. The names are `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` for Claude Code, `CODEX_API_KEY` or `OPENAI_API_KEY` for Codex (a status check also counts), and four provider names for OpenCode. The runner never prints a value.
-- A harness that has no such key is marked `not run: no auth in isolation`. The runner never copies, reads or shares a login file.
+- A harness without its credential, or whose CLI is not installed, is marked `not run: <reason>` and makes no model call. The runner never prints a credential and never copies, reads or shares a login file.
 
 ## Output
 
@@ -47,6 +64,7 @@ The job exits 0 when the real config listing is unchanged, and 1 when it changed
 ## Limits
 
 - The Claude Code run path sends `claude -p --model haiku` with built-in tools off and only Clio tools allowed. It was not exercised live by the change that added this file.
-- Codex has no run path: its login cannot be used in an isolated HOME without copying or sharing it, which is not allowed. Its cells report `not run: no auth in isolation`.
+- The Go run paths have not run with a key. Codex 0.167.0 and `agy` 1.6.4 were checked against local stubs of the Responses and Gemini APIs. The Copilot CLI and Hermes paths follow their documentation and have not run.
+- Go does not list Copilot CLI or Antigravity among the clients it has validated.
 - OpenCode runs through `ocl` with the real HOME and a throwaway Clio store (`CLIO_DATA_DIR`). Its own session files are not isolated. `clio install` is not run for OpenCode, because it starts the OpenCode service on a fixed port.
 - The snapshot compares file listings, not file contents. A session that writes to a listed directory while the job runs can change the listing.
