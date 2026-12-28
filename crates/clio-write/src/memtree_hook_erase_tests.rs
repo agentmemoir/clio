@@ -10,7 +10,8 @@
 //! - An attach, a refresh wave, and a late signal after an erasure the engine was not
 //!   told of
 //! - The nodes that stay are stored again with their summaries
-//! - A forced wave rebuilds the summaries that an open after an upgrade cleared
+//! - A forced wave of the process that holds the tree rebuilds the summaries that
+//!   an open after an upgrade cleared, and a process that starts later does not
 //!
 //! ## Does not own
 //! - Detaching a leaf the engine is told of (`memtree_maint_erase_tests`)
@@ -236,7 +237,8 @@ fn the_summaries_an_erasure_did_not_concern_are_stored_again() {
 }
 
 /// Another process opens the database for the first time after an upgrade, which
-/// clears its stored summaries. The next forced wave builds and stores them again.
+/// clears its stored summaries. A process that starts then has an empty tree and
+/// builds none. The next forced wave of the process that holds the tree does.
 #[test]
 fn a_forced_wave_rebuilds_the_summaries_an_open_after_an_upgrade_cleared() {
     let stamp = std::time::UNIX_EPOCH.elapsed().expect("clock").as_nanos();
@@ -261,6 +263,10 @@ fn a_forced_wave_rebuilds_the_summaries_an_open_after_an_upgrade_cleared() {
     drop(open());
     let cleared = engine.stored().0;
     assert!(!cleared.contains(" | "), "{cleared}");
+    let later = Engine::over(open());
+    later.maint.refresh_bank(BANK);
+    drop(later);
+    assert_eq!(engine.stored().0, cleared, "an empty tree builds nothing");
 
     let nodes = {
         let mut forest = engine.maint.forest.lock().expect("forest");

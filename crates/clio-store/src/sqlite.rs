@@ -238,7 +238,7 @@ impl SqliteStore {
         // a bank the sender chose.
         crate::dead_letter_key::converge_sqlite(&tx)?;
         // MemTree summaries an earlier release stored are cleared once, and
-        // their nodes left dirty to be rebuilt.
+        // the leaves of erased or absent items deleted.
         crate::memtree_erasures::clear_earlier_sqlite(&tx)?;
         tx.commit().am("timestamp backfill commit")?;
         // Once the move is committed, the old generated subjects' key rows and

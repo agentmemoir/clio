@@ -79,8 +79,8 @@ impl PostgresStore {
             // bank the sender chose.
             crate::dead_letter_key::converge_pg(client)?;
             // MemTree summaries an earlier release stored, in this database or in
-            // an archive restored into it, are cleared once, and their nodes left
-            // dirty to be rebuilt.
+            // an archive restored into it, are cleared once, and the leaves of
+            // erased or absent items deleted.
             crate::memtree_erasures::clear_earlier_postgres(client)?;
             // Timestamps a previous build stored as epoch millis are rewritten into
             // the canonical form the item time columns are compared in. A database
