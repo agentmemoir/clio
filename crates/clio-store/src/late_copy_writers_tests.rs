@@ -10,11 +10,12 @@
 //! - One table of those writers, run on both backends before and after an erasure
 //! - On Postgres, the same table while an erasure is in flight, and the notes an erasure
 //!   waits for
-//! - The record ids that stay because the bank stores the record
+//! - The push cursor that keeps its id because the bank stores the record
 //!
 //! ## Does not own
 //! - The writers of sealed records, which refuse an erased subject (`subject_slot_tests`)
 //! - Copies sealed under a key slot that moved (`late_copy_tests`)
+//! - What is left of the id in a conflict (`late_conflict_tests`)
 //!
 //! ## Boundary
 //!
@@ -29,7 +30,7 @@ use crate::copy_owner::{CopyOwner, CopyTable, OwnedCopy};
 use crate::copy_owner_fixtures::{dead_letter, journal, owned_by};
 use crate::embedding_space::embedding_space_pg_space_tests::base_url;
 use crate::erase_test_support::{memory_item, persona_with_context, spec};
-use crate::model::{AssocEdgeRecord, AssocKind};
+use crate::late_conflict::late_conflict_tests::{TEXT, edge_id, stored_conflict, stored_edge};
 use crate::pg_scoped_schema::ScopedSchema;
 use crate::postgres_memory::lock_subject_write_tx;
 use crate::postgres_persona::write_persona_audit;
@@ -38,13 +39,10 @@ use crate::push_watermark::{decode_watermark, encode_watermark};
 use crate::sqlite_erase_slot::sqlite_erase_slot_fixtures::EraseStore;
 use crate::store::Store;
 use crate::subject_slot::subject_slot_fixtures::{LATER, SlotStore, on_sqlite};
-use crate::sync_store::{SyncConflictRow, SyncDeadLetterRow, SyncJournalRow};
+use crate::sync_store::{SyncDeadLetterRow, SyncJournalRow};
 use crate::sync_store_rows::WM_ENTITY_SEP;
 use crate::test_unique::unique;
 use serde_json::{Value, json};
-
-/// The content, and every id a caller can put text in.
-const TEXT: &str = "text a caller chose";
 
 /// Where one writer writes: `subject` is the one the erasure takes.
 struct At<'a> {
@@ -211,32 +209,7 @@ fn recorded_letter<S: EraseStore>(store: &S, at: &At<'_>, unnamed: bool) -> Stri
 }
 
 fn conflict<S: EraseStore>(store: &S, at: &At<'_>, kind: &str, entity: &str) -> String {
-    let loser = format!("{}-{}", at.bank, at.id);
-    store
-        .conflict_insert(&SyncConflictRow {
-            bank_id: at.bank.into(),
-            entity_kind: kind.into(),
-            entity_id: entity.into(),
-            winner_mutation_id: format!("local:{entity}"),
-            loser_mutation_id: loser.clone(),
-            winner_transaction_time: LATER.into(),
-            loser_transaction_time: LATER.into(),
-            winner_device_id: "dev-1".into(),
-            loser_device_id: "dev-2".into(),
-            created_at: LATER.into(),
-        })
-        .unwrap();
-    let stored = store.conflict_list(at.bank, 100).unwrap();
-    let row = stored
-        .iter()
-        .find(|row| row.loser_mutation_id == loser)
-        .unwrap();
-    format!("{} {}", row.entity_id, row.winner_mutation_id)
-}
-
-/// The id of an explicit edge, which ends with its relationship.
-fn edge_id(bank: &str) -> String {
-    ["expl", bank, "low", "high", TEXT].join("\u{1f}")
+    stored_conflict(store, at.bank, &at.id, [kind, entity]).join(" ")
 }
 
 fn watermark<S: EraseStore>(store: &S, at: &At<'_>, kind: &str, entity: &str) -> String {
@@ -344,56 +317,28 @@ fn postgres_each_writer_waits_for_an_erasure() {
     }
 }
 
-/// The id of a stored record holds nothing an erasure destroyed.
-fn a_stored_edge_keeps_its_id(store: &impl EraseStore) {
-    let (bank, subject) = (unique("bank"), unique("subject"));
-    for (id, owner) in [
-        ("gone", subject.as_str()),
-        ("low", "kept"),
-        ("high", "kept"),
-    ] {
-        let item = memory_item(&bank, &format!("{bank}-{id}"), owner);
-        store.create_memory_item(&item, "agent").unwrap();
-    }
-    store
-        .erase_subject(&spec(&bank, &subject, "request"))
-        .unwrap();
-    let id = edge_id(&bank);
-    store
-        .put_assoc_edge(&AssocEdgeRecord {
-            id: id.clone(),
-            bank_id: bank.clone(),
-            source_id: format!("{bank}-low"),
-            target_id: format!("{bank}-high"),
-            assoc_kind: AssocKind::Explicit,
-            relationship: Some(TEXT.into()),
-            weight: 0.5,
-            last_updated_at: LATER.into(),
-        })
-        .unwrap();
+/// A push cursor keeps the id of a stored edge, which holds nothing an erasure destroyed.
+fn the_cursor_of_a_stored_edge_keeps_its_id(store: &impl EraseStore) {
+    let (bank, id) = stored_edge(store);
     let at = At {
         bank: &bank,
-        subject: &subject,
+        subject: "kept",
         id: "stored".into(),
     };
-    assert_eq!(
-        conflict(store, &at, "assoc_edge", &id),
-        format!("{id} local:{id}")
-    );
     let body = watermark(store, &at, "assoc_edge", &id);
     assert_eq!(body, format!("{LATER}{WM_ENTITY_SEP}{id}"));
 }
 
 #[test]
-fn sqlite_a_stored_edge_keeps_its_id() {
-    on_sqlite(|open| a_stored_edge_keeps_its_id(&open()));
+fn sqlite_the_cursor_of_a_stored_edge_keeps_its_id() {
+    on_sqlite(|open| the_cursor_of_a_stored_edge_keeps_its_id(&open()));
 }
 
 #[test]
-fn postgres_a_stored_edge_keeps_its_id() {
+fn postgres_the_cursor_of_a_stored_edge_keeps_its_id() {
     let _guard = crate::lock_pg_test();
     let schema = ScopedSchema::new(&base_url());
-    a_stored_edge_keeps_its_id(&schema.open());
+    the_cursor_of_a_stored_edge_keeps_its_id(&schema.open());
 }
 
 /// The reason of a persona import stands beside the entry, under the lock of its bank. An

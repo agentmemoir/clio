@@ -94,3 +94,7 @@ pub(crate) fn recheck_conflict_postgres(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "late_conflict_tests.rs"]
+pub(crate) mod late_conflict_tests;
