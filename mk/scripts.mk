@@ -20,7 +20,7 @@ scripts-check: scripts-check-gate scripts-check-scoped-runner \
 	scripts-check-prompt-surface scripts-check-release-gate \
 	scripts-check-diff-sentry-filter scripts-check-diff-scan-allow \
 	scripts-check-workflow-trust \
-	scripts-check-claude-plugin scripts-check-hermes-plugin \
+	scripts-check-claude-plugin scripts-check-hermes-plugin scripts-check-harness-live \
 	scripts-check-policy-checkers
 
 scripts-check-gate:
@@ -163,6 +163,11 @@ scripts-check-workflow-trust:
 # The SessionStart hook of the Claude Code plugin in hooks/: it recalls memory when Clio answers, and lets the session start when Clio is missing or fails. Runs a stand-in clio: no store and no build.
 scripts-check-claude-plugin:
 	python3 scripts/test_claude_plugin_hook.py
+
+# The live harness runner in scripts/harness-live: how it starts each CLI, keeps the key out of its output, and judges its isolation. No harness CLI starts and no model is called.
+.PHONY: scripts-check-harness-live
+scripts-check-harness-live:
+	python3 scripts/harness-live/test_run.py
 
 # The pull request checks run their scripts from the base branch, so this runs the pull request's own copies. Runs no build.
 .PHONY: scripts-check-policy-checkers
