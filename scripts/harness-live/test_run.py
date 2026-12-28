@@ -167,6 +167,22 @@ class Session(ThrowawayHome):
         self.assertIn("command(*)", rules["deny"])
 
 
+class Judge(unittest.TestCase):
+    def test_a_recall_answer_is_correct_only_with_the_seeded_memory(self) -> None:
+        for prompt_id, prompt, _cwd, check in runner.PROMPTS:
+            if check != "store":
+                with self.subTest(prompt_id):
+                    # An answer can repeat a word of its prompt without any memory.
+                    self.assertNotIn(check, prompt.lower())
+        for prompt_id, _prompt, _cwd, check in runner.PROMPTS:
+            if not prompt_id.startswith("recall"):
+                continue
+            for answer in ("You prefer coffee over tea.", "I don't have any saved preference about tea or coffee."):
+                with self.subTest(f"{prompt_id}: {answer}"):
+                    self.assertFalse(runner.judge(check, {"answer": answer}))
+            self.assertTrue(runner.judge(check, {"answer": runner.SEED_TEXT}))
+
+
 class Job(ThrowawayHome):
     """The whole job with the process runner replaced."""
 

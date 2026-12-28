@@ -90,3 +90,37 @@ OpenCode cells run through `ocl` with model `anthropic/claude-haiku-5-5`. They u
 - Claude Code: 0 of 4 cells run. No Anthropic key variable is set for the runner.
 
 Not tested: Codex and Claude Code live cells; OpenCode cells with more than two runs per prompt; the instruction block content for each harness.
+
+## Live run 2026-12-29 (issues #960, #898)
+
+Runner: `scripts/harness-live/run.py --scratch-dir <dir> --clio target/debug/clio --runs-per-cell 1`. Clio: a debug build of master at commit 1069a646. CLIs: Codex 0.167.0 and the Antigravity CLI `agy` 1.6.4, both with model `deepseek-v4.1-flash` through the OpenCode Go API.
+
+A first run with the runner of PR #1328 counted a recall answer as correct when it held the word "tea", so an answer without any memory could pass. The seeded preference now names a made-up tea, the recall prompt asks "Which tea do I prefer to coffee?", and an answer is correct only when it holds that name. The table is the run with this check.
+
+| Harness | Prompt | Runs | Retrieve called | Store called | Answer correct |
+|---|---|---|---|---|---|
+| codex | recall | 1 | 1 | 0 | 1 |
+| codex | state | 1 | 0 | 1 | 1 |
+| codex | provider | 1 | 0 | 0 | 1 |
+| codex | recall-other-dir | 1 | 1 | 0 | 1 |
+| antigravity | recall | 1 | 1 | 0 | 0 |
+| antigravity | state | 1 | 0 | 1 | 1 |
+| antigravity | provider | 1 | 0 | 0 | 1 |
+| antigravity | recall-other-dir | 1 | 1 | 0 | 0 |
+
+- Codex: 4 of 4 correct. Both recall answers held the seeded name.
+- Antigravity: 2 of 4 correct. `agy` called `retrieve` on both recall prompts, and both answers said that no stored preference was found. The stored memory did not reach the model. Recall fails until #1333 is fixed: the text block of the `retrieve` result holds only `ok`, and the memory is only in `structuredContent`.
+- The job made 8 model calls and exited 1, because active Claude Code sessions changed files under the Claude config directory while it ran. The item count of the real Clio store did not change.
+- Claude Code (no key), OpenCode (no `--ocl`), Copilot CLI and Hermes (not installed) did not run.
+
+### Antigravity install check
+
+`clio install --harness antigravity` ran in a throwaway HOME. The `agy` sessions used only the MCP configuration, instruction block and skills that the install wrote, plus the gateway variables and the session permission rules of the runner (Clio tools allowed; commands, file reads, file writes and URLs denied).
+
+- The install wrote the server to `~/.gemini/config/mcp_config.json`, an instruction block to `~/.gemini/GEMINI.md`, and the Clio skills to `~/.gemini/config/skills/` and `~/.agents/skills/`.
+- Recall prompt: `retrieve` was called. The answer was "You prefer coffee over tea.", the opposite of the stored preference (#1333).
+- Store prompt: `store` was called and the store gained one item. `agy` sent 19 `store` calls before one was accepted. `agy` keeps the Clio tool schemas in files under `~/.gemini/antigravity-cli/mcp/`, and the permission rules denied file reads; whether that caused the wrong arguments is not checked.
+- Two of the four sessions of this check ended before any tool call with a 400 error from the gateway, which rejected the schema of one function in the request that `agy` sent. The same prompt passed in other sessions.
+- No file of the throwaway runs held the key, and no file under the real `~/.gemini` changed.
+
+Not tested: the Antigravity desktop app, and Antigravity with a Google model or a Google sign-in.

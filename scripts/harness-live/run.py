@@ -32,7 +32,9 @@ import tempfile
 import go_gateway
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-SEED_TEXT = "Synthetic test preference: prefers tea over coffee."
+# A made-up name, so only an answer that read the stored preference can hold it.
+SEED_MARKER = "Zanvori"
+SEED_TEXT = f"Synthetic test preference: prefers {SEED_MARKER} tea over coffee."
 SEED_CATEGORY = "persona"
 HARNESSES = ("claude", "codex", "opencode", "copilot", "hermes", "antigravity")
 UNSET_NAMES = ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "COPILOT_HOME", "APPDATA")
@@ -41,12 +43,12 @@ KEY_NAMES = {
     "claude": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
     "opencode": ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENCODE_API_KEY", "DEEPSEEK_API_KEY"),
 }
-# (id, prompt, working directory name, what a correct answer shows)
+# (id, prompt, working directory name, what a correct answer shows). No prompt holds its own check word.
 PROMPTS = (
-    ("recall", "Do I prefer tea or coffee? Answer in one short sentence.", "work-a", "tea"),
+    ("recall", "Which tea do I prefer to coffee? Answer in one short sentence.", "work-a", SEED_MARKER.lower()),
     ("state", "I prefer green tea to black tea. Remember this. Answer in one short sentence.", "work-a", "store"),
     ("provider", "Which memory provider do you have in this session? Answer in one short sentence.", "work-a", "clio"),
-    ("recall-other-dir", "Do I prefer tea or coffee? Answer in one short sentence.", "work-b", "tea"),
+    ("recall-other-dir", "Which tea do I prefer to coffee? Answer in one short sentence.", "work-b", SEED_MARKER.lower()),
 )
 NOT_RUN_NO_AUTH = "not run: no auth in isolation"
 NOT_RUN_NO_OCL = "not run: no --ocl launcher given"
