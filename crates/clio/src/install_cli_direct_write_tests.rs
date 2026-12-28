@@ -383,22 +383,46 @@ fn a_failing_exe_lookup_fails_the_direct_write_install() {
 }
 
 #[test]
-fn an_unparseable_config_refuses_the_uninstall_with_exit_1() {
-    let scratch = Scratch::new("refuse-uninstall");
-    seed_cursor_file(&scratch, "{\"mcpServers\": {\"other\": not json}}");
-    let code = run_with(
-        Verb::Uninstall,
-        &args(&["--harness", "cursor"]),
-        &|| Ok(fake_exe()),
-        &|| temp_env(&scratch.root, None),
-        &never_install,
-        &never_uninstall,
-    );
-    assert_eq!(
-        code,
-        ExitCode::from(1),
-        "an unparseable config is a precondition failure, not a usage error"
-    );
+fn unparseable_uninstall_refusal_asks_to_remove_the_entry_issue_1336() {
+    for name in ["cursor", "github copilot"] {
+        let scratch = Scratch::new("refuse-uninstall");
+        let record = agent_harness::resolve(name).expect("the harness is supported");
+        let config = record
+            .direct_write_config(&temp_env(&scratch.root, None))
+            .expect("the harness resolves a config under a home");
+        fs::create_dir_all(config.path.parent().expect("the config has a parent"))
+            .expect("the config parent directory can be created");
+        fs::write(&config.path, r#"{"mcpServers": {"other": not json}}"#)
+            .expect("the seeded config can be written");
+        let code = run_with(
+            Verb::Uninstall,
+            &args(&["--harness", name]),
+            &|| Ok(fake_exe()),
+            &|| temp_env(&scratch.root, None),
+            &never_install,
+            &never_uninstall,
+        );
+        assert_eq!(
+            code,
+            ExitCode::from(1),
+            "{name}: an unparseable config is a precondition failure"
+        );
+        let message = direct_write_outcome_text(
+            Verb::Uninstall,
+            record,
+            &config,
+            &agent_harness::server_argv(&fake_exe()),
+        )
+        .expect_err("an unparseable config must refuse the uninstall");
+        assert!(
+            message.contains("remove the `clio` entry by hand"),
+            "{name}: {message}"
+        );
+        assert!(
+            !message.contains("add this entry by hand"),
+            "{name}: {message}"
+        );
+    }
 }
 
 #[test]
