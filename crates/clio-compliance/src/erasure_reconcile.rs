@@ -205,7 +205,7 @@ fn reconcile_pending(
         let outcome = if event.kind == ProtectedAction::PeerDenial.producer_id() {
             resume_peer_action(env, events, event)?
         } else {
-            resume_erasure_action(durable, events, env, resume, &action_id)?
+            resume_erasure_action(durable, events, env, resume, event)?
         };
         match outcome {
             ResumeOutcome::Settled => report.settled.push(action_id),
@@ -277,9 +277,8 @@ enum ResumeOutcome {
 /// acknowledged nor a recorded removal evidence with its proof keeps the
 /// action pending with no outcome, so an approved retention and an unknown
 /// disposition keep it pending too.
-/// A committed purge whose tombstones name another subject keeps the action
-/// pending before any settle or effect, because the purge evidence binds the
-/// resume to the subject it actually ran for.
+/// An intent or a committed purge that names another subject keeps the action
+/// pending before any settle or effect.
 /// When only the derived refresh remains, it runs first and the settle follows
 /// from the record's slots; a committed purge whose tombstones name the resumed
 /// subject settles the same completion without the key probe's evidence,
@@ -296,8 +295,9 @@ fn resume_erasure_action(
     events: &dyn LocalEventStore,
     env: &ErasureRetryEnv<'_>,
     resume: &dyn Fn(&SubjectRequestRecord) -> Option<ErasureResume>,
-    action_id: &str,
+    event: &LocalEventView,
 ) -> Result<ResumeOutcome, AmError> {
+    let action_id = event.action_id.as_str();
     let Some(request_id) = request_id_of(action_id) else {
         return settle_denied(events, action_id);
     };
@@ -343,15 +343,15 @@ fn resume_erasure_action(
     if !peers_settled(&record, &peer_rows) {
         return Ok(ResumeOutcome::Pending);
     }
-    if steps.names_another_subject() {
-        // The committed purge names another subject: this pass cannot see work
-        // for the subject it resumes, so settling would report a completion for
-        // someone else's effect, and running the effect would destroy a subject
-        // the committed evidence never touched. Keep the action pending; a
-        // resume naming the purged subject still settles it.
+    if steps.names_another_subject()
+        || steps.intent_names_another_subject(&event.scope, &record.scope, &args)
+    {
+        // Settling would report the effect of another subject, and running the
+        // effect would erase a subject this request never named. Keep the action
+        // pending; a resume for the first subject still settles it.
         return Ok(ResumeOutcome::Pending);
     }
-    // An earlier attempt of a whole-bank request can have erased another subject.
+    // Only the attempt that wrote the intent of a whole-bank request closes it.
     let one_subject = matches!(record.scope, RequestScope::Subject { .. });
     let run = || {
         let peers = env.peers;
