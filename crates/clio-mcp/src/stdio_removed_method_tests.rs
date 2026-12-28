@@ -4,8 +4,8 @@
 //! # Responsibility
 //!
 //! This module is responsible for the removed-method rule on the stdio
-//! transport: a legacy handshake frame is answered as an unknown method
-//! whether or not it carries the metadata the revision requires.
+//! transport: before `initialize`, a removed method without metadata is
+//! answered as an unknown method.
 //!
 //! ## Owns
 //! - The bare removed-method frame and its method-not-found answer
@@ -43,7 +43,7 @@ fn answer_one(frame: &Value) -> Value {
 
 #[test]
 fn a_bare_removed_method_is_a_method_not_found_answer() {
-    for method in ["initialize", "ping"] {
+    for method in ["ping", "logging/setLevel"] {
         let frame = json!({
             "jsonrpc": "2.0", "id": 1, "method": method,
             "params": { "protocolVersion": "2025-11-25" }

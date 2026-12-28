@@ -49,6 +49,7 @@ mod discovery_tools;
 mod erase_scope;
 mod event_stream;
 mod export_destination;
+mod handshake;
 pub mod http;
 pub mod http_auth;
 mod http_auth_throttle;
@@ -148,7 +149,8 @@ mod stateless_fixtures;
 ///
 /// Transport and tool rules come from this one revision, and it is the revision
 /// the server advertises on every transport. The stateless transport rules are
-/// this revision's rules; no earlier or later revision is served alongside it.
+/// this revision's rules. Over stdio only, a client that opens with
+/// `initialize` is also served (see `handshake`).
 pub const MCP_PROTOCOL_REVISION: &str = "2026-07-28";
 
 /// Tool names bound over MCP in this build (the write/mutate set).
