@@ -214,7 +214,9 @@ fn the_success_envelope_is_not_an_error_and_carries_the_page() {
     assert_eq!(result["isError"], json!(false));
     assert_eq!(result["structuredContent"], page);
     assert_eq!(result["content"][0]["type"], json!("text"));
-    assert_eq!(result["content"][0]["text"], json!("ok"));
+    let text = result["content"][0]["text"].as_str().expect("text");
+    let parsed: Value = serde_json::from_str(text).expect("text is JSON");
+    assert_eq!(parsed, result["structuredContent"]);
 }
 
 #[test]

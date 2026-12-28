@@ -4,8 +4,8 @@
 //! # Responsibility
 //!
 //! This module is responsible for the recorded `tools/call` session guard: one
-//! real stdio transcript pins the fixed result envelope, and a stored legacy
-//! transcript proves the guard can still tell the old envelope apart.
+//! real stdio transcript pins the result envelope, and a stored legacy
+//! transcript proves the guard can still tell the status-line envelope apart.
 //!
 //! ## Owns
 //! - The byte-for-byte replay of the recorded session through `stdio::serve`
@@ -32,21 +32,15 @@ const SESSION_BEFORE: &str = include_str!("../fixtures/tools_call_session_before
 
 const REGENERATE: &str = "regenerate with `cargo build --locked -p clio --bin clio` and `python3 -I \
 benchmarks/mcp_token_budget/capture_transcript.py --replay-session --binary target/debug/clio --out \
-crates/clio-mcp/tests/fixtures/tools_call_session.json`; write the legacy fixture by running \
-the same capture from a checkout of the parent commit to \
-`crates/clio-mcp/tests/fixtures/tools_call_session_before.json`";
+crates/clio-mcp/tests/fixtures/tools_call_session.json`";
 
-const BASE_COMMIT: &str = "ecab87064255b9312232b5cda61ee52e073319c8";
+const BASE_COMMIT: &str = "855fd7a6cf0f8f078fab78a0e960e4afb1554e20";
 
-const REGENERATE_BASE: &str = "regenerate with `git archive ecab87064255b9312232b5cda61ee52e073319c8 \
-| tar -x -C <scratch>`, `git init <scratch>`, `git -C <scratch> symbolic-ref HEAD \
-refs/heads/provenance`, write that commit to `<scratch>/.git/refs/heads/provenance`, \
-`touch` every `*.rs` under `<scratch>`, `CARGO_TARGET_DIR=$PWD/target cargo build -p clio --bin \
-clio` from `<scratch>`, then `python3 benchmarks/mcp_token_budget/capture_transcript.py \
---source-dir <scratch> --binary target/debug/clio --out \
-crates/clio-mcp/tests/fixtures/tools_call_session_before.json`; regenerate the current fixture \
-with `touch` on every `*.rs` under `crates/`, `cargo build --locked -p clio --bin clio` in the \
-working tree, and the same capture with `--replay-session` and without `--source-dir` to \
+const REGENERATE_BASE: &str = "regenerate the legacy fixture by building `clio` in a checkout of \
+`BASE_COMMIT` and running `python3 -I benchmarks/mcp_token_budget/capture_transcript.py \
+--replay-session --source-dir <checkout> --binary <checkout>/target/debug/clio --out \
+crates/clio-mcp/tests/fixtures/tools_call_session_before.json`; regenerate the current fixture the \
+same way from the working tree, without `--source-dir`, to \
 `crates/clio-mcp/tests/fixtures/tools_call_session.json`";
 
 /// The metadata block the served revision requires on every request.
@@ -116,8 +110,8 @@ fn recorded(fixture: &str, index: usize, field: &str) -> String {
 /// Count the decoded copies of the payload in one `tools/call` response line.
 ///
 /// A present `structuredContent` is one copy. A `content[0].text` that parses
-/// back to the same value is a second copy, which is what the old envelope
-/// produced. The fixed envelope leaves one copy.
+/// back to the same value is a second copy, which the envelope carries for a
+/// client that reads only the text block.
 fn payload_copies(line: &str) -> (usize, String) {
     let response: Value = serde_json::from_str(line)
         .unwrap_or_else(|err| panic!("response is not JSON ({err}): {REGENERATE}"));
@@ -171,46 +165,35 @@ fn recorded_session_replays_the_fixed_envelope() {
         recorded(SESSION, 1, "response"),
         "tools/call response drifted from the recorded session: {REGENERATE}"
     );
-    let (copies, text) = payload_copies(&lines[1]);
-    assert_eq!(
-        copies, 1,
-        "the payload is carried twice in one response: {REGENERATE}"
-    );
-    assert_eq!(
-        text, "ok",
-        "a schema-declaring success must report a short status line: {REGENERATE}"
-    );
-}
-
-#[test]
-fn legacy_session_holds_a_duplicated_payload() {
-    let (copies, _text) = payload_copies(&recorded(SESSION_BEFORE, 1, "response"));
+    let (copies, _text) = payload_copies(&lines[1]);
     assert_eq!(
         copies, 2,
-        "the stored legacy response no longer shows two payload copies, so this guard proves \
-         nothing: {REGENERATE}"
+        "the text block is not the serialized structuredContent: {REGENERATE}"
     );
 }
 
 #[test]
-fn legacy_base_result_is_the_current_payload_copied_twice() {
+fn legacy_session_holds_one_payload_copy() {
+    let (copies, text) = payload_copies(&recorded(SESSION_BEFORE, 1, "response"));
+    assert_eq!(
+        (copies, text.as_str()),
+        (1, "ok"),
+        "the stored legacy response no longer shows the status line, so this guard proves \
+         nothing: {REGENERATE_BASE}"
+    );
+}
+
+#[test]
+fn legacy_base_result_differs_only_in_the_text_block() {
     let after: Value = serde_json::from_str(&recorded(SESSION, 1, "response"))
         .unwrap_or_else(|err| panic!("current fixture is not JSON ({err}): {REGENERATE_BASE}"));
     let before: Value = serde_json::from_str(&recorded(SESSION_BEFORE, 1, "response"))
         .unwrap_or_else(|err| panic!("base fixture is not JSON ({err}): {REGENERATE_BASE}"));
-    let payload = after
-        .pointer("/result/structuredContent")
-        .unwrap_or_else(|| panic!("current response has no structuredContent: {REGENERATE_BASE}"))
-        .clone();
-    let text = payload.to_string();
-    let rebuilt = json!({
-        "content": [{"type": "text", "text": text}],
-        "isError": false,
-        "structuredContent": payload,
-    });
+    let mut rebuilt = after["result"].clone();
+    rebuilt["content"][0]["text"] = json!("ok");
     assert_eq!(
         rebuilt, before["result"],
-        "the base result is not the current payload copied into one text block: {REGENERATE_BASE}"
+        "the base result differs from the current one outside the text block: {REGENERATE_BASE}"
     );
 }
 
