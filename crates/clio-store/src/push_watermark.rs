@@ -9,10 +9,11 @@
 //! ## Owns
 //! - Encoding and decoding the token (body + checksum)
 //! - The same token without the entity id its body names
+//! - The token a cursor keeps in a store that records an erasure
 //!
 //! ## Does not own
 //! - The body's `(stamp, entity_id)` split (`sync_store_rows`)
-//! - Which cursor labels hold one, and when a cursor advances (`clio-sync`)
+//! - When a cursor advances (`clio-sync`)
 //! - The server's own `push` and `pull` cursors (`clio-sync`)
 //!
 //! ## Boundary
@@ -20,10 +21,17 @@
 //! Changes to the token text should normally require changes here. Changes to
 //! the change feeds should not.
 
+use crate::copy_owner::RECORDS_ERASURE;
 use crate::erase_hash::sha256_hex;
+use crate::late_copy::lock_unnamed_copies;
+use crate::migrate::IntoAmError;
 use crate::sync_store_rows::{WM_ENTITY_SEP, split_push_watermark};
 use base64::Engine;
 use clio_types::{AmError, ErrorCode};
+
+/// The cursor labels that hold a push watermark start with this. The kind of the feed
+/// follows.
+pub const PUSH_WATERMARK_LABEL: &str = "push_wm:";
 
 /// Opaque watermark token codec for the client-side push change feed.
 /// The watermark is a local timestamp, not a peer-issued cursor; clients own it.
@@ -78,6 +86,85 @@ pub(crate) fn without_entity(bank: &str, token: &str) -> Option<String> {
     let body = decode_watermark(bank, token).ok()?;
     let (stamp, entity) = split_push_watermark(&body);
     (!entity.is_empty()).then(|| encode_watermark(bank, &format!("{stamp}{WM_ENTITY_SEP}")))
+}
+
+/// A watermark that names the last row a push sent, which an erasure can have destroyed
+/// since.
+struct NamedRow {
+    /// Whether the store records an erasure and bank `$1` does not store the row `$2`.
+    lost: String,
+    entity: String,
+    stripped: String,
+}
+
+fn named_row(bank: &str, label: &str, token: &str) -> Option<NamedRow> {
+    let kind = label.strip_prefix(PUSH_WATERMARK_LABEL)?;
+    let stripped = without_entity(bank, token)?;
+    let body = decode_watermark(bank, token).ok()?;
+    let (table, id) = match kind {
+        "item" => ("items", "id"),
+        "assoc_edge" => ("assoc_edges", "id"),
+        "triple" => ("triples", "id"),
+        "persona_stable" => ("persona_stable_entries", "attr_key"),
+        "persona_preference" => ("persona_preferences", "attr_key"),
+        "belief" => ("beliefs", "id"),
+        "task" => ("task_records", "id"),
+        "failure" => ("failure_records", "id"),
+        _ => return None,
+    };
+    Some(NamedRow {
+        lost: format!(
+            "SELECT ({RECORDS_ERASURE}) AND NOT EXISTS
+               (SELECT 1 FROM {table} WHERE bank_id = $1 AND {id} = $2)"
+        ),
+        entity: split_push_watermark(&body).1.to_owned(),
+        stripped,
+    })
+}
+
+/// The token the cursor `label` of `bank` keeps: `token`, or its stamp alone when the row
+/// it names can be one an erasure destroyed. The stamp of a stored row stays with its id,
+/// so a page of rows that share a stamp is not sent twice.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn kept_token_sqlite(
+    tx: &rusqlite::Transaction<'_>,
+    bank: &str,
+    label: &str,
+    token: &str,
+) -> Result<String, AmError> {
+    if let Some(row) = named_row(bank, label, token)
+        && tx
+            .query_row(&row.lost, [bank, &row.entity], |found| found.get(0))
+            .am("watermark row read")?
+    {
+        return Ok(row.stripped);
+    }
+    Ok(token.to_owned())
+}
+
+/// The Postgres twin of [`kept_token_sqlite`]. An erasure waits for the transaction that
+/// stores the token, or this read finds its mark.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn kept_token_postgres(
+    tx: &mut postgres::Transaction<'_>,
+    bank: &str,
+    label: &str,
+    token: &str,
+) -> Result<String, AmError> {
+    if let Some(row) = named_row(bank, label, token) {
+        lock_unnamed_copies(tx)?;
+        let found = tx
+            .query_one(&row.lost, &[&bank, &row.entity])
+            .am("watermark row read")?;
+        if found.get(0) {
+            return Ok(row.stripped);
+        }
+    }
+    Ok(token.to_owned())
 }
 
 #[cfg(test)]

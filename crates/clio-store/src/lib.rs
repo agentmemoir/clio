@@ -180,7 +180,7 @@ mod postgres_triple_asserted;
 mod postgres_triple_read;
 mod postgres_window;
 mod push_watermark;
-pub use push_watermark::{decode_watermark, encode_watermark};
+pub use push_watermark::{PUSH_WATERMARK_LABEL, decode_watermark, encode_watermark};
 mod refused_push;
 pub use refused_push::{REFUSED_PUSH_MAX_BYTES, REFUSED_PUSH_MAX_ROWS, REFUSED_SYNC_PAYLOAD};
 mod restore_key_count;
@@ -379,6 +379,8 @@ pub use zeroize::Zeroizing;
 
 #[cfg(test)]
 mod conflict_id_fixtures;
+#[cfg(test)]
+mod content_writers_tests;
 #[cfg(test)]
 mod copy_owner_fixtures;
 #[cfg(test)]

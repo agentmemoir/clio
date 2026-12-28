@@ -168,6 +168,12 @@ fn purge_subject(
     // in a bank that has moved to a slot of its own: no key opens it from
     // now on.
     blank_postgres(&mut tx, &key.slot)?;
+    let persona_banks = persona_banks(spec, subject_banks);
+    // A persona write holds the lock of its bank to its commit, so the audit row it
+    // stores beside is one of the notes the next step finds.
+    for bank in &persona_banks {
+        lock_persona_erase(&mut tx, bank)?;
+    }
     purge_notes(&mut tx, &sync, spec.bank_id)?;
     if key.already_shredded {
         purge_lost_belief_notes(&mut tx, &sync.banks)?;
@@ -176,7 +182,7 @@ fn purge_subject(
     // Persona context is bank-scoped (persona rows carry no subject
     // attribution): purge it in the banks `persona_banks` names, in
     // their order. Each bank is serialized under its
-    // `persona-erase` advisory lock first, so a concurrent persona
+    // `persona-erase` advisory lock above, so a concurrent persona
     // write transaction for that bank commits (or fails closed on the
     // tombstone) before this erase purges it;
     // each purged bank then gets a bank-level persona erase tombstone
@@ -184,8 +190,7 @@ fn purge_subject(
     // resurrecting the purged context (persona rows cannot name the
     // erased subject).
     let mut persona_rows = 0usize;
-    for bank in &persona_banks(spec, subject_banks) {
-        lock_persona_erase(&mut tx, bank)?;
+    for bank in &persona_banks {
         let bank_rows = purge_persona_context(&mut tx, bank)?;
         // Tombstone only a bank whose purge destroyed persona content:
         // nothing purged leaves no purged context to resurrect, so the

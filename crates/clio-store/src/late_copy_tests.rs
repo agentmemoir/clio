@@ -211,7 +211,7 @@ fn postgres_an_unowned_letter_keeps_no_content_in_a_store_with_an_erasure() {
 }
 
 /// A session of its own that can write to the tables of `schema`.
-fn writer_of(schema: &ScopedSchema) -> postgres::Client {
+pub(super) fn writer_of(schema: &ScopedSchema) -> postgres::Client {
     let mut client = crate::pg_tls::connect(schema.url()).unwrap();
     crate::store_gate::mark_postgres(&mut client).unwrap();
     client

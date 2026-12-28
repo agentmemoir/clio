@@ -35,6 +35,7 @@ use crate::erase_sync_copies::{KIND_TRIPLE, dead_letter_subjects, unattributable
 use crate::migrate::IntoAmError;
 use crate::pg_advisory_keys::UNNAMED_COPY;
 use crate::postgres_subject_slot::{shred_marker_postgres, slot_in_use_postgres};
+use crate::refused_push::REFUSED_SYNC_PAYLOAD;
 use crate::subject_slot::{shred_marker_sqlite, slot_in_use_sqlite};
 use crate::sync_store::{SyncDeadLetterRow, SyncJournalRow};
 use clio_types::{AmError, subject_bank_key_slot};
@@ -208,15 +209,20 @@ impl<'a> LateCopy<'a> {
     }
 
     /// The statement that blanks the copy. A change that names no subject leaves the
-    /// content of a row that records an owner already.
+    /// content of a row that records an owner already. A refused push has no content,
+    /// so its row keeps the refusal.
     fn blank(&self, named_erased: bool) -> String {
         let keep_owned = if named_erased || self.owned {
             ""
         } else {
             " AND copy_owner IS NULL"
         };
+        let keep_refused = match self.table {
+            CopyTable::Journal => String::new(),
+            CopyTable::DeadLetter => format!(" AND envelope_json <> '{REFUSED_SYNC_PAYLOAD}'"),
+        };
         format!(
-            "{} WHERE bank_id = $1 AND sync_mutation_id = $2{keep_owned}",
+            "{} WHERE bank_id = $1 AND sync_mutation_id = $2{keep_owned}{keep_refused}",
             self.table.blank()
         )
     }
@@ -416,3 +422,7 @@ pub(crate) fn await_unnamed_copies(tx: &mut postgres::Transaction<'_>) -> Result
 #[cfg(test)]
 #[path = "late_copy_tests.rs"]
 mod late_copy_tests;
+
+#[cfg(test)]
+#[path = "late_copy_writers_tests.rs"]
+mod late_copy_writers_tests;

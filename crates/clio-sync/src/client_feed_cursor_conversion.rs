@@ -49,7 +49,7 @@ const LEGACY_SHARED_WM_LABEL: &str = "push_wm";
 
 /// Durable cursor label for one kind's push watermark.
 fn push_wm_label(kind: &str) -> String {
-    format!("push_wm:{kind}")
+    format!("{}{kind}", clio_store::PUSH_WATERMARK_LABEL)
 }
 
 /// Read one kind's canonical watermark body (`stamp` or `stamp\u{1f}entity`):

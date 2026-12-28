@@ -11,7 +11,7 @@
 //! - `copy_owner`: the owner of one opened change, per entity kind
 //! - `record_copy_owners`: opening the stored copies that name no owner and
 //!   recording it
-//! - Which opened change no one can attribute any more, so it keeps no content
+//! - Which opened change no one can attribute any more
 //! - `record_owners_before_erasure`: the same with every key this node holds,
 //!   read only when a copy needs one
 //!
@@ -45,73 +45,22 @@ use serde_json::Value;
 /// How many stored copies one pass reads and records in one transaction.
 pub(crate) const OWNER_BATCH: usize = 200;
 
-/// Whether a copy of `change` in `bank_id`, for which this node found `owner`,
-/// must keep no content: no one can attribute it any more, or it holds the erased
-/// name of a belief. A node that cannot open the change does not decide that.
+/// Whether this node opened `change`, found `owner` for it, and still cannot say whose
+/// content it is: a triple close without an owner, or a record that belongs to a subject
+/// and does not name it. No later apply can give a refused change an owner. A graph link
+/// does not count, because the items it names can still arrive.
 ///
-/// # Errors
-/// Storage failures.
-pub(crate) fn keeps_no_content(
-    sync: &dyn SyncStore,
-    bank_id: &str,
-    change: &SyncMutation,
-    owner: Option<&CopyOwner>,
-) -> Result<bool, AmError> {
-    let SyncContent::Plain(content) = &change.content else {
-        return Ok(false);
-    };
-    let kind = &change.entity_kind;
-    Ok(opened_keeps_none(sync, bank_id, kind, content, owner)?
-        || (bank_id != change.bank && erased_text_name(sync, &change.bank, content)?))
-}
-
-/// [`keeps_no_content`] for a refused `change`, which no later apply can give an
-/// owner. It also takes a change of a record that belongs to a subject and does not
-/// say to which one: every erasure of its bank blanks such a dead letter
-/// ([`owner_unknown`]), so one that arrives after an erasure keeps no content. The
-/// opened change and `envelope_json`, the form the row stores, are both judged: a later
-/// erasure or backup reads the stored form alone. A graph link stays, because the items
-/// it names can still arrive.
-///
-/// The check is store-wide on purpose: an erasure of any subject in any bank counts,
-/// not only one that covers `bank_id`. The store makes the same check in the
-/// transaction that writes the row or its owner.
-///
-/// # Errors
-/// Storage failures.
-pub(crate) fn unattributable_refusal(
-    sync: &dyn SyncStore,
-    bank_id: &str,
-    change: &SyncMutation,
-    owner: Option<&CopyOwner>,
-    envelope_json: &str,
-) -> Result<bool, AmError> {
-    if keeps_no_content(sync, bank_id, change, owner)? {
-        return Ok(true);
-    }
-    let names_no_one = matches!(change.content, SyncContent::Plain(_))
-        && change.entity_kind != ENTITY_KIND_ASSOC
-        && owner.is_some()
-        && (owner_unknown(owner, envelope_json)
-            || owner_unknown(
+/// The store decides over such a copy in the transaction that writes it, and judges the
+/// stored form of the change by itself.
+pub(crate) fn opened_unnamed(change: &SyncMutation, owner: Option<&CopyOwner>) -> bool {
+    opened_unowned(change, owner)
+        || (matches!(change.content, SyncContent::Plain(_))
+            && change.entity_kind != ENTITY_KIND_ASSOC
+            && owner.is_some()
+            && owner_unknown(
                 owner,
                 &serde_json::to_string(change).expect("serialize a change"),
-            ));
-    Ok(names_no_one && sync.records_erasure()?)
-}
-
-/// The rule of [`keeps_no_content`] for the opened `content` of a change. A
-/// triple close whose sender named no subject and that found no owner keeps none
-/// in a store that records an erasure: the erasure may be what removed the triple.
-fn opened_keeps_none(
-    sync: &dyn SyncStore,
-    bank_id: &str,
-    kind: &str,
-    content: &Value,
-    owner: Option<&CopyOwner>,
-) -> Result<bool, AmError> {
-    Ok((unowned_triple(kind, owner) && sync.records_erasure()?)
-        || erased_text_name(sync, bank_id, content)?)
+            ))
 }
 
 /// Whether this node opened `change` and found no owner for a kind that has one.
@@ -121,14 +70,6 @@ pub(crate) fn opened_unowned(change: &SyncMutation, owner: Option<&CopyOwner>) -
 
 fn unowned_triple(kind: &str, owner: Option<&CopyOwner>) -> bool {
     owner.is_none() && kind == ENTITY_KIND_TRIPLE
-}
-
-/// Whether a belief payload names a `belief:<proposition>` subject that
-/// `bank_id` erased. The owner of the copy is the keyed form alone, because the
-/// text form would put the proposition beside it.
-fn erased_text_name(sync: &dyn SyncStore, bank_id: &str, content: &Value) -> Result<bool, AmError> {
-    clio_store::generated_text_subject(content)
-        .map_or(Ok(false), |text| sync.subject_is_shredded(bank_id, text))
 }
 
 /// Who one change belongs to when `bank_id` keeps the copy, or `None` when this
@@ -313,15 +254,13 @@ pub(crate) fn record_copy_owners(
                     &row.entity_id,
                     &content,
                 )?;
-                let owned_by = owner.as_ref();
-                if opened_keeps_none(sync, &row.bank_id, &row.entity_kind, &content, owned_by)? {
-                    sync.blank_unowned_copy(
-                        CopyTable::Journal,
-                        &row.bank_id,
-                        &row.sync_mutation_id,
-                    )?;
+                if unowned_triple(&row.entity_kind, owner.as_ref()) && sync.records_erasure()? {
+                    let id = &row.sync_mutation_id;
+                    sync.blank_unowned_copy(CopyTable::Journal, &row.bank_id, id)?;
                 }
-                found.extend(owned(&row.bank_id, &row.sync_mutation_id, owner));
+                found.extend(
+                    owner.map(|owner| OwnedCopy::new(&row.bank_id, &row.sync_mutation_id, owner)),
+                );
             }
         }
         sync.record_copy_owners(CopyTable::Journal, &found)?;
@@ -334,22 +273,14 @@ pub(crate) fn record_copy_owners(
         let mut found = Vec::new();
         for row in &rows {
             let letter = serde_json::from_str::<SyncMutation>(&row.envelope_json);
-            let (owner, blank) = if let Ok(mut m) = letter {
-                match opened_content(&m, keys) {
-                    Some(content) => {
-                        m.content = SyncContent::Plain(content);
-                        let owner = copy_owner(sync, &row.bank_id, &m)?;
-                        let blank = unattributable_refusal(
-                            sync,
-                            &row.bank_id,
-                            &m,
-                            owner.as_ref(),
-                            &row.envelope_json,
-                        )?;
-                        (owner, blank)
-                    }
-                    None => (None, false),
-                }
+            let (owner, unnamed, emptied) = if let Ok(mut m) = letter {
+                let Some(content) = opened_content(&m, keys) else {
+                    continue;
+                };
+                m.content = SyncContent::Plain(content);
+                let owner = copy_owner(sync, &row.bank_id, &m)?;
+                let unnamed = opened_unnamed(&m, owner.as_ref());
+                (owner, unnamed, false)
             } else {
                 // It holds the whole journal row, so it keeps no content once
                 // that row keeps none.
@@ -357,16 +288,18 @@ pub(crate) fn record_copy_owners(
                 let emptied = journaled.as_ref().is_some_and(|journaled| {
                     journaled.content_sealed.as_deref() == Some(ERASED_SYNC_PAYLOAD)
                 });
-                (
-                    journaled.and_then(|journaled| journaled.copy_owner),
-                    emptied,
-                )
+                let owner = journaled.and_then(|journaled| journaled.copy_owner);
+                (owner, false, emptied)
             };
-            if blank {
-                let id = &row.sync_mutation_id;
+            let id = &row.sync_mutation_id;
+            if let Some(owner) = owner {
+                found.push(OwnedCopy {
+                    unnamed,
+                    ..OwnedCopy::new(&row.bank_id, id, owner)
+                });
+            } else if emptied || (unnamed && sync.records_erasure()?) {
                 sync.blank_unowned_copy(CopyTable::DeadLetter, &row.bank_id, id)?;
             }
-            found.extend(owned(&row.bank_id, &row.sync_mutation_id, owner));
         }
         sync.record_copy_owners(CopyTable::DeadLetter, &found)?;
     }
@@ -374,10 +307,6 @@ pub(crate) fn record_copy_owners(
         settle_text_names(sync, keys, kms, None)?;
     }
     Ok(())
-}
-
-fn owned(bank_id: &str, sync_mutation_id: &str, owner: Option<CopyOwner>) -> Option<OwnedCopy> {
-    Some(OwnedCopy::new(bank_id, sync_mutation_id, owner?))
 }
 
 /// The payload of one journal row, or `None` when this node does not open it.

@@ -174,6 +174,10 @@ impl PostgresStore {
         require_actor(actor)?;
         self.with_client(|client| {
             let mut tx = client.transaction().am("continuous observe begin")?;
+            // An erasure waits for a reason in flight, and finds it: it names no subject.
+            if reason.is_some() {
+                crate::late_copy::lock_unnamed_copies(&mut tx)?;
+            }
             // Per-key advisory lock serializes cold-start + RMW for concurrent clients.
             tx.execute(
                 "SELECT pg_advisory_xact_lock(hashtext($1 || ':' || $2))",
@@ -286,11 +290,7 @@ impl PostgresStore {
             // A reasoned observation is a correction (the telemetry
             // record carries operation `correct`); a plain observation stays
             // `continuous_observe`.
-            let operation = if reason.is_some() {
-                "correct"
-            } else {
-                "continuous_observe"
-            };
+            let operation = reason.map_or("continuous_observe", |_| "correct");
             tx.execute(
                 "INSERT INTO audit_events (
                     id, bank_id, operation, item_id, category, epistemic_kind,

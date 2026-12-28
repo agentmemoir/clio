@@ -166,16 +166,18 @@ pub(crate) fn cursor_set_pg(
 ) -> Result<(), AmError> {
     let now = crate::migrate::now_iso8601();
     store.with_client(|client| {
-        client
-            .execute(
-                "INSERT INTO sync_cursors (bank_id, peer_id, cursor_token, created_at, \
-                 updated_at) VALUES ($1, $2, $3, $4, $4) \
-                 ON CONFLICT (bank_id, peer_id) DO UPDATE SET \
-                 cursor_token = excluded.cursor_token, updated_at = excluded.updated_at",
-                &[&bank_id, &peer_label, &token, &now],
-            )
-            .am("sync cursor set")?;
-        Ok(())
+        let mut tx = client.transaction().am("sync cursor begin")?;
+        let token =
+            crate::push_watermark::kept_token_postgres(&mut tx, bank_id, peer_label, token)?;
+        tx.execute(
+            "INSERT INTO sync_cursors (bank_id, peer_id, cursor_token, created_at, \
+             updated_at) VALUES ($1, $2, $3, $4, $4) \
+             ON CONFLICT (bank_id, peer_id) DO UPDATE SET \
+             cursor_token = excluded.cursor_token, updated_at = excluded.updated_at",
+            &[&bank_id, &peer_label, &token, &now],
+        )
+        .am("sync cursor set")?;
+        tx.commit().am("sync cursor commit")
     })
 }
 
