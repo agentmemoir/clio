@@ -10,7 +10,7 @@ Clio refuses a store when a link or junction sits at the database file name or a
 
 Clio follows a link or junction in a directory above the store. It resolves those directories before it opens the store, so the store opens at the place the link points to.
 
-Clio also refuses a store whose resolved path runs through a folder-mounted volume. A mount point has the same name-surrogate tag as a junction, so Clio cannot tell the two apart. The open fails with a refusal that names a link or junction.
+Opening a store whose resolved path runs through a folder-mounted volume is refused or follows the mount.
 
 ## Workaround
 
