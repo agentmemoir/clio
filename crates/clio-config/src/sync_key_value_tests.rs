@@ -179,3 +179,9 @@ fn hex_of(key: &[u8; KEY_LEN]) -> String {
         out
     })
 }
+
+/// The type is the contract: a printed key clears itself when dropped.
+#[test]
+fn the_base64_form_is_cleared_when_dropped() {
+    let _: fn(&LoadedSyncKey) -> Zeroizing<String> = LoadedSyncKey::base64;
+}

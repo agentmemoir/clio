@@ -184,12 +184,13 @@ pub fn seal(plain: &str) -> Result<String, AmError> {
 /// Only a value carrying the `sealed:v1:` prefix opens. A value without it is
 /// refused: the caller above the envelope decides what a raw value means, so
 /// the opener can never be the step that lets plaintext through by accident.
-/// Legacy plaintext becomes sealed on the next save, not on the read.
+/// Legacy plaintext becomes sealed on the next save, not on the read. The
+/// opened text is cleared from memory when the caller drops it.
 ///
 /// # Errors
 /// The value is not sealed at all, or the envelope is malformed, was sealed
 /// under a different key, or has been altered since. The key cannot be loaded.
-pub fn open(stored: &str) -> Result<String, AmError> {
+pub fn open(stored: &str) -> Result<Zeroizing<String>, AmError> {
     if !is_sealed(stored) {
         // Refused before the key is touched: a raw value needs no key, and a
         // load here could create one for an input that can never open.
@@ -234,7 +235,7 @@ pub fn seal_with_key(plain: &str, key: &[u8; KEY_LEN]) -> Result<String, AmError
 /// # Errors
 /// The value is not sealed at all, the envelope is truncated, is not base64, or
 /// fails authentication. The message never repeats the stored text.
-pub fn open_with_key(stored: &str, key: &[u8; KEY_LEN]) -> Result<String, AmError> {
+pub fn open_with_key(stored: &str, key: &[u8; KEY_LEN]) -> Result<Zeroizing<String>, AmError> {
     let (body, nonce_len) = if let Some(body) = stored.strip_prefix(SEALED_PREFIX) {
         (body, NONCE_LEN)
     } else if let Some(body) = stored.strip_prefix(LEGACY_PREFIX) {
@@ -266,8 +267,11 @@ pub fn open_with_key(stored: &str, key: &[u8; KEY_LEN]) -> Result<String, AmErro
                  sealed under a different Clio encryption key",
         )
     })?;
-    String::from_utf8(plain)
-        .map_err(|_| cipher_failure("open a value whose plaintext is not valid UTF-8"))
+    String::from_utf8(plain).map(Zeroizing::new).map_err(|err| {
+        // The error owns the opened bytes, so they are cleared here too.
+        drop(Zeroizing::new(err.into_bytes()));
+        cipher_failure("open a value whose plaintext is not valid UTF-8")
+    })
 }
 
 /// One message shape for every envelope failure.
@@ -299,7 +303,9 @@ fn load_key() -> Result<Zeroizing<[u8; KEY_LEN]>, AmError> {
         return Ok(key.clone());
     }
     let loaded = load_or_create()?;
-    let key = Zeroizing::new(*loaded.expose());
+    // Copied buffer to buffer, so no plain array holds the key on the way.
+    let mut key = Zeroizing::new([0_u8; KEY_LEN]);
+    key.copy_from_slice(loaded.expose());
     *cached = Some(key.clone());
     Ok(key)
 }

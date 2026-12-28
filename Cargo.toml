@@ -66,7 +66,7 @@ x25519-dalek = "3"
 hkdf = "0.13"
 # Stretches the sync key out of its secret: a single fast SHA-256 pass lets a
 # low-entropy secret be brute-forced offline from stolen ciphertext.
-argon2 = "0.6"
+argon2 = { version = "0.6", features = ["zeroize"] }
 pgvector = { version = "0.4", features = ["postgres"] }
 postgres = "0.19"
 rand = "0.10"
@@ -107,7 +107,7 @@ dbus-secret-service-keyring-store = { version = "1", features = [
 # needs no code change.
 # `functions` registers the function the store gate triggers call.
 rusqlite = { version = "0.44.0", features = ["bundled", "fallible_uint", "functions"] }
-sha2 = "0.11"
+sha2 = { version = "0.11", features = ["zeroize"] }
 sqlite-vec = "0.1"
 zeroize = { version = "1", features = ["derive"] }
 zerocopy = "0.8"

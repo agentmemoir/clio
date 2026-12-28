@@ -234,8 +234,8 @@ fn the_aead_never_seals_under_the_sync_key_itself() {
     let key = crate::crypto::SyncCipherKey::from_secret(&role_secret);
     let seal_key = key.seal_key();
     assert_ne!(
-        seal_key,
-        key.key_bytes().to_vec(),
+        seal_key.as_slice(),
+        key.key_bytes(),
         "the sealing role derives its own key from the sync key"
     );
     assert_eq!(seal_key.len(), 32, "a full SHA-256 output");

@@ -390,3 +390,29 @@ fn an_existing_archive_directory_becomes_owner_only_on_append() {
         "the directory holds key material, so it is owner-only even though it already existed"
     );
 }
+
+/// The types are the contract: every copy of a held key clears itself when
+/// dropped, on the way into the archive and on the way out.
+#[test]
+fn copies_of_held_keys_are_cleared_when_dropped() {
+    type Get = fn(&str) -> Option<String>;
+    fn clears_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+    clears_on_drop::<ArchivedSyncKey>();
+    let _: fn(&str) -> Result<Zeroizing<String>, AmError> = opened_key;
+    let _: fn(&ArchivedSyncKey) -> Zeroizing<Vec<u8>> = archive_line;
+    let _: fn(&Get) -> Result<Vec<Zeroizing<String>>, AmError> = load_archive_base64::<Get>;
+    let _: fn(&Get) -> Result<Vec<Zeroizing<String>>, AmError> = load_all_base64::<Get>;
+    let _: fn(&Get) -> Result<Option<Zeroizing<String>>, AmError> =
+        crate::sync_key::load_base64::<Get>;
+    let _: fn(&Path) -> Result<Zeroizing<String>, AmError> = crate::sync_key::read_key_file_base64;
+}
+
+/// A line buffer that grew would leave an uncleared copy of the key behind.
+#[test]
+fn an_archive_line_holds_a_whole_record_without_growing() {
+    let line = archive_line(&ArchivedSyncKey {
+        key_b64: base64::engine::general_purpose::STANDARD.encode([7_u8; KEY_LEN]),
+        created_at: Some("2026-12-01T00:00:00.000000000Z".to_owned()),
+    });
+    assert_eq!(line.capacity(), 512, "the first allocation is the last");
+}

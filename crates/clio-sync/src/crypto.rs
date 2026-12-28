@@ -30,7 +30,7 @@
 //!
 //! Keep this module focused on the client-side sync encryption adapter.
 
-use argon2::Argon2;
+use argon2::{Argon2, Block};
 use base64::Engine;
 use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
@@ -96,42 +96,52 @@ impl SyncCipherKey {
     /// hex characters, because the first 32 are taken as the salt. It also
     /// panics if `Argon2::hash_password_into` returns an error. The crate
     /// documents six errors: `PwdTooLong`, `SaltTooShort`, `SaltTooLong`,
-    /// `OutputTooShort`, `OutputTooLong`, and `OutOfMemory`. The salt errors
+    /// `OutputTooShort`, `OutputTooLong`, and `MemoryTooLittle`. The salt errors
     /// need a salt outside 8 bytes to 4 GiB - 1, and the output errors an
     /// output outside 4 bytes to 4 GiB - 1; this call always passes a 16-byte
     /// salt and a 32-byte output, so those four cannot happen. `PwdTooLong`
-    /// needs a password above 4 GiB - 1 bytes, and `OutOfMemory` a failed
-    /// ~19 MiB working-buffer allocation; neither fits a profile secret or
-    /// normal memory conditions.
+    /// needs a password above 4 GiB - 1 bytes, which no profile secret is, and
+    /// `MemoryTooLittle` fewer working blocks than the parameters ask for,
+    /// which this call takes from those parameters.
     #[must_use]
     pub fn from_secret(secret: &str) -> Self {
         // The salt is derived deterministically instead of stored: both peers
         // hold only the secret string, so each must reach the same key and
         // identifier from it alone, with no wire-format change. It stays
         // unique per secret, and Argon2id's cost applies to every guess.
-        let salt_hex = clio_store::sha256_hex(secret.as_bytes(), Self::SALT_DOMAIN);
+        let salt_hex = Zeroizing::new(clio_store::sha256_hex(secret.as_bytes(), Self::SALT_DOMAIN));
         let salt_slice = salt_hex
             .get(..32)
             .expect("sha256_hex returns 64 lowercase hex characters, so the first 32 exist");
-        let salt = hex_to_bytes(salt_slice)
-            .expect("sha256_hex returns 64 lowercase hex characters, so the first 32 are hex");
-        let mut key = [0u8; 32];
-        // `Argon2::hash_password_into` documents these errors: `PwdTooLong`
+        let salt = Zeroizing::new(
+            hex_to_bytes(salt_slice)
+                .expect("sha256_hex returns 64 lowercase hex characters, so the first 32 are hex"),
+        );
+        // Derived in the allocation that keeps the key, so no copy is left on
+        // the stack.
+        let mut key = std::sync::Arc::new(Zeroizing::new([0u8; 32]));
+        let buffer = std::sync::Arc::get_mut(&mut key).expect("a new Arc has one owner");
+        // `Argon2::hash_password_into_with_memory` documents these errors: `PwdTooLong`
         // (password above 4 GiB - 1 bytes), `SaltTooShort` and `SaltTooLong`
         // (salt outside 8 bytes to 4 GiB - 1), `OutputTooShort` and
         // `OutputTooLong` (output outside 4 bytes to 4 GiB - 1), and
-        // `OutOfMemory` when the working-buffer allocation fails. The salt
+        // `MemoryTooLittle` when there are too few working blocks. The salt
         // here is always 16 bytes and the output always 32, both inside their
         // bounds, so the salt and output errors cannot happen. The password
-        // is a profile secret, not a multi-gibibyte string, and the ~19 MiB
-        // working buffer only fails to allocate under system-wide memory
-        // exhaustion, where the process dies on its next allocation anyway.
-        Argon2::default()
-            .hash_password_into(secret.as_bytes(), &salt, &mut key)
+        // is a profile secret, not a multi-gibibyte string, and the block
+        // count comes from the same parameters.
+        let argon2 = Argon2::default();
+        // Argon2 leaves its working blocks to the caller to clear.
+        let mut blocks = Zeroizing::new(vec![Block::default(); argon2.params().block_count()]);
+        argon2
+            .hash_password_into_with_memory(
+                secret.as_bytes(),
+                &salt,
+                buffer.as_mut_slice(),
+                blocks.as_mut_slice(),
+            )
             .expect("argon2 key derivation with default parameters");
-        Self {
-            key: std::sync::Arc::new(Zeroizing::new(key)),
-        }
+        Self { key }
     }
 
     /// The key bytes, for the role derivations that take this key as their
@@ -145,7 +155,7 @@ impl SyncCipherKey {
     /// than the sync key itself, so the content digest and the identifier
     /// handle — which use their own roles' subkeys — never share key material
     /// with the AEAD.
-    pub(crate) fn seal_key(&self) -> Vec<u8> {
+    pub(crate) fn seal_key(&self) -> Zeroizing<Vec<u8>> {
         crate::keyed_roles::role_subkey(self, crate::keyed_roles::ROLE_SEAL)
     }
 

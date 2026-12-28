@@ -321,10 +321,13 @@ fn keystore_key(raw: &Zeroizing<Vec<u8>>) -> Result<LoadedKey, AmError> {
 
 /// The only place a key is generated.
 ///
-/// `rand::random` is the same source the per-subject key code uses, so the
+/// `rand::fill` draws from the same source the per-subject key code uses, so the
 /// project has one random source rather than two.
 fn generate() -> Zeroizing<[u8; KEY_LEN]> {
-    Zeroizing::new(rand::random::<[u8; KEY_LEN]>())
+    // Filled in place, so no plain array holds the key on the way.
+    let mut key = Zeroizing::new([0_u8; KEY_LEN]);
+    rand::fill(key.as_mut_slice());
+    key
 }
 
 /// Read the encryption key file at `path`, or report that there is none yet.

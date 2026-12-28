@@ -185,7 +185,11 @@ fn a_refused_keygen_after_the_record_is_removed_leaves_the_key_readable() {
 
     let (code, exported, err) = run_key(&["key", "export"], &env, true);
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
-    assert_eq!(exported.trim(), key, "the stored key still reads back");
+    assert_eq!(
+        exported.trim(),
+        key.as_str(),
+        "the stored key still reads back"
+    );
 }
 
 #[test]
@@ -196,7 +200,7 @@ fn export_text_is_exactly_the_stored_key_and_a_newline() {
 
     let (code, out, err) = run_key(&["key", "export"], &env, true);
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
-    assert_eq!(out, format!("{stored}\n"));
+    assert_eq!(out, format!("{}\n", stored.as_str()));
     assert!(
         err.is_empty(),
         "export writes only the key to stdout: {err}"

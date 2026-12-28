@@ -240,3 +240,13 @@ fn readable_export_records_the_opt_in_event() {
         "the delivery intent records the readable opt-in: {events:?}",
     );
 }
+
+/// The types are the contract: the ephemeral secret, the shared secret and the
+/// key derived from them clear themselves when dropped.
+#[test]
+fn export_secrets_are_cleared_when_dropped() {
+    fn clears_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+    clears_on_drop::<x25519_dalek::EphemeralSecret>();
+    clears_on_drop::<x25519_dalek::SharedSecret>();
+    let _: fn(&[u8; 32], &[u8]) -> zeroize::Zeroizing<[u8; 32]> = super::derive_key;
+}

@@ -51,6 +51,7 @@ use crate::migrate::IntoAmError;
 use clio_types::{AmError, ErrorCode};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
 
 /// DEK length in bytes.
 pub(crate) const KEY_LEN: usize = 32;
@@ -69,7 +70,7 @@ pub(crate) struct PersistedSlot {
     /// DEK version for this subject.
     pub(crate) version: u32,
     /// Base64 key bytes, or `None` when the DEK was destroyed.
-    pub(crate) key_b64: Option<String>,
+    pub(crate) key_b64: Option<Zeroizing<String>>,
 }
 
 /// Where the store's rows live.
@@ -143,7 +144,7 @@ impl KmsDb {
                     Ok(PersistedSlot {
                         subject_id: subject_id.to_owned(),
                         version: row.get(0)?,
-                        key_b64: row.get(1)?,
+                        key_b64: row.get::<_, Option<String>>(1)?.map(Zeroizing::new),
                     })
                 },
             )
@@ -297,7 +298,7 @@ impl PersistedSlot {
     /// The stored envelope is malformed, is not sealed at all, or was sealed
     /// under a different Clio encryption key.
     fn into_plaintext(self) -> Result<Self, AmError> {
-        let Some(stored) = self.key_b64.as_deref() else {
+        let Some(stored) = &self.key_b64 else {
             return Ok(self);
         };
         Ok(Self {
@@ -375,17 +376,27 @@ pub(crate) fn count_subjects(conn: &Connection) -> Result<u64, AmError> {
 }
 
 /// Encode key bytes for storage.
-pub(crate) fn encode_key(bytes: &[u8; KEY_LEN]) -> String {
-    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
+pub(crate) fn encode_key(bytes: &[u8; KEY_LEN]) -> Zeroizing<String> {
+    Zeroizing::new(base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        bytes,
+    ))
 }
 
 /// Decode and length-check a stored key.
-pub(crate) fn decode_key(encoded: &str) -> Result<[u8; KEY_LEN], AmError> {
+pub(crate) fn decode_key(encoded: &str) -> Result<Zeroizing<[u8; KEY_LEN]>, AmError> {
     let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded)
+        .map(Zeroizing::new)
         .map_err(|_| AmError::new(ErrorCode::Internal, "invalid DEK encoding in store"))?;
-    bytes
-        .try_into()
-        .map_err(|_| AmError::new(ErrorCode::Internal, "invalid DEK length in store"))
+    if bytes.len() != KEY_LEN {
+        return Err(AmError::new(
+            ErrorCode::Internal,
+            "invalid DEK length in store",
+        ));
+    }
+    let mut key = Zeroizing::new([0_u8; KEY_LEN]);
+    key.copy_from_slice(&bytes);
+    Ok(key)
 }
 
 #[cfg(test)]

@@ -352,7 +352,7 @@ fn open_sealed(overlay: &mut Overlay, path: &Path) -> Result<(), AmError> {
         // At a path Clio does not seal, text that only looks like an envelope is
         // text a save wrote as plain: nothing is opened and the file is not
         // refused, so one such value cannot cost the whole overlay.
-        let opened = match secret_seal::open(stored) {
+        let mut opened = match secret_seal::open(stored) {
             Ok(opened) => opened,
             Err(_) if !secret_seal::is_sealed_path(&key) => continue,
             Err(err) => return Err(open_failure(&key, path, &err)),
@@ -364,7 +364,7 @@ fn open_sealed(overlay: &mut Overlay, path: &Path) -> Result<(), AmError> {
         if !secret_seal::must_seal(&key, &opened) {
             continue;
         }
-        overlay.insert(key, Value::String(opened));
+        overlay.insert(key, Value::String(std::mem::take(&mut *opened)));
     }
     Ok(())
 }

@@ -26,6 +26,7 @@
 
 use super::{AAD, KEY_LEN, SEALED_PREFIX, is_sealed, is_sealed_path, must_seal, open, seal};
 use clio_types::ErrorCode;
+use zeroize::Zeroizing;
 
 /// The key most tests seal under: one random value drawn once per process.
 static KEY: std::sync::LazyLock<[u8; KEY_LEN]> = std::sync::LazyLock::new(rand::random);
@@ -336,7 +337,7 @@ fn the_process_key_is_used_when_no_explicit_key_is_given() {
     let sealed = seal("sk-process-key-check").expect("seal with the process key");
     assert_eq!(
         open(&sealed),
-        Ok("sk-process-key-check".to_owned()),
+        Ok(Zeroizing::new("sk-process-key-check".to_owned())),
         "the same process key seals and opens"
     );
     test_key::clear_thread_key();
@@ -426,5 +427,13 @@ fn seal_under(key: &[u8; KEY_LEN], value: &str) -> String {
 }
 
 fn open_with(stored: &str) -> Result<String, clio_types::AmError> {
-    super::open_with_key(stored, &KEY)
+    super::open_with_key(stored, &KEY).map(|opened| opened.to_string())
+}
+
+/// The type is the contract: text that was opened clears itself when dropped.
+#[test]
+fn opened_text_is_cleared_when_dropped() {
+    let _: fn(&str) -> Result<Zeroizing<String>, clio_types::AmError> = super::open;
+    let _: fn(&str, &[u8; KEY_LEN]) -> Result<Zeroizing<String>, clio_types::AmError> =
+        super::open_with_key;
 }

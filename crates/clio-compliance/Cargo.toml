@@ -23,6 +23,7 @@ chacha20poly1305 = { workspace = true }
 hkdf = { workspace = true }
 x25519-dalek = { workspace = true }
 rustix = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 # Keeps a test process off the machine's own erasure journal.

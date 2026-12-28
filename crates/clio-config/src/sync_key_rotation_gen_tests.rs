@@ -203,7 +203,10 @@ fn the_archived_list_is_newest_first() {
 
     let list = load_archive_base64(&get).expect("load the archive");
 
-    assert_eq!(list, vec!["MIDDLE".to_owned(), "OLDEST".to_owned()]);
+    assert_eq!(
+        list,
+        ["MIDDLE", "OLDEST"].map(|key| Zeroizing::new(key.to_owned()))
+    );
 }
 
 #[test]
@@ -235,11 +238,11 @@ fn load_all_lists_the_current_key_then_the_archived_ones() {
 
     assert_eq!(list.len(), 3, "the current key and both archived ones");
     assert_ne!(
-        list[0], "OLDER",
+        *list[0], "OLDER",
         "the current key is first, so the client seals with it"
     );
-    assert_eq!(list[1], "NEWER");
-    assert_eq!(list[2], "OLDER");
+    assert_eq!(*list[1], "NEWER");
+    assert_eq!(*list[2], "OLDER");
 }
 
 #[test]
