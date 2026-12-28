@@ -14,8 +14,8 @@
 //!   whole total
 //! - `key_destination`, the key placement, its damaged-key-member refusal, and
 //!   its "nowhere to live" refusal
-//! - `removed_keys` and `removed_keys_text`, the keys the placement takes out of
-//!   the key store in place
+//! - `key_change_lines`, what the placement does to the keys of the key store in
+//!   place, as the plan and the dry run say it
 //!
 //! ## Does not own
 //! - The plan order and the per-backend plan (see `backup_restore_flow`)
@@ -33,7 +33,7 @@
 use crate::backup_cli::ResolvedTarget;
 use crate::backup_restore_exit::{self, RestoreFailure};
 use crate::cli_error::CliError;
-use clio_store::{KeyPlacement, SpaceCheck, SpaceFootprint};
+use clio_store::{KeyChanges, KeyPlacement, SpaceCheck, SpaceFootprint};
 use std::path::Path;
 
 /// Prove room for the restored payload, the archive's key member, and the
@@ -138,44 +138,44 @@ pub(crate) fn key_destination(
     }))
 }
 
-/// What the plan says about the keys of the key store in place that the archive
-/// does not hold, or `None` when it holds all of them.
-pub(crate) fn removed_keys_text(key: &KeyPlacement) -> Option<String> {
-    let (count, text) = removed_keys(key);
-    (count != Some(0)).then_some(text)
-}
-
-/// The keys of the key store in place that the archive does not hold, as a count
-/// and as the sentence that gives it. A key store that cannot be read does not
-/// stop the restore that replaces it, so there is then no count, and the sentence
-/// says that the keys were not counted.
-pub(crate) fn removed_keys(key: &KeyPlacement) -> (Option<usize>, String) {
-    let (count, mut text) = match clio_store::live_keys_not_in(&key.staged, &key.destination) {
-        Ok(count) => (
-            Some(count),
-            format!("keys in that key store that are not in the archive: {count}"),
-        ),
-        Err(error) => (
-            None,
-            format!(
-                "the keys in that key store that are not in the archive could not be counted: {}",
+/// What the restore does to the keys of the key store in place, as counts and as
+/// one line for each kind of key there is. A key store that cannot be read gives
+/// no counts, because the restore that replaces a damaged one goes on.
+pub(crate) fn key_change_lines(key: &KeyPlacement) -> (Option<KeyChanges>, Vec<String>) {
+    let changes = match clio_store::key_changes(&key.staged, &key.destination) {
+        Ok(changes) => changes,
+        Err(error) => {
+            let line = format!(
+                "the keys in that key store could not be counted: {}; a damaged key store is \
+                 replaced, and the keys that only it holds are lost",
                 error.message
-            ),
-        ),
+            );
+            return (None, vec![line]);
+        }
     };
-    if count != Some(0) {
-        text.push_str(
-            "; the restore removes them, and another database that uses that key store can \
-             then no longer read what they seal",
-        );
-    }
-    if count.is_some() {
-        text.push_str(
-            "; the count is by slot name and leaves out a key that the restore replaces under \
-             the same name",
-        );
-    }
-    (count, text)
+    let lines = [
+        (
+            changes.not_in_archive,
+            "keys in that key store that are not in the archive",
+            "the restore keeps them",
+        ),
+        (
+            changes.replaced,
+            "keys in that key store that the archive holds differently under the same name",
+            "the restore replaces them, and another database that uses that key store can then no \
+             longer read what they seal",
+        ),
+        (
+            changes.stay_destroyed,
+            "keys in the archive that are destroyed in that key store",
+            "they stay destroyed, and the restored store cannot read what they seal",
+        ),
+    ];
+    let lines = lines
+        .into_iter()
+        .filter(|(count, _, _)| *count > 0)
+        .map(|(count, keys, effect)| format!("{keys}: {count}; {effect}"));
+    (Some(changes), lines.collect())
 }
 
 /// The key placement, and its refusals, for a target with this key-store path.

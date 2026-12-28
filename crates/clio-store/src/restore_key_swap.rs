@@ -3,9 +3,10 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for replacing the key store with a staged key,
-//! with or without a database swap: the hold, the validation, the sidecar rule,
-//! the copy-then-swap fallback, and the outcome the caller reports.
+//! This module is responsible for placing a staged key store, with or without a
+//! database swap: the hold, the choice between a merge into the key store in
+//! place and a replacement, the validation, the sidecar rule, the copy-then-swap
+//! fallback, and the outcome the caller reports.
 //!
 //! ## Owns
 //! - `KeyStoreHold`, taken before a restore replaces anything, and the
@@ -15,29 +16,33 @@
 //!   beside its destination
 //!
 //! ## Does not own
+//! - The merge itself, and which key store in place can be kept (see
+//!   `restore_key_merge`)
 //! - The SQLite store swap that calls it (see `restore_swap`)
 //! - The lock file behind the hold (see `clio-config`'s `place_new`)
 //! - The archive the staged key came from (see `clio-backup`)
 //!
 //! ## Boundary
 //!
-//! Changes to how a key store is replaced should normally require changes here.
+//! Changes to how a key store is placed should normally require changes here.
 //! Changes to the store swap sequence should not.
 //!
-//! Keep this module focused on replacing one key store.
+//! Keep this module focused on placing one key store.
 
+use crate::restore_key_merge::KeyMerge;
 use crate::restore_swap::{KeyPlacement, refuse_not_a_key_store, remove_sidecars};
 use clio_types::AmError;
 use std::fs::File;
 use std::io::{Seek, SeekFrom};
 use std::path::Path;
 
-/// The outcome of a key-store swap: replaced, or the failure to report.
+/// The outcome of a key-store swap: placed, or the failure to report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeySwapReport {
-    /// Whether the key store was replaced.
+    /// Whether the archive's keys are in the key store, merged into the one in
+    /// place or as the whole file.
     pub replaced: bool,
-    /// What stopped the replacement, when one did.
+    /// What stopped the placement, when something did.
     pub failure: Option<String>,
 }
 
@@ -59,24 +64,51 @@ impl KeySwapReport {
 #[derive(Debug)]
 pub struct KeyStoreHold<'a> {
     key: &'a KeyPlacement,
+    /// The merge into the key store in place, or `None` when none can be kept.
+    merge: Option<KeyMerge>,
     _names: clio_config::auth_tokens_lock::ExclusiveHold,
 }
 
 impl<'a> KeyStoreHold<'a> {
-    /// Take the hold for `key`, waiting a bounded time for another run.
+    /// Take the hold for `key`, waiting a bounded time for another run, and
+    /// prepare the merge into the key store in place.
     ///
     /// # Errors
     /// The destination's directory does not exist, the lock file cannot be
-    /// opened or locked, or another run keeps the hold.
+    /// opened or locked, another run keeps the hold, or the key store in place
+    /// or the staged one cannot be read ([`KeyMerge::prepare`]).
     pub fn take(key: &'a KeyPlacement) -> Result<Self, AmError> {
         let names = clio_config::hold_directory_names(&key.destination)?;
-        Ok(Self { key, _names: names })
+        let merge = KeyMerge::prepare(&key.staged, &key.destination)?;
+        Ok(Self {
+            key,
+            merge,
+            _names: names,
+        })
     }
 
-    /// Replace the live key store with the staged one, under this hold.
+    /// Put the staged keys into the key store in place, or place the staged file
+    /// when there is none to keep, under this hold.
     #[must_use]
     pub fn place(&self) -> KeySwapReport {
-        place_staged_key(&self.key.staged, &self.key.destination)
+        let KeyPlacement {
+            staged,
+            destination,
+        } = self.key;
+        let Some(merge) = &self.merge else {
+            return place_staged_key(staged, destination);
+        };
+        let failure = merge.apply().err().map(|error| {
+            format!(
+                "the key store at {} was not changed: {}",
+                destination.display(),
+                error.message
+            )
+        });
+        KeySwapReport {
+            replaced: failure.is_none(),
+            failure,
+        }
     }
 }
 

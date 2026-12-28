@@ -9,9 +9,9 @@
 //! ## Owns
 //! - The key notice of the plan, with and without `--yes`, and of a dry run
 //! - What each database can read after the restore
-//! - What a copy of the shared file reads after its database's own restore
+//! - What the key store of one database reads after a restore to a new file
 //! - What an erasure through one database does to the archives of the other
-//! - Which copy an erasure reaches for a key that is not of one bank
+//! - Which key store an erasure reaches for a key that is not of one bank
 //!
 //! ## Does not own
 //! - The count (`clio-store`'s `restore_key_count`)
@@ -90,19 +90,16 @@ fn create(scratch: &Scratch, database: &ScopedSchema, keys: &Path) -> String {
         .to_owned()
 }
 
-/// Give each database its own copy of the key store at `shared`, then restore an
-/// archive of each over its copy.
+/// Give each database its own key store: archive it over the key store at
+/// `shared`, then restore the archive with a key store path that has no file.
 fn separate(scratch: &Scratch, databases: &[ScopedSchema; 2], shared: &Path) -> [PathBuf; 2] {
-    let copies = ["first.kms.db", "second.kms.db"].map(|name| scratch.join(name));
-    for copy in &copies {
-        std::fs::copy(shared, copy).expect("copy the key store");
-    }
-    for (database, keys) in databases.iter().zip(&copies) {
-        let id = create(scratch, database, keys);
+    let own = ["first.kms.db", "second.kms.db"].map(|name| scratch.join(name));
+    for (database, keys) in databases.iter().zip(&own) {
+        let id = create(scratch, database, shared);
         let (code, _, err) = backup(scratch, database, keys, &["restore", &id, "--yes"]);
         assert_eq!(code, ExitCode::SUCCESS, "{err}");
     }
-    copies
+    own
 }
 
 /// Erase the subject of the item `id` through one database.
@@ -127,27 +124,27 @@ fn erase(database: &ScopedSchema, keys: &Path, id: &str) {
 }
 
 #[test]
-fn a_copy_of_a_shared_key_store_keeps_one_databases_keys_after_its_own_restore() {
+fn a_restore_to_a_new_key_store_gives_it_the_keys_of_one_database() {
     let _guard = lock_pg_test();
     let databases = [(); 2].map(|()| ScopedSchema::new(&pg_base_url()));
-    let scratch = Scratch::new("restore-copied-keys");
+    let scratch = Scratch::new("restore-separated-keys");
     let shared = scratch.join("shared.kms.db");
     add(&databases[0], &shared, "first");
     add(&databases[1], &shared, "second");
-    let copies = separate(&scratch, &databases, &shared);
+    let own = separate(&scratch, &databases, &shared);
 
-    assert!(reads(&databases[0], &copies[0], "first"));
-    assert!(reads(&databases[1], &copies[1], "second"));
-    assert!(!reads(&databases[0], &copies[1], "first"));
-    assert!(!reads(&databases[1], &copies[0], "second"));
+    assert!(reads(&databases[0], &own[0], "first"));
+    assert!(reads(&databases[1], &own[1], "second"));
+    assert!(!reads(&databases[0], &own[1], "first"));
+    assert!(!reads(&databases[1], &own[0], "second"));
 }
 
 #[test]
-fn a_key_that_two_databases_record_is_erased_in_one_copy_at_a_time() {
+fn a_key_that_two_databases_record_is_erased_in_one_key_store_at_a_time() {
     let _serial = erase_journal_serial();
     let _guard = lock_pg_test();
     let databases = [(); 2].map(|()| ScopedSchema::new(&pg_base_url()));
-    let scratch = Scratch::new("restore-copied-then-erased");
+    let scratch = Scratch::new("restore-separated-then-erased");
     let shared = scratch.join("shared.kms.db");
     // The same bank and subject in both databases, one that no earlier run of
     // this test erased.
@@ -161,22 +158,22 @@ fn a_key_that_two_databases_record_is_erased_in_one_copy_at_a_time() {
     LocalDevKms::open_persistent(&shared)
         .and_then(|kms| kms.ensure_dek(&slot))
         .expect("a shared subject key");
-    let copies = separate(&scratch, &databases, &shared);
-    let (other, keys) = (&databases[1], &copies[1]);
-    let destroyed = |copy: &Path| {
-        let kms = LocalDevKms::open_persistent(copy).expect("open the copy");
+    let own = separate(&scratch, &databases, &shared);
+    let (other, keys) = (&databases[1], &own[1]);
+    let destroyed = |keys: &Path| {
+        let kms = LocalDevKms::open_persistent(keys).expect("open the key store");
         kms.dek_destroyed(&slot).expect("read the key")
     };
-    assert!(!destroyed(&copies[0]) && !destroyed(keys));
-    // An erasure reaches it in one copy, also through a database that holds
+    assert!(!destroyed(&own[0]) && !destroyed(keys));
+    // An erasure reaches it in one key store, also through a database that holds
     // nothing of the subject.
     erase(other, keys, older);
     assert!(destroyed(keys));
-    assert!(!destroyed(&copies[0]));
+    assert!(!destroyed(&own[0]));
     let restore = |archive: &str| backup(&scratch, other, keys, &["restore", archive, "--yes"]);
     let before = create(&scratch, other, keys);
 
-    erase(&databases[0], &copies[0], id);
+    erase(&databases[0], &own[0], id);
 
     assert!(reads(other, keys, id));
     for archive in [before.clone(), create(&scratch, other, keys)] {
@@ -196,7 +193,7 @@ fn a_key_that_two_databases_record_is_erased_in_one_copy_at_a_time() {
 }
 
 #[test]
-fn a_restore_names_the_keys_it_removes_from_a_shared_key_store() {
+fn a_restore_counts_and_keeps_the_keys_that_only_another_database_uses() {
     let _guard = lock_pg_test();
     let [restored, other] = [(); 2].map(|()| ScopedSchema::new(&pg_base_url()));
     let scratch = Scratch::new("restore-shared-keys");
@@ -212,10 +209,7 @@ fn a_restore_names_the_keys_it_removes_from_a_shared_key_store() {
     for id in ["other-1", "other-2"] {
         add(&other, &keys, id);
     }
-    let notice = "keys in that key store that are not in the archive: 2; the restore removes them, \
-                  and another database that uses that key store can then no longer read what they \
-                  seal; the count is by slot name and leaves out a key that the restore replaces \
-                  under the same name";
+    let notice = "keys in that key store that are not in the archive: 2; the restore keeps them";
 
     let (code, planned, err) = run(&["restore", id, "--dry-run"]);
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
@@ -241,6 +235,6 @@ fn a_restore_names_the_keys_it_removes_from_a_shared_key_store() {
     assert!(err.contains(notice), "{err}");
     assert!(reads(&restored, &keys, "archived"));
     for id in ["other-1", "other-2"] {
-        assert!(!reads(&other, &keys, id), "{id}");
+        assert!(reads(&other, &keys, id), "{id}");
     }
 }

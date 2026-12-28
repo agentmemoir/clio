@@ -192,20 +192,17 @@ pub(crate) fn prompt_text(
     snapshot_id: &str,
     target: &str,
     pre_restore: &PreRestore,
-    key_replaced: bool,
+    with_keys: bool,
 ) -> String {
     let mut clauses = vec!["the current store is replaced, not merged".to_owned()];
-    if key_replaced {
-        clauses.push("the archive's key store replaces the live one".to_owned());
+    if with_keys {
+        clauses.push(
+            "the archive's keys go into the live key store, which keeps the keys that only it holds"
+                .to_owned(),
+        );
     }
     clauses.push(match pre_restore.reason {
         Some(_) => "no pre-restore snapshot will be taken, so there is no way back".to_owned(),
-        None if key_replaced => {
-            "a pre-restore snapshot is taken first and is the way back for this \
-                                 database, but it does not hold a key of one bank and subject that \
-                                 only another database uses"
-                .to_owned()
-        }
         None => "a pre-restore snapshot is taken first and is the way back".to_owned(),
     });
     format!(

@@ -4,14 +4,14 @@
 //! # Responsibility
 //!
 //! This module is responsible for the SQLite swap: replacing one live store
-//! file with a staged, verified payload and, when the archive carries one, the
-//! live key store with the archive's key member.
+//! file with a staged, verified payload and, when the archive carries one,
+//! placing the archive's key member.
 //!
 //! ## Owns
 //! - `SwapRequest` / `KeyPlacement` / `SwapReport` and the fixed stage order
 //! - The sidecar rule: every connection closed, sidecars removed, then the
 //!   rename, then the directory fsync — for the store and for the key store
-//! - The key replacement and the partial-restore report
+//! - The partial-restore report
 //!
 //! ## Does not own
 //! - Producing or extracting the staged payload (see `clio-backup` and
@@ -41,8 +41,8 @@
 //! count refuses this process's own — a hold the lock cannot be taken past
 //! (see `store_lock`).
 //!
-//! The key store gets the same treatment: it is a SQLite database with its own
-//! journal, so its sidecars go before it is renamed over, not after.
+//! A key store that is renamed over gets the same treatment: it is a SQLite
+//! database with its own journal, so its sidecars go before the rename, not after.
 //!
 //! One direction of that ordering does cost something, and it is the only one:
 //! a crash *between* removing the sidecars and the rename leaves the old store
@@ -63,7 +63,7 @@ use std::path::{Path, PathBuf};
 pub struct KeyPlacement {
     /// The staged key member; must sit in the target's directory.
     pub staged: PathBuf,
-    /// The live key store the staged file replaces.
+    /// The live key store the staged keys go into.
     pub destination: PathBuf,
 }
 
@@ -88,7 +88,7 @@ pub struct SwapReport {
     pub sidecars_removed: Vec<PathBuf>,
     /// Whether the target's directory was fsynced after the rename.
     pub directory_synced: bool,
-    /// Whether the key store was replaced.
+    /// Whether the archive's keys are in the key store.
     pub key_replaced: bool,
     /// The step that failed after the database was replaced, when one did. The
     /// store names it so the report says which step, rather than the caller
@@ -107,7 +107,7 @@ pub struct SwapReport {
 
 impl SwapReport {
     /// Whether the database was replaced but the run did not fully complete:
-    /// the key store was not replaced, or the replaced store could not be
+    /// the archive's keys were not placed, or the replaced store could not be
     /// measured afterwards.
     #[must_use]
     pub fn is_partial(&self) -> bool {
@@ -124,7 +124,7 @@ impl SwapReport {
     }
 }
 
-/// The step name reported when the key store was not replaced.
+/// The step name reported when the archive's keys were not placed.
 pub const FAILED_STEP_KEY: &str = "key-store swap";
 
 /// The step name reported when the replaced store could not be measured.
@@ -154,7 +154,7 @@ enum FaultPoint {
 /// The staged payload is not beside the target, another process holds the
 /// store's lock, this process still holds an open handle on a file being
 /// replaced, the staged payload is not a valid database, the hold on the key
-/// store's directory cannot be taken, a sidecar cannot be removed, or the
+/// store cannot be taken, a sidecar cannot be removed, or the
 /// rename fails. Nothing is replaced on any of those paths.
 ///
 /// A failure *after* the rename is reported through [`SwapReport::failed_step`]
@@ -414,9 +414,9 @@ fn canonical_parent(path: &Path) -> Result<PathBuf, AmError> {
     Ok(std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf()))
 }
 
-/// Replace the live key store with the staged one, reporting a failure instead
-/// of returning it: the database swap has already happened, so the outcome is
-/// a partial restore that the caller must report, never a plain error.
+/// Place the staged keys, reporting a failure instead of returning it: the
+/// database swap has already happened, so the outcome is a partial restore that
+/// the caller must report, never a plain error.
 fn replace_key(key: Option<&KeyStoreHold>) -> (bool, Option<String>) {
     let Some(key) = key else {
         return (false, None);

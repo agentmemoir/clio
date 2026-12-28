@@ -165,8 +165,8 @@ fn backup_restore_matches_the_registered_usage_and_parser() {
         "usage: clio backup restore ID | clio backup restore --latest [--yes] [--no-input] \
          [--no-pre-backup] [--allow-missing-keys] [--dry-run] [--output json|text]\n       \
          replaces the selected store with the archive's, never a merge: the archive's database \
-         and key store overwrite the live ones, a SQLite restore swaps the archived database \
-         file in, and a Postgres restore replaces every row of the target in one transaction, \
+         overwrites the live one, the archive's keys go into the live key store, which keeps \
+         the keys that only it holds, a SQLite restore swaps the archived database file in, and a Postgres restore replaces every row of the target in one transaction, \
          so a failure halfway leaves the target untouched. A pre-restore snapshot of the \
          current store is taken first by default; --no-pre-backup skips it and says so. The \
          swap of a SQLite store clears the target's write-ahead log before it renames the new \
