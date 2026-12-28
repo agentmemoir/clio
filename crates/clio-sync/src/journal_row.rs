@@ -5,8 +5,8 @@
 //!
 //! This module is responsible for building the durable sync journal row from
 //! a mutation envelope: content sealing under the local node's DEKs (server
-//! role) or verbatim client ciphertext, and no content at all for a change no
-//! one can attribute.
+//! role) or verbatim client ciphertext. The store decides in its append whether the
+//! row keeps the content.
 //!
 //! ## Owns
 //! - `SyncJournalRow` construction from a wire mutation
@@ -24,9 +24,9 @@
 
 use crate::apply::ApplyEngine;
 use crate::clock::now_utc;
-use crate::copy_owner::keeps_no_content;
+use crate::copy_owner::opened_unowned;
 use crate::protocol::{SyncContent, SyncMutation};
-use clio_store::{CiphertextEnvelope, DekProvider, SyncJournalRow};
+use clio_store::{CiphertextEnvelope, DekProvider, JournalAppendOutcome, SyncJournalRow};
 use clio_types::{AmError, ErrorCode};
 
 /// The journal row that relays `m`. `opened` is the same change as this node
@@ -40,9 +40,7 @@ pub fn journal_row(
     m: &SyncMutation,
 ) -> Result<SyncJournalRow, AmError> {
     let copy_owner = crate::copy_owner::copy_owner(engine.sync, &opened.bank, opened)?;
-    let erased = keeps_no_content(engine.sync, &opened.bank, opened, copy_owner.as_ref())?;
     let content_sealed = match (&m.content, engine.kms) {
-        _ if erased => Some(clio_store::ERASED_SYNC_PAYLOAD.to_owned()),
         (SyncContent::Plain(v), Some(kms)) => {
             let slot = clio_store::journal_seal_slot(kms, engine.sync, &m.bank, v)?;
             let bytes = serde_json::to_vec(v).expect("serialize journal content");
@@ -68,7 +66,7 @@ pub fn journal_row(
         device_id: m.device_id.clone(),
         content_hash: m.content_hash.clone(),
         content_sealed,
-        client_encrypted: !erased && matches!(m.content, SyncContent::Cipher(_)),
+        client_encrypted: matches!(m.content, SyncContent::Cipher(_)),
         admission_receipt: m
             .admission_receipt
             .as_ref()
@@ -76,6 +74,24 @@ pub fn journal_row(
         created_at: now_utc(),
         copy_owner,
     })
+}
+
+/// Journal `m`, which this node read as `opened`. The store decides in the transaction
+/// that appends the row whether it keeps content.
+///
+/// # Errors
+/// As [`journal_row`], and storage failures.
+pub(crate) fn append_journal(
+    engine: &ApplyEngine<'_>,
+    opened: &SyncMutation,
+    m: &SyncMutation,
+) -> Result<JournalAppendOutcome, AmError> {
+    let row = journal_row(engine, opened, m)?;
+    if opened_unowned(opened, row.copy_owner.as_ref()) {
+        engine.sync.journal_append_unnamed(&row)
+    } else {
+        engine.sync.journal_append(&row)
+    }
 }
 
 /// Open one server-sealed journal row back into its logical content bytes.

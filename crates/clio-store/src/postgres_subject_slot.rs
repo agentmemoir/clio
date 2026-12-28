@@ -264,10 +264,21 @@ pub(crate) fn subject_is_shredded_postgres_tx(
     bank_id: &str,
     subject_id: &str,
 ) -> Result<bool, AmError> {
-    if let Some((_, shredded)) = own_row(tx, bank_id, subject_id)? {
-        return Ok(shredded);
+    Ok(shred_marker_postgres(tx, bank_id, subject_id)?.unwrap_or(false))
+}
+
+/// The erased marker of the row that decides for the pair, or `None` when neither the
+/// pair nor the subject has one. It takes the write lock of the subject, and locks the
+/// rows it reads until the caller commits.
+pub(crate) fn shred_marker_postgres(
+    tx: &mut Transaction<'_>,
+    bank_id: &str,
+    subject_id: &str,
+) -> Result<Option<bool>, AmError> {
+    match own_row(tx, bank_id, subject_id)? {
+        Some((_, shredded)) => Ok(Some(shredded)),
+        None => shared_row(tx, subject_id),
     }
-    Ok(shared_row(tx, subject_id)?.unwrap_or(false))
 }
 
 /// The erased marker of the locked `subject_keys` row, when there is one.

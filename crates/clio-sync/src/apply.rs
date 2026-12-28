@@ -42,7 +42,7 @@ use crate::apply_records;
 use crate::clock::now_utc;
 use crate::denial::DenialProof;
 use crate::denial_guard::CarrierAuthority;
-use crate::journal_row::journal_row as build_journal_row;
+use crate::journal_row::append_journal;
 use crate::protocol::{
     ENTITY_KIND_BELIEF, ENTITY_KIND_FAILURE, ENTITY_KIND_ITEM, ENTITY_KIND_PERSONA,
     ENTITY_KIND_TASK, ENTITY_KIND_TRIPLE, OP_DISCARD, OP_INVALIDATE, OP_PRUNE, OP_REINFORCE,
@@ -349,9 +349,7 @@ fn guarded(
         }
     };
     if outcome == ApplyOutcome::Applied {
-        let appended = engine
-            .sync
-            .journal_append(&build_journal_row(engine, m, journal_as)?)?;
+        let appended = append_journal(engine, m, journal_as)?;
         // The journal append is the only atomic dedupe in the path (a
         // per-bank unique key inside one transaction). A concurrent apply of
         // the same mutation id can pass every check above before either of

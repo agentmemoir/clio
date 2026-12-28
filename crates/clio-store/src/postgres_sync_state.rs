@@ -28,7 +28,7 @@
 
 use crate::bank_slot::subject_key_destroyed;
 use crate::copy_owner::{REOPENED_OWNER, REOPENED_TEXT, encoded};
-use crate::late_copy::LateCopy;
+use crate::late_copy::{LateCopy, lock_copies, lock_unnamed_copies, recheck_postgres};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::postgres_sync_rows::{limit_i64, read_conflict_row, read_dlq_row, read_journal_row};
@@ -166,16 +166,18 @@ pub(crate) fn cursor_set_pg(
 ) -> Result<(), AmError> {
     let now = crate::migrate::now_iso8601();
     store.with_client(|client| {
-        client
-            .execute(
-                "INSERT INTO sync_cursors (bank_id, peer_id, cursor_token, created_at, \
-                 updated_at) VALUES ($1, $2, $3, $4, $4) \
-                 ON CONFLICT (bank_id, peer_id) DO UPDATE SET \
-                 cursor_token = excluded.cursor_token, updated_at = excluded.updated_at",
-                &[&bank_id, &peer_label, &token, &now],
-            )
-            .am("sync cursor set")?;
-        Ok(())
+        let mut tx = client.transaction().am("sync cursor begin")?;
+        let token =
+            crate::push_watermark::kept_token_postgres(&mut tx, bank_id, peer_label, token)?;
+        tx.execute(
+            "INSERT INTO sync_cursors (bank_id, peer_id, cursor_token, created_at, \
+             updated_at) VALUES ($1, $2, $3, $4, $4) \
+             ON CONFLICT (bank_id, peer_id) DO UPDATE SET \
+             cursor_token = excluded.cursor_token, updated_at = excluded.updated_at",
+            &[&bank_id, &peer_label, &token, &now],
+        )
+        .am("sync cursor set")?;
+        tx.commit().am("sync cursor commit")
     })
 }
 
@@ -185,28 +187,30 @@ pub(crate) fn conflict_insert_pg(
     row: &SyncConflictRow,
 ) -> Result<(), AmError> {
     store.with_client(|client| {
-        client
-            .execute(
-                "INSERT INTO sync_conflicts (bank_id, entity_kind, entity_id, \
+        let mut tx = client.transaction().am("sync conflict begin")?;
+        lock_unnamed_copies(&mut tx)?;
+        tx.execute(
+            "INSERT INTO sync_conflicts (bank_id, entity_kind, entity_id, \
                  winner_mutation_id, loser_mutation_id, winner_transaction_time, \
                  loser_transaction_time, winner_device_id, loser_device_id, created_at) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
                  ON CONFLICT (bank_id, loser_mutation_id) DO NOTHING",
-                &[
-                    &row.bank_id,
-                    &row.entity_kind,
-                    &row.entity_id,
-                    &row.winner_mutation_id,
-                    &row.loser_mutation_id,
-                    &row.winner_transaction_time,
-                    &row.loser_transaction_time,
-                    &row.winner_device_id,
-                    &row.loser_device_id,
-                    &row.created_at,
-                ],
-            )
-            .am("sync conflict insert")?;
-        Ok(())
+            &[
+                &row.bank_id,
+                &row.entity_kind,
+                &row.entity_id,
+                &row.winner_mutation_id,
+                &row.loser_mutation_id,
+                &row.winner_transaction_time,
+                &row.loser_transaction_time,
+                &row.winner_device_id,
+                &row.loser_device_id,
+                &row.created_at,
+            ],
+        )
+        .am("sync conflict insert")?;
+        crate::late_conflict::recheck_conflict_postgres(&mut tx, row)?;
+        tx.commit().am("sync conflict commit")
     })
 }
 
@@ -252,14 +256,16 @@ pub(crate) fn conflict_count_pg(store: &PostgresStore, bank_id: &str) -> Result<
 pub(crate) fn dead_letter_open_pg(
     store: &PostgresStore,
     row: &SyncDeadLetterRow,
-    copy: &LateCopy<'_>,
+    unnamed: bool,
 ) -> Result<(), AmError> {
     let now = crate::migrate::now_iso8601();
+    let kms = store.kms().as_ref();
+    let copy = [LateCopy::letter(row, unnamed, kms)?];
     store.with_client(|client| {
         let mut tx = client.transaction().am("sync dlq begin")?;
         // An erasure locks its subject before it blanks the row a reopen updates,
         // so the subject comes first here too.
-        crate::late_copy::lock_letter_postgres(&mut tx, copy)?;
+        lock_copies(&mut tx, &copy)?;
         tx.execute(
             &format!(
                 "INSERT INTO sync_dead_letter (sync_mutation_id, bank_id, reason_code, \
@@ -284,11 +290,11 @@ pub(crate) fn dead_letter_open_pg(
                 &row.last_error,
                 &now,
                 &crate::ERASED_SYNC_PAYLOAD,
-                &encoded(row.copy_owner.as_ref(), store.kms().as_ref())?,
+                &encoded(row.copy_owner.as_ref(), kms)?,
             ],
         )
         .am("sync dlq open")?;
-        crate::late_copy::recheck_postgres(&mut tx, store.kms().as_ref(), copy)?;
+        recheck_postgres(&mut tx, kms, &copy[0])?;
         tx.commit().am("sync dlq commit")
     })
 }

@@ -27,7 +27,7 @@
 
 use crate::bank_slot::subject_key_destroyed;
 use crate::copy_owner::{REOPENED_OWNER, REOPENED_TEXT, encoded};
-use crate::late_copy::LateCopy;
+use crate::late_copy::{LateCopy, recheck_sqlite};
 use crate::migrate::{IntoAmError, now_iso8601};
 use crate::sqlite::SqliteStore;
 use crate::sqlite_sync_rows::{read_conflict_row, read_dlq_row, read_journal_row};
@@ -161,7 +161,9 @@ pub(crate) fn cursor_set_sqlite(
 ) -> Result<(), AmError> {
     let now = now_iso8601();
     store.with_conn(|conn| {
-        conn.execute(
+        let tx = crate::subject_slot::begin_subject_write(conn, "sync cursor begin")?;
+        let token = crate::push_watermark::kept_token_sqlite(&tx, bank_id, peer_label, token)?;
+        tx.execute(
             "INSERT INTO sync_cursors (bank_id, peer_id, cursor_token, created_at, updated_at) \
              VALUES (?1, ?2, ?3, ?4, ?4) \
              ON CONFLICT (bank_id, peer_id) DO UPDATE SET \
@@ -169,7 +171,7 @@ pub(crate) fn cursor_set_sqlite(
             params![bank_id, peer_label, token, now],
         )
         .am("sync cursor set")?;
-        Ok(())
+        tx.commit().am("sync cursor commit")
     })
 }
 
@@ -179,7 +181,8 @@ pub(crate) fn conflict_insert_sqlite(
     row: &SyncConflictRow,
 ) -> Result<(), AmError> {
     store.with_conn(|conn| {
-        conn.execute(
+        let tx = crate::subject_slot::begin_subject_write(conn, "sync conflict begin")?;
+        tx.execute(
             "INSERT OR IGNORE INTO sync_conflicts (bank_id, entity_kind, entity_id, \
              winner_mutation_id, loser_mutation_id, winner_transaction_time, \
              loser_transaction_time, winner_device_id, loser_device_id, created_at) \
@@ -198,7 +201,8 @@ pub(crate) fn conflict_insert_sqlite(
             ],
         )
         .am("sync conflict insert")?;
-        Ok(())
+        crate::late_conflict::recheck_conflict_sqlite(&tx, row)?;
+        tx.commit().am("sync conflict commit")
     })
 }
 
@@ -245,9 +249,10 @@ pub(crate) fn conflict_count_sqlite(store: &SqliteStore, bank_id: &str) -> Resul
 pub(crate) fn dead_letter_open_sqlite(
     store: &SqliteStore,
     row: &SyncDeadLetterRow,
-    copy: &LateCopy<'_>,
+    unnamed: bool,
 ) -> Result<(), AmError> {
     let now = now_iso8601();
+    let kms = store.kms().as_ref();
     store.with_conn(|conn| {
         let tx = crate::subject_slot::begin_subject_write(conn, "sync dlq begin")?;
         let first_seen: String = tx
@@ -285,11 +290,11 @@ pub(crate) fn dead_letter_open_sqlite(
                 row.last_error,
                 now,
                 crate::ERASED_SYNC_PAYLOAD,
-                encoded(row.copy_owner.as_ref(), store.kms().as_ref())?,
+                encoded(row.copy_owner.as_ref(), kms)?,
             ],
         )
         .am("sync dlq upsert")?;
-        crate::late_copy::recheck_sqlite(&tx, store.kms().as_ref(), copy)?;
+        recheck_sqlite(&tx, kms, &LateCopy::letter(row, unnamed, kms)?)?;
         tx.commit().am("sync dlq commit")?;
         Ok(())
     })

@@ -91,7 +91,7 @@ fn append_concurrently(bank_id: &str, mutations: &[String]) -> Vec<JournalAppend
         handles.push(std::thread::spawn(move || {
             let row = journal_row(&bank_id, &sync_mutation_id);
             barrier.wait();
-            super::journal_append_pg(&store, &row)
+            super::journal_append_pg(&store, &row, false)
         }));
     }
     let mut failure: Option<String> = None;

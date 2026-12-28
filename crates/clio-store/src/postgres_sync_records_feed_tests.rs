@@ -58,10 +58,10 @@ fn pg_sync_record_feeds_and_journal_cover_every_body() {
         created_at: "2026-01-01T00:00:00Z".into(),
         copy_owner: None,
     };
-    let first = super::journal_append_pg(&s, &row).expect("append");
+    let first = super::journal_append_pg(&s, &row, false).expect("append");
     assert!(first.inserted);
     assert_eq!(first.seq, 1);
-    let again = super::journal_append_pg(&s, &row).expect("replay");
+    let again = super::journal_append_pg(&s, &row, false).expect("replay");
     assert!(!again.inserted);
     assert_eq!(again.seq, 1);
 

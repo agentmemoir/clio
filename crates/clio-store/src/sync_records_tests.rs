@@ -49,11 +49,15 @@ fn a_journal_append_keeps_the_owner_of_the_first_delivery() {
     let owned = journal(&bank, "owned", "task", Some(owned_by("first")));
     let unknown = journal(&bank, "unknown", "task", None);
     for row in [&owned, &unknown] {
-        assert!(journal_append_sqlite(&store, row).expect("append").inserted);
+        assert!(
+            journal_append_sqlite(&store, row, false)
+                .expect("append")
+                .inserted
+        );
     }
     let again = journal(&bank, "owned", "task", Some(owned_by("second")));
     assert!(
-        !journal_append_sqlite(&store, &again)
+        !journal_append_sqlite(&store, &again, false)
             .expect("redelivery")
             .inserted
     );

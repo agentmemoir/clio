@@ -150,6 +150,7 @@ pub(crate) fn a_copy_owner_is_judged_in_its_bank(store: &impl SlotStore) {
         bank_id: named.clone(),
         sync_mutation_id: format!("{named}-copy"),
         owner: owned_by(&subject),
+        unnamed: false,
     });
     store
         .record_copy_owners(CopyTable::Journal, &copies)

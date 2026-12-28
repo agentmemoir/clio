@@ -112,7 +112,7 @@ fn an_erasure_keeps_a_close_of_a_triple_another_subject_still_has(
     store: &(impl Store + SyncStore + ComplianceStore),
     kms: &dyn DekProvider,
 ) {
-    for sealed in [true, false] {
+    let behind = [true, false].map(|sealed| {
         let behind = Subject::seed(store);
         let close = behind.change(EARLIER_TRIPLE);
         let row = earlier_row(store, kms, &behind, EARLIER_TRIPLE, sealed);
@@ -120,8 +120,11 @@ fn an_erasure_keeps_a_close_of_a_triple_another_subject_still_has(
         let letter = earlier_letter(&behind.bank, &close.sync_mutation_id, envelope);
         store.journal_append(&row).expect("journal");
         store.dead_letter_open(&letter).expect("dead letter");
-        Subject::seed(store).erase(store);
-        record_copy_owners(store, &[&paired_key()], Some(kms)).expect("backfill");
+        (sealed, behind)
+    });
+    Subject::seed(store).erase(store);
+    record_copy_owners(store, &[&paired_key()], Some(kms)).expect("backfill");
+    for (sealed, behind) in behind {
         for table in [CopyTable::Journal, CopyTable::DeadLetter] {
             let late = Subject::seed(store);
             store_copy(store, kms, table, late.change(EARLIER_TRIPLE), sealed);

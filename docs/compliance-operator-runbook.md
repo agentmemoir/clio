@@ -344,6 +344,8 @@ Passing `--db` to verify refuses with `clio backup verify reads an archive, not 
 
 The erasure journal is the deployment's record of erasure authority. Its path is `CLIO_ERASURE_JOURNAL_FILE` when set, else `<data-dir>/erasure-journal.json` in the store's data directory.
 
+Keep the erasure journal on local storage that stays mounted while Clio runs.
+
 The journal holds hashes only, never subject text. Its shape is a schema version, a deployment id, a generation counter, a salt fingerprint, and one denial entry per erased key slot with its subject hash and banks:
 
 ```json

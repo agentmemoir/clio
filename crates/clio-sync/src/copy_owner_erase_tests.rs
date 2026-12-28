@@ -216,6 +216,11 @@ fn an_erasure_drops_the_entity_of_its_push_watermarks(
     store
         .put_assoc_edge(&edge(&subject.bank, &erased, &source, &target, STAMP))
         .expect("erased link");
+    let (kept_source, kept_target) = (kept.name("source"), kept.name("target"));
+    let stays = clio_store::explicit_id(&kept.bank, &kept_source, &kept_target, &kept.marker);
+    store
+        .put_assoc_edge(&edge(&kept.bank, &stays, &kept_source, &kept_target, STAMP))
+        .expect("link of another bank");
     // The other subject's links in the same bank sort on both sides of it.
     let [first_item, last_item] = ["a", "z"].map(|end| format!("{end}-item-{}", kept.id));
     let links = ["a", "z"].map(|end| format!("{end}-link-{}", kept.id));
@@ -229,7 +234,7 @@ fn an_erasure_drops_the_entity_of_its_push_watermarks(
         (&subject.bank, "push_wm:assoc_edge", &erased),
         (&subject.bank, "push_wm:persona_stable", &subject.marker),
         (&subject.bank, "push_wm", &erased),
-        (&kept.bank, "push_wm:assoc_edge", &erased),
+        (&kept.bank, "push_wm:assoc_edge", &stays),
     ];
     for (bank, label, entity) in watermarks {
         let token = encode_watermark(bank, &join_watermark_body(STAMP, entity));

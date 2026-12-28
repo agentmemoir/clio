@@ -101,7 +101,7 @@ fn the_unowned_journal_statement_names_every_kind_without_a_subject() {
     let kinds = crate::OWNERLESS_KINDS
         .map(|kind| format!("'{kind}'"))
         .join(", ");
-    let statement = CopyTable::Journal.unowned().1;
+    let statement = CopyTable::Journal.unowned();
     assert!(statement.contains(&format!("entity_kind NOT IN ({kinds})")));
 }
 

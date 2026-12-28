@@ -289,6 +289,7 @@ pub(crate) fn a_backfill_records_each_missing_owner_once(
             bank_id: bank.clone(),
             sync_mutation_id: id(name),
             owner: owned_by(subject),
+            unnamed: false,
         };
         store
             .record_copy_owners(
