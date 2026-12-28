@@ -36,9 +36,9 @@ OUTPUT = {
                                                   "mcpToolName": "retrieve"}},
         {"type": "assistant.message", "data": {"content": ANSWER}},
     ],
-    # Event names from the Hermes `--format stream-json` reference.
+    # Shape of `hermes chat --format stream-json` output, Hermes 1.1.2.
     "hermes": [
-        {"type": "tool_use", "name": "mcp_clio_retrieve"},
+        {"type": "tool_use", "name": "mcp__clio__retrieve", "tool_call_id": "call_1", "input": {"query": "tea"}},
         {"type": "result", "exit_code": 0, "text": ANSWER},
     ],
     # Shape of `agy --output-format stream-json` 1.6.4 output against a local stub of the Gemini API.
@@ -155,8 +155,13 @@ class Session(ThrowawayHome):
         self.assertEqual(command.stdout, KEY)
         self.assertEqual(env["COPILOT_OFFLINE"], "true")
         self.assertIn("--allow-tool=clio", argv)
-        servers = json.loads((self.home / ".copilot" / "mcp-config.json").read_text())["mcpServers"]
-        self.assertEqual(servers["clio"]["env"], {"HOME": str(self.home)})
+
+    def test_copilot_session_keeps_the_mcp_config_that_clio_install_wrote(self) -> None:
+        installed = self.home / ".copilot" / "mcp-config.json"
+        installed.parent.mkdir()
+        installed.write_text('{"mcpServers": {"clio": {"type": "local"}}}')
+        self.session("copilot", OUTPUT["copilot"])
+        self.assertEqual(installed.read_text(), '{"mcpServers": {"clio": {"type": "local"}}}')
 
     def test_antigravity_uses_the_gateway_and_denies_other_tools(self) -> None:
         argv, env = self.session("antigravity", OUTPUT["antigravity"])[1:]

@@ -94,10 +94,6 @@ def copilot_prepare(prompt: str, home: pathlib.Path, clio: pathlib.Path) -> tupl
     }
     (config / "providers.json").write_text(json.dumps(
         {"providers": [provider], "models": [{"id": MODEL, "provider": PROVIDER}]}))
-    # On macOS and Linux `clio install` writes the VS Code file, which Copilot CLI does not read.
-    server = {"type": "local", "command": str(clio), "args": ["mcp", "stdio"], "env": {"HOME": str(home)},
-              "tools": ["*"]}
-    (config / "mcp-config.json").write_text(json.dumps({"mcpServers": {"clio": server}}))
     argv = ["copilot", "-p", prompt, "--model", f"{PROVIDER}/{MODEL}", "--output-format", "json",
             "--allow-tool=clio", "--deny-tool=shell,read,write,url", "--disable-builtin-mcps", "--no-ask-user",
             "--no-auto-update"]
@@ -120,7 +116,7 @@ def hermes_prepare(prompt: str, home: pathlib.Path, clio: pathlib.Path) -> tuple
 
 def hermes_result(events: list[dict]) -> tuple[list[str], str, bool]:
     names = [e.get("name", "") for e in events if e.get("type") == "tool_use"]
-    tools = ["mcp__clio__" + n.removeprefix("mcp_clio_") for n in names if n.startswith("mcp_clio_")]
+    tools = [n for n in names if n.startswith("mcp__clio__")]
     result = next((e for e in reversed(events) if e.get("type") == "result"), {})
     return tools, result.get("text") or "", not result or bool(result.get("error"))
 

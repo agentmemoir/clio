@@ -48,7 +48,7 @@ The Go key file is `~/.config/clio-tests/opencode-go.env` and holds one line, `O
 
 Codex, Hermes and Antigravity get the key in the environment of their model session, and Copilot CLI reads the key file itself with its `apiKeyCommand`. The key is not passed as an argument, not given to the `clio` commands of the runner and not written to a file, and it is redacted from the recorded answer. No session can run a shell command: Codex starts without the tool, and Copilot CLI and `agy` deny it. Hermes starts with only the Clio tools.
 
-For Copilot CLI the runner writes `providers.json` and `mcp-config.json` under the throwaway `~/.copilot`, because `clio install --harness "github copilot"` writes the VS Code file on macOS and Linux.
+For Copilot CLI the runner writes `providers.json` under the throwaway `~/.copilot`. The MCP config there is the one `clio install --harness "github copilot"` writes: with no VS Code in the home, it writes `mcp-config.json`.
 
 ## Isolation
 
@@ -64,7 +64,7 @@ For Copilot CLI the runner writes `providers.json` and `mcp-config.json` under t
 ## Limits
 
 - The Claude Code run path sends `claude -p --model haiku` with built-in tools off and only Clio tools allowed. It was not exercised live by the change that added this file.
-- Codex 0.167.0 and `agy` 1.6.4 ran live with a key on 2026-12-29, see `docs/harness-live-acceptance.md`. The Copilot CLI and Hermes paths follow their documentation and have not run.
+- Codex 0.167.0, `agy` 1.6.4 and Copilot CLI 1.0.129 ran live with a key on 2026-12-29, see `docs/harness-live-acceptance.md`. The Hermes path of the runner has not run. Its tool names follow Hermes 1.1.2 output.
 - Go does not list Copilot CLI or Antigravity among the clients it has validated.
 - OpenCode runs through `ocl` with the real HOME and a throwaway Clio store (`CLIO_DATA_DIR`). Its own session files are not isolated. `clio install` is not run for OpenCode, because it starts the OpenCode service on a fixed port.
 - The snapshot compares file listings, not file contents. A session that writes to a listed directory while the job runs can change the listing.
