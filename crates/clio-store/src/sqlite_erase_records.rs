@@ -9,7 +9,7 @@
 //!
 //! ## Owns
 //! - Deleting the subject's beliefs and their confidence history
-//! - Deleting an erased carrier item's task and failure records
+//! - Deleting the task and failure records of every purged carrier item
 //! - Deleting an erased item's association edges and returning their ids
 //!
 //! ## Does not own
@@ -26,57 +26,59 @@ use crate::erase_sync_copies::{KIND_FAILURE, KIND_TASK, SyncErasure};
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
 use rusqlite::params;
+use std::collections::BTreeSet;
 
-/// Delete the task and failure records an erased item carries, and name them
-/// with the item for the sync purge.
+/// Delete the task and failure records the purged `items` of a bank carry, and
+/// name them for the sync purge.
 ///
 /// The record rows keep plaintext metadata (subject, task id, status, evidence
 /// reference) beside their sealed bodies, so the rows go. A task's sync copies
-/// are named by its `task_id`, which another subject may share in the bank, so
-/// that name is used only when no other subject's record carries it; a shared
-/// one is matched by the content owner instead (see `SyncErasure`).
-pub(crate) fn purge_item_records(
+/// are named by its `task_id`, which a version on an item that stays may share,
+/// so that name is used only when no record of the bank carries it any more; a
+/// shared one is matched by the content owner instead (see `SyncErasure`).
+pub(crate) fn purge_item_records<'i>(
     tx: &rusqlite::Transaction<'_>,
     bank_id: &str,
-    item_id: &str,
+    items: impl Iterator<Item = &'i String>,
     sync: &mut SyncErasure,
 ) -> Result<(), AmError> {
-    let tasks = "SELECT DISTINCT task_id FROM task_records t
-                 WHERE bank_id = ?1 AND item_id = ?2
-                   AND NOT EXISTS (SELECT 1 FROM task_records o
-                                   WHERE o.bank_id = t.bank_id AND o.task_id = t.task_id
-                                     AND o.subject_id <> t.subject_id)";
-    sync.add(
-        bank_id,
-        KIND_TASK,
-        string_column(tx, tasks, bank_id, item_id)?,
-    );
-    let failures = "SELECT id FROM failure_records WHERE bank_id = ?1 AND item_id = ?2";
-    sync.add(
-        bank_id,
-        KIND_FAILURE,
-        string_column(tx, failures, bank_id, item_id)?,
-    );
-    for table in ["failure_records", "task_records"] {
-        tx.execute(
-            &format!("DELETE FROM {table} WHERE bank_id = ?1 AND item_id = ?2"),
-            params![bank_id, item_id],
-        )
-        .am("erase item records")?;
+    let mut tasks = BTreeSet::new();
+    for item_id in items {
+        let of_item = "SELECT task_id FROM task_records WHERE bank_id = ?1 AND item_id = ?2";
+        tasks.extend(string_column(tx, of_item, bank_id, item_id)?);
+        let failures = "SELECT id FROM failure_records WHERE bank_id = ?1 AND item_id = ?2";
+        sync.add(
+            bank_id,
+            KIND_FAILURE,
+            string_column(tx, failures, bank_id, item_id)?,
+        );
+        for table in ["failure_records", "task_records"] {
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE bank_id = ?1 AND item_id = ?2"),
+                params![bank_id, item_id],
+            )
+            .am("erase item records")?;
+        }
+    }
+    for task_id in tasks {
+        let kept = "SELECT id FROM task_records WHERE bank_id = ?1 AND task_id = ?2 LIMIT 1";
+        if string_column(tx, kept, bank_id, &task_id)?.is_empty() {
+            sync.add(bank_id, KIND_TASK, [task_id]);
+        }
     }
     Ok(())
 }
 
-/// One text column of the rows `sql` selects for `(bank_id, item_id)`.
+/// One text column of the rows `sql` selects for `(bank_id, id)`.
 fn string_column(
     tx: &rusqlite::Transaction<'_>,
     sql: &str,
     bank_id: &str,
-    item_id: &str,
+    id: &str,
 ) -> Result<Vec<String>, AmError> {
     let mut stmt = tx.prepare(sql).am("erase ids prepare")?;
     let rows = stmt
-        .query_map(params![bank_id, item_id], |r| r.get::<_, String>(0))
+        .query_map(params![bank_id, id], |r| r.get::<_, String>(0))
         .am("erase ids query")?;
     rows.collect::<Result<Vec<_>, _>>().am("erase ids rows")
 }
@@ -138,3 +140,7 @@ pub(crate) fn purge_beliefs(
 #[cfg(test)]
 #[path = "sqlite_erase_subject_copies_tests.rs"]
 mod sqlite_erase_subject_copies_tests;
+
+#[cfg(test)]
+#[path = "sqlite_erase_records_derived_tests.rs"]
+mod sqlite_erase_records_derived_tests;
