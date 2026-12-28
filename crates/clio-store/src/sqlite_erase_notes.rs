@@ -27,8 +27,8 @@
 
 use crate::assoc::cut_explicit_id;
 use crate::erase_notes::{
-    BLANK_LOST_CONFLICTS, BankNotes, ERASED_NOTE, LOST_BELIEF_ROWS, Stored, holds_text,
-    name_trigger_remedy, notes_by_bank,
+    BLANK_LOST_CONFLICTS, BankNotes, ERASED_NOTE, LOST_BELIEF_ROWS, RECORD_IDS, Stored,
+    blank_erased_item_notes, erased_item_ids, holds_text, name_trigger_remedy, notes_by_bank,
 };
 use crate::erase_sync_copies::{CopyBanks, KIND_ASSOC, SyncErasure};
 use crate::migrate::IntoAmError;
@@ -62,23 +62,25 @@ pub(crate) fn purge_notes(
             )
             .am("erase item notes")?;
         }
-        // An earlier version purged a derived item and left its notes.
-        tx.execute(
-            "UPDATE items SET
-               discard_reason = CASE WHEN discard_reason IS NOT NULL THEN ?2 END,
-               hygiene_flag = CASE WHEN hygiene_flag IS NOT NULL THEN ?2 END
-             WHERE bank_id = ?1 AND COALESCE(content_ciphertext, '') = ''
-               AND (discard_reason <> ?2 OR hygiene_flag <> ?2)",
-            params![bank, ERASED_NOTE],
-        )
-        .am("erase purged item notes")?;
-        let stored = stored_records(tx, bank)?;
-        for (table, operation) in [("audit_events", "operation"), ("hygiene_audit_logs", "''")] {
-            purge_details(tx, (table, operation), bank, &notes, &stored)?;
-        }
-        purge_conflict_ids(tx, bank, &notes, &stored)?;
+        purge_bank_notes(tx, bank, &notes)?;
     }
     Ok(())
+}
+
+/// Blank the free-text notes of one bank, except on rows that keep their text. The
+/// items an earlier erasure took count as erased, with those `notes` names.
+pub(crate) fn purge_bank_notes(
+    tx: &Transaction<'_>,
+    bank: &str,
+    notes: &BankNotes<'_>,
+) -> Result<(), AmError> {
+    tx.execute(&blank_erased_item_notes(), [bank])
+        .am("erase purged item notes")?;
+    let stored = stored_records(tx, bank)?;
+    for (table, operation) in [("audit_events", "operation"), ("hygiene_audit_logs", "''")] {
+        purge_details(tx, (table, operation), bank, notes, &stored)?;
+    }
+    purge_conflict_ids(tx, bank, notes, &stored)
 }
 
 /// Blank the free-text notes about the beliefs that `banks` no longer store. A
@@ -106,21 +108,18 @@ pub(crate) fn purge_lost_belief_notes(
     Ok(())
 }
 
-/// The items with content, beliefs, and links the bank holds after the purge.
+/// The items, beliefs, and links the bank holds after the purge.
 fn stored_records(tx: &Transaction<'_>, bank: &str) -> Result<Stored, AmError> {
-    let mut stored = Stored::default();
-    let mut records = tx
-        .prepare(
-            "SELECT id FROM items WHERE bank_id = ?1 AND COALESCE(content_ciphertext, '') <> ''
-             UNION ALL SELECT id FROM beliefs WHERE bank_id = ?1",
-        )
-        .am("erase notes records prepare")?;
-    for id in records
-        .query_map(params![bank], |r| r.get(0))
-        .am("erase notes records query")?
-    {
-        stored.records.insert(id.am("erase notes records row")?);
-    }
+    let ids = |query: &str| {
+        tx.prepare(query)
+            .and_then(|mut rows| rows.query_map([bank], |row| row.get(0))?.collect())
+            .am("erase notes records")
+    };
+    let mut stored = Stored {
+        records: ids(RECORD_IDS)?,
+        erased: ids(&erased_item_ids())?,
+        ..Stored::default()
+    };
     let mut links = tx
         .prepare("SELECT id, source_id, target_id FROM assoc_edges WHERE bank_id = ?1")
         .am("erase notes links prepare")?;
@@ -220,4 +219,4 @@ fn purge_conflict_ids(
 
 #[cfg(test)]
 #[path = "sqlite_erase_notes_tests.rs"]
-mod sqlite_erase_notes_tests;
+pub(crate) mod sqlite_erase_notes_tests;

@@ -12,6 +12,7 @@
 //!   every record it is about is still stored
 //! - The operations that are about a bank and not about a record
 //! - The detail keys that hold free text, as the rewrite SQL also lists them
+//! - Which items count as erased, and the statement that blanks their columns
 //! - The remedy an operator reads when the audit trigger refuses the rewrite
 //!
 //! ## Does not own
@@ -26,6 +27,7 @@
 
 use crate::assoc::cut_explicit_id;
 use crate::erase_sync_copies::{ERASED_SYNC_PAYLOAD, KIND_ITEM, SyncErasure};
+use crate::memtree_erasures::erased_items;
 use clio_types::AmError;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,6 +81,30 @@ pub(crate) const LOST_BELIEF_ROWS: &str = "SELECT id, bank_id, detail_json FROM 
 /// request, and their reason is a fixed word.
 const REQUEST_OPERATIONS: &str = "subject_request_";
 
+/// Blanks the discard reason and the hygiene flag note of the erased items of a bank
+/// (`$1`). An erased item can keep its ciphertext, which no key opens.
+pub(crate) fn blank_erased_item_notes() -> String {
+    let erased = erased_items(&format!(
+        "IN (SELECT id FROM items WHERE bank_id = $1
+           AND (discard_reason <> '{ERASED_NOTE}' OR hygiene_flag <> '{ERASED_NOTE}'))"
+    ));
+    format!(
+        "UPDATE items SET
+           discard_reason = CASE WHEN discard_reason IS NOT NULL THEN '{ERASED_NOTE}' END,
+           hygiene_flag = CASE WHEN hygiene_flag IS NOT NULL THEN '{ERASED_NOTE}' END
+         WHERE bank_id = $1 AND id IN ({erased})"
+    )
+}
+
+/// The ids of every item and belief of a bank (`$1`), for [`Stored`].
+pub(crate) const RECORD_IDS: &str = "SELECT id FROM items WHERE bank_id = $1
+    UNION ALL SELECT id FROM beliefs WHERE bank_id = $1";
+
+/// The items of a bank (`$1`) an erasure took before, for [`Stored`].
+pub(crate) fn erased_item_ids() -> String {
+    erased_items("IS NOT NULL")
+}
+
 /// The records an erasure destroyed in one bank.
 #[derive(Debug, Default)]
 pub(crate) struct BankNotes<'a> {
@@ -91,8 +117,10 @@ pub(crate) struct BankNotes<'a> {
 /// The records a bank still stores once the erasure has purged it.
 #[derive(Debug, Default)]
 pub(crate) struct Stored {
-    /// Ids of items and beliefs.
+    /// Ids of items and beliefs. An erased item keeps its row.
     pub(crate) records: BTreeSet<String>,
+    /// The items among them that an erasure took before.
+    pub(crate) erased: BTreeSet<String>,
     /// Endpoints of each link, by link id.
     pub(crate) links: BTreeMap<String, [String; 2]>,
 }
@@ -142,18 +170,22 @@ pub(crate) fn holds_text(item_id: Option<&str>, detail: &str) -> bool {
         }
 }
 
-fn names_any(value: &Value, ids: &BTreeSet<&str>) -> bool {
+fn names_any(value: &Value, erased: &dyn Fn(&str) -> bool) -> bool {
     match value {
-        Value::String(text) => ids.contains(text.as_str()),
-        Value::Array(values) => values.iter().any(|value| names_any(value, ids)),
-        Value::Object(keys) => keys.values().any(|value| names_any(value, ids)),
+        Value::String(text) => erased(text),
+        Value::Array(values) => values.iter().any(|value| names_any(value, erased)),
+        Value::Object(keys) => keys.values().any(|value| names_any(value, erased)),
         _ => false,
     }
 }
 
 impl BankNotes<'_> {
+    fn is_erased(&self, stored: &Stored, id: &str) -> bool {
+        self.ids.contains(id) || stored.erased.contains(id)
+    }
+
     fn is_stored(&self, stored: &Stored, id: &str) -> bool {
-        stored.records.contains(id) && !self.ids.contains(id)
+        stored.records.contains(id) && !self.is_erased(stored, id)
     }
 
     /// Whether a link is still stored between two records that are still stored.
@@ -177,7 +209,8 @@ impl BankNotes<'_> {
         detail: &str,
     ) -> bool {
         let detail: Value = serde_json::from_str(detail).unwrap_or_default();
-        if item_id.is_some_and(|id| self.ids.contains(id)) || names_any(&detail, &self.ids) {
+        let erased = |id: &str| self.is_erased(stored, id);
+        if item_id.is_some_and(erased) || names_any(&detail, &erased) {
             return false;
         }
         if BANK_OPERATIONS.contains(&operation) || operation.starts_with(REQUEST_OPERATIONS) {

@@ -238,7 +238,7 @@ pub(crate) fn purge_sync_copies(
 /// `crate::sqlite_erase_triples` for why no id is matched. The rows are locked
 /// in one order, so a push that advances a cursor meanwhile keeps its advance
 /// and two erasures cannot deadlock here.
-fn purge_push_watermarks(
+pub(crate) fn purge_push_watermarks(
     tx: &mut postgres::Transaction<'_>,
     banks: &CopyBanks,
 ) -> Result<(), AmError> {

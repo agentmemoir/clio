@@ -181,7 +181,10 @@ pub(crate) fn purge_sync_copies(
 /// can hold caller text. The named row can be long gone, so no id is matched:
 /// each watermark keeps its stamp alone, and the next push sends the rows of
 /// that stamp again.
-fn purge_push_watermarks(tx: &rusqlite::Transaction<'_>, banks: &CopyBanks) -> Result<(), AmError> {
+pub(crate) fn purge_push_watermarks(
+    tx: &rusqlite::Transaction<'_>,
+    banks: &CopyBanks,
+) -> Result<(), AmError> {
     let cursors = {
         let mut stmt = tx
             .prepare("SELECT bank_id, peer_id, cursor_token FROM sync_cursors")

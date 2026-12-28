@@ -114,6 +114,26 @@ fn the_bank_an_erasure_was_asked_in_is_judged_with_nothing_erased() {
 }
 
 #[test]
+fn an_item_erased_before_counts_as_erased() {
+    let erasure = SyncErasure::new("subject");
+    let mut stored = stored();
+    stored.erased.insert("item".into());
+    let notes = &notes_by_bank(&erasure, "bank")["bank"];
+    for (operation, item_id, detail) in [
+        ("discard", Some("item"), "{}"),
+        ("graph_link", Some("half"), "{}"),
+        ("discard", Some("kept"), r#"{"source_id":"item"}"#),
+        ("assoc_reinforce", None, r#"{"ids":["item"]}"#),
+    ] {
+        assert!(
+            !notes.keeps(&stored, operation, item_id, detail),
+            "{operation} {item_id:?} {detail}"
+        );
+    }
+    assert!(notes.keeps(&stored, "discard", Some("kept"), "{}"));
+}
+
+#[test]
 fn only_a_row_with_free_text_is_rewritten() {
     let edge = explicit_id("bank", "a", "b", "text");
     for (item_id, detail) in [

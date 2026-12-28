@@ -42,7 +42,7 @@ fn strings(s: &SqliteStore, sql: &str) -> Vec<String> {
 }
 
 /// Every table with a column that holds `text`.
-fn tables_holding(s: &SqliteStore, text: &str) -> Vec<String> {
+pub(crate) fn tables_holding(s: &SqliteStore, text: &str) -> Vec<String> {
     strings(
         s,
         "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",

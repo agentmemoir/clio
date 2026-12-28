@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - The notes about a belief and about a derived item that the earlier version left
+//! - The notes about an item of a subject erased before
 //!
 //! ## Does not own
 //! - The notes a first erasure clears (`sqlite_erase_notes_tests`, `note_purge_tests`)
@@ -21,9 +22,7 @@
 use crate::compliance_store::ComplianceStore;
 use crate::erase_test_support::{memory_item, on_shared_slot, purged_derivative, spec};
 use crate::postgres_subject_slot::postgres_subject_slot_tests::on_postgres;
-use crate::subject_slot::subject_slot_fixtures::{
-    NO_REFS, SlotStore, belief, on_sqlite, shred_shared_key,
-};
+use crate::subject_slot::subject_slot_fixtures::{SlotStore, belief, on_sqlite, shred_shared_key};
 use crate::test_unique::unique;
 use serde_json::json;
 
@@ -83,21 +82,43 @@ where
     assert_eq!(noted(&store, &other), [elsewhere.id.as_str(), "z-removed"]);
 }
 
-/// The earlier version purged a derived item and left the notes about it.
-fn a_later_erasure_clears_the_notes_of_a_purged_item<S>(open: &dyn Fn() -> S)
+/// An item of a subject whose erasure destroyed the key. Its row keeps the ciphertext.
+fn item_of_an_erased_subject<S: SlotStore + ComplianceStore>(store: &S, bank: &str) -> String {
+    let subject = unique("s-before");
+    let id = unique("item-before");
+    let item = memory_item(bank, &id, &subject);
+    store.create_memory_item(&item, "agent").unwrap();
+    store
+        .erase_subject(&spec(bank, &subject, &unique("req")))
+        .unwrap();
+    let kept = "SELECT id FROM items WHERE id = $1 AND content_ciphertext <> ''";
+    assert_eq!(store.strings(kept, &id), [id.as_str()]);
+    id
+}
+
+/// An earlier erasure took the item `erased` returns and left the notes about it. One
+/// row about a live item names it too.
+fn a_later_erasure_clears_the_notes_of<S>(open: &dyn Fn() -> S, erased: impl Fn(&S, &str) -> String)
 where
     S: SlotStore + ComplianceStore,
 {
     let store = open();
     let (bank, subject) = (unique("b-derived"), unique("s-later"));
-    let derived = purged_derivative(&store, &bank).id;
+    let derived = erased(&store, &bank);
+    let live = memory_item(&bank, &unique("live"), &unique("s-live"));
+    store.create_memory_item(&live, "agent").unwrap();
     store.sql(&format!(
         "UPDATE items SET discard_reason = '{REASON}', hygiene_flag = '{REASON}'
            WHERE id = '{derived}';
          INSERT INTO audit_events
            (id, bank_id, operation, item_id, actor, detail_json, created_at)
          VALUES ('{derived}-note', '{bank}', 'validate_attest', '{derived}', 'agent',
-           '{{\"note\":\"{REASON}\"}}', 't0')"
+             '{{\"note\":\"{REASON}\"}}', 't0'),
+           ('{derived}-named', '{bank}', 'validate_attest', '{live}', 'agent',
+             '{{\"note\":\"{REASON}\",\"closed_ids\":[\"{derived}\"]}}', 't0'),
+           ('{derived}-live', '{bank}', 'validate_attest', '{live}', 'agent',
+             '{{\"note\":\"{REASON}\"}}', 't0')",
+        live = live.id
     ));
     let item = memory_item(&bank, &unique("item"), &subject);
     store.create_memory_item(&item, "agent").unwrap();
@@ -106,7 +127,7 @@ where
         .erase_subject(&spec(&bank, &subject, &unique("req")))
         .unwrap();
 
-    assert_eq!(noted(&store, &bank), NO_REFS);
+    assert_eq!(noted(&store, &bank), [live.id]);
     let columns = "SELECT discard_reason FROM items WHERE id = $1
          UNION ALL SELECT hygiene_flag FROM items WHERE id = $1";
     assert_eq!(store.strings(columns, &derived), ["[erased]"; 2]);
@@ -124,10 +145,24 @@ fn postgres_a_repeat_clears_the_notes_of_a_bank_that_held_only_a_belief() {
 
 #[test]
 fn a_later_erasure_clears_the_notes_of_a_purged_derived_item() {
-    on_sqlite(|open| a_later_erasure_clears_the_notes_of_a_purged_item(open));
+    on_sqlite(|open| {
+        a_later_erasure_clears_the_notes_of(open, |store, bank| purged_derivative(store, bank).id);
+    });
 }
 
 #[test]
 fn postgres_a_later_erasure_clears_the_notes_of_a_purged_derived_item() {
-    on_postgres(|open| a_later_erasure_clears_the_notes_of_a_purged_item(open));
+    on_postgres(|open| {
+        a_later_erasure_clears_the_notes_of(open, |store, bank| purged_derivative(store, bank).id);
+    });
+}
+
+#[test]
+fn an_erasure_clears_the_notes_of_an_item_of_a_subject_erased_before() {
+    on_sqlite(|open| a_later_erasure_clears_the_notes_of(open, item_of_an_erased_subject));
+}
+
+#[test]
+fn postgres_an_erasure_clears_the_notes_of_an_item_of_a_subject_erased_before() {
+    on_postgres(|open| a_later_erasure_clears_the_notes_of(open, item_of_an_erased_subject));
 }

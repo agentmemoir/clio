@@ -186,12 +186,13 @@ The first open of this release changes stored data once:
 - It clears the stored MemTree summaries, and deletes the stored MemTree leaves of erased items and of items without a row. The items stay as they are. A store restored from a backup of an earlier release gets this step at its first open.
 - It empties the content of every dead letter that a release before 0.4.0 stored: the sync pushes that the store refused, and the changes that a node pulled and could not apply.
 - It deletes the task and failure records of purged items, and empties each sync copy that holds the content of a purged item. A purged item is one of an erased subject, or one built from such an item. A copy sealed with a sync key is checked the next time a process that has the key pulls, starts `clio sync serve`, or erases a subject. A store restored from a backup of an earlier release gets this step at its first open.
+- In each bank where an erasure worked, it clears the notes that an erasure clears: the discard reason and the hygiene note of each purged item, and the free text and the record ids of audit, hygiene and conflict records about items, links, beliefs, tasks and failures that are purged or no longer stored. It also takes the record ids out of the sync copies that are already empty and, in a store that records an erasure, out of the push positions. The notes of live items stay, and so do all notes of a bank where no erasure worked. This step runs together with the step before it.
 - It deletes beliefs left over from erased subjects, clears the free-text notes about them in the audit records, and empties the content of their sync copies.
 - It rewrites values that an earlier release stored in an older form, such as timestamps and key slots, into the current form.
 
 ### Upgrading from release 0.3.2
 
-Stop the processes as the section above says. The upgrade itself needs no other step.
+Stop the processes as the section above says. The first open makes the changes that the section above lists. If the store holds copies sealed with a sync key, run a process that has the key once after the upgrade, such as a pull, so that those copies are checked too.
 
 This release marks the database when it opens it, and the key store before it writes to it. After that, release 0.3.2 cannot write subject content to the store and cannot erase in it, so an earlier release cannot use the store again and a downgrade is not possible. An archive that release 0.3.2 made still restores with this release, and sync with a 0.3.2 peer is unchanged.
 

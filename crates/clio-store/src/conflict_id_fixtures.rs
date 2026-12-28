@@ -24,7 +24,7 @@ use crate::erase_test_support::{memory_item, spec, unique};
 use crate::sqlite::sqlite_history_tests::{failure_draft, item, task_draft};
 use crate::sqlite_erase_slot::sqlite_erase_slot_fixtures::EraseStore;
 use crate::subject_slot::subject_slot_fixtures::LATER;
-use crate::sync_store::SyncConflictRow;
+use crate::sync_store::{SyncConflictRow, SyncStore};
 use clio_types::EpisodicType;
 
 /// Store a task and a failure of `subject` in `bank`, under the ids given.
@@ -48,7 +48,8 @@ fn store_history(store: &impl EraseStore, bank: &str, subject: &str, [task, fail
         .unwrap();
 }
 
-fn contest(store: &impl EraseStore, bank: &str, kind: &str, id: &str) {
+/// Store a conflict about the record `id` of one kind.
+pub(crate) fn contest(store: &impl SyncStore, bank: &str, kind: &str, id: &str) {
     store
         .conflict_insert(&SyncConflictRow {
             bank_id: bank.into(),

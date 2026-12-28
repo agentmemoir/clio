@@ -4,21 +4,28 @@
 //! # Responsibility
 //!
 //! This module is responsible for the pass that the first open runs once over a database:
-//! it clears the records and the sync copies of the purged items.
+//! it clears what an erasure clears of the items that are purged already.
 //!
 //! A task or failure record of an erased item is deleted. A sync copy this server can
 //! open is judged by every item its payload names, as a copy that arrives now is. The
 //! recorded owner of every other copy is marked as partial, so the next pass that has
 //! the sync key reads the payload and adds the items it names.
 //!
+//! In each bank an erasure worked in, the notes go through the purge an erasure runs.
+//! In a store that records an erasure, so do the push watermarks and the notes about
+//! beliefs that are gone. A store without an erasure keeps all of them.
+//!
 //! ## Owns
 //! - The setting that says whether the pass ran, and the order of its steps
 //! - Which records and which stored copies the pass reads
+//! - Which banks an erasure worked in
 //!
 //! ## Does not own
 //! - When an erased item or subject takes a copy (`late_copy`)
 //! - Finding the owner of a copy (the sync crate)
 //! - The stored MemTree (`memtree_erasures`)
+//! - Which notes keep their text (`erase_notes`), and the purge of the notes and the
+//!   watermarks (`sqlite_erase_notes`, `sqlite_erase_triples`, `postgres_erase`)
 //!
 //! ## Boundary
 //!
@@ -27,16 +34,19 @@
 //!
 //! Keep this module focused on the pass of the first open.
 
-use crate::copy_owner::CopyTable;
+use crate::copy_owner::{BLANK_JOURNAL, CopyTable, RECORDS_ERASURE};
 use crate::dek::{CiphertextEnvelope, DekProvider, composite_row_id};
 use crate::distilled_source_guard::lock_unit_writes;
-use crate::erase_sync_copies::named_items;
+use crate::erase_notes::{BankNotes, erased_item_ids};
+use crate::erase_sync_copies::{CopyBanks, ERASED_SYNC_PAYLOAD, named_items};
 use crate::journal_seal::{BATCH, JOURNAL_FIELD};
 use crate::late_copy::{LateCopy, lock_copies, recheck_postgres, recheck_sqlite};
 use crate::memtree_erasures::{END_CLEARING, START_CLEARING, erased_items};
 use crate::migrate::{IntoAmError, now_iso};
+use crate::postgres_erase::{note_purge, triple_purge};
 use crate::sync_store::{DLQ_COLS, JOURNAL_COLS, SyncJournalRow};
 use crate::{postgres_copy_owner, postgres_sync_rows, sqlite_copy_owner, sqlite_sync_rows};
+use crate::{sqlite_erase_notes, sqlite_erase_triples};
 use clio_types::AmError;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -46,14 +56,29 @@ use zeroize::Zeroizing;
 /// earlier release has no such row, so the first open after its restore runs the pass.
 const COMPLETED: &str = "purged_items_cleared";
 
-/// The banks with a row the statements of [`bank_statements`] can change.
+/// The banks with a row the pass can change.
 const BANKS: &str = "SELECT bank_id FROM task_records UNION SELECT bank_id FROM failure_records
-    UNION SELECT bank_id FROM sync_mutations UNION SELECT bank_id FROM sync_dead_letter";
+    UNION SELECT bank_id FROM sync_mutations UNION SELECT bank_id FROM sync_dead_letter
+    UNION SELECT bank_id FROM items UNION SELECT bank_id FROM hygiene_audit_logs
+    UNION SELECT bank_id FROM sync_conflicts
+    UNION SELECT bank_id FROM audit_events WHERE bank_id IS NOT NULL";
 
-/// The statements for the bank `$1`: delete the records of erased items, and mark the
-/// recorded owners that a payload can add an item to. The kinds left out record every
-/// item they name.
-fn bank_statements() -> [String; 4] {
+/// Whether an erasure worked in the bank `$1`: it was asked for there, it destroyed a
+/// key of the bank, or it took an item. A bank without one keeps each note.
+fn worked_in_bank() -> String {
+    format!(
+        "SELECT EXISTS (SELECT 1 FROM compliance_tombstones WHERE bank_id = $1)
+           OR EXISTS (SELECT 1 FROM subject_bank_keys
+             WHERE bank_id = $1 AND shredded_at IS NOT NULL)
+           OR EXISTS ({})",
+        erased_item_ids()
+    )
+}
+
+/// The statements for the bank `$1`: delete the records of erased items, blank the ids
+/// of the journal rows that are empty already, and mark the recorded owners that a
+/// payload can add an item to. The kinds left out record every item they name.
+fn bank_statements() -> [String; 5] {
     let delete = |table: &str| {
         let erased = erased_items(&format!(
             "IN (SELECT item_id FROM {table} WHERE bank_id = $1)"
@@ -70,6 +95,7 @@ fn bank_statements() -> [String; 4] {
     [
         delete("task_records"),
         delete("failure_records"),
+        format!("{BLANK_JOURNAL} WHERE bank_id = $1 AND content_sealed = '{ERASED_SYNC_PAYLOAD}'"),
         mark(
             CopyTable::Journal,
             " AND entity_kind IN ('item', 'task', 'failure', 'triple')",
@@ -144,6 +170,15 @@ pub(crate) fn complete_sqlite(
             tx.execute(&statement, [bank])
                 .am("purged items records and owners")?;
         }
+        let worked = tx.query_row(&worked_in_bank(), [bank], |row| row.get(0));
+        if worked.am("purged items bank read")? {
+            sqlite_erase_notes::purge_bank_notes(tx, bank, &BankNotes::default())?;
+        }
+    }
+    let erasure = tx.query_row(RECORDS_ERASURE, [], |row| row.get(0));
+    if erasure.am("purged items erasure read")? {
+        sqlite_erase_triples::purge_push_watermarks(tx, &CopyBanks::All)?;
+        sqlite_erase_notes::purge_lost_belief_notes(tx, &CopyBanks::All)?;
     }
     let mut after = (String::new(), String::new());
     loop {
@@ -202,8 +237,19 @@ pub(crate) fn complete_postgres(
             tx.execute(&statement, &[&bank])
                 .am("purged items records and owners")?;
         }
+        let worked = tx.query_one(&worked_in_bank(), &[&bank]);
+        if worked.am("purged items bank read")?.get(0) {
+            note_purge::purge_bank_notes(&mut tx, bank, &BankNotes::default())?;
+        }
         tx.commit().am("purged items commit")?;
     }
+    let mut tx = client.transaction().am("purged items begin")?;
+    let erasure = tx.query_one(RECORDS_ERASURE, &[]);
+    if erasure.am("purged items erasure read")?.get(0) {
+        triple_purge::purge_push_watermarks(&mut tx, &CopyBanks::All)?;
+        note_purge::purge_lost_belief_notes(&mut tx, &CopyBanks::All)?;
+    }
+    tx.commit().am("purged items commit")?;
     let mut after = (String::new(), String::new());
     loop {
         let from = (after.0.as_str(), after.1.as_str());
@@ -245,6 +291,9 @@ fn recheck_batch(
     tx.commit().am("purged item copies commit")
 }
 
+#[cfg(test)]
+#[path = "purged_item_pass_notes_tests.rs"]
+mod purged_item_pass_notes_tests;
 #[cfg(test)]
 #[path = "purged_item_pass_tests.rs"]
 mod purged_item_pass_tests;
