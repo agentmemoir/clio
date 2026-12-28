@@ -38,8 +38,6 @@ class SessionStartHookTests(unittest.TestCase):
         self.bin.mkdir()
         self.project = self.root / "my project"
         self.project.mkdir()
-        self.scratch = self.root / "tmp"
-        self.scratch.mkdir()
         self.args_file = self.root / "args.txt"
 
     def stub(self, stdout: str, exit_code: int = 0) -> None:
@@ -54,7 +52,7 @@ class SessionStartHookTests(unittest.TestCase):
         stub.write_text("#!/bin/sh\n" + body, encoding="utf-8")
         stub.chmod(0o755)
 
-    def run_hook(self, **env: str) -> str:
+    def run_hook(self) -> str:
         """Run the registered command under the hook limit and return what Claude Code would add to the context."""
         done = subprocess.run(  # noqa: S603
             ["/bin/sh", "-c", GROUPS[0]["hooks"][0]["command"]],
@@ -68,13 +66,10 @@ class SessionStartHookTests(unittest.TestCase):
                 "PATH": f"{self.bin}{os.pathsep}{SYSTEM_PATH}",
                 "CLAUDE_PLUGIN_ROOT": str(ROOT),
                 "CLAUDE_PROJECT_DIR": str(self.project),
-                "TMPDIR": str(self.scratch),
-                **env,
             },
         )
         self.assertEqual(done.returncode, 0, "a failing hook shows an error at every session start")
         self.assertEqual(done.stderr, "", "the hook must be quiet on stderr")
-        self.assertEqual(list(self.scratch.iterdir()), [], "recalled memory must not stay on disk")
         return done.stdout
 
     def test_the_hook_runs_on_a_fresh_context_and_is_bounded(self) -> None:
@@ -123,12 +118,13 @@ class SessionStartHookTests(unittest.TestCase):
         self.assertIn("did not answer within", printed)
         self.assertEqual(len(printed.splitlines()), 1, printed)
 
-    def test_a_missing_temporary_directory_still_lets_the_session_start(self) -> None:
-        self.stub(PACK)
+    def test_the_answer_of_clio_is_not_staged_in_a_file(self) -> None:
+        # A released `clio` drops a failed write and exits 0, so on a full disk a file would hold nothing and read as an empty memory.
+        self.script(f"[ -f /dev/fd/1 ] && exit 0\necho '{PACK}'\n")
 
-        printed = self.run_hook(TMPDIR=str(self.root / "absent"))
+        printed = self.run_hook()
 
-        self.assertIn("could not recall stored memory", printed)
+        self.assertIn(PACK, printed)
 
     def test_a_missing_clio_still_lets_the_session_start(self) -> None:
         printed = self.run_hook()
