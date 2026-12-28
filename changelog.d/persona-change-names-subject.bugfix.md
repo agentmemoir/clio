@@ -1,1 +1,0 @@
-A sync copy of a persona change whose payload names a subject belongs to that subject as well as to its bank. When that subject is erased, the copy keeps no content, also when the change arrives after the erasure. A persona change that names no subject still goes only with the persona content of its bank.
