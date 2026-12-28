@@ -12,8 +12,9 @@
 //! - The `DelegateEnv` seam, built from the process environment in production
 //!   and from explicit values in tests
 //! - The config file path of each delegate harness: `CLAUDE_CONFIG_DIR` for
-//!   Claude, `CODEX_HOME` for Codex, and `XDG_CONFIG_HOME` for `OpenCode`, each
-//!   falling back to the home directory when it is unset
+//!   Claude, `CODEX_HOME` for Codex, `XDG_CONFIG_HOME` for `OpenCode`, and
+//!   `HERMES_HOME` with the active profile for Hermes, each falling back to the
+//!   home directory when it is unset
 //!
 //! ## Does not own
 //! - The harness registry and the fallback file name of each harness (see
@@ -32,7 +33,8 @@
 use crate::agent_harness::HarnessRecord;
 use crate::agent_harness_delegate_path::path_candidates;
 use crate::agent_harness_targets::absolute_env_value;
-use std::path::PathBuf;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 
 /// How a harness binary is found: a binary name, and its `PATH` candidates in
 /// search order.
@@ -48,6 +50,8 @@ pub(crate) struct DelegateEnv {
     claude_config_dir: Option<PathBuf>,
     /// The XDG config base: `XDG_CONFIG_HOME` when it is an absolute path.
     xdg_config_home: Option<PathBuf>,
+    /// The folder where Hermes keeps `config.yaml`, see [`hermes_home`].
+    hermes_home: PathBuf,
     pub(super) clio_config_dir: PathBuf,
 }
 
@@ -72,6 +76,7 @@ impl DelegateEnv {
                 std::env::var(key).ok()
             })
             .unwrap_or_default(),
+            hermes_home: hermes_home(std::env::var_os("HERMES_HOME"), &home),
             home,
         }
     }
@@ -89,6 +94,7 @@ impl DelegateEnv {
             codex_home: home.join(".codex"),
             claude_config_dir: None,
             xdg_config_home: None,
+            hermes_home: hermes_home(None, &home),
             home,
             clio_config_dir,
         }
@@ -108,6 +114,13 @@ impl DelegateEnv {
         self
     }
 
+    /// Set the Hermes home, as `HERMES_HOME` does. Test-only.
+    #[cfg(test)]
+    pub(crate) fn with_hermes_home(mut self, dir: PathBuf) -> DelegateEnv {
+        self.hermes_home = hermes_home(Some(dir.into()), &self.home);
+        self
+    }
+
     /// Set the XDG config base, as `XDG_CONFIG_HOME` does. Test-only.
     #[cfg(test)]
     pub(crate) fn with_xdg_config_home(mut self, dir: PathBuf) -> DelegateEnv {
@@ -118,7 +131,7 @@ impl DelegateEnv {
     /// The first config root that is not an absolute path, named by its variable.
     /// A config path under such a root would be relative, so the file would be
     /// written under the working directory; the caller refuses instead.
-    pub(crate) fn relative_root(&self) -> Option<&'static str> {
+    pub(crate) fn relative_root(&self, harness: &str) -> Option<&'static str> {
         if !self.home.is_absolute() {
             return Some("HOME");
         }
@@ -131,6 +144,9 @@ impl DelegateEnv {
         }
         if !self.codex_home.is_absolute() {
             return Some("CODEX_HOME");
+        }
+        if harness == "hermes" && !self.hermes_home.is_absolute() {
+            return Some("HERMES_HOME");
         }
         None
     }
@@ -149,8 +165,38 @@ impl DelegateEnv {
                 Some(dir) => dir.join("opencode").join("opencode.json"),
                 None => self.home.join(record.config_file),
             },
+            "hermes" => self.hermes_home.join("config.yaml"),
             _ => self.home.join(record.config_file),
         }
+    }
+}
+
+/// Where Hermes keeps `config.yaml`, resolved as Hermes resolves it. A
+/// `HERMES_HOME` that is a profile folder is used as it is. Otherwise the root
+/// is `HERMES_HOME`, or `.hermes` under the home, and the profile that the
+/// root's `active_profile` file names, if any, is a folder under `profiles`.
+fn hermes_home(variable: Option<OsString>, home: &Path) -> PathBuf {
+    let root = variable
+        .filter(|value| !value.is_empty())
+        .map_or_else(|| home.join(".hermes"), PathBuf::from);
+    if root.parent().and_then(Path::file_name) == Some(OsStr::new("profiles")) {
+        return root;
+    }
+    let active = std::fs::read_to_string(root.join("active_profile")).unwrap_or_default();
+    let name = active
+        .trim_start_matches('\u{feff}')
+        .trim()
+        .to_ascii_lowercase();
+    // Hermes refuses any other name, and a separator would leave `profiles`.
+    let named = !name.is_empty()
+        && name != "default"
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if named {
+        root.join("profiles").join(name)
+    } else {
+        root
     }
 }
 
