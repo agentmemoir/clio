@@ -275,6 +275,11 @@ mod backup_restore_cli_refusal_tests;
 #[path = "backup_restore_cli_golden_tests.rs"]
 mod backup_restore_cli_golden_tests;
 
+/// A refusal exits 2 and a runtime failure exits 1, through the real command.
+#[cfg(test)]
+#[path = "backup_restore_cli_class_tests.rs"]
+mod backup_restore_cli_class_tests;
+
 /// The restore's cross-process lock, end to end through the real command.
 #[cfg(test)]
 #[path = "backup_restore_cli_lock_e2e_tests.rs"]

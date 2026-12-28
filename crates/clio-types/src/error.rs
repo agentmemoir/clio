@@ -199,6 +199,7 @@ impl fmt::Display for ErrorCode {
 pub struct AmError {
     pub code: ErrorCode,
     pub message: String,
+    refusal: bool,
 }
 
 impl AmError {
@@ -207,7 +208,26 @@ impl AmError {
         Self {
             code,
             message: message.into(),
+            refusal: false,
         }
+    }
+
+    /// An error whose raiser declined to act, where the code alone does not say
+    /// so: another run holds a lock, for example. The class is for in-process
+    /// callers and is not part of the tool envelope.
+    #[must_use]
+    pub fn refusal(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            refusal: true,
+            ..Self::new(code, message)
+        }
+    }
+
+    /// Whether the raiser marked this error as a refusal. `false` means the
+    /// raiser did not say, so only the code is left to go by.
+    #[must_use]
+    pub const fn is_refusal(&self) -> bool {
+        self.refusal
     }
 
     #[must_use]

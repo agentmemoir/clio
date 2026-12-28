@@ -99,6 +99,16 @@ fn am_error_is_a_std_error() {
     assert_eq!(as_std.to_string(), "internal: x");
 }
 
+/// The class is what the raiser said, not a guess from the code, and it does
+/// not change what the caller of a tool reads.
+#[test]
+fn a_refusal_is_marked_by_its_raiser_and_keeps_its_code_and_text() {
+    let refused = AmError::refusal(ErrorCode::Internal, "held");
+    assert!(refused.is_refusal());
+    assert_eq!(refused.to_string(), "internal: held");
+    assert!(!AmError::new(ErrorCode::InvalidArgument, "bad").is_refusal());
+}
+
 #[test]
 fn tool_result_from_result() {
     let ok = serde_json::to_value(ToolResult::from_result(Ok(()))).expect("ser");

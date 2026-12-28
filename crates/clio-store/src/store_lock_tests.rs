@@ -366,6 +366,7 @@ fn a_refusal_names_every_reported_holder_and_omits_an_empty_list() {
         "the shared direction names its holder too: {}",
         shared.message
     );
+    assert!(named.is_refusal() && shared.is_refusal());
 }
 
 #[test]

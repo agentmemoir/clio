@@ -306,9 +306,13 @@ pub(crate) fn event_error(error: clio_types::AmError) -> CliError {
     CliError::operational(error.code.as_str(), error.message)
 }
 
-/// A guard refusal as a restore refusal, keeping its own code.
+/// A guard that did not begin, with its own code and the table's exit code.
 fn guard_refusal(refusal: &RestoreGuardRefusal) -> CliError {
-    CliError::refusal(refusal.code().as_str(), refusal.to_string())
+    backup_restore_exit::error(
+        backup_restore_exit::guard_failure(refusal),
+        refusal.code().as_str(),
+        refusal.to_string(),
+    )
 }
 
 /// The guarded-restore placement handle: the durable event store and the event

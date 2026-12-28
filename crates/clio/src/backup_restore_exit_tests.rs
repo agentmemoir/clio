@@ -71,7 +71,8 @@ fn each_condition(mut visit: impl FnMut(RestoreFailure)) {
             PreRestoreSnapshotRefused => walk(StoreSwapRefused, visit),
             StoreSwapRefused => walk(PostgresTargetRefused, visit),
             PostgresTargetRefused => walk(PostgresLoadRefused, visit),
-            PostgresLoadRefused => walk(CurrentDirectoryUnavailable, visit),
+            PostgresLoadRefused => walk(GuardRefused, visit),
+            GuardRefused => walk(CurrentDirectoryUnavailable, visit),
             CurrentDirectoryUnavailable => walk(BackupDirectoryUnreadable, visit),
             BackupDirectoryUnreadable => walk(ArchiveVanished, visit),
             ArchiveVanished => walk(ArchiveUnreadable, visit),
@@ -80,7 +81,8 @@ fn each_condition(mut visit: impl FnMut(RestoreFailure)) {
             MemberNotStaged => walk(PreRestoreSnapshotFailed, visit),
             PreRestoreSnapshotFailed => walk(StoreSwapFailed, visit),
             StoreSwapFailed => walk(PostgresLoadFailed, visit),
-            PostgresLoadFailed => {}
+            PostgresLoadFailed => walk(GuardFailed, visit),
+            GuardFailed => {}
         }
     }
     walk(RestoreFailure::RestoredOrPlanned, &mut visit);
@@ -132,6 +134,7 @@ fn every_condition_maps_to_the_documented_code() {
         (RestoreFailure::StoreSwapRefused, EXIT_USAGE),
         (RestoreFailure::PostgresTargetRefused, EXIT_USAGE),
         (RestoreFailure::PostgresLoadRefused, EXIT_USAGE),
+        (RestoreFailure::GuardRefused, EXIT_USAGE),
         (
             RestoreFailure::CurrentDirectoryUnavailable,
             EXIT_OPERATIONAL,
@@ -144,6 +147,7 @@ fn every_condition_maps_to_the_documented_code() {
         (RestoreFailure::PreRestoreSnapshotFailed, EXIT_OPERATIONAL),
         (RestoreFailure::StoreSwapFailed, EXIT_OPERATIONAL),
         (RestoreFailure::PostgresLoadFailed, EXIT_OPERATIONAL),
+        (RestoreFailure::GuardFailed, EXIT_OPERATIONAL),
     ];
     for (condition, code) in expected {
         assert_eq!(
@@ -320,36 +324,6 @@ fn an_extraction_that_could_not_be_staged_is_not_archive_damage() {
         extraction_failure(&other),
         RestoreFailure::MemberNotStaged,
         "a staging failure is the machine's condition"
-    );
-}
-
-#[test]
-fn a_swap_refusal_and_a_swap_failure_map_apart() {
-    let refused = AmError::new(ErrorCode::InvalidArgument, "an open handle");
-    let failed = AmError::new(ErrorCode::Internal, "rename failed");
-
-    assert_eq!(swap_failure(&refused), RestoreFailure::StoreSwapRefused);
-    assert_eq!(exit_code_for(swap_failure(&refused)), EXIT_USAGE);
-    assert_eq!(swap_failure(&failed), RestoreFailure::StoreSwapFailed);
-    assert_eq!(exit_code_for(swap_failure(&failed)), EXIT_OPERATIONAL);
-}
-
-#[test]
-fn a_postgres_load_refusal_and_a_load_failure_map_apart() {
-    let failed = AmError::new(ErrorCode::Internal, "connection lost");
-
-    for code in [ErrorCode::Forbidden, ErrorCode::InvalidArgument] {
-        let refused = postgres_load_failure(&AmError::new(code, "refused"));
-        assert_eq!(refused, RestoreFailure::PostgresLoadRefused);
-        assert_eq!(exit_code_for(refused), EXIT_USAGE);
-    }
-    assert_eq!(
-        postgres_load_failure(&failed),
-        RestoreFailure::PostgresLoadFailed
-    );
-    assert_eq!(
-        exit_code_for(postgres_load_failure(&failed)),
-        EXIT_OPERATIONAL
     );
 }
 

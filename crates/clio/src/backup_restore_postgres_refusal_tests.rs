@@ -410,7 +410,7 @@ fn a_restore_does_not_load_while_the_key_store_or_its_directory_is_held() {
     seed(&b, &kms_b, 0);
     let id = snapshot(&scratch, &a, &kms_a);
 
-    let refused = |held: &str| {
+    let refused = |held: &str, rows: u64| {
         let (code, _, err) = run_json_in_with(
             &scratch,
             &["restore", &id, "--yes"],
@@ -421,12 +421,22 @@ fn a_restore_does_not_load_while_the_key_store_or_its_directory_is_held() {
         );
         assert_eq!(code, ExitCode::from(2), "{held}: {err}");
         let state_b = clio_store::postgres_target_state(b.url()).expect("measure B");
-        assert_eq!(state_b.count_of("items"), Some(0), "{held}: nothing loaded");
+        assert_eq!(state_b.count_of("items"), Some(rows), "{held}: untouched");
     };
 
     let key_store = clio_store::StoreHold::acquire(&kms_b).expect("hold the key store");
-    refused("the key store");
+    refused("the key store", 0);
     drop(key_store);
-    let _directory = clio_config::hold_directory_names(&kms_b).expect("hold the directory");
-    refused("the directory");
+    let directory = clio_config::hold_directory_names(&kms_b).expect("hold the directory");
+    refused("the directory", 0);
+    drop(directory);
+
+    // A populated target is snapshotted first, and the snapshot needs the key
+    // store shared. A descriptor of its own contends as another process does.
+    seed(&b, &kms_b, 1);
+    let restoring = std::fs::File::create(scratch.join("kms-b.json.lock")).expect("open the lock");
+    restoring
+        .try_lock()
+        .expect("hold the key store exclusively");
+    refused("a populated target's key store", 1);
 }
