@@ -247,6 +247,7 @@ pub(crate) fn a_backfill_records_each_missing_owner_once(
         journal(&bank, "3-erased", "task", None),
         journal(&bank, "4-owned", "task", Some(owned_by("first"))),
         journal(&bank, "5-persona", "persona", None),
+        journal(&bank, "7-tombstone", "tombstone_meta", None),
         content_free,
     ] {
         store.journal_append(&row).expect("journal");
@@ -271,7 +272,7 @@ pub(crate) fn a_backfill_records_each_missing_owner_once(
             .collect()
     };
     let id = |name: &str| format!("{bank}-{name}");
-    let all = [id("1-server"), id("2-sealed"), id("3-erased")];
+    let all = ["1-server", "2-sealed", "3-erased", "5-persona"].map(id);
     assert_eq!(journal_ids("", 50, true), all);
     assert_eq!(journal_ids("", 2, true), all[..2]);
     assert_eq!(journal_ids(&all[1], 2, true), all[2..]);
@@ -282,7 +283,7 @@ pub(crate) fn a_backfill_records_each_missing_owner_once(
         .into_iter()
         .map(|row| row.sync_mutation_id)
         .collect();
-    assert_eq!(letters, all[1..]);
+    assert_eq!(letters, all[1..3]);
 
     for table in [CopyTable::Journal, CopyTable::DeadLetter] {
         let copy = |name: &str, subject: &str| OwnedCopy {

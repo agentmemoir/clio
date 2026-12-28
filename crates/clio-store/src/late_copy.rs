@@ -32,7 +32,9 @@
 use crate::bank_slot::subject_key_destroyed;
 use crate::copy_owner::{CopyOwner, CopyTable, OwnedCopy, RECORDS_ERASURE};
 use crate::dek::{CiphertextEnvelope, DekProvider};
-use crate::erase_sync_copies::{KIND_ITEM, KIND_TRIPLE, dead_letter_subjects, unattributable};
+use crate::erase_sync_copies::{
+    KIND_ITEM, KIND_TRIPLE, dead_letter_subjects, envelope_items, unattributable,
+};
 use crate::migrate::IntoAmError;
 use crate::pg_advisory_keys::UNNAMED_COPY;
 use crate::postgres_subject_slot::{shred_marker_postgres, slot_in_use_postgres};
@@ -167,17 +169,14 @@ impl<'a> LateCopy<'a> {
     }
 
     /// Take what the envelope of a dead letter tells: the bank its change was written
-    /// for, its kind, the item it changes, and the subjects its readable content names.
+    /// for, its kind, the items it names, and the subjects its readable content names.
     fn read(mut self, owner: Option<&CopyOwner>, envelope: &str) -> Self {
         self.unnamed = unattributable(owner, envelope);
         if let Ok(change) = serde_json::from_str::<Value>(envelope) {
             self.persona = change["entity_kind"] == KIND_PERSONA;
             self.banks
                 .extend(change["bank"].as_str().map(str::to_owned));
-            if change["entity_kind"] == KIND_ITEM {
-                self.items
-                    .extend(change["entity_id"].as_str().map(str::to_owned));
-            }
+            self.items.extend(envelope_items(&change));
         }
         let named = dead_letter_subjects(envelope);
         self.name(

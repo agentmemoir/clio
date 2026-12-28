@@ -37,7 +37,7 @@ use crate::protocol::{
 };
 use clio_store::{
     CopyOwner, CopySet, CopyTable, DekProvider, ERASED_SYNC_PAYLOAD, OwnedCopy, SyncJournalRow,
-    SyncStore, owner_unknown,
+    SyncStore, named_items, owner_unknown,
 };
 use clio_types::AmError;
 use serde_json::Value;
@@ -111,24 +111,13 @@ fn content_owner(
     content: &Value,
 ) -> Result<Option<CopyOwner>, AmError> {
     let text = |value: &Value, key: &str| value.get(key)?.as_str().map(str::to_owned);
-    // A payload can hold the content of another item than the change, or its carrier,
-    // names, so every item it names counts.
-    let mut items: Vec<String> = match kind {
-        ENTITY_KIND_ITEM => std::iter::once(entity_id.to_owned())
-            .chain(text(content, "id"))
-            .collect(),
-        ENTITY_KIND_BELIEF => Vec::new(),
-        ENTITY_KIND_TASK | ENTITY_KIND_FAILURE => [("item", "id"), (kind, "item_id")]
-            .into_iter()
-            .filter_map(|(part, key)| text(content.get(part)?, key))
-            .collect(),
-        ENTITY_KIND_ASSOC => ["source_id", "target_id"]
-            .into_iter()
-            .filter_map(|end| text(content, end))
-            .collect(),
-        // The field is there, so the sender said whose triple it is, or that
-        // it is no one's.
-        ENTITY_KIND_TRIPLE if content.get("subject_id").is_some() => Vec::new(),
+    let mut items = match kind {
+        ENTITY_KIND_ITEM | ENTITY_KIND_TASK | ENTITY_KIND_FAILURE | ENTITY_KIND_ASSOC => {
+            named_items(kind, entity_id, content)
+        }
+        // An entry belongs to its bank, and apply ignores every other field. A sender can
+        // name a subject there, so a copy that names one belongs to that subject too.
+        ENTITY_KIND_BELIEF | ENTITY_KIND_PERSONA => Vec::new(),
         ENTITY_KIND_TRIPLE => {
             let mut carriers = Vec::new();
             for bank in banks {
@@ -139,14 +128,26 @@ fn content_owner(
                     text(content, "object").as_deref(),
                 )?);
             }
-            if carriers.is_empty() {
+            // The field is there, so the sender said whose triple it is, or that it is no
+            // one's. Only a carrier of that subject holds the same content.
+            if let Some(named) = content.get("subject_id") {
+                let mut same = Vec::new();
+                for carrier in carriers {
+                    let mut subjects = Vec::new();
+                    for bank in banks {
+                        subjects.extend(sync.item_subjects(bank, std::slice::from_ref(&carrier))?);
+                    }
+                    if subjects.first().map(String::as_str) == named.as_str() {
+                        same.push(carrier);
+                    }
+                }
+                same
+            } else if carriers.is_empty() {
                 return Ok(None);
+            } else {
+                carriers
             }
-            carriers
         }
-        // The entry belongs to its bank, and apply ignores every other field. A sender can
-        // name a subject there, so a copy that names one belongs to that subject too.
-        ENTITY_KIND_PERSONA if clio_store::journal_subject(content).is_some() => Vec::new(),
         _ => return Ok(None),
     };
     items.dedup();
@@ -162,7 +163,26 @@ fn content_owner(
         subjects,
         items,
         text_name,
+        partial: false,
     }))
+}
+
+/// The owner `found` for a copy together with the one it records. What it records stays,
+/// because the records an owner is found from can be gone.
+fn with_recorded(recorded: Option<CopyOwner>, found: Option<CopyOwner>) -> Option<CopyOwner> {
+    let Some(recorded) = recorded else {
+        return found;
+    };
+    let mut owner = found.unwrap_or_default();
+    owner.subjects.extend(recorded.subjects);
+    owner.subjects.sort_unstable();
+    owner.subjects.dedup();
+    for item in recorded.items {
+        if !owner.items.contains(&item) {
+            owner.items.push(item);
+        }
+    }
+    Some(owner)
 }
 
 /// [`record_copy_owners`] with everything this node holds, for the start of an
@@ -199,8 +219,7 @@ pub fn record_owners_before_erasure(
     Ok(())
 }
 
-/// Whether a stored copy of `set` is sealed under a sync key. A persona copy without an
-/// owner goes with the persona content of its bank, so no key is read for it.
+/// Whether a stored copy of `set` is sealed under a sync key.
 fn sealed_copy(sync: &dyn SyncStore, set: CopySet) -> Result<bool, AmError> {
     let mut after = (String::new(), String::new());
     loop {
@@ -215,9 +234,8 @@ fn sealed_copy(sync: &dyn SyncStore, set: CopySet) -> Result<bool, AmError> {
     loop {
         let rows = sync.dead_letter_copies(set, (&after.0, &after.1), OWNER_BATCH)?;
         if rows.iter().any(|row| {
-            serde_json::from_str::<SyncMutation>(&row.envelope_json).is_ok_and(|m| {
-                m.entity_kind != ENTITY_KIND_PERSONA && matches!(m.content, SyncContent::Cipher(_))
-            })
+            serde_json::from_str::<SyncMutation>(&row.envelope_json)
+                .is_ok_and(|m| matches!(m.content, SyncContent::Cipher(_)))
         }) {
             return Ok(true);
         }
@@ -228,8 +246,8 @@ fn sealed_copy(sync: &dyn SyncStore, set: CopySet) -> Result<bool, AmError> {
     }
 }
 
-/// Record the owner of every stored copy that names none and that `keys` or
-/// `kms` opens. A copy whose subject was erased meanwhile is blanked, and so is
+/// Record the owner of every stored copy that names none, or only a part of it, and
+/// that `keys` or `kms` opens. A copy whose subject was erased meanwhile is blanked, and so is
 /// one that no one can attribute any more. A copy neither opens is left as it is,
 /// for a node that can. In a store that records an erasure, a copy that holds an
 /// erased text name of its belief is blanked too, whatever owner it records.
@@ -252,8 +270,8 @@ pub(crate) fn record_copy_owners(
         let Some(last) = rows.last() else { break };
         after = (last.bank_id.clone(), last.sync_mutation_id.clone());
         let mut found = Vec::new();
-        for row in &rows {
-            if let Some(content) = journal_content(row, keys, kms) {
+        for row in rows {
+            if let Some(content) = journal_content(&row, keys, kms) {
                 let owner = content_owner(
                     sync,
                     &[&row.bank_id],
@@ -261,6 +279,7 @@ pub(crate) fn record_copy_owners(
                     &row.entity_id,
                     &content,
                 )?;
+                let owner = with_recorded(row.copy_owner, owner);
                 if unowned_triple(&row.entity_kind, owner.as_ref()) && sync.records_erasure()? {
                     let id = &row.sync_mutation_id;
                     sync.blank_unowned_copy(CopyTable::Journal, &row.bank_id, id)?;
@@ -278,14 +297,14 @@ pub(crate) fn record_copy_owners(
         let Some(last) = rows.last() else { break };
         after = (last.bank_id.clone(), last.sync_mutation_id.clone());
         let mut found = Vec::new();
-        for row in &rows {
+        for row in rows {
             let letter = serde_json::from_str::<SyncMutation>(&row.envelope_json);
             let (owner, unnamed, emptied) = if let Ok(mut m) = letter {
                 let Some(content) = opened_content(&m, keys) else {
                     continue;
                 };
                 m.content = SyncContent::Plain(content);
-                let owner = copy_owner(sync, &row.bank_id, &m)?;
+                let owner = with_recorded(row.copy_owner, copy_owner(sync, &row.bank_id, &m)?);
                 let unnamed = opened_unnamed(&m, owner.as_ref());
                 (owner, unnamed, false)
             } else {
@@ -295,7 +314,8 @@ pub(crate) fn record_copy_owners(
                 let emptied = journaled.as_ref().is_some_and(|journaled| {
                     journaled.content_sealed.as_deref() == Some(ERASED_SYNC_PAYLOAD)
                 });
-                let owner = journaled.and_then(|journaled| journaled.copy_owner);
+                let found = journaled.and_then(|journaled| journaled.copy_owner);
+                let owner = with_recorded(row.copy_owner, found);
                 (owner, false, emptied)
             };
             let id = &row.sync_mutation_id;
@@ -347,6 +367,10 @@ mod copy_owner_close_tests;
 #[cfg(test)]
 #[path = "copy_owner_erase_tests.rs"]
 pub(crate) mod copy_owner_erase_tests;
+
+#[cfg(test)]
+#[path = "copy_owner_persona_tests.rs"]
+mod copy_owner_persona_tests;
 
 #[cfg(test)]
 #[path = "copy_owner_released_tests.rs"]

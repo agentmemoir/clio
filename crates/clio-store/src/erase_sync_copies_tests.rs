@@ -119,7 +119,7 @@ fn a_sealed_change_with_an_owner_without_a_subject_has_an_unknown_owner() {
     let recorded = |subjects: &[&str]| CopyOwner {
         subjects: subjects.iter().map(ToString::to_string).collect(),
         items: vec!["x".to_owned()],
-        text_name: None,
+        ..CopyOwner::default()
     };
     for (kind, unknown) in [
         ("item", true),
@@ -169,9 +169,8 @@ fn only_the_sealed_close_of_an_item_counts_as_empty_by_its_operation() {
 fn only_readable_content_that_names_no_subject_has_an_unknown_owner() {
     let unknown = |kind: &str, data: serde_json::Value| {
         let items_alone = CopyOwner {
-            subjects: Vec::new(),
             items: vec!["x".to_owned()],
-            text_name: None,
+            ..CopyOwner::default()
         };
         let envelope = envelope(kind, "x", &data);
         let without = owner_unknown(None, &envelope);

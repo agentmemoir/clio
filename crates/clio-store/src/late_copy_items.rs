@@ -27,6 +27,14 @@ use crate::migrate::IntoAmError;
 use clio_types::AmError;
 use std::collections::BTreeSet;
 
+impl LateCopy<'_> {
+    /// Add the items a journal payload names, for a caller that opened it.
+    pub(crate) fn holding(mut self, items: Vec<String>) -> Self {
+        self.items.extend(items);
+        self
+    }
+}
+
 /// Whether an erasure purged an item `copy` names. The purge can take an item of a
 /// subject that is not erased, so no subject of the copy tells it.
 ///

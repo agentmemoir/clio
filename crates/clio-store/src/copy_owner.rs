@@ -49,6 +49,10 @@ pub struct CopyOwner {
     /// it, so an owner read back from the store has none.
     #[serde(skip)]
     pub text_name: Option<String>,
+    /// Whether the payload can name more items than the owner does. The next pass that
+    /// opens the copy adds them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
 }
 
 impl CopyOwner {
@@ -66,7 +70,7 @@ impl CopyOwner {
             stored.subjects.sort_unstable();
             stored.subjects.dedup();
         }
-        Ok(serde_json::to_string(&stored).expect("two string lists always serialize"))
+        Ok(serde_json::to_string(&stored).expect("string lists and a flag always serialize"))
     }
 
     /// The names of the subjects whose erasure blanks the copy.
@@ -156,7 +160,7 @@ pub(crate) fn lookup_mark(
 /// Which stored copies a pass over them reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopySet {
-    /// The copies that hold content and record no owner.
+    /// The copies that hold content and record no owner, or only a part of it.
     NoOwner,
     /// The copies whose recorded owner is a `belief:` subject. The payload can
     /// hold another name of that subject than the owner does.
@@ -193,15 +197,15 @@ impl CopyTable {
     }
 
     /// The condition under which a copy still needs an owner: it holds content and
-    /// names none.
+    /// names none, or only a part of it.
     const fn unowned(self) -> &'static str {
         match self {
             Self::Journal => {
-                r#"copy_owner IS NULL AND content_sealed <> '{"erased":true}'
-                   AND entity_kind NOT IN ('persona', 'tombstone_meta')"#
+                r#"(copy_owner IS NULL OR copy_owner LIKE '%"partial":true%')
+                   AND content_sealed <> '{"erased":true}' AND entity_kind <> 'tombstone_meta'"#
             }
             Self::DeadLetter => {
-                r#"copy_owner IS NULL
+                r#"(copy_owner IS NULL OR copy_owner LIKE '%"partial":true%')
                    AND envelope_json NOT IN ('{"erased":true}', '{"refused":true}')"#
             }
         }
@@ -354,8 +358,8 @@ pub trait CopyOwnerStore {
         limit: usize,
     ) -> Result<Vec<SyncDeadLetterRow>, AmError>;
 
-    /// Record the owner of each copy that still holds content and names none,
-    /// in one transaction. A copy whose subject is already erased is blanked
+    /// Record the owner of each copy that still holds content and names none, or
+    /// only a part of it, in one transaction. A copy whose subject is already erased is blanked
     /// instead: that erasure could not tell whose copy it was. So is a dead letter
     /// that names no subject, in a store that records any erasure.
     ///
@@ -385,7 +389,7 @@ pub trait CopyOwnerStore {
     /// Storage failures.
     fn records_erasure(&self) -> Result<bool, AmError>;
 
-    /// Blank one copy while it still holds content and names no owner.
+    /// Blank one copy of [`CopySet::NoOwner`] while it still is in that set.
     ///
     /// # Errors
     /// Storage failures.

@@ -92,7 +92,7 @@ impl CopyOwnerStore for PostgresStore {
             i32::from(client_sealed),
             CopyTable::Journal.holds(set)
         );
-        copies(self, &sql, after, limit, read_journal_row)
+        self.with_client(|client| copies(client, &sql, after, limit, read_journal_row))
     }
 
     fn dead_letter_copies(
@@ -105,7 +105,7 @@ impl CopyOwnerStore for PostgresStore {
             "SELECT {DLQ_COLS} FROM sync_dead_letter WHERE {}",
             CopyTable::DeadLetter.holds(set)
         );
-        copies(self, &sql, after, limit, read_dlq_row)
+        self.with_client(|client| copies(client, &sql, after, limit, read_dlq_row))
     }
 
     fn record_copy_owners(&self, table: CopyTable, copies: &[OwnedCopy]) -> Result<(), AmError> {
@@ -248,27 +248,25 @@ fn blank(
 
 /// One page of the rows `sql` selects, after the `(bank_id, sync_mutation_id)`
 /// position.
-fn copies<T>(
-    store: &PostgresStore,
+pub(crate) fn copies<T>(
+    client: &mut impl postgres::GenericClient,
     sql: &str,
     (bank_id, mutation_id): (&str, &str),
     limit: usize,
     read: fn(&postgres::Row) -> T,
 ) -> Result<Vec<T>, AmError> {
-    store.with_client(|client| {
-        Ok(client
-            .query(
-                &format!(
-                    "{sql} AND (bank_id, sync_mutation_id) > ($1, $2)
-                     ORDER BY bank_id, sync_mutation_id LIMIT $3"
-                ),
-                &[&bank_id, &mutation_id, &limit_i64(limit)],
-            )
-            .am("unowned copies query")?
-            .iter()
-            .map(read)
-            .collect())
-    })
+    Ok(client
+        .query(
+            &format!(
+                "{sql} AND (bank_id, sync_mutation_id) > ($1, $2)
+                 ORDER BY bank_id, sync_mutation_id LIMIT $3"
+            ),
+            &[&bank_id, &mutation_id, &limit_i64(limit)],
+        )
+        .am("sync copies query")?
+        .iter()
+        .map(read)
+        .collect())
 }
 
 #[cfg(test)]
