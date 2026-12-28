@@ -29,9 +29,7 @@ use crate::item_persist::require_actor;
 use crate::migrate::IntoAmError;
 use crate::persona_store::{open_persona_context, preference_row_id};
 use crate::postgres::PostgresStore;
-use clio_types::{
-    AmError, AttributeSchema, ContinuousPoint, ContinuousState, ErrorCode, UpdateRule,
-};
+use clio_types::{AmError, AttributeSchema, ContinuousPoint, ContinuousState, ErrorCode};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Monotonic suffix so two observations in the same nanosecond cannot collide.
@@ -87,27 +85,8 @@ impl PostgresStore {
             .trend_window
             .map(|n| i32::try_from(n).unwrap_or(i32::MAX));
         self.with_client(|client| {
-            let existing = client
-                .query_opt(
-                    "SELECT attr_class FROM attribute_schemas
-                     WHERE bank_id = $1 AND attr_key = $2",
-                    &[&schema.bank_id, &schema.attr_key],
-                )
-                .am("attribute schema lookup")?;
-            if let Some(row) = &existing {
-                let class: String = row.get(0);
-                if UpdateRule::parse(&class)? != schema.update_rule {
-                    return Err(AmError::new(
-                        ErrorCode::Forbidden,
-                        format!(
-                            "attribute `{}` is declared `{class}`; update_rule is immutable \
-                             (explicit schema-change path required)",
-                            schema.attr_key
-                        ),
-                    ));
-                }
-            }
-            client
+            // The rule check is part of the write: no declaration can come between.
+            let written = client
                 .execute(
                     "INSERT INTO attribute_schemas (
                         bank_id, attr_key, attr_class, alpha, trend_window,
@@ -119,7 +98,8 @@ impl PostgresStore {
                        bounds_lo = EXCLUDED.bounds_lo,
                        bounds_hi = EXCLUDED.bounds_hi,
                        clamp_values = EXCLUDED.clamp_values,
-                       updated_at = EXCLUDED.updated_at",
+                       updated_at = EXCLUDED.updated_at
+                     WHERE attribute_schemas.attr_class = EXCLUDED.attr_class",
                     &[
                         &schema.bank_id,
                         &schema.attr_key,
@@ -134,6 +114,24 @@ impl PostgresStore {
                     ],
                 )
                 .am("attribute schema upsert")?;
+            if written == 0 {
+                let class: String = client
+                    .query_one(
+                        "SELECT attr_class FROM attribute_schemas
+                         WHERE bank_id = $1 AND attr_key = $2",
+                        &[&schema.bank_id, &schema.attr_key],
+                    )
+                    .am("attribute schema lookup")?
+                    .get(0);
+                return Err(AmError::new(
+                    ErrorCode::Forbidden,
+                    format!(
+                        "attribute `{}` is declared `{class}`; update_rule is immutable \
+                         (explicit schema-change path required)",
+                        schema.attr_key
+                    ),
+                ));
+            }
             Ok(())
         })
     }
