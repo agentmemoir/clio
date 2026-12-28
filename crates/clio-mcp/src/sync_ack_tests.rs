@@ -6,7 +6,8 @@
 //! This module tests the MCP `sync_ack_skip` tool (`sync_ack.rs`): the dry-run
 //! and confirmed shapes, the missing-id refusal, the gate that refuses a
 //! mutation whose own bank is outside the credential's grant, the
-//! acknowledgement of one inside it, and the choice between several banks.
+//! acknowledgement of one inside it, the choice between several banks, and the
+//! refusal on a listener that cannot vouch for its caller.
 //!
 //! ## Owns
 //! - The ack-skip result shapes over an in-memory sqlite fixture
@@ -53,6 +54,40 @@ fn open_dead_letter(st: &McpState, id: &str, bank: &str) {
             copy_owner: None,
         })
         .expect("the dead letter opens");
+}
+
+/// The confirmed call needs a caller the transport can vouch for. The refusal
+/// comes before the dead-letter lookup, so an unknown id and an id two banks
+/// hold get it too. The dry run answers as everywhere.
+#[test]
+fn ack_skip_refuses_a_confirm_on_an_untrusted_unbound_state() {
+    let mut st = state().as_ref().clone();
+    st.mark_network_untrusted();
+    let rows = [("b-one", "m-one"), ("b-one", "m-two"), ("b-two", "m-two")];
+    for (bank, id) in rows {
+        open_dead_letter(&st, id, bank);
+    }
+    for id in ["m-one", "m-two", "m-unknown"] {
+        let out = dispatch(
+            &st,
+            "sync_ack_skip",
+            &json!({ "sync_mutation_id": id, "confirm": true }),
+        );
+        assert_eq!(out["code"], "forbidden", "{id}: {out}");
+    }
+    for (bank, id) in rows {
+        assert_eq!(
+            st.sync.dead_letter_status(bank, id).expect("status"),
+            Some(DeadLetterStatus::Open),
+            "{bank}/{id}"
+        );
+    }
+    let dry = dispatch(
+        &st,
+        "sync_ack_skip",
+        &json!({ "sync_mutation_id": "m-one" }),
+    );
+    assert_eq!(dry["would_ack"], "m-one", "{dry}");
 }
 
 #[test]
