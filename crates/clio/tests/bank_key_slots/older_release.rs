@@ -101,7 +101,7 @@ fn tool(server: &Server, name: &str, arguments: Value) -> Value {
     })
 }
 
-fn store(server: &Server, id: &str, subject: &str) -> Value {
+pub(crate) fn store(server: &Server, id: &str, subject: &str) -> Value {
     let gist = format!("note {id}");
     tool(
         server,

@@ -11,8 +11,8 @@
 //! - The module list of the target
 //!
 //! ## Does not own
-//! - The scenarios (`first_write`, `released`, `older_release`, `carrier`,
-//!   `unfinished`)
+//! - The scenarios (`first_write`, `released`, `older_release`,
+//!   `newer_release`, `carrier`, `unfinished`)
 //! - The commands and the reads of one deployment (`site`)
 //!
 //! ## Boundary
@@ -24,6 +24,7 @@
 
 mod carrier;
 mod first_write;
+mod newer_release;
 mod older_release;
 mod released;
 mod site;
