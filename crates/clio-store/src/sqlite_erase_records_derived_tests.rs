@@ -8,7 +8,7 @@
 //! on both backends.
 //!
 //! ## Owns
-//! - The records of a derived carrier, and the sync copies named by them
+//! - The records of a derived carrier, and the sync copies and audit notes that name them
 //! - A task that has a version on an item that stays
 //!
 //! ## Does not own
@@ -19,7 +19,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use crate::copy_owner_fixtures::{journal, journal_blanked};
+use crate::copy_owner_fixtures::{dead_letter, journal, journal_blanked};
 use crate::erase_test_support::{link_hub, seed_hub, spec, unique};
 use crate::sqlite_erase_slot::sqlite_erase_slot_fixtures::EraseStore;
 use crate::subject_slot::subject_slot_fixtures::on_sqlite;
@@ -60,9 +60,23 @@ fn the_records_of_a_derived_item_go(store: &impl EraseStore) {
         ("kept", "failure", false),
     ];
     for (id, kind, _) in copies {
+        let named = format!("{bank}-{id}");
         let mut row = journal(&bank, id, kind, None);
-        row.entity_id = format!("{bank}-{id}");
+        row.entity_id.clone_from(&named);
         store.journal_append(&row).unwrap();
+        let mut letter = dead_letter(&bank, id, kind, None);
+        letter.envelope_json = serde_json::json!({
+            "entity_kind": kind,
+            "entity_id": named,
+            "content": {"mode": "plain",
+                        "data": {"item": {"subject_id": kept}, "gist": format!("mark of {id}")}},
+        })
+        .to_string();
+        store.dead_letter_open(&letter).unwrap();
+        let detail = serde_json::json!({"task_id": named, "note": format!("mark of {id}")});
+        store
+            .record_audit_event(&bank, "task_upsert", Some(&live), "agent", &detail)
+            .unwrap();
     }
 
     let outcome = store
@@ -80,6 +94,16 @@ fn the_records_of_a_derived_item_go(store: &impl EraseStore) {
     assert_eq!(carriers("failure_records"), [live.as_str()]);
     for (id, kind, blanked) in copies {
         assert_eq!(journal_blanked(store, &bank, id), blanked, "{kind} {id}");
+        for (table, column) in [
+            ("sync_dead_letter", "envelope_json"),
+            ("audit_events", "detail_json"),
+        ] {
+            let holding = format!(
+                "SELECT bank_id FROM {table} WHERE bank_id = $1 AND {column} LIKE '%mark of {id}%'"
+            );
+            let gone = store.strings(&holding, &bank).is_empty();
+            assert_eq!(gone, blanked, "{kind} {id} in {table}");
+        }
     }
 }
 

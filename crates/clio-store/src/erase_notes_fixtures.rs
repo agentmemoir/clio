@@ -240,20 +240,26 @@ where
     let [source, prior, fixed] = ["item", "prior", "fixed"].map(id);
     let item = format!("{source}#{bank}");
     let [hub, kept, peer] = ["hub", "kept", "a-peer"].map(id);
-    for (id, subject) in [
-        (&item, notes.subject.as_str()),
-        (&prior, &notes.subject),
-        (&hub, &staying),
-        (&kept, &staying),
-        (&peer, &staying),
+    // The hub derives from the subject's item, so it goes with it.
+    let sourced = |id: &str, subject: &str, reference: &str| {
+        let mut item = memory_item(bank, id, subject);
+        item.source_ref = Some(reference.into());
+        item
+    };
+    for (id, subject, reference) in [
+        (&item, notes.subject.as_str(), text),
+        (&prior, &notes.subject, text),
+        (&hub, &staying, text),
+        (&kept, &staying, kept_text),
+        (&peer, &staying, kept_text),
     ] {
-        s.create_memory_item(&memory_item(bank, id, subject), "agent")
+        s.create_memory_item(&sourced(id, subject, reference), "agent")
             .expect("item");
     }
     s.correct_item(&CorrectionSpec {
         bank_id: bank.into(),
         prior_item_id: prior,
-        new_item: memory_item(bank, &fixed, &notes.subject),
+        new_item: sourced(&fixed, &notes.subject, text),
         reason: text.clone(),
         actor: "agent".into(),
         timestamp: AT.into(),

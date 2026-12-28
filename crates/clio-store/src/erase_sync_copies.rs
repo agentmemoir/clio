@@ -13,6 +13,7 @@
 //!   (`bank_id`, `entity_kind`, `entity_id`), plus the erased subject id
 //! - [`CopyBanks`], the banks whose copies one erasure may blank
 //! - The dead-letter envelope match shared by the SQLite and Postgres purges
+//! - [`CARRIED_TASK`], the one test of whether a task id still names a copy
 //! - [`dead_letter_subjects`], the owners of a dead-letter envelope's
 //!   plaintext content, shared by the erasure and the restore authority check
 //! - [`ERASED_SYNC_PAYLOAD`], the content-free marker written over a purged copy
@@ -27,8 +28,9 @@
 //! changes here. Changes to the purge SQL should not.
 
 use crate::copy_owner::CopyOwner;
+use clio_types::AmError;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// Content-free marker written over a purged sync journal payload or
 /// dead-letter envelope. The row and its bookkeeping stay; the payload does
@@ -45,8 +47,15 @@ pub(crate) const KIND_TASK: &str = "task";
 pub(crate) const KIND_FAILURE: &str = "failure";
 pub(crate) const KIND_BELIEF: &str = "belief";
 
+/// Finds a record of the bank `$1` that carries the task id `$2`. A task id names a copy
+/// of what an erasure destroyed only while this finds none. A record can arrive while the
+/// erasure runs, so each step runs this after it has read the rows it judges, or inside
+/// the statement that rewrites them.
+pub(crate) const CARRIED_TASK: &str =
+    "SELECT 1 FROM task_records WHERE bank_id = $1 AND task_id = $2 LIMIT 1";
+
 /// The banks whose sync copies one erasure may read and blank.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) enum CopyBanks {
     /// Every bank.
     #[default]
@@ -69,7 +78,7 @@ impl CopyBanks {
 
 /// The records one erasure destroyed, named the way the sync journal and
 /// dead-letter rows name them.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct SyncErasure {
     /// The erased data subject.
     pub(crate) subject_id: String,
@@ -79,6 +88,9 @@ pub(crate) struct SyncErasure {
     pub(crate) banks: CopyBanks,
     /// `(bank_id, entity_kind, entity_id)` of every erased record.
     pub(crate) entities: Vec<(String, &'static str, String)>,
+    /// `(bank_id, task_id)` of every erased task record. Unlike the names in `entities`,
+    /// such an id names a copy only while [`CARRIED_TASK`] finds no record.
+    pub(crate) tasks: BTreeSet<(String, String)>,
 }
 
 impl SyncErasure {
@@ -88,6 +100,7 @@ impl SyncErasure {
             text_mark: None,
             banks: CopyBanks::All,
             entities: Vec::new(),
+            tasks: BTreeSet::new(),
         }
     }
 
@@ -100,6 +113,27 @@ impl SyncErasure {
     ) {
         self.entities
             .extend(ids.into_iter().map(|id| (bank_id.to_owned(), kind, id)));
+    }
+
+    /// Record the task ids of erased task records of one bank.
+    pub(crate) fn add_tasks(&mut self, bank_id: &str, ids: impl IntoIterator<Item = String>) {
+        self.tasks
+            .extend(ids.into_iter().map(|id| (bank_id.to_owned(), id)));
+    }
+
+    /// This erasure with the task ids that name copies now among its records. `carried`
+    /// runs [`CARRIED_TASK`].
+    pub(crate) fn with_free_tasks(
+        &self,
+        mut carried: impl FnMut(&str, &str) -> Result<bool, AmError>,
+    ) -> Result<Self, AmError> {
+        let mut now = self.clone();
+        for (bank_id, task_id) in &self.tasks {
+            if !carried(bank_id, task_id)? {
+                now.add(bank_id, KIND_TASK, [task_id.clone()]);
+            }
+        }
+        Ok(now)
     }
 
     fn names(&self, bank_id: &str, kind: &str, id: &str) -> bool {

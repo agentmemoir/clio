@@ -12,6 +12,7 @@
 //!   hold an erased record's content (triples, items, edges, tasks, failures,
 //!   beliefs)
 //! - Dropping the entity id from the stored push watermarks
+//! - The read that says whether a record carries a task id (`task_carried`)
 //! - Reading copies and watermarks only in the banks the erasure covers
 //!
 //! ## Does not own
@@ -28,7 +29,9 @@
 use crate::compliance_store::PurgedTriples;
 use crate::copy_owner::{BLANK_DEAD_LETTER, BLANK_JOURNAL, CopyOwner, HOLDS_MARK, lookup_mark};
 use crate::dek::DekProvider;
-use crate::erase_sync_copies::{CopyBanks, SyncErasure, UNKNOWN_JOURNAL, owner_unknown};
+use crate::erase_sync_copies::{
+    CARRIED_TASK, CopyBanks, SyncErasure, UNKNOWN_JOURNAL, owner_unknown,
+};
 use crate::migrate::IntoAmError;
 use crate::push_watermark::without_entity;
 use clio_types::AmError;
@@ -151,6 +154,19 @@ fn dead_letters(
     Ok(rows)
 }
 
+/// Whether a record of the bank carries the task id, as of this statement. See
+/// [`CARRIED_TASK`].
+pub(crate) fn task_carried(
+    tx: &mut postgres::Transaction<'_>,
+    bank_id: &str,
+    task_id: &str,
+) -> Result<bool, AmError> {
+    let row = tx
+        .query_opt(CARRIED_TASK, &[&bank_id, &task_id])
+        .am("erase task record read")?;
+    Ok(row.is_some())
+}
+
 /// Blank the sync-derived copies of every record an erasure destroyed.
 ///
 /// See `crate::sqlite_erase_triples::purge_sync_copies` for why each copy
@@ -176,6 +192,18 @@ pub(crate) fn purge_sync_copies(
             )
             .am("erase sync journal")?;
     }
+    // A record can take a task id at any time, so the statement that blanks asks.
+    for (bank_id, task_id) in &erasure.tasks {
+        purged += tx
+            .execute(
+                &format!(
+                    "{BLANK_JOURNAL} WHERE bank_id = $1 AND entity_kind = 'task'
+                       AND entity_id = $2 AND NOT EXISTS ({CARRIED_TASK})"
+                ),
+                &[bank_id, task_id],
+            )
+            .am("erase task sync journal")?;
+    }
     let owned_by = erasure.owner_match();
     let mut unreadable = Vec::new();
     for row in owned_journal_rows(tx, &erasure.banks)? {
@@ -192,11 +220,14 @@ pub(crate) fn purge_sync_copies(
             banks.insert(bank_id);
         }
     }
-    for row in dead_letters(tx, &erasure.banks)? {
+    let letters = dead_letters(tx, &erasure.banks)?;
+    // Asked after the letters are read: a record committed with one is then seen.
+    let now = erasure.with_free_tasks(|bank_id, task_id| task_carried(tx, bank_id, task_id))?;
+    for row in letters {
         let (mutation_id, bank_id, envelope): (String, String, String) =
             (row.get(0), row.get(1), row.get(2));
         let owner = CopyOwner::decode(row.get(3));
-        let named = erasure.names_envelope(&bank_id, &envelope)
+        let named = now.names_envelope(&bank_id, &envelope)
             || owner
                 .as_ref()
                 .is_some_and(|owner| owned_by(&bank_id, owner));
