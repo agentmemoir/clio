@@ -1,1 +1,0 @@
-Before it asks for confirmation, and also with `--yes`, `clio backup restore` says how many keys of the key store in place are not in the archive, that the restore removes them, and that another database that uses the same key store can then no longer read what they seal. What a restore writes is unchanged. The compliance runbook tells you to give each database its own key store.
