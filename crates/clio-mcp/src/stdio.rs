@@ -8,11 +8,11 @@
 //!
 //! ## Owns
 //! - Line framing, request loop, and stdout purity (no logs on stdout)
-//! - Answering each frame through the stateless dispatcher
+//! - Answering each frame through the handshake or the stateless dispatcher
 //! - The per-frame byte cap and the JSON value bound on each input line
 //!
 //! ## Does not own
-//! - The revision's request rules (see `stateless`)
+//! - The revision's request rules (see `stateless` and `handshake`)
 //! - Tool semantics (see `write_tools`/`mutator_tools`)
 //!
 //! ## Boundary
@@ -75,9 +75,10 @@ where
 ///
 /// Every response is one compact JSON line; any log output goes to stderr so
 /// stdout stays a pure message channel (stdout purity). The stdio transport
-/// carries no HTTP headers, so each frame is answered by the stateless
-/// dispatcher's metadata, revision, capability, and removed-method rules, with
-/// no header read or required.
+/// carries no HTTP headers. A frame that declares its revision is answered by
+/// the stateless dispatcher's metadata, revision, capability, and
+/// removed-method rules; a client that opens with `initialize` and declares none
+/// is answered by the handshake (see `handshake`).
 ///
 /// # Errors
 /// Propagates I/O failures from the reader or writer. Also refuses any frame
@@ -88,11 +89,12 @@ where
     I: BufRead,
     O: std::io::Write,
 {
+    let mut opened = false;
     serve_frames(input, output, |frame| {
         if clio_types::json_value_bound(frame.as_bytes()) > crate::http::MAX_BODY_VALUES {
             return Some(over_value_bound());
         }
-        crate::stateless::admit_stdio(state, frame)
+        crate::handshake::admit(&mut opened, state, frame)
     })
 }
 

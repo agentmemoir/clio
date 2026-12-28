@@ -52,7 +52,7 @@ const ERR_UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
 const ERR_MISSING_REQUIRED_CLIENT_CAPABILITY: i64 = -32021;
 
 /// Request metadata key carrying the revision the client is using.
-const PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+pub(crate) const PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 /// Request metadata key carrying the client's per-request capabilities.
 const CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
 /// Request parameters key carrying answers to the server's input requests.
@@ -404,16 +404,22 @@ fn result_meta() -> Value {
 
 /// Name and version of this server, from the crate's own package metadata.
 #[must_use]
-fn server_info() -> Value {
+pub(crate) fn server_info() -> Value {
     json!({
         "name": env!("CARGO_PKG_NAME"),
         "version": env!("CARGO_PKG_VERSION")
     })
 }
 
+/// What discovery says about this server on `transport`.
+#[must_use]
+pub(crate) fn discovery(transport: Transport) -> Value {
+    discovery_result::discover(transport)
+}
+
 /// A successful JSON-RPC response envelope.
 #[must_use]
-fn ok(id: &Value, result: &Value) -> Value {
+pub(crate) fn ok(id: &Value, result: &Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
