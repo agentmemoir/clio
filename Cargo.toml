@@ -121,7 +121,7 @@ cliclack = "0.5.7"
 # screen recording, or in a pasted transcript. This is the only raw-terminal
 # code in the tree, and it sits behind the `setup_test_seam` masked-reader seam
 # so no test ever touches a TTY.
-rpassword = "7"
+rpassword = "8"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
 async-trait = "0.1"
 # Postgres TLS. The driver crate ships no TLS of its own in this version, so the
