@@ -23,7 +23,9 @@
 //! Keep this module focused on the argument contract.
 
 use super::check;
-use serde_json::json;
+use crate::protocol::McpHandler;
+use crate::runtime::{McpOpenOptions, McpState};
+use serde_json::{Value, json};
 
 /// The message text, or a panic when the check unexpectedly passes.
 fn refusal(name: &str, args: &serde_json::Value) -> String {
@@ -207,4 +209,31 @@ fn an_argument_no_handler_acts_on_is_still_refused_by_name() {
             "{message}"
         );
     }
+}
+
+/// The result of one `tools/call` on a new server, as a client reads it.
+fn called(name: &str, arguments: &Value) -> Value {
+    let state =
+        McpState::open_with_effective(&McpOpenOptions::default(), &json!({})).expect("state");
+    // The CLI entry point serves the whole catalogue, `batch` included.
+    let response = McpHandler::new(state).handle_cli_verb(name, arguments);
+    let text = response["result"]["content"][0]["text"].as_str();
+    let text = text.unwrap_or_else(|| panic!("no text block: {response}"));
+    serde_json::from_str(text).expect("a JSON result")
+}
+
+#[test]
+fn a_member_item_does_not_declare_is_named_instead_of_dropped_without_a_word() {
+    let params = json!({"item": {"gist": "likes green tea", "category": "persona"},
+        "category": "persona", "epistemic_kind": "fact",
+        "bank": "b", "actor": "agent"});
+    let warning = json!(["`item.category` was ignored: it is not a member of `item`"]);
+    let stored = called("store", &params);
+    assert_eq!(stored["ok"], json!(true), "{stored}");
+    assert_eq!(stored["warnings"], warning, "{stored}");
+    let batch = called(
+        "batch",
+        &json!({"operations": [{"tool": "store", "params": params}]}),
+    );
+    assert_eq!(batch["operations"][0]["warnings"], warning, "{batch}");
 }

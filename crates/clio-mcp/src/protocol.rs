@@ -267,7 +267,7 @@ impl McpHandler {
         }
         // An argument the schema does not declare, or a blank required value, is
         // refused here. Before this check it was dropped, and the write went on.
-        let result = match crate::arg_contract::check(name, args) {
+        let mut result = match crate::arg_contract::check(name, args) {
             Ok(()) => {
                 let result = crate::write_tools::dispatch_in_scope(state, name, args, scope);
                 // Only a call the handler answered is counted: a call the
@@ -277,6 +277,7 @@ impl McpHandler {
             }
             Err(err) => crate::write_tools::tool_result(Err(err)),
         };
+        crate::arg_contract::warn_ignored_members(name, args, &mut result);
         if let Some(err) = coactivation_rpc_error(&result) {
             // A failed durable handoff fails the call closed with a
             // retryable, server-defined JSON-RPC error.

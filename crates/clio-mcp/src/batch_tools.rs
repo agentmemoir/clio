@@ -157,14 +157,16 @@ fn run_batch(
         let op_bank = staged_bank(&staged).map(str::to_owned);
         collect_carriers(tool, &staged.writes, &mut created_items);
         writes.extend(staged.writes);
-        reports.push(serde_json::json!({
+        let mut report = serde_json::json!({
             "index": index,
             "tool": tool,
             "status": "STAGED",
             "id": staged.id,
             "bank": op_bank,
             "admission_score": staged.admission_score
-        }));
+        });
+        crate::arg_contract::warn_ignored_members(tool, &params, &mut report);
+        reports.push(report);
         // Carriers staged inside this op attach to the MemTree only after the
         // whole batch commits; pre-flight never mutates the forest.
     }
