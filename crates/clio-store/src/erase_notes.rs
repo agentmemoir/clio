@@ -81,15 +81,18 @@ pub(crate) const LOST_BELIEF_ROWS: &str = "SELECT id, bank_id, detail_json FROM 
 /// request, and their reason is a fixed word.
 const REQUEST_OPERATIONS: &str = "subject_request_";
 
-/// Blanks the discard reason and the hygiene flag note of the erased items of a bank
-/// (`$1`). An erased item can keep its ciphertext, which no key opens.
+/// Blanks the source reference, the discard reason and the hygiene flag note of the
+/// erased items of a bank (`$1`). An erased item can keep its ciphertext, which no
+/// key opens.
 pub(crate) fn blank_erased_item_notes() -> String {
     let erased = erased_items(&format!(
         "IN (SELECT id FROM items WHERE bank_id = $1
-           AND (discard_reason <> '{ERASED_NOTE}' OR hygiene_flag <> '{ERASED_NOTE}'))"
+           AND (source_ref <> '{ERASED_NOTE}' OR discard_reason <> '{ERASED_NOTE}'
+             OR hygiene_flag <> '{ERASED_NOTE}'))"
     ));
     format!(
         "UPDATE items SET
+           source_ref = CASE WHEN source_ref IS NOT NULL THEN '{ERASED_NOTE}' END,
            discard_reason = CASE WHEN discard_reason IS NOT NULL THEN '{ERASED_NOTE}' END,
            hygiene_flag = CASE WHEN hygiene_flag IS NOT NULL THEN '{ERASED_NOTE}' END
          WHERE bank_id = $1 AND id IN ({erased})"
@@ -110,8 +113,10 @@ pub(crate) fn erased_item_ids() -> String {
 pub(crate) struct BankNotes<'a> {
     /// Erased items and purged derived items. Their rows stay in `items`.
     pub(crate) items: BTreeSet<&'a str>,
-    /// Every erased id.
+    /// Every erased id but those of `tasks`.
     ids: BTreeSet<&'a str>,
+    /// Task ids of erased task records. See `CARRIED_TASK`.
+    pub(crate) tasks: BTreeSet<&'a str>,
 }
 
 /// The records a bank still stores once the erasure has purged it.
@@ -123,6 +128,8 @@ pub(crate) struct Stored {
     pub(crate) erased: BTreeSet<String>,
     /// Endpoints of each link, by link id.
     pub(crate) links: BTreeMap<String, [String; 2]>,
+    /// The erased task ids that no record carries.
+    pub(crate) free_tasks: BTreeSet<String>,
 }
 
 /// Group the erased records by bank. The bank the erasure was asked in is
@@ -139,6 +146,9 @@ pub(crate) fn notes_by_bank<'a>(
             notes.items.insert(id);
         }
         notes.ids.insert(id);
+    }
+    for (bank, task_id) in &erasure.tasks {
+        banks.entry(bank).or_default().tasks.insert(task_id);
     }
     banks
 }
@@ -181,7 +191,7 @@ fn names_any(value: &Value, erased: &dyn Fn(&str) -> bool) -> bool {
 
 impl BankNotes<'_> {
     fn is_erased(&self, stored: &Stored, id: &str) -> bool {
-        self.ids.contains(id) || stored.erased.contains(id)
+        self.ids.contains(id) || stored.free_tasks.contains(id) || stored.erased.contains(id)
     }
 
     fn is_stored(&self, stored: &Stored, id: &str) -> bool {

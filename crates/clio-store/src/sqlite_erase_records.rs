@@ -22,30 +22,28 @@
 //! Changes to which belief or edge rows the erasure deletes should normally
 //! require changes here.
 
-use crate::erase_sync_copies::{KIND_FAILURE, KIND_TASK, SyncErasure};
+use crate::erase_sync_copies::{KIND_FAILURE, SyncErasure};
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
 use rusqlite::params;
-use std::collections::BTreeSet;
 
 /// Delete the task and failure records the purged `items` of a bank carry, and
 /// name them for the sync purge.
 ///
 /// The record rows keep plaintext metadata (subject, task id, status, evidence
 /// reference) beside their sealed bodies, so the rows go. A task's sync copies
-/// are named by its `task_id`, which a version on an item that stays may share,
-/// so that name is used only when no record of the bank carries it any more; a
-/// shared one is matched by the content owner instead (see `SyncErasure`).
+/// are named by its `task_id`, which a record on an item that stays may share, so
+/// it goes to `SyncErasure::tasks` and names a copy only while no record carries
+/// it (see `CARRIED_TASK`); a shared one is matched by the content owner instead.
 pub(crate) fn purge_item_records<'i>(
     tx: &rusqlite::Transaction<'_>,
     bank_id: &str,
     items: impl Iterator<Item = &'i String>,
     sync: &mut SyncErasure,
 ) -> Result<(), AmError> {
-    let mut tasks = BTreeSet::new();
     for item_id in items {
         let of_item = "SELECT task_id FROM task_records WHERE bank_id = ?1 AND item_id = ?2";
-        tasks.extend(string_column(tx, of_item, bank_id, item_id)?);
+        sync.add_tasks(bank_id, string_column(tx, of_item, bank_id, item_id)?);
         let failures = "SELECT id FROM failure_records WHERE bank_id = ?1 AND item_id = ?2";
         sync.add(
             bank_id,
@@ -58,12 +56,6 @@ pub(crate) fn purge_item_records<'i>(
                 params![bank_id, item_id],
             )
             .am("erase item records")?;
-        }
-    }
-    for task_id in tasks {
-        let kept = "SELECT id FROM task_records WHERE bank_id = ?1 AND task_id = ?2 LIMIT 1";
-        if string_column(tx, kept, bank_id, &task_id)?.is_empty() {
-            sync.add(bank_id, KIND_TASK, [task_id]);
         }
     }
     Ok(())
