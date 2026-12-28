@@ -27,6 +27,7 @@ from coverage_surface_fixtures import (
     COMMENTED_MARKER_WORKFLOW,
     EXPANSION_HASH_MAKEFILE,
     HEREDOC_MAKEFILE,
+    HERESTRING_WORKFLOW,
     NO_MODE_RUNNER,
     NO_RUN_RUNNER,
     NO_SUBCOMMAND_BOUNDARY,
@@ -267,6 +268,14 @@ def _cases(base: Path) -> list[tuple[str, int, Path, list[str]]]:
             "a makefile holding a here-document is refused, not judged",
             EXIT_UNREADABLE,
             _fixture(base, "heredoc", {MAKEFILE: HEREDOC_MAKEFILE}),
+            [],
+        ),
+        # A here-string is one word of a command, so the file is read and passes.
+        # Before the fix the pattern refused it as a here-document.
+        (
+            "a workflow holding a here-string is read, not refused as a here-document",
+            EXIT_OK,
+            _fixture(base, "herestring", {wf: HERESTRING_WORKFLOW}),
             [],
         ),
         *hygiene_cases(base),

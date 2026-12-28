@@ -366,6 +366,17 @@ NOTES
 """
 
 
+#: A here-string, which is one word of a command and has no body. The step greps a
+#: log through `<<<`, the shape four CI workflows had, and the check reads each line
+#: of it like any other. The second line passes an unquoted word, the form the old
+#: pattern refused too, so both halves of that pattern have a case.
+HERESTRING_WORKFLOW = (
+    CLEAN_WORKFLOW
+    + "      - name: Scan the log\n"
+    + '        run: grep -q FAIL <<<"$log" && sort <<<words\n'
+)
+
+
 def _fixture(base: Path, label: str, changes: dict[str, str | None] | None = None) -> Path:
     """One case's tree: the clean files, with `changes` applied over them.
 
