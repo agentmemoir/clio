@@ -1,1 +1,0 @@
-The hygiene counts no longer stay missing after a subject erasure: rows of an erased subject are still counted in `unreadable` but no longer mark the audit `incomplete`, so `maintenance_status` and `stats` report their counts again.

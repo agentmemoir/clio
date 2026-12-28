@@ -1,1 +1,0 @@
-A MemTree summary that a read withholds after an erasure is now rebuilt by the next maintenance wave, and `memtree_query` on a tree that has not yet caught up with an erasure reads the stored rows in one query instead of one for each node.

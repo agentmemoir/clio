@@ -1,1 +1,0 @@
-If you made subject erasures with a release before 0.3.0, run each of them again after the upgrade. Opening the store runs no erasure of its own; the new erasure removes the remaining payloads of the subject with the rules of this release. The compliance runbook describes the step.
