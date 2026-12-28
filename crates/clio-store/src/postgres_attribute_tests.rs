@@ -8,6 +8,7 @@
 //! ## Owns
 //! - fixture parity against SQLite, declaration immutability on Postgres
 //! - same-key concurrency across two Postgres clients (advisory-lock RMW)
+//! - a declaration that commits while another one is being written
 //!
 //! ## Does not own
 //! - SQLite continuous behavior (see `attribute_tests`)
@@ -23,6 +24,9 @@ use crate::dek::{DekProvider, LocalDevKms};
 use crate::persona_store::PersonaStore;
 use crate::pg_lock::lock_pg_test;
 use crate::postgres::PostgresStore;
+use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{
+    connect, is_waited_for, session_of,
+};
 use clio_types::{AttributeSchema, PersonaPreference, UpdateRule};
 use std::sync::Arc;
 
@@ -175,6 +179,52 @@ fn t09_context_effective_from_introduction_parity() {
         early[0].context.is_none(),
         "pre-context point-in-time read must not leak it: {early:?}"
     );
+}
+
+/// The other declaration stays uncommitted on a second connection until the
+/// store waits for it, so it commits after anything the store read before its
+/// write.
+#[test]
+fn a_declaration_that_commits_first_keeps_its_update_rule() {
+    let _guard = lock_pg_test();
+    let Some(pg) = open_pg() else { return };
+    for (late_rule, refused) in [
+        (UpdateRule::Continuous, true),
+        (UpdateRule::Discrete, false),
+    ] {
+        let bank = unique("b");
+        let late = schema(&bank, "affinity", late_rule);
+        let mut other = connect();
+        let mut tx = other.transaction().unwrap();
+        let holder = session_of(&mut tx);
+        tx.execute(
+            "INSERT INTO attribute_schemas (bank_id, attr_key, attr_class, alpha, created_at)
+             VALUES ($1, 'affinity', 'discrete', 0.25, 't0')",
+            &[&bank],
+        )
+        .unwrap();
+        let written = std::thread::scope(|scope| {
+            let declare = scope.spawn(|| pg.put_attribute_schema(&late, "agent"));
+            let waited = is_waited_for(holder, || declare.is_finished());
+            tx.commit().unwrap();
+            let written = declare.join().unwrap();
+            assert!(waited, "the declaration did not wait for the other one");
+            written
+        });
+        let stored = pg.get_attribute_schema(&bank, "affinity").unwrap();
+        let stored = stored.unwrap();
+        assert_eq!(stored.update_rule, UpdateRule::Discrete);
+        if refused {
+            let raced = written.unwrap_err();
+            assert_eq!(raced.code, clio_types::ErrorCode::Forbidden);
+            let later = pg.put_attribute_schema(&late, "agent").unwrap_err();
+            assert_eq!(raced.message, later.message);
+            assert_eq!(stored.alpha, Some(0.25));
+        } else {
+            written.unwrap();
+            assert_eq!(stored.alpha, Some(0.5));
+        }
+    }
 }
 
 /// on Postgres: four independent clients observing the same key serialize

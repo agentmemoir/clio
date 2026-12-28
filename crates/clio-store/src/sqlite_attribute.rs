@@ -27,9 +27,7 @@ use crate::attribute_map::{
 use crate::item_persist::require_actor;
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
-use clio_types::{
-    AmError, AttributeSchema, ContinuousPoint, ContinuousState, ErrorCode, UpdateRule,
-};
+use clio_types::{AmError, AttributeSchema, ContinuousPoint, ContinuousState, ErrorCode};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -58,53 +56,53 @@ impl SqliteStore {
         require_actor(actor)?;
         let clamp = i64::from(schema.clamp_values);
         self.with_conn(|conn| {
-            let existing: Option<String> = conn
-                .query_row(
-                    "SELECT attr_class FROM attribute_schemas
-                     WHERE bank_id = ?1 AND attr_key = ?2",
-                    params![schema.bank_id, schema.attr_key],
-                    |r| r.get(0),
+            // The rule check is part of the write: no declaration can come between.
+            let written = conn
+                .execute(
+                    "INSERT INTO attribute_schemas (
+                        bank_id, attr_key, attr_class, alpha, trend_window,
+                        bounds_lo, bounds_hi, clamp_values, created_at, updated_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                     ON CONFLICT(bank_id, attr_key) DO UPDATE SET
+                       alpha = excluded.alpha,
+                       trend_window = excluded.trend_window,
+                       bounds_lo = excluded.bounds_lo,
+                       bounds_hi = excluded.bounds_hi,
+                       clamp_values = excluded.clamp_values,
+                       updated_at = excluded.updated_at
+                     WHERE attribute_schemas.attr_class = excluded.attr_class",
+                    params![
+                        schema.bank_id,
+                        schema.attr_key,
+                        schema.update_rule.as_str(),
+                        schema.alpha,
+                        schema.trend_window.map(i64::from),
+                        schema.bounds_lo,
+                        schema.bounds_hi,
+                        clamp,
+                        schema.created_at,
+                        schema.updated_at,
+                    ],
                 )
-                .optional()
-                .am("attribute schema lookup")?;
-            if let Some(class) = &existing
-                && UpdateRule::parse(class)? != schema.update_rule
-            {
+                .am("attribute schema upsert")?;
+            if written == 0 {
+                let class: String = conn
+                    .query_row(
+                        "SELECT attr_class FROM attribute_schemas
+                         WHERE bank_id = ?1 AND attr_key = ?2",
+                        params![schema.bank_id, schema.attr_key],
+                        |r| r.get(0),
+                    )
+                    .am("attribute schema lookup")?;
                 return Err(AmError::new(
                     ErrorCode::Forbidden,
                     format!(
                         "attribute `{}` is declared `{class}`; update_rule is immutable \
-                             (explicit schema-change path required)",
+                         (explicit schema-change path required)",
                         schema.attr_key
                     ),
                 ));
             }
-            conn.execute(
-                "INSERT INTO attribute_schemas (
-                    bank_id, attr_key, attr_class, alpha, trend_window,
-                    bounds_lo, bounds_hi, clamp_values, created_at, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-                 ON CONFLICT(bank_id, attr_key) DO UPDATE SET
-                   alpha = excluded.alpha,
-                   trend_window = excluded.trend_window,
-                   bounds_lo = excluded.bounds_lo,
-                   bounds_hi = excluded.bounds_hi,
-                   clamp_values = excluded.clamp_values,
-                   updated_at = excluded.updated_at",
-                params![
-                    schema.bank_id,
-                    schema.attr_key,
-                    schema.update_rule.as_str(),
-                    schema.alpha,
-                    schema.trend_window.map(i64::from),
-                    schema.bounds_lo,
-                    schema.bounds_hi,
-                    clamp,
-                    schema.created_at,
-                    schema.updated_at,
-                ],
-            )
-            .am("attribute schema upsert")?;
             Ok(())
         })
     }
@@ -415,3 +413,7 @@ impl crate::continuous::ContinuousStore for SqliteStore {
         self.continuous_series_impl(bank_id, attr_key, as_of, limit)
     }
 }
+
+#[cfg(test)]
+#[path = "sqlite_attribute_tests.rs"]
+mod sqlite_attribute_tests;

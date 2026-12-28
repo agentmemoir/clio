@@ -1,0 +1,1 @@
+When two clients declare the same new attribute with different update rules at the same time, the second declaration is now refused with `forbidden` and changes nothing. Before, it could report success, keep the first update rule, and replace the other settings of the attribute with its own values.
