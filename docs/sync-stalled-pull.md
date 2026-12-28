@@ -58,6 +58,7 @@ Notes:
 
 - This node does not apply the row, so the record it carries is missing here. The ack changes only this node's dead letter. The row stays in the relay's journal and on the node that wrote it.
 - A bound credential can ack only a row in a bank its grant names. Otherwise the call is refused as `forbidden`.
+- An HTTP listener that serves without credentials answers the confirmed call with `forbidden`, and the row stays open. Use a local transport or a call with a credential.
 - The `sync` tool group is not in the default `minimal` preset. Load a preset or tool set that includes it, as described in [the sync reference](../skills/clio-mcp/references/16-sync.md).
 
 ## Pull again
