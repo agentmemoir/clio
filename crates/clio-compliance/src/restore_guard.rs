@@ -63,6 +63,8 @@ pub const RESTORE_EVENT_SCOPE: &str = "restore_authority";
 
 /// The outcome text recorded for a restore refused before placement.
 const REFUSED_BEFORE_PLACEMENT: &str = "refused before placement";
+/// The outcome text recorded when the journal could not be read for the check.
+const UNCHECKED_BEFORE_PLACEMENT: &str = "authority not checked before placement";
 
 /// The outcome text recorded when reconciliation closes a pending restore.
 const RECONCILED_AFTER_RESTART: &str = "reconciled after restart without repeating placement";
@@ -186,15 +188,15 @@ impl RestoreGuardRefusal {
 impl fmt::Display for RestoreGuardRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Authority(cause @ AuthorityRefusal::JournalUnreadable(_)) => {
+                write!(f, "the restore authority check could not run: {cause}")
+            }
             Self::Authority(refusal) => {
                 write!(f, "the restore authority check refused: {refusal}")
             }
             Self::Custody(refusal) => {
-                write!(
-                    f,
-                    "the copy-custody check refused: {}",
-                    custody_refusal_parts(*refusal).1
-                )
+                let why = custody_refusal_parts(*refusal).1;
+                write!(f, "the copy-custody check refused: {why}")
             }
             Self::Event(cause) => write!(f, "the durable restore event write failed: {cause}"),
             Self::Lock(cause) => write!(f, "the journal lock could not be taken: {cause}"),
@@ -368,10 +370,13 @@ pub fn begin_restore(
         request.claim,
         request.members,
     ) {
-        // The intent is durable; close it before dropping the lock so a
-        // restart finds the refusal settled. If this write fails, the pending
-        // action is left for reconciliation.
-        let _ = events.record_outcome(request.action_id, true, REFUSED_BEFORE_PLACEMENT);
+        // Close the durable intent before dropping the lock, so a restart finds it
+        // settled. A failed write leaves it pending for reconciliation.
+        let outcome = match refusal {
+            AuthorityRefusal::JournalUnreadable(_) => UNCHECKED_BEFORE_PLACEMENT,
+            _ => REFUSED_BEFORE_PLACEMENT,
+        };
+        let _ = events.record_outcome(request.action_id, true, outcome);
         return Err(RestoreGuardRefusal::Authority(refusal));
     }
     // The copy-custody gate runs beside the authority check, still under the

@@ -312,7 +312,8 @@ pub(crate) fn take_snapshot(
 /// here gives the archive a generation-0 authority the restore guard can check,
 /// so a backup of a fresh store restores. The guard itself is unchanged: an
 /// archive that records no authority, or another deployment's, still refuses.
-/// A damaged journal is never replaced, so it still records no authority.
+/// A journal that is damaged or cannot be read is never replaced, so it still
+/// records no authority.
 ///
 /// # Errors
 /// The new journal cannot be written and no other writer created one, or any
@@ -329,7 +330,8 @@ fn create_authority(journal_path: &Path) -> Result<Option<ManifestAuthority>, Am
     current_authority(journal_path)
 }
 
-/// The authority the journal records, or `None` for a missing or damaged one.
+/// The authority the journal records, or `None` for one that is missing, damaged or
+/// unreadable.
 ///
 /// # Errors
 /// The journal is current but the deployment salt beside it could not be

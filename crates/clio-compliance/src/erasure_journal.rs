@@ -419,6 +419,7 @@ pub fn handoff(source: &Path, destination: &Path) -> Result<ErasureJournal, AmEr
     }
     match load_journal(destination) {
         JournalState::Current(loaded) if loaded == source_journal => Ok(loaded),
+        JournalState::Unreadable(kind) => Err(io_error("read", destination, &kind.into())),
         _ => Err(AmError::new(
             ErrorCode::ConfigCorrupt,
             format!("handoff at {} incomplete", destination.display()),
