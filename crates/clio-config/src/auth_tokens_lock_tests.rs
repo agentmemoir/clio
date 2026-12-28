@@ -51,6 +51,7 @@ fn a_second_holder_refuses_inside_the_wait_it_was_given() {
     let err = ExclusiveHold::acquire_with_wait(&store, Duration::from_millis(50))
         .expect_err("a second writer refuses");
     assert_eq!(err.code, crate::error::ErrorCode::InvalidArgument);
+    assert!(err.is_refusal(), "a held lock is a refusal: {err}");
     assert!(err.message.contains("another writer holds it"), "{err}");
     assert!(
         err.message
@@ -100,6 +101,7 @@ fn a_lock_file_that_cannot_be_opened_is_an_internal_refusal_naming_it() {
     let store = blocker.join("auth_tokens.json");
     let err = ExclusiveHold::acquire(&store).expect_err("no lock file is reachable");
     assert_eq!(err.code, crate::error::ErrorCode::Internal);
+    assert!(!err.is_refusal(), "nobody holds the lock: {err}");
     assert!(
         err.message.contains("failed to open the token store lock")
             && err

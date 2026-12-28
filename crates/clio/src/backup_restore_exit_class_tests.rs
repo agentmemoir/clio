@@ -24,6 +24,7 @@
 
 use super::*;
 use clio_compliance::{AuthorityRefusal, RestoreRefusal};
+use std::io::ErrorKind;
 
 #[test]
 fn a_marked_refusal_is_a_refusal_whatever_its_code() {
@@ -52,6 +53,7 @@ fn a_guard_that_did_not_begin_is_a_refusal_only_when_something_refused() {
 
     for refusal in [
         RestoreGuardRefusal::Authority(AuthorityRefusal::DeniedSubject),
+        RestoreGuardRefusal::Authority(AuthorityRefusal::CurrentDamaged),
         RestoreGuardRefusal::Custody(RestoreRefusal::CopyDigestMismatch),
         RestoreGuardRefusal::Lock(held),
     ] {
@@ -63,6 +65,9 @@ fn a_guard_that_did_not_begin_is_a_refusal_only_when_something_refused() {
     }
     for refusal in [
         RestoreGuardRefusal::Lock(broken()),
+        RestoreGuardRefusal::Authority(AuthorityRefusal::JournalUnreadable(
+            ErrorKind::PermissionDenied,
+        )),
         RestoreGuardRefusal::Event(broken()),
     ] {
         assert_eq!(

@@ -319,6 +319,9 @@ pub fn journal_facts(path: &Path) -> Option<(u64, usize, Option<String>)> {
             journal.salt_fingerprint,
         )),
         JournalState::Damaged => panic!("the peer's journal at {} is damaged", path.display()),
+        JournalState::Unreadable(kind) => {
+            panic!("the peer's journal at {}: {kind}", path.display())
+        }
     }
 }
 

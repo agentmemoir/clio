@@ -45,6 +45,7 @@
 //! comparable with the denials already held.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use clio_types::{AmError, ErrorCode};
@@ -148,21 +149,25 @@ pub enum JournalState {
     Missing,
     /// The path holds something this build will not trust: unparseable,
     /// truncated, unknown schema version, oversized, empty, widened mode,
-    /// non-UTF8, trailing bytes, or an IO error.
+    /// non-UTF8, or trailing bytes.
     Damaged,
+    /// The file system failed before the journal was read.
+    Unreadable(ErrorKind),
     /// A journal this build accepts.
     Current(ErasureJournal),
 }
 
 /// Load and classify the journal at `path`.
 ///
-/// Every failure other than "file absent" classifies as [`JournalState::Damaged`];
-/// a damaged authority is never reported as current or missing.
+/// A failed file-system call classifies as [`JournalState::Unreadable`] and every
+/// other failure than "file absent" as [`JournalState::Damaged`]; neither is ever
+/// reported as current or missing.
 #[must_use]
 pub fn load_journal(path: &Path) -> JournalState {
     match read_body(path) {
         ReadBody::Absent => JournalState::Missing,
         ReadBody::Damaged => JournalState::Damaged,
+        ReadBody::Unreadable(kind) => JournalState::Unreadable(kind),
         ReadBody::Bytes(bytes) => match parse(&bytes) {
             Some(journal) => JournalState::Current(journal),
             None => JournalState::Damaged,
@@ -287,8 +292,8 @@ pub fn check_recorded_salt(
 /// a different deployment salt (or records no fingerprint to verify), or the
 /// deployment salt beside a missing journal cannot be resolved;
 /// [`ErrorCode::OutOfRange`] when the generation is exhausted;
-/// [`ErrorCode::Internal`] when the write fails or when the journal changed
-/// under the write, which is refused rather than clobbered. The write is
+/// [`ErrorCode::Internal`] when the journal cannot be read, when the write fails,
+/// or when the journal changed under the write, which is refused rather than clobbered. The write is
 /// durable before this returns.
 pub fn record_denial(
     path: &Path,
@@ -307,8 +312,11 @@ pub fn record_denial(
             check_recorded_salt(path, &journal, &live)?;
             journal
         }
-        None if matches!(loaded, ReadBody::Absent) => empty_journal(path)?,
-        None => return Err(damaged_journal(path, "refusing")),
+        None => match loaded {
+            ReadBody::Absent => empty_journal(path)?,
+            ReadBody::Unreadable(kind) => return Err(io_error("read", path, &kind.into())),
+            _ => return Err(damaged_journal(path, "refusing")),
+        },
     };
     if journal.denies_slot(subject_hash, bank) {
         return Ok(journal.generation);
@@ -375,8 +383,8 @@ pub fn initialize_new_empty(path: &Path) -> Result<ErasureJournal, AmError> {
 /// [`ErrorCode::NotFound`] when the source is missing; [`ErrorCode::ConfigCorrupt`]
 /// when the source or destination is damaged or the copy fails its reload
 /// verification; [`ErrorCode::Forbidden`] when the destination holds another
-/// deployment; [`ErrorCode::Internal`] when a write fails or refuses a change
-/// under it.
+/// deployment; [`ErrorCode::Internal`] when a read or a write fails, or a write
+/// refuses a change under it.
 pub fn handoff(source: &Path, destination: &Path) -> Result<ErasureJournal, AmError> {
     let source_journal = match load_journal(source) {
         JournalState::Current(journal) => journal,
@@ -385,12 +393,14 @@ pub fn handoff(source: &Path, destination: &Path) -> Result<ErasureJournal, AmEr
             return Err(AmError::new(ErrorCode::NotFound, why));
         }
         JournalState::Damaged => return Err(damaged_journal(source, "not handed off")),
+        JournalState::Unreadable(kind) => return Err(io_error("read", source, &kind.into())),
     };
     match load_journal(destination) {
         JournalState::Missing => {
             write_journal(destination, &ExpectedBody::Absent, &source_journal)?;
         }
         JournalState::Damaged => return Err(damaged_journal(destination, "refusing")),
+        JournalState::Unreadable(kind) => return Err(io_error("read", destination, &kind.into())),
         JournalState::Current(existing) => {
             let conflict = if existing.deployment_id != source_journal.deployment_id {
                 Some((ErrorCode::Forbidden, "another deployment's authority"))
@@ -431,3 +441,7 @@ mod erasure_journal_tests;
 #[cfg(test)]
 #[path = "erasure_journal_slot_tests.rs"]
 mod erasure_journal_slot_tests;
+
+#[cfg(all(test, unix))]
+#[path = "erasure_journal_unreadable_tests.rs"]
+mod erasure_journal_unreadable_tests;

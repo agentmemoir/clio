@@ -42,7 +42,9 @@ use crate::cli_args::ParsedArgs;
 use crate::cli_error::CliError;
 use crate::restore_authority::{ClassifiedArchive, ClassifyRefusal, classify_archive};
 use clio_backup::{BackupManifest, ExtractedArchive};
-use clio_compliance::{ArchiveClaim, AuthorityRefusal, JournalHold, MemberFacts};
+use clio_compliance::{
+    ArchiveClaim, AuthorityRefusal, JournalHold, MemberFacts, RestoreGuardRefusal,
+};
 use clio_store::{KeyPlacement, SpaceCheck, SqliteFileState, SwapReport};
 use std::path::{Path, PathBuf};
 
@@ -338,9 +340,11 @@ pub(crate) fn classify_refusal(refusal: &ClassifyRefusal) -> CliError {
     )
 }
 
-/// An authority refusal as a clear restore refusal, keeping its own code.
+/// An authority check that did not pass, with its own code and the table's exit
+/// code.
 fn authority_refusal(refusal: AuthorityRefusal) -> CliError {
-    CliError::refusal(refusal.code().as_str(), refusal.to_string())
+    let condition = backup_restore_exit::guard_failure(&RestoreGuardRefusal::Authority(refusal));
+    backup_restore_exit::error(condition, refusal.code().as_str(), refusal.to_string())
 }
 
 /// The pre-restore outcome a placement starts from, from a decision taken

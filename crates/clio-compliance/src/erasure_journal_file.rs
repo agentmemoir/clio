@@ -8,7 +8,7 @@
 //! the atomic sequence that survives a crash.
 //!
 //! ## Owns
-//! - The raw read classification: absent, damaged, or bounded bytes
+//! - The raw read classification: absent, damaged, unreadable, or bounded bytes
 //! - The owner-only write: create-new temp, exact 0600, sync, rename, parent fsync
 //! - The expected-pre-image guard the write checks immediately before the rename
 //! - The same-directory temp name and the stale-temp removal
@@ -32,7 +32,7 @@
 //! cover the directory entry the rename creates.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 use clio_types::{AmError, ErrorCode};
@@ -50,8 +50,11 @@ pub(crate) enum ReadBody {
     /// No file exists at the path.
     Absent,
     /// The path holds something this build will not read: a non-file, an
-    /// empty or oversized body, group or other access, or an IO error.
+    /// empty or oversized body, or group or other access.
     Damaged,
+    /// The file system failed before the body was read, so nothing is known
+    /// about what the path holds.
+    Unreadable(ErrorKind),
     /// The bounded body bytes.
     Bytes(Vec<u8>),
 }
@@ -66,8 +69,9 @@ pub(crate) enum ExpectedBody<'a> {
 
 /// Read the journal at `path` into a raw body.
 ///
-/// Every failure other than "file absent" classifies as [`ReadBody::Damaged`];
-/// a caller never sees a widened, oversized, or unreadable file as bytes. The
+/// A failed file-system call classifies as [`ReadBody::Unreadable`] and every
+/// other failure than "file absent" as [`ReadBody::Damaged`]; a caller never
+/// sees a widened, oversized, or unreadable file as bytes. The
 /// path is observed without following links, then opened once, and the opened
 /// descriptor is the source of truth: its type, mode, length, and identity
 /// decide, and the body is read from that same descriptor.
@@ -76,29 +80,30 @@ pub(crate) fn read_body(path: &Path) -> ReadBody {
     // closed as damaged even when it points at bytes this build would accept.
     let observed = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return ReadBody::Absent,
-        Err(_) => return ReadBody::Damaged,
+        Err(err) if err.kind() == ErrorKind::NotFound => return ReadBody::Absent,
+        Err(err) => return ReadBody::Unreadable(err.kind()),
     };
     if !trusted(&observed) {
         return ReadBody::Damaged;
     }
-    let Ok(file) = fs::File::open(path) else {
-        return ReadBody::Damaged;
-    };
-    let Ok(opened) = file.metadata() else {
-        return ReadBody::Damaged;
-    };
+    read_observed(path, &observed).unwrap_or_else(|err| ReadBody::Unreadable(err.kind()))
+}
+
+/// Read the file the observation `observed` names, from one descriptor.
+fn read_observed(path: &Path, observed: &fs::Metadata) -> std::io::Result<ReadBody> {
+    let file = fs::File::open(path)?;
+    let opened = file.metadata()?;
     // The descriptor must name the file the path observation saw, so a path
     // swapped between the two steps is refused instead of being followed.
-    if !trusted(&opened) || !same_file(&observed, &opened) {
-        return ReadBody::Damaged;
+    if !trusted(&opened) || !same_file(observed, &opened) {
+        return Ok(ReadBody::Damaged);
     }
     let mut bytes = Vec::new();
-    let read = file.take(MAX_JOURNAL_BYTES + 1).read_to_end(&mut bytes);
-    if read.is_err() || !bounded_len(bytes.len() as u64) {
-        return ReadBody::Damaged;
+    file.take(MAX_JOURNAL_BYTES + 1).read_to_end(&mut bytes)?;
+    if !bounded_len(bytes.len() as u64) {
+        return Ok(ReadBody::Damaged);
     }
-    ReadBody::Bytes(bytes)
+    Ok(ReadBody::Bytes(bytes))
 }
 
 /// Write `bytes` to `path` with the owner-only atomic sequence: same-directory
@@ -146,8 +151,12 @@ pub(crate) fn write_body(
     file.write_all(bytes)
         .and_then(|()| file.sync_all())
         .map_err(|err| io_error("write", &temp, &err))?;
-    if !destination_matches(path, expected) {
+    let current = read_body(path);
+    if !destination_matches(&current, expected) {
         let _ = fs::remove_file(&temp);
+        if let ReadBody::Unreadable(kind) = current {
+            return Err(io_error("read", path, &kind.into()));
+        }
         return Err(AmError::new(
             ErrorCode::Internal,
             format!(
@@ -163,13 +172,13 @@ pub(crate) fn write_body(
     fsync_dir(dir)
 }
 
-/// Whether `path` still holds `expected`, under the fail-closed read
-/// classification: a symlink, a non-regular file, a widened mode, an empty or
-/// oversized body, or an IO error is never a match.
-fn destination_matches(path: &Path, expected: &ExpectedBody<'_>) -> bool {
-    match (read_body(path), expected) {
+/// Whether the destination, read as `current`, still holds `expected`, under the
+/// fail-closed read classification: a symlink, a non-regular file, a widened
+/// mode, an empty or oversized body, or an IO error is never a match.
+fn destination_matches(current: &ReadBody, expected: &ExpectedBody<'_>) -> bool {
+    match (current, expected) {
         (ReadBody::Absent, ExpectedBody::Absent) => true,
-        (ReadBody::Bytes(actual), ExpectedBody::Bytes(want)) => actual == *want,
+        (ReadBody::Bytes(actual), ExpectedBody::Bytes(want)) => actual.as_slice() == *want,
         _ => false,
     }
 }

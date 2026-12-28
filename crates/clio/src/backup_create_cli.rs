@@ -58,7 +58,7 @@ mod backup_create_dry_run;
 
 /// The warning a create emits when it records no erasure authority, so a later
 /// restore of the archive refuses until a current journal exists.
-const NO_AUTHORITY_WARNING: &str = "no erasure authority was recorded: the erasure journal is damaged, and a restore of this archive will refuse until a current journal exists";
+const NO_AUTHORITY_WARNING: &str = "no erasure authority was recorded: the erasure journal is damaged or cannot be read, and a restore of this archive will refuse until a current journal exists";
 
 /// Run `clio backup create` against injected streams, env, and cwd.
 pub(crate) fn run(

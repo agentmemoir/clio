@@ -34,7 +34,7 @@ use crate::cli_error::{
     CliError, EXIT_OK, EXIT_OPERATIONAL, EXIT_PARTIAL, EXIT_TEMPORARY, EXIT_USAGE,
 };
 use crate::restore_authority::ClassifyRefusal;
-use clio_compliance::RestoreGuardRefusal;
+use clio_compliance::{AuthorityRefusal, RestoreGuardRefusal};
 use clio_types::{AmError, ErrorCode};
 
 /// One condition a `clio backup restore` run can fail or degrade on.
@@ -125,8 +125,8 @@ pub(crate) enum RestoreFailure {
     StoreSwapFailed,
     /// The Postgres load failed; its own transaction rolled the target back.
     PostgresLoadFailed,
-    /// The journal lock file could not be opened, or the durable restore intent
-    /// could not be written.
+    /// The journal or its lock file could not be read or opened, or the durable
+    /// restore intent could not be written.
     GuardFailed,
 }
 
@@ -342,11 +342,14 @@ pub(crate) fn postgres_load_failure(error: &AmError) -> RestoreFailure {
 }
 
 /// The condition a restore guard that did not begin maps to. A lock another run
-/// holds is a refusal; a lock file that cannot be opened, or an event that
-/// cannot be written, is the machine's condition.
+/// holds is a refusal; a journal or lock file that cannot be read or opened, or an
+/// event that cannot be written, is the machine's condition.
 #[must_use]
 pub(crate) fn guard_failure(refusal: &RestoreGuardRefusal) -> RestoreFailure {
     match refusal {
+        RestoreGuardRefusal::Authority(AuthorityRefusal::JournalUnreadable(_)) => {
+            RestoreFailure::GuardFailed
+        }
         RestoreGuardRefusal::Authority(_) | RestoreGuardRefusal::Custody(_) => {
             RestoreFailure::GuardRefused
         }

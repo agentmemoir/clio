@@ -200,6 +200,29 @@ fn a_damaged_journal_is_not_checked() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_journal_that_cannot_be_read_is_not_checked() {
+    use std::os::unix::fs::PermissionsExt;
+    if crate::backup_cli_fixtures_handmade::running_as_root() {
+        return;
+    }
+    let scratch = Scratch::new("guard-unreadable");
+    let id = snapshot(&scratch, 1);
+    std::fs::set_permissions(journal(&scratch), std::fs::Permissions::from_mode(0o000))
+        .expect("make the journal unreadable");
+
+    let (code, report) = verify(&scratch, &id);
+
+    assert_eq!(code, ExitCode::SUCCESS, "{report}");
+    let guard = &report["restore_guard"];
+    assert_eq!(guard["result"], "not_checked", "{report}");
+    assert_eq!(
+        guard["reason"],
+        "the erasure journal could not be read: permission denied"
+    );
+}
+
 #[test]
 fn an_archive_that_fails_its_digests_is_not_compared() {
     let scratch = Scratch::new("guard-digest");

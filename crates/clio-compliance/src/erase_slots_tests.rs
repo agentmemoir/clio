@@ -162,6 +162,7 @@ impl<S: Backend> Case<S> {
             JournalState::Current(journal) => journal.denials.into_iter().map(|d| d.bank).collect(),
             JournalState::Missing => Vec::new(),
             JournalState::Damaged => panic!("the journal is damaged"),
+            JournalState::Unreadable(kind) => panic!("the journal cannot be read: {kind}"),
         }
     }
 

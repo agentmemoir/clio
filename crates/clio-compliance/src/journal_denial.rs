@@ -187,7 +187,9 @@ impl ErasureDenial for JournalDenialProbe {
                 DenialVerdict::Denied
             }
             JournalState::Current(_) | JournalState::Missing => DenialVerdict::Clear,
-            JournalState::Damaged => DenialVerdict::AuthorityUnavailable,
+            JournalState::Damaged | JournalState::Unreadable(_) => {
+                DenialVerdict::AuthorityUnavailable
+            }
         }
     }
 

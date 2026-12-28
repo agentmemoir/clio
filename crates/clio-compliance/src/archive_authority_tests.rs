@@ -90,6 +90,8 @@ fn check_members(current: &JournalState, members: &[MemberFacts]) -> Result<(), 
     let claim = claim_of("deployment-a", 0);
     check_archive_authority(current, Some(current), &claim, members)
 }
+const DENIED_IO: std::io::ErrorKind = std::io::ErrorKind::PermissionDenied;
+const UNREAD: JournalState = JournalState::Unreadable(DENIED_IO);
 #[test]
 fn check_refuses_an_absent_or_damaged_current_authority() {
     let claim = claim_of("deployment-a", 0);
@@ -97,6 +99,8 @@ fn check_refuses_an_absent_or_damaged_current_authority() {
     assert_eq!(missing, AuthorityRefusal::CurrentMissing);
     let damaged = refuse(&JournalState::Damaged, None, &claim);
     assert_eq!(damaged, AuthorityRefusal::CurrentDamaged);
+    let unread = refuse(&UNREAD, None, &claim);
+    assert_eq!(unread, AuthorityRefusal::JournalUnreadable(DENIED_IO));
 }
 
 #[test]
@@ -107,6 +111,8 @@ fn check_refuses_a_missing_or_damaged_presented_authority() {
     assert_eq!(absent, AuthorityRefusal::PresentedMissing);
     let damaged = refuse(&current, Some(&JournalState::Damaged), &claim);
     assert_eq!(damaged, AuthorityRefusal::PresentedDamaged);
+    let unread = refuse(&current, Some(&UNREAD), &claim);
+    assert_eq!(unread, AuthorityRefusal::JournalUnreadable(DENIED_IO));
 }
 
 #[test]
@@ -292,6 +298,7 @@ fn authority_refusal_codes_and_texts_are_stable() {
     for (refusal, code, text) in [
         (R::CurrentMissing, E::NotFound, "the erasure journal is missing"),
         (R::CurrentDamaged, E::ConfigCorrupt, "the erasure journal is damaged"),
+        (R::JournalUnreadable(DENIED_IO), E::Internal, "the erasure journal could not be read: permission denied"),
         (R::PresentedMissing, E::NotFound, "no authority was presented with the archive"),
         (R::PresentedDamaged, E::ConfigCorrupt, "the presented authority is damaged"),
         (R::PresentedOtherDeployment, E::Forbidden, "the presented authority is another deployment's"),

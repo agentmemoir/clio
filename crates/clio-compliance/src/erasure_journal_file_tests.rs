@@ -216,6 +216,35 @@ fn read_body_refuses_a_group_or_other_readable_file() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_file_the_host_cannot_open_is_unreadable_and_not_a_concurrent_change() {
+    use std::os::unix::fs::PermissionsExt;
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let scratch = Scratch::new();
+    let path = scratch.journal();
+    write_body(&path, &ExpectedBody::Absent, b"first").expect("seed the body");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000))
+        .expect("make the journal unreadable");
+
+    assert!(
+        matches!(
+            read_body(&path),
+            ReadBody::Unreadable(std::io::ErrorKind::PermissionDenied)
+        ),
+        "the content is unknown, not damaged"
+    );
+    let err = write_body(&path, &ExpectedBody::Bytes(b"first"), b"second")
+        .expect_err("an unreadable destination is not replaced");
+    assert!(err.message.contains("failed to read"), "{}", err.message);
+    assert!(!temp_of(&path).exists(), "no temp is left behind");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+        .expect("make it readable again");
+    assert_eq!(std::fs::read(&path).expect("read back"), b"first");
+}
+
 #[test]
 fn write_body_refuses_a_destination_that_changed_under_it() {
     let scratch = Scratch::new();

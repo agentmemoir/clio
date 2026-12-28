@@ -117,6 +117,9 @@ fn compare(
     match state {
         JournalState::Missing => return Err(AuthorityRefusal::CurrentMissing.into()),
         JournalState::Damaged => return Err(AuthorityRefusal::CurrentDamaged.into()),
+        JournalState::Unreadable(kind) => {
+            return Err(AuthorityRefusal::JournalUnreadable(kind).into());
+        }
         JournalState::Current(_) => {}
     }
     let salt = existing_tombstone_salt_at(&journal_path)
