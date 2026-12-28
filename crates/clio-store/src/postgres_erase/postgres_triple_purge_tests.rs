@@ -19,10 +19,10 @@
 //! letters of every bank, so the test counts its rows in a private schema.
 
 use super::purge_sync_copies;
-use crate::copy_owner_fixtures::{journal, owned_by};
+use crate::copy_owner_fixtures::{journal, journal_blanked, owned_by};
 use crate::embedding_space::embedding_space_pg_space_tests::base_url;
-use crate::erase_sync_copies::{CopyBanks, KIND_ITEM, SyncErasure};
-use crate::erase_test_support::unique;
+use crate::erase_sync_copies::{CopyBanks, KIND_ITEM, KIND_TASK, SyncErasure};
+use crate::erase_test_support::{seed, unique};
 use crate::migrate::IntoAmError;
 use crate::pg_lock::lock_pg_test;
 use crate::pg_scoped_schema::ScopedSchema;
@@ -124,6 +124,42 @@ fn postgres_sync_copy_purge_blanks_named_and_owned_copies_only() {
     };
     assert_eq!(find(&owned), crate::ERASED_SYNC_PAYLOAD);
     assert!(find(&kept).contains("secret"));
+}
+
+/// A record can arrive under a task id after the erasure found none with it. Its copy
+/// stays, and the copy under an id that no record carries goes.
+#[test]
+fn postgres_the_purge_keeps_the_copy_of_a_task_id_a_record_carries() {
+    let _guard = lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    let store = schema.open();
+    let bank = unique("pg-task-bank");
+    let (item, _) = seed(&store, &bank, "holder");
+    let record = format!(
+        "INSERT INTO task_records (id, bank_id, item_id, task_id, subject_id, version, status,
+           definition_cipher, steps_cipher, admission_score, created_at)
+         VALUES ('record', '{bank}', '{item}', 'entity-stored', 'holder', 1, 'open', 'c', 'c',
+           0.5, 't0')"
+    );
+    store.test_execute(&record).expect("record");
+    for id in ["stored", "lost"] {
+        let copy = journal(&bank, id, "task", None);
+        store.journal_append(&copy).expect("journal");
+    }
+    let mut erasure = SyncErasure::new("subject");
+    let named = ["entity-stored", "entity-lost"].map(str::to_owned);
+    erasure.add(&bank, KIND_TASK, named);
+
+    store
+        .with_client(|client| {
+            let mut tx = client.transaction().am("tx")?;
+            purge_sync_copies(&mut tx, &erasure)?;
+            tx.commit().am("commit")
+        })
+        .expect("purge");
+
+    assert!(!journal_blanked(&store, &bank, "stored"));
+    assert!(journal_blanked(&store, &bank, "lost"));
 }
 
 /// The purge reaches the bank it is given alone: the copy whose owner is the subject,

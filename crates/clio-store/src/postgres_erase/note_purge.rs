@@ -33,7 +33,7 @@ use crate::erase_notes::{
 use crate::erase_sync_copies::{CopyBanks, KIND_ASSOC, SyncErasure};
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
-use postgres::Transaction;
+use postgres::{Row, Transaction};
 
 /// Blank the free-text notes in the bank the erasure was asked in and in every
 /// bank it destroyed a record in, except on rows that keep their text. Rows,
@@ -72,11 +72,15 @@ pub(crate) fn purge_bank_notes(
 ) -> Result<(), AmError> {
     tx.execute(&blank_erased_item_notes(), &[&bank])
         .am("erase purged item notes")?;
+    // The rows to rewrite are read before the records that keep their text. The
+    // second read then sees the record of each row committed with it or after it.
+    let audit = detail_rows(tx, ("audit_events", "operation"), bank)?;
+    let hygiene = detail_rows(tx, ("hygiene_audit_logs", "''"), bank)?;
+    let conflicts = conflict_rows(tx, bank)?;
     let stored = stored_records(tx, bank)?;
-    for (table, operation) in [("audit_events", "operation"), ("hygiene_audit_logs", "''")] {
-        purge_details(tx, (table, operation), bank, notes, &stored)?;
-    }
-    purge_conflict_ids(tx, bank, notes, &stored)
+    purge_details(tx, "audit_events", &audit, notes, &stored)?;
+    purge_details(tx, "hygiene_audit_logs", &hygiene, notes, &stored)?;
+    purge_conflict_ids(tx, bank, &conflicts, notes, &stored)
 }
 
 /// Blank the free-text notes about the beliefs that `banks` no longer store. A
@@ -128,27 +132,34 @@ fn stored_records(tx: &mut Transaction<'_>, bank: &str) -> Result<Stored, AmErro
     Ok(stored)
 }
 
-fn purge_details(
+/// Id, operation, record id, and detail of the rows of one bank in `table`.
+fn detail_rows(
     tx: &mut Transaction<'_>,
     (table, operation): (&str, &str),
     bank: &str,
+) -> Result<Vec<Row>, AmError> {
+    tx.query(
+        &format!(
+            "SELECT id, {operation}::text, item_id, detail_json FROM {table}
+             WHERE bank_id = $1"
+        ),
+        &[&bank],
+    )
+    .am("erase notes query")
+}
+
+fn purge_details(
+    tx: &mut Transaction<'_>,
+    table: &str,
+    rows: &[Row],
     notes: &BankNotes<'_>,
     stored: &Stored,
 ) -> Result<(), AmError> {
-    let rows = tx
-        .query(
-            &format!(
-                "SELECT id, {operation}::text, item_id, detail_json FROM {table}
-                 WHERE bank_id = $1"
-            ),
-            &[&bank],
-        )
-        .am("erase notes query")?;
     let update = format!(
         "UPDATE {table} SET item_id = $2, detail_json = audit_detail_without_notes(detail_json)
          WHERE id = $1"
     );
-    for row in &rows {
+    for row in rows {
         let (id, operation, item_id, detail): (&str, &str, Option<&str>, &str) =
             (row.get(0), row.get(1), row.get(2), row.get(3));
         if holds_text(item_id, detail) && !notes.keeps(stored, operation, item_id, detail) {
@@ -161,22 +172,26 @@ fn purge_details(
     Ok(())
 }
 
+/// The edge ids the sync conflicts of one bank name.
+fn conflict_rows(tx: &mut Transaction<'_>, bank: &str) -> Result<Vec<Row>, AmError> {
+    tx.query(
+        "SELECT DISTINCT entity_id FROM sync_conflicts
+         WHERE bank_id = $1 AND entity_kind = $2",
+        &[&bank, &KIND_ASSOC],
+    )
+    .am("erase conflict query")
+}
+
 /// A sync conflict names a contested edge by its id, which carries the
 /// relationship text, and a contested task or failure by the id its caller chose.
 fn purge_conflict_ids(
     tx: &mut Transaction<'_>,
     bank: &str,
+    rows: &[Row],
     notes: &BankNotes<'_>,
     stored: &Stored,
 ) -> Result<(), AmError> {
-    let rows = tx
-        .query(
-            "SELECT DISTINCT entity_id FROM sync_conflicts
-             WHERE bank_id = $1 AND entity_kind = $2",
-            &[&bank, &KIND_ASSOC],
-        )
-        .am("erase conflict query")?;
-    for row in &rows {
+    for row in rows {
         let id: &str = row.get(0);
         if let Some(bare) = cut_explicit_id(id).filter(|_| !notes.keeps_link(stored, id)) {
             tx.execute(

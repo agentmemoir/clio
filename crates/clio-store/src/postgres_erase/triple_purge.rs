@@ -167,10 +167,14 @@ pub(crate) fn purge_sync_copies(
     let mut banks: BTreeSet<String> = BTreeSet::new();
     for (bank_id, kind, id) in &erasure.entities {
         banks.insert(bank_id.clone());
+        // A task id names a copy only while no record carries it. One statement
+        // decides this and picks the rows, as a record can arrive at any time.
         purged += tx
             .execute(
                 &format!(
-                    "{BLANK_JOURNAL} WHERE bank_id = $1 AND entity_kind = $2 AND entity_id = $3"
+                    "{BLANK_JOURNAL} WHERE bank_id = $1 AND entity_kind = $2 AND entity_id = $3
+                       AND ($2 <> 'task' OR NOT EXISTS (SELECT 1 FROM task_records
+                         WHERE bank_id = $1 AND task_id = $3))"
                 ),
                 &[bank_id, kind, id],
             )
