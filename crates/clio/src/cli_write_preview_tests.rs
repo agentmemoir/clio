@@ -22,6 +22,7 @@ use crate::cli_args::ParsedArgs;
 use crate::cli_error::CliError;
 use crate::cli_read_test_support::{extract_state, seed_item, state, tokens};
 use crate::cli_write_preview::{preview_counts, validate_preview};
+use clio_store::{AssocEdgeRecord, AssocKind, HUB_DISTILL_EDGE_RELATIONSHIP, SubjectEraseSpec};
 use clio_types::{AmError, ErrorCode};
 use serde_json::json;
 
@@ -42,6 +43,57 @@ fn summarize_bank_counts_the_gists_the_scope_holds() {
     let counts = preview_counts(&s, "summarize", &parsed, &bank).expect("counts");
     assert_eq!(counts["gists"], json!(2), "{counts}");
     assert_eq!(counts["skipped"], json!(0), "{counts}");
+}
+
+/// The bank count skips the rows an erasure emptied, as the real call does: an
+/// erased subject's item and an item derived from it.
+#[test]
+fn summarize_bank_skips_the_rows_an_erasure_emptied() {
+    let s = extract_state();
+    seed_item(&s, "demo", "itm-kept", "prefers aisle seats");
+    let kept = s
+        .store
+        .get_memory_item("demo", "itm-kept")
+        .unwrap()
+        .unwrap();
+    for id in ["itm-source", "itm-derived"] {
+        let mut item = kept.clone();
+        item.id = id.into();
+        item.subject_id = format!("subj-{id}");
+        s.store.create_memory_item(&item, "agent").unwrap();
+    }
+    s.store
+        .put_assoc_edge(&AssocEdgeRecord {
+            id: "edge".into(),
+            bank_id: "demo".into(),
+            source_id: "itm-derived".into(),
+            target_id: "itm-source".into(),
+            assoc_kind: AssocKind::Explicit,
+            relationship: Some(HUB_DISTILL_EDGE_RELATIONSHIP.into()),
+            weight: 0.5,
+            last_updated_at: "2026-01-01T00:00:00Z".into(),
+        })
+        .unwrap();
+    let erased = s
+        .compliance
+        .erase_subject(&SubjectEraseSpec {
+            bank_id: "demo",
+            subject_id: "subj-itm-source",
+            request_id: "req",
+            legal_basis: "GDPR_ART_17",
+            reason_code: "COMPLIANCE_CRYPTO_SHRED",
+            deleted_at: "2026-01-02T00:00:00Z",
+            // A fresh salt per run: no test asserts the tombstone hash value.
+            salt: &rand::random::<[u8; 16]>(),
+            slot: None,
+            banks: None,
+        })
+        .unwrap();
+    assert_eq!(erased.derived_items_purged, 1);
+
+    let parsed = parsed("summarize", &["--scope", "bank", "--bank", "demo"]);
+    let counts = preview_counts(&s, "summarize", &parsed, "demo").expect("counts");
+    assert_eq!(counts, json!({"gists": 1, "skipped": 2}));
 }
 
 /// The item-scope summarize counts the one item it would regenerate.

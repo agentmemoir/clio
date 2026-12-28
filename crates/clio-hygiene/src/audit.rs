@@ -61,7 +61,7 @@
 use crate::detect::{NoiseSignals, detect_noise, masked_preview};
 use crate::scoring::{ScoreInput, score_noise};
 use clio_config::ranking::HygieneWeights;
-use clio_store::{InspectValidity, ItemInspectFilter, Store};
+use clio_store::{InspectValidity, ItemInspectFilter, Store, is_purged_content};
 use clio_types::{AmError, ErrorCode, ramp_factor};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -204,7 +204,6 @@ pub fn hygiene_audit(args: &AuditArgs<'_>) -> Result<AuditReport, AmError> {
     }
 
     let mut texts: Vec<(String, String, f64, String)> = Vec::new();
-    let stored_content = |id: &str| args.store.inspect_content_ciphertext(args.bank, id);
     for row in &rows {
         let item = match args.store.get_memory_item(args.bank, &row.item_id) {
             Ok(item) => item.ok_or_else(|| {
@@ -219,7 +218,7 @@ pub fn hygiene_audit(args: &AuditArgs<'_>) -> Result<AuditReport, AmError> {
             // stores none holds no candidate. A missing key stays an error
             // below: its message leads to the fix.
             Err(error) if error.code == ErrorCode::UnreadableContent => {
-                incomplete |= stored_content(&row.item_id)?.is_some();
+                incomplete |= !is_purged_content(args.store, args.bank, &row.item_id, &error)?;
                 continue;
             }
             Err(error) => return Err(error),

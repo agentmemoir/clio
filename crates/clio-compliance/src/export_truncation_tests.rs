@@ -32,6 +32,7 @@ fn export_truncation_marks_manifest_incomplete() {
             failures: false,
         },
         0,
+        0,
     );
     assert!(!complete);
     assert_eq!(
@@ -48,6 +49,7 @@ fn export_no_truncation_stays_complete() {
             tasks: false,
             failures: false,
         },
+        0,
         0,
     );
     assert!(complete);
@@ -66,6 +68,7 @@ fn export_truncation_combines_with_filter_notes() {
             tasks: false,
             failures: true,
         },
+        0,
         0,
     );
     assert!(!complete);

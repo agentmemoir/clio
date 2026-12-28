@@ -27,7 +27,7 @@
 
 use crate::embed::{Embedder, embed_text, lexical_text};
 use crate::report::{RebuildReport, RebuildTargets, RowLoss, classify_row_loss};
-use clio_store::{IndexJob, IndexStore, Store, VectorSlot};
+use clio_store::{IndexJob, IndexStore, Store, VectorSlot, is_purged_content};
 use clio_types::{AmError, ErrorCode, MemoryItem};
 
 /// Embed batch size used by rebuild sweeps.
@@ -301,7 +301,8 @@ pub(crate) fn requeue_if_changed(
 ///
 /// A lost row is counted, never retried and never fatal. That covers a legacy
 /// opaque envelope, a content version this build cannot read, a damaged
-/// ciphertext, and a crypto-shredded subject. A broken backend still errors.
+/// ciphertext, and a crypto-shredded subject. A derived row whose stored content
+/// an erasure purged is lost as erased. A broken backend still errors.
 pub(crate) fn fetch_indexable_item(
     store: &dyn Store,
     bank: &str,
@@ -311,6 +312,9 @@ pub(crate) fn fetch_indexable_item(
         Ok(Some(item)) => Ok(Fetched::Item(Box::new(item))),
         Ok(None) => Ok(Fetched::Gone),
         Err(e) => match classify_row_loss(&e) {
+            Some(RowLoss::Unreadable) if is_purged_content(store, bank, id, &e)? => {
+                Ok(Fetched::Lost(RowLoss::Erased))
+            }
             Some(loss) => Ok(Fetched::Lost(loss)),
             None => Err(e),
         },

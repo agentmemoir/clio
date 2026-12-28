@@ -46,7 +46,8 @@ pub(crate) fn index_coverage_pg(
         client,
         &format!(
             "SELECT COUNT(*) FROM items
-             WHERE items.tx_until IS NULL AND items.discarded_at IS NULL{bank_where}"
+             WHERE items.tx_until IS NULL AND items.discarded_at IS NULL
+               AND items.content_ciphertext IS NOT NULL{bank_where}"
         ),
     )?;
     let dense = count(
@@ -100,3 +101,7 @@ pub(crate) fn index_coverage_pg(
         last_error,
     })
 }
+
+#[cfg(test)]
+#[path = "postgres_coverage_tests.rs"]
+mod postgres_coverage_tests;

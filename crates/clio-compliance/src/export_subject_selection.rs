@@ -32,7 +32,7 @@ use crate::bundle::{
     BUNDLE_FORMAT, BUNDLE_FORMAT_VERSION, BundleEnvelope, CompletenessManifest, ExportEntities,
     entities_checksum,
 };
-use crate::export::{ExportArgs, HISTORY_LIMIT, Truncation, hit_history_limit};
+use crate::export::{ExportArgs, HISTORY_LIMIT, Truncation, hit_history_limit, purged_omission};
 use crate::export_mask::{mask_beliefs, mask_failures, mask_tasks, mask_triples};
 use crate::export_subject::{ExportPayload, collect_items, counts_by_category};
 use crate::inventory::inventory_rows::{
@@ -142,9 +142,11 @@ pub(crate) fn build_subject_selection(
         .map(|item| item.item_id.clone())
         .collect();
     let mut entities = ExportEntities::default();
-    collect_items(args, bank, Some(&item_ids), &mut entities)?;
+    let (_, purged) = collect_items(args, bank, Some(&item_ids), &mut entities)?;
     let truncation = collect_subject_links(args, bank, subject_id, &item_ids, &mut entities)?;
-    let manifest = subject_manifest(args, bank, subject_id, &bundle, &entities, truncation);
+    let manifest = subject_manifest(
+        args, bank, subject_id, &bundle, &entities, truncation, purged,
+    );
     let envelope = BundleEnvelope {
         format: BUNDLE_FORMAT.to_owned(),
         format_version: BUNDLE_FORMAT_VERSION,
@@ -208,6 +210,7 @@ fn subject_manifest(
     bundle: &SubjectBundle,
     entities: &ExportEntities,
     truncation: Truncation,
+    purged: usize,
 ) -> CompletenessManifest {
     let mut omissions = bundle.manifest.omissions.clone();
     if args
@@ -227,6 +230,7 @@ fn subject_manifest(
     if !args.filter.include_archived {
         omissions.push("archived items excluded".to_owned());
     }
+    omissions.extend(purged_omission(purged));
     if truncation.tasks {
         omissions.push(format!("task history truncated at {HISTORY_LIMIT} rows"));
     }

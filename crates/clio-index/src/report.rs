@@ -87,7 +87,8 @@ pub struct ProcessReport {
     pub skipped: u32,
     /// Jobs whose stored content could not be opened (damaged or old envelope).
     pub unreadable: u32,
-    /// Jobs whose subject was crypto-shredded, so the content is gone on purpose.
+    /// Jobs whose subject was crypto-shredded or whose derived content an erasure
+    /// purged, so the content is gone on purpose.
     pub erased: u32,
     /// Jobs that failed and stay pending with backoff.
     pub failed: u32,
@@ -114,7 +115,8 @@ pub struct RebuildReport {
     pub orphans_removed: u64,
     /// Items whose stored content could not be opened (damaged or old envelope).
     pub unreadable: u64,
-    /// Items whose subject was crypto-shredded, so the content is gone on purpose.
+    /// Items whose subject was crypto-shredded or whose derived content an erasure
+    /// purged, so the content is gone on purpose.
     pub erased: u64,
 }
 
@@ -123,7 +125,8 @@ pub struct RebuildReport {
 pub(crate) enum RowLoss {
     /// The row exists but its content cannot be opened: damage or an old format.
     Unreadable,
-    /// The subject's DEK was destroyed by erasure; the loss is expected.
+    /// An erasure destroyed the subject's DEK or purged the derived content; the
+    /// loss is expected.
     Erased,
 }
 

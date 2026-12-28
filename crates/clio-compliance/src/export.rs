@@ -315,6 +315,7 @@ pub(crate) fn completeness(
     filter: &ExportFilter,
     truncation: Truncation,
     assoc_edges_dropped: usize,
+    purged: usize,
 ) -> (bool, Vec<String>) {
     let mut omissions = Vec::new();
     if filter.category.as_deref().is_some_and(|c| !c.is_empty()) {
@@ -341,6 +342,7 @@ pub(crate) fn completeness(
                 .to_owned(),
         );
     }
+    omissions.extend(purged_omission(purged));
     if truncation.tasks {
         omissions.push(format!("task history truncated at {HISTORY_LIMIT} rows"));
     }
@@ -348,6 +350,12 @@ pub(crate) fn completeness(
         omissions.push(format!("failure history truncated at {HISTORY_LIMIT} rows"));
     }
     (omissions.is_empty(), omissions)
+}
+
+/// The manifest note for derived items whose stored content an erasure purged.
+pub(crate) fn purged_omission(purged: usize) -> Option<String> {
+    (purged > 0)
+        .then(|| format!("{purged} derived items left out: an erasure purged their stored content"))
 }
 
 #[cfg(test)]
