@@ -83,7 +83,7 @@ pub(crate) fn request_id_of(action_id: &str) -> Option<&str> {
 
 // The durable step state and its probes live in `erasure_step_probe` and are
 // re-exported here so the retry's callers keep one path.
-pub(crate) use crate::erasure_step_probe::{ErasureSteps, probe_erasure_steps};
+pub(crate) use crate::erasure_step_probe::{ErasureSteps, intent_scope, probe_erasure_steps};
 
 /// Erase a confirmed request through its durable record, one durable intent,
 /// and only the steps that are still pending.
@@ -104,9 +104,9 @@ pub(crate) use crate::erasure_step_probe::{ErasureSteps, probe_erasure_steps};
 /// key destruction and the store work are already done, only the derived
 /// refresh runs — over the erased subject's surviving identity rows, whose
 /// memtree leaves must still be detached — and no destructive work repeats;
-/// otherwise the effect runs once. A committed purge whose tombstones name
-/// another subject runs no step and leaves the event pending, because the
-/// evidence binds the retry to the subject the purge ran for. The event
+/// otherwise the effect runs once. An intent or a committed purge that names
+/// another subject runs no step and leaves the event pending, because a request
+/// id stays with the subject its first attempt named. The event
 /// settles allowed only when the durable record's current action slots are
 /// complete and every coordinating peer carries durable evidence — an
 /// acknowledged row or a recorded deletion evidence; otherwise it stays
@@ -155,8 +155,10 @@ pub fn erase_confirmed_request(
         Err(err) if err.code == ErrorCode::Forbidden => return Err(err),
         steps => steps,
     };
-    let first_attempt = match ensure_erasure_intent(events, &erasure_action_id(request_id), args) {
-        Ok(first_attempt) => first_attempt,
+    let scope = intent_scope(&record.scope, args);
+    let action_id = erasure_action_id(request_id);
+    let earlier = match ensure_erasure_intent(events, &action_id, args, &scope) {
+        Ok(earlier) => earlier,
         Err(err) => {
             // An earlier run can have stopped between the two writes of its close.
             refuse_not_found(durable, events, request_id)?;
@@ -164,13 +166,20 @@ pub fn erase_confirmed_request(
         }
     };
     let steps = steps?;
-    // An earlier attempt of a whole-bank request can have erased another subject.
-    let may_close = first_attempt || matches!(record.scope, RequestScope::Subject { .. });
+    if earlier
+        .as_ref()
+        .is_some_and(|event| steps.intent_names_another_subject(&event.scope, &record.scope, args))
+    {
+        return Ok(pending_outcome(args));
+    }
+    // Only the attempt that wrote the intent of a whole-bank request closes it.
+    let may_close = earlier.is_none() || matches!(record.scope, RequestScope::Subject { .. });
     run_erasure_steps(durable, events, peers, args, live_banks, &steps, may_close)
 }
 
 /// Write the action's durable intent unless this action's event already exists.
-/// True when this call wrote it, so no earlier attempt ran under the id.
+/// Returns that earlier event, or nothing when this call wrote the intent, so no
+/// earlier attempt ran under the id.
 ///
 /// An existing event of this erasure's kind that is not denied is the resume
 /// case: the intent is durable, so it is not rewritten. A denied row of this
@@ -180,33 +189,34 @@ pub fn erase_confirmed_request(
 /// is never mutated. A duplicate-intent failure is re-read and judged by the
 /// same guard: a pending or allowed row of this erasure's kind is a concurrent
 /// caller's win and resumes, a foreign kind or a denied row refuses as above,
-/// and only a row still absent returns the original error. Writes use the
-/// erasure producer's own vocabulary for the event kind and scope, so
-/// reconciliation finds them by kind.
+/// and only a row still absent returns the original error. The event kind is the
+/// erasure producer's own, so reconciliation finds the event by it, and `scope`
+/// is the text of [`intent_scope`].
 fn ensure_erasure_intent(
     events: &dyn LocalEventStore,
     action_id: &str,
     args: &EraseArgs<'_>,
-) -> Result<bool, AmError> {
+    scope: &str,
+) -> Result<Option<LocalEventView>, AmError> {
     let producer = ProtectedAction::Erasure.producer_id();
     if let Some(event) = find_action(events, action_id)? {
-        return resume_intent_row(action_id, producer, &event).map(|()| false);
+        return resume_intent_row(action_id, producer, &event).map(|()| Some(event));
     }
     let written = events.record_intent(&LocalEventIntent {
         action_id,
         actor: args.ctx.actor.as_str(),
-        scope: producer,
+        scope,
         kind: producer,
         event_time: args.timestamp,
     });
     match written {
-        Ok(()) => Ok(true),
+        Ok(()) => Ok(None),
         // A concurrent caller may have won the write. The re-read row is judged
         // by the direct path's guard, so a denied or foreign winner refuses
         // here exactly as it does there; only a row still absent returns the
         // original write error.
         Err(err) => match find_action(events, action_id)? {
-            Some(event) => resume_intent_row(action_id, producer, &event).map(|()| false),
+            Some(event) => resume_intent_row(action_id, producer, &event).map(|()| Some(event)),
             None => Err(err),
         },
     }
@@ -346,7 +356,9 @@ pub(crate) fn run_erasure_steps(
     Ok(outcome)
 }
 
-/// The outcome of a retry whose committed purge names another subject.
+/// The outcome of a retry that may not run for its subject: a committed purge or
+/// the intent names another subject, or the intent names none and no purge names
+/// this one.
 ///
 /// The action stays pending with no outcome written, so the counts stay zero.
 /// The processing status and the reason separate it from a completion.
@@ -354,8 +366,8 @@ fn pending_outcome(args: &EraseArgs<'_>) -> EraseOutcome {
     EraseOutcome {
         status: STATUS_PROCESSING.into(),
         unfinished_reason: Some(
-            "this request already erased another subject, and nothing was erased for this one; \
-             use a new request id for it"
+            "this request id belongs to another subject, or its first subject is not on record; \
+             nothing was erased for this subject, use a new request id for it"
                 .into(),
         ),
         unfinished_code: Some(ErrorCode::InvalidArgument),

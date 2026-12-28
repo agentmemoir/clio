@@ -11,6 +11,7 @@
 //! - `ErasureStepStatus` and `ErasureSteps`, the durable step state of one key
 //!   slot and of every slot a confirmed erasure covers
 //! - `probe_erasure_steps`, the durable negative-DEK and tombstone probes
+//! - The subject an erasure intent records, and the check of a retry against it
 //! - The effect counts a retry reports for the banks of its request
 //!
 //! ## Does not own
@@ -28,6 +29,8 @@
 
 use crate::erase::EraseArgs;
 use crate::erase_slots::bank_ctx;
+use crate::subject_request::RequestScope;
+use crate::subject_request_events::ProtectedAction;
 use clio_store::{ComplianceStore, SubjectBankSlot, sha256_hex};
 use clio_types::AmError;
 
@@ -98,6 +101,36 @@ impl ErasureSteps {
         self.states
             .iter()
             .any(|state| state.sql_work_done && !state.purge_names_subject)
+    }
+
+    /// The intent of the request does not show that it is for the subject of
+    /// `args`. `recorded` is the scope text of that intent.
+    ///
+    /// The intent of a whole-bank request shows it with the subject hash in that
+    /// text. For any other text, a purge that names the subject shows it.
+    pub(crate) fn intent_names_another_subject(
+        &self,
+        recorded: &str,
+        scope: &RequestScope,
+        args: &EraseArgs<'_>,
+    ) -> bool {
+        recorded != intent_scope(scope, args)
+            && !self.states.iter().any(|state| state.purge_names_subject)
+    }
+}
+
+/// The scope text of the intent for an erasure of the subject of `args`.
+///
+/// The record of a whole-bank request names no subject, so its intent carries
+/// the one-way subject hash that the request's tombstones carry too, and never
+/// the id. The intent is written before any effect.
+pub(crate) fn intent_scope(scope: &RequestScope, args: &EraseArgs<'_>) -> String {
+    let producer = ProtectedAction::Erasure.producer_id();
+    match scope {
+        RequestScope::Bank { .. } => {
+            format!("{producer}:{}", sha256_hex(args.salt, args.subject_id))
+        }
+        RequestScope::Subject { .. } => producer.to_owned(),
     }
 }
 
@@ -191,3 +224,7 @@ pub(crate) fn erased_banks(
 #[cfg(test)]
 #[path = "erasure_step_probe_tests.rs"]
 mod erasure_step_probe_tests;
+
+#[cfg(test)]
+#[path = "erasure_step_probe_subject_tests.rs"]
+pub(crate) mod erasure_step_probe_subject_tests;

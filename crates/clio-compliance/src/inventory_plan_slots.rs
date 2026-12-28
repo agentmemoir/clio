@@ -105,7 +105,9 @@ pub(crate) const LOCAL_EVENTS: RowPlan = RowPlan {
     tables: &["local_events"],
     source: RowSource::Tables,
     link: None,
-    gap: Some("no subject column: the local event slot carries an id only"),
+    gap: Some(
+        "no subject column: the local event slot carries ids, and a one-way subject_hash for a whole-bank erasure",
+    ),
     owner: Owner::Clio,
     custody: Custody::Clio,
     readability: Readability::Plaintext,

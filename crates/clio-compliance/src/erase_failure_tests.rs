@@ -370,6 +370,7 @@ fn a_stop_after_an_earlier_key_loss_keeps_the_code_of_its_error() {
     let ctx = OpContext::new(Bank::new("mock-bank"), Actor::Harness);
     let journal_dir = FixtureDir::create(&unique("erase-journal"));
     let journal = journal_dir.path().join("erasure-journal.json");
+    let salt = rand::random::<[u8; 16]>();
     let args = EraseArgs {
         store: &store,
         journal_path: &journal,
@@ -380,7 +381,7 @@ fn a_stop_after_an_earlier_key_loss_keeps_the_code_of_its_error() {
         request_id: "req-busy",
         reason_code: None,
         confirm: true,
-        salt: &[7; 16],
+        salt: &salt,
         timestamp: "2026-09-17T11:00:00Z",
         sink: &sink,
     };

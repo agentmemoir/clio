@@ -48,7 +48,7 @@ use crate::subject_request_store_wiring::subject_request_store_wiring_tests::{
 use crate::test_unique::unique;
 use clio_store::{
     ComplianceStore, CopyInventoryStore, DurableRequestStore, LocalEventIntent, LocalEventState,
-    LocalEventStore, PeerActionDisposition, PeerActionStore, Store,
+    LocalEventStore, PeerActionDisposition, PeerActionStore, SqliteStore, Store, sha256_hex,
 };
 use clio_types::{AmError, ErrorCode};
 
@@ -73,7 +73,7 @@ impl<S> Backend for S where
 {
 }
 
-fn erase_over(
+pub(crate) fn erase_over(
     attempt: &Attempt,
     store: &impl Backend,
     events: &dyn LocalEventStore,
@@ -84,7 +84,7 @@ fn erase_over(
     erase_confirmed_request(store, events, store, &attempt.request_id, &args, &banks)
 }
 
-fn erase(attempt: &Attempt, store: &impl Backend) -> Result<EraseOutcome, AmError> {
+pub(crate) fn erase(attempt: &Attempt, store: &impl Backend) -> Result<EraseOutcome, AmError> {
     erase_over(attempt, store, store)
 }
 
@@ -121,7 +121,7 @@ fn service_env(store: &impl Backend) -> SubjectRequestEnv<'_> {
     }
 }
 
-fn write_later(attempt: &Attempt, store: &impl Backend) {
+pub(crate) fn write_later(attempt: &Attempt, store: &impl Backend) {
     store
         .create_memory_item(&wiring_item(&attempt.bank, &attempt.subject), "tester")
         .expect("the subject can still be written");
@@ -198,18 +198,16 @@ pub(crate) fn a_half_closed_request_is_closed_by_a_retry(attempt: &Attempt, stor
 }
 
 /// A started request for the whole bank of `attempt`.
-fn start_whole_bank(attempt: &mut Attempt, store: &impl Backend) {
+pub(crate) fn start_whole_bank(attempt: &mut Attempt, store: &impl Backend) {
     attempt.scope = RequestScope::Bank {
         bank_id: attempt.bank.clone(),
     };
     persist(store, &started_record(&attempt.request_id, &attempt.scope));
 }
 
-/// A whole-bank request destroyed the key of one subject, and its purge record
-/// did not commit. A retry for an absent subject leaves it open, so the retry
-/// for the first subject completes. `fault` stops the purge record and `clear`
-/// removes the fault.
-pub(crate) fn an_unfinished_whole_bank_request_stays_open(
+/// A whole-bank request destroyed the key of its subject, and its purge record
+/// did not commit. `fault` stops the purge record and `clear` removes the fault.
+pub(crate) fn leave_a_purge_unrecorded(
     attempt: &mut Attempt,
     store: &impl Backend,
     fault: impl FnOnce(),
@@ -220,15 +218,25 @@ pub(crate) fn an_unfinished_whole_bank_request_stays_open(
     fault();
     let stopped = erase(attempt, store).expect("a lost key is unfinished work");
     assert_eq!(stopped.status, "PROCESSING");
-    let (bank, first) = (attempt.bank.clone(), attempt.subject.clone());
-    assert!(store.subject_dek_destroyed(&bank, &first).unwrap());
-    let recorded = store.read_tombstones(&bank, &attempt.request_id).unwrap();
+    let (bank, subject) = (&attempt.bank, &attempt.subject);
+    assert!(store.subject_dek_destroyed(bank, subject).unwrap());
+    let recorded = store.read_tombstones(bank, &attempt.request_id).unwrap();
     assert_eq!(recorded.len(), 0);
     clear();
+}
 
-    attempt.subject = unique("absent");
-    let missing = erase(attempt, store).expect_err("nothing to erase");
-    assert_eq!(missing.code, ErrorCode::NotFound);
+/// A retry of an unfinished whole-bank request for an absent subject leaves it
+/// open, so the retry for the first subject completes.
+pub(crate) fn an_unfinished_whole_bank_request_stays_open(
+    attempt: &mut Attempt,
+    store: &impl Backend,
+    fault: impl FnOnce(),
+    clear: impl FnOnce(),
+) {
+    leave_a_purge_unrecorded(attempt, store, fault, clear);
+    let first = std::mem::replace(&mut attempt.subject, unique("absent"));
+    let other = erase(attempt, store).expect("the id belongs to the first subject");
+    assert_eq!(other.unfinished_code, Some(ErrorCode::InvalidArgument));
     assert_open(attempt, store);
 
     attempt.subject = first;
@@ -237,7 +245,7 @@ pub(crate) fn an_unfinished_whole_bank_request_stays_open(
 }
 
 /// The request is in progress and its one action is pending.
-fn assert_open(attempt: &Attempt, store: &impl Backend) {
+pub(crate) fn assert_open(attempt: &Attempt, store: &impl Backend) {
     assert_eq!(state(attempt, store), RequestState::InProgress);
     let action = erasure_action_id(&attempt.request_id);
     assert_eq!(store.pending_actions().expect("pending"), [action]);
@@ -252,11 +260,12 @@ pub(crate) fn a_reconciled_whole_bank_request_stays_open(
     start_whole_bank(attempt, store);
     let action = erasure_action_id(&attempt.request_id);
     let producer = ProtectedAction::Erasure.producer_id();
+    let subject_hash = sha256_hex(&attempt.salt, &attempt.subject);
     store
         .record_intent(&LocalEventIntent {
             action_id: &action,
             actor: "harness",
-            scope: producer,
+            scope: &format!("{producer}:{subject_hash}"),
             kind: producer,
             event_time: "2026-01-01T00:00:00Z",
         })
@@ -270,21 +279,28 @@ pub(crate) fn a_reconciled_whole_bank_request_stays_open(
     assert_open(attempt, store);
 }
 
+/// Stop every purge record of `store`.
+pub(crate) fn fail_purge_record(store: &SqliteStore) {
+    let fault = "CREATE TRIGGER fail_erase_tombstone BEFORE INSERT ON compliance_tombstones
+                 BEGIN SELECT RAISE(ABORT, 'forced tombstone failure'); END";
+    store.test_execute(fault).expect("add the fault");
+}
+
+/// Remove the fault of [`fail_purge_record`].
+pub(crate) fn allow_purge_record(store: &SqliteStore) {
+    let clear = "DROP TRIGGER fail_erase_tombstone";
+    store.test_execute(clear).expect("remove the fault");
+}
+
 #[test]
 fn sqlite_an_unfinished_whole_bank_request_stays_open() {
     let mut attempt = Attempt::new();
     let store = open_sqlite(&attempt.store_path());
-    let sql = |sql: &str| store.test_execute(sql).expect("change the fault");
     an_unfinished_whole_bank_request_stays_open(
         &mut attempt,
         &store,
-        || {
-            sql(
-                "CREATE TRIGGER fail_erase_tombstone BEFORE INSERT ON compliance_tombstones
-                 BEGIN SELECT RAISE(ABORT, 'forced tombstone failure'); END",
-            );
-        },
-        || sql("DROP TRIGGER fail_erase_tombstone"),
+        || fail_purge_record(&store),
+        || allow_purge_record(&store),
     );
 }
 
