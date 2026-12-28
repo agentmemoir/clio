@@ -277,9 +277,7 @@ pub(crate) fn purge_bank(
         KIND_ITEM,
         erased_ids.iter().chain(&derived).cloned(),
     );
-    for item_id in &erased_ids {
-        purge_item_records(tx, bank_id, item_id, sync)?;
-    }
+    purge_item_records(tx, bank_id, erased_ids.iter().chain(&derived), sync)?;
     for row in items {
         out.vectors +=
             vector_backend::erase_vector_rows(tx, &row.item_id, bank_id, "erase vector")?;

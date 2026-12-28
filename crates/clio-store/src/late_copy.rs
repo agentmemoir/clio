@@ -18,6 +18,7 @@
 //! - The slot a payload is sealed under (`journal_seal`)
 //! - Moving the stored values of a bank (`slot_move`)
 //! - The record id a sync conflict holds (`late_conflict`)
+//! - Reading and locking the items a copy names (`late_copy_items`)
 //! - Rows sealed under their own subject, whose write asks for the key of that subject
 //!   (`subject_slot`, `postgres_subject_slot`)
 //!
@@ -31,7 +32,7 @@
 use crate::bank_slot::subject_key_destroyed;
 use crate::copy_owner::{CopyOwner, CopyTable, OwnedCopy, RECORDS_ERASURE};
 use crate::dek::{CiphertextEnvelope, DekProvider};
-use crate::erase_sync_copies::{KIND_TRIPLE, dead_letter_subjects, unattributable};
+use crate::erase_sync_copies::{KIND_ITEM, KIND_TRIPLE, dead_letter_subjects, unattributable};
 use crate::migrate::IntoAmError;
 use crate::pg_advisory_keys::UNNAMED_COPY;
 use crate::postgres_subject_slot::{shred_marker_postgres, slot_in_use_postgres};
@@ -41,6 +42,9 @@ use crate::sync_store::{SyncDeadLetterRow, SyncJournalRow};
 use clio_types::{AmError, subject_bank_key_slot};
 use serde_json::Value;
 use std::collections::BTreeSet;
+
+#[path = "late_copy_items.rs"]
+mod late_copy_items;
 
 const KIND_PERSONA: &str = "persona";
 
@@ -65,6 +69,8 @@ pub(crate) struct LateCopy<'a> {
     /// change was written for.
     banks: BTreeSet<String>,
     names: Names,
+    /// The items the change names. An erasure can purge one of a subject that stays.
+    items: BTreeSet<String>,
     /// The subject whose key in the bank seals the copy, and whether that key is the
     /// shared one. `None` for a copy this server did not seal.
     sealed: Option<(String, bool)>,
@@ -99,6 +105,9 @@ impl<'a> LateCopy<'a> {
         copy.unnamed =
             unnamed || (opened && row.entity_kind == KIND_TRIPLE && row.copy_owner.is_none());
         copy.persona = row.entity_kind == KIND_PERSONA;
+        if row.entity_kind == KIND_ITEM {
+            copy.items.insert(row.entity_id.clone());
+        }
         copy.seal(content.filter(|_| opened), kms)
     }
 
@@ -147,6 +156,7 @@ impl<'a> LateCopy<'a> {
             mutation_id,
             banks: BTreeSet::from([bank_id.to_owned()]),
             names: Names::new(),
+            items: owner.map_or_else(BTreeSet::new, |owner| owner.items.iter().cloned().collect()),
             sealed: None,
             unnamed: false,
             persona: false,
@@ -157,13 +167,17 @@ impl<'a> LateCopy<'a> {
     }
 
     /// Take what the envelope of a dead letter tells: the bank its change was written
-    /// for, its kind, and the subjects its readable content names.
+    /// for, its kind, the item it changes, and the subjects its readable content names.
     fn read(mut self, owner: Option<&CopyOwner>, envelope: &str) -> Self {
         self.unnamed = unattributable(owner, envelope);
         if let Ok(change) = serde_json::from_str::<Value>(envelope) {
             self.persona = change["entity_kind"] == KIND_PERSONA;
             self.banks
                 .extend(change["bank"].as_str().map(str::to_owned));
+            if change["entity_kind"] == KIND_ITEM {
+                self.items
+                    .extend(change["entity_id"].as_str().map(str::to_owned));
+            }
         }
         let named = dead_letter_subjects(envelope);
         self.name(
@@ -233,7 +247,7 @@ impl<'a> LateCopy<'a> {
 pub(crate) enum Erased {
     /// Nothing.
     No,
-    /// The subject, bank, or journal row the copy belongs to is erased.
+    /// The subject, bank, or journal row of the copy is erased, or an item of it purged.
     Named,
     /// The copy can belong to a subject that is erased.
     Unnamed,
@@ -284,6 +298,9 @@ pub(crate) fn erased_sqlite(
         if erased {
             return Ok(Erased::Named);
         }
+    }
+    if late_copy_items::purged_sqlite(tx, copy)? {
+        return Ok(Erased::Named);
     }
     let holds = |sql: &str, params: &[&str]| {
         tx.query_row(sql, rusqlite::params_from_iter(params), |row| row.get(0))
@@ -352,6 +369,9 @@ pub(crate) fn erased_postgres(
             return Ok(Erased::Named);
         }
     }
+    if late_copy_items::purged_postgres(tx, copy)? {
+        return Ok(Erased::Named);
+    }
     let mut holds = |sql: &str, params: &[&(dyn postgres::types::ToSql + Sync)]| {
         tx.query_one(sql, params)
             .map(|row| row.get::<_, bool>(0))
@@ -377,7 +397,8 @@ pub(crate) fn erased_postgres(
 
 /// Take the locks that order the write of `copies` with an erasure, before the
 /// transaction writes a row: the subjects they name first, then
-/// [`lock_unnamed_copies`] when a subject lock does not order one of them.
+/// [`lock_unnamed_copies`] when a subject lock does not order one of them, then the
+/// items they name, as an erasure takes them.
 ///
 /// # Errors
 /// Storage failures.
@@ -392,7 +413,7 @@ pub(crate) fn lock_copies(
     if copies.iter().any(LateCopy::needs_unnamed_lock) {
         lock_unnamed_copies(tx)?;
     }
-    Ok(())
+    late_copy_items::lock_items(tx, copies)
 }
 
 /// Keep erasures out until `tx` commits a copy that names no subject. No subject lock
