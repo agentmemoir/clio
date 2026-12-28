@@ -4,13 +4,15 @@
 //! # Responsibility
 //!
 //! This module is responsible for what a recorded erasure does with a triple
-//! close whose sender named no subject.
+//! close: one whose sender named no subject, and one that names the subject of a
+//! purged carrier.
 //!
 //! ## Owns
 //! - A close that matches no triple keeps no content: left behind and late, in
 //!   journal rows, dead letters, and the record of a row too large for a pull
 //!   page, on both backends
 //! - A close that still matches a triple is kept
+//! - A close that names its subject goes with the carrier of its triple
 //! - The transaction that writes the dead letter of a close checks for an erasure
 //!
 //! ## Does not own
@@ -24,12 +26,14 @@
 use super::copy_owner_erase_tests::{on_postgres, on_postgres_schema, readable};
 use super::copy_owner_tests::{earlier_letter, earlier_row};
 use super::record_copy_owners;
-use crate::apply_fixtures::fixture;
+use crate::apply_fixtures::{edge, fixture, item};
 use crate::client::client_tests::paired_key;
-use crate::copy_owner_fixtures::{EARLIER_TRIPLE, Subject, store_copy, wire};
+use crate::copy_owner_fixtures::{EARLIER_TRIPLE, STAMP, Subject, store_copy, wire};
+use crate::credential_fixtures::unique_name;
+use crate::protocol::ENTITY_KIND_TRIPLE;
 use clio_store::{
-    ComplianceStore, CopyTable, DeadLetterStatus, DekProvider, ERASED_SYNC_PAYLOAD, Store,
-    SyncStore,
+    AssocEdgeRecord, AssocKind, ComplianceStore, CopyTable, DeadLetterStatus, DekProvider,
+    ERASED_SYNC_PAYLOAD, HUB_DISTILL_EDGE_RELATIONSHIP, Store, SyncStore,
 };
 
 /// Once an erasure has removed a triple, a close of it whose sender named no
@@ -103,6 +107,61 @@ fn an_erasure_leaves_no_readable_close_it_cannot_attribute_on_sqlite() {
 #[test]
 fn an_erasure_leaves_no_readable_close_it_cannot_attribute_on_postgres() {
     on_postgres(|store, kms| an_erasure_leaves_no_readable_close_it_cannot_attribute(store, kms));
+}
+
+/// A close that names its subject goes with the carrier of its triple, also when the
+/// erasure of someone else purges that carrier because it was built from their item.
+fn a_purged_carrier_takes_the_closes_that_name_its_subject(
+    store: &(impl Store + SyncStore + ComplianceStore),
+    kms: &dyn DekProvider,
+) {
+    for sealed in [true, false] {
+        let owner = Subject::seed(store);
+        let source = Subject {
+            bank: owner.bank.clone(),
+            id: unique_name("subject"),
+            marker: unique_name("marker"),
+        };
+        let (bank, id) = (&source.bank, source.name("their-item"));
+        store
+            .create_memory_item(&item(bank, &id, &source.id, STAMP, "text"), "seed")
+            .expect("source item");
+        store
+            .put_assoc_edge(&AssocEdgeRecord {
+                assoc_kind: AssocKind::Explicit,
+                relationship: Some(HUB_DISTILL_EDGE_RELATIONSHIP.into()),
+                ..edge(bank, "built-from", &owner.name("carrier"), &id, STAMP)
+            })
+            .expect("link");
+        let close = owner.change(ENTITY_KIND_TRIPLE);
+        for table in [CopyTable::Journal, CopyTable::DeadLetter] {
+            let mut close = close.clone();
+            close.sync_mutation_id = owner.name(&format!("{table:?}"));
+            store_copy(store, kms, table, close, sealed);
+            let before = readable(store, kms, table, bank);
+            assert!(before[0].contains(&owner.marker), "{before:?}");
+        }
+
+        source.erase(store);
+
+        for table in [CopyTable::Journal, CopyTable::DeadLetter] {
+            let left = readable(store, kms, table, bank);
+            assert_eq!(left.len(), 1, "the row itself stays");
+            let case = format!("{table:?}, sealed: {sealed}");
+            assert!(!left[0].contains(&owner.marker), "{case}: {left:?}");
+        }
+    }
+}
+
+#[test]
+fn a_purged_carrier_takes_the_closes_that_name_its_subject_on_sqlite() {
+    let (store, kms) = fixture();
+    a_purged_carrier_takes_the_closes_that_name_its_subject(store.as_ref(), kms.as_ref());
+}
+
+#[test]
+fn a_purged_carrier_takes_the_closes_that_name_its_subject_on_postgres() {
+    on_postgres(|store, kms| a_purged_carrier_takes_the_closes_that_name_its_subject(store, kms));
 }
 
 /// A close that still matches a triple belongs to that triple's subject, so the

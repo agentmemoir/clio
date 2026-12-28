@@ -43,8 +43,10 @@ fn expected(subject: &Subject, change: &str) -> Option<CopyOwner> {
         ENTITY_KIND_TASK => &["task-carrier"],
         ENTITY_KIND_FAILURE => &["failure-carrier"],
         ENTITY_KIND_ASSOC => &["source", "target"],
-        EARLIER_TRIPLE => &["carrier"],
-        ENTITY_KIND_BELIEF | ENTITY_KIND_TRIPLE => &[],
+        ENTITY_KIND_TRIPLE | EARLIER_TRIPLE => &["carrier"],
+        ENTITY_KIND_BELIEF => &[],
+        // The entry of the fixture names no subject.
+        ENTITY_KIND_PERSONA => return Some(CopyOwner::default()),
         _ => return None,
     };
     Some(CopyOwner {
@@ -235,11 +237,49 @@ fn a_backfill_blanks_the_copies_of_a_subject_erased_before_it() {
 
     record_copy_owners(store.as_ref(), &[&paired_key()], None).expect("backfill");
     for change in CHANGES {
-        // The edge's items are gone with the subject, so nothing local names it.
+        // The edge's items are gone with the subject, so nothing local names it, and
+        // the persona entry names no subject.
         if change != ENTITY_KIND_ASSOC && change != ENTITY_KIND_PERSONA {
             assert_eq!(blank(change), [true; 2], "{change}");
         }
     }
+}
+
+/// A copy whose owner is marked as partial gets the items its payload names beside the
+/// owner it records, once a pass opens it.
+#[test]
+fn a_backfill_completes_a_partial_owner() {
+    let (store, kms) = fixture();
+    let recorded = CopyOwner {
+        subjects: vec!["recorded".into()],
+        items: vec!["recorded-item".into()],
+        partial: true,
+        ..CopyOwner::default()
+    };
+    let subject = Subject::seed(store.as_ref());
+    let change = ENTITY_KIND_TASK;
+    let mut row = earlier_row(store.as_ref(), kms.as_ref(), &subject, change, true);
+    row.copy_owner = Some(recorded.clone());
+    store.journal_append(&row).expect("journal");
+    let opened = subject.change(change);
+    let envelope = serde_json::to_string(&wire(&opened, true)).expect("envelope");
+    let mut letter = earlier_letter(&subject.bank, &opened.sync_mutation_id, envelope);
+    letter.copy_owner = Some(recorded.clone());
+    store.dead_letter_open(&letter).expect("dead letter");
+    let owners = || stored(&store, &subject, change).map(|(owner, _)| owner.expect("an owner"));
+
+    record_copy_owners(store.as_ref(), &[], Some(kms.as_ref())).expect("backfill");
+    assert_eq!(owners(), [recorded.clone(), recorded], "no key opens it");
+
+    record_copy_owners(store.as_ref(), &[&paired_key()], Some(kms.as_ref())).expect("backfill");
+    let mut subjects = vec!["recorded".to_owned(), subject.id.clone()];
+    subjects.sort_unstable();
+    let complete = CopyOwner {
+        subjects,
+        items: vec![subject.name("task-carrier"), "recorded-item".into()],
+        ..CopyOwner::default()
+    };
+    assert_eq!(owners(), [complete.clone(), complete]);
 }
 
 /// The pass before an erasure reads the sync keys only for a copy that needs

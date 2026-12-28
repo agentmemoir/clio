@@ -35,7 +35,7 @@ use crate::sync_store::{
 };
 use crate::triple_cipher::object_matches;
 use clio_types::AmError;
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
 impl CopyOwnerStore for SqliteStore {
     fn triple_carriers(
@@ -101,7 +101,7 @@ impl CopyOwnerStore for SqliteStore {
             i32::from(client_sealed),
             CopyTable::Journal.holds(set)
         );
-        copies(self, &sql, after, limit, read_journal_row)
+        self.with_conn(|conn| copies(conn, &sql, after, limit, read_journal_row))
     }
 
     fn dead_letter_copies(
@@ -114,7 +114,7 @@ impl CopyOwnerStore for SqliteStore {
             "SELECT {DLQ_COLS} FROM sync_dead_letter WHERE {}",
             CopyTable::DeadLetter.holds(set)
         );
-        copies(self, &sql, after, limit, read_dlq_row)
+        self.with_conn(|conn| copies(conn, &sql, after, limit, read_dlq_row))
     }
 
     fn record_copy_owners(&self, table: CopyTable, copies: &[OwnedCopy]) -> Result<(), AmError> {
@@ -244,31 +244,29 @@ fn blank(
 
 /// One page of the rows `sql` selects, after the `(bank_id, sync_mutation_id)`
 /// position.
-fn copies<T>(
-    store: &SqliteStore,
+pub(crate) fn copies<T>(
+    conn: &Connection,
     sql: &str,
     (bank_id, mutation_id): (&str, &str),
     limit: usize,
     read: fn(&Row<'_>) -> rusqlite::Result<T>,
 ) -> Result<Vec<T>, AmError> {
-    store.with_conn(|conn| {
-        conn.prepare(&format!(
-            "{sql} AND (bank_id, sync_mutation_id) > (?1, ?2)
-             ORDER BY bank_id, sync_mutation_id LIMIT ?3"
-        ))
-        .am("unowned copies prepare")?
-        .query_map(
-            params![
-                bank_id,
-                mutation_id,
-                i64::try_from(limit).unwrap_or(i64::MAX)
-            ],
-            read,
-        )
-        .am("unowned copies query")?
-        .collect::<Result<_, _>>()
-        .am("unowned copies row")
-    })
+    conn.prepare(&format!(
+        "{sql} AND (bank_id, sync_mutation_id) > (?1, ?2)
+         ORDER BY bank_id, sync_mutation_id LIMIT ?3"
+    ))
+    .am("sync copies prepare")?
+    .query_map(
+        params![
+            bank_id,
+            mutation_id,
+            i64::try_from(limit).unwrap_or(i64::MAX)
+        ],
+        read,
+    )
+    .am("sync copies query")?
+    .collect::<Result<_, _>>()
+    .am("sync copies row")
 }
 
 #[cfg(test)]

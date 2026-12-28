@@ -240,6 +240,8 @@ impl SqliteStore {
         // MemTree summaries an earlier release stored are cleared once, and
         // the leaves of erased or absent items deleted.
         crate::memtree_erasures::clear_earlier_sqlite(&tx)?;
+        // The records and the sync copies of purged items are cleared once.
+        crate::purged_item_pass::complete_sqlite(&tx, kms.as_ref())?;
         tx.commit().am("timestamp backfill commit")?;
         // Once the move is committed, the old generated subjects' key rows and
         // key-store slots, which name the proposition, are removed.

@@ -84,11 +84,12 @@ const NODE_BANKS: &str = "SELECT DISTINCT bank_id FROM memtree_nodes";
 const EARLIER_CLEARED: &str = "earlier_memtree_summaries_cleared";
 
 /// Write the value `$2` of the setting `$1` at the time `$3`, unless it has one.
-const START_CLEARING: &str = "INSERT INTO schema_settings (key, value, created_at, updated_at)
+pub(crate) const START_CLEARING: &str =
+    "INSERT INTO schema_settings (key, value, created_at, updated_at)
     VALUES ($1, $2, $3, $3) ON CONFLICT (key) DO NOTHING";
 
 /// Turn the setting `$1` from pending to done at the time `$2`.
-const END_CLEARING: &str = "UPDATE schema_settings SET value = 'done', updated_at = $2
+pub(crate) const END_CLEARING: &str = "UPDATE schema_settings SET value = 'done', updated_at = $2
     WHERE key = $1 AND value = 'pending'";
 
 fn count_key(bank_id: &str) -> String {
@@ -98,7 +99,7 @@ fn count_key(bank_id: &str) -> String {
 /// The items of the bank `$1` that `among` selects and an erasure cleared: the key of
 /// the subject is destroyed, or the content is purged. The key row of the bank and
 /// subject decides before the shared one.
-fn erased_items(among: &str) -> String {
+pub(crate) fn erased_items(among: &str) -> String {
     format!(
         "SELECT i.id FROM items i
          LEFT JOIN subject_bank_keys own

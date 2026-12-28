@@ -34,6 +34,7 @@ fn store_copy(source: &Site, table: CopyTable) {
         subjects: vec!["belief:b-1".into()],
         items: Vec::new(),
         text_name: Some(TEXT_NAME.into()),
+        partial: false,
     });
     let (sync_mutation_id, bank_id) = ("change-1".to_owned(), A.to_owned());
     let store = source.open();

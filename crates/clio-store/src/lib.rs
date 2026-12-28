@@ -98,7 +98,7 @@ mod erase_ledger;
 mod erase_notes;
 mod erase_sync_copies;
 pub use erase_sync_copies::{
-    ERASED_SYNC_PAYLOAD, OWNERLESS_KINDS, dead_letter_subjects, owner_unknown,
+    ERASED_SYNC_PAYLOAD, OWNERLESS_KINDS, dead_letter_subjects, named_items, owner_unknown,
 };
 mod erased_item_note;
 mod erased_row_guard;
@@ -180,6 +180,7 @@ mod postgres_triple;
 mod postgres_triple_asserted;
 mod postgres_triple_read;
 mod postgres_window;
+mod purged_item_pass;
 mod push_watermark;
 pub use push_watermark::{PUSH_WATERMARK_LABEL, decode_watermark, encode_watermark};
 mod refused_push;

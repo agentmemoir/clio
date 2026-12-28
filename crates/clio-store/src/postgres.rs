@@ -104,6 +104,8 @@ impl PostgresStore {
             // `sync-journal` slot or a generated belief subject move to their
             // payload's slot; then the old subjects' names are removed.
             crate::journal_seal::reseal_postgres(client, kms.as_ref())?;
+            // The records and the sync copies of purged items are cleared once.
+            crate::purged_item_pass::complete_postgres(client, kms.as_ref())?;
             crate::belief_subject_sweep::sweep_postgres(client, kms.as_ref())?;
             Ok(state)
         })?;

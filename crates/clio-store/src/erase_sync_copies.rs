@@ -271,6 +271,34 @@ fn may_hold_sealed(envelope: &Value) -> bool {
     envelope["content"]["mode"] == "cipher" && !closes_item
 }
 
+/// The items a `kind` change of `entity_id` with the payload `data` names. The payload
+/// can hold the content of another item than the change, or its carrier, names, so every
+/// item it names counts. Only the store can tell the carrier of a triple, so a triple
+/// change names none here.
+#[must_use]
+pub fn named_items(kind: &str, entity_id: &str, data: &Value) -> Vec<String> {
+    let text = |holder: Option<&Value>, key: &str| holder?.get(key)?.as_str().map(str::to_owned);
+    let named = match kind {
+        KIND_ITEM => [Some(entity_id.to_owned()), text(Some(data), "id")],
+        KIND_TASK | KIND_FAILURE => [
+            text(data.get("item"), "id"),
+            text(data.get(kind), "item_id"),
+        ],
+        KIND_ASSOC => ["source_id", "target_id"].map(|end| text(Some(data), end)),
+        _ => [None, None],
+    };
+    let mut items: Vec<String> = named.into_iter().flatten().collect();
+    items.dedup();
+    items
+}
+
+/// [`named_items`] of the change a dead letter holds.
+pub(crate) fn envelope_items(envelope: &Value) -> Vec<String> {
+    let text = |key: &str| envelope[key].as_str().unwrap_or_default();
+    let data = plain_data(envelope).unwrap_or(&Value::Null);
+    named_items(text("entity_kind"), text("entity_id"), data)
+}
+
 /// The plaintext `content.data` of an envelope, or `None` for client
 /// ciphertext.
 fn plain_data(envelope: &Value) -> Option<&Value> {

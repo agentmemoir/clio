@@ -29,7 +29,8 @@ fn an_owner_survives_its_column_and_an_unreadable_one_is_unknown() {
     let owner = CopyOwner {
         subjects: vec!["s\"1".into()],
         items: vec!["i-1".into(), "i-2".into()],
-        text_name: None,
+        partial: true,
+        ..CopyOwner::default()
     };
     let kms = local_kms();
     let stored = |owner: &CopyOwner| owner.encode(kms.as_ref()).expect("encode");
@@ -53,6 +54,7 @@ fn the_column_holds_a_text_name_only_as_a_keyed_mark() {
         subjects: vec!["belief:b-1".into()],
         items: Vec::new(),
         text_name: Some(name.into()),
+        partial: false,
     };
     let [first, second] = [local_kms(), local_kms()].map(|kms| {
         let column = owner.encode(kms.as_ref()).expect("encode");
@@ -94,16 +96,6 @@ fn payload_columns() -> String {
 
 /// What a column that stores a sync payload is named after.
 const PAYLOAD_NAMES: [&str; 3] = ["envelope", "payload", "sealed"];
-
-/// The journal statement names the kinds without a subject as the shared list does.
-#[test]
-fn the_unowned_journal_statement_names_every_kind_without_a_subject() {
-    let kinds = crate::OWNERLESS_KINDS
-        .map(|kind| format!("'{kind}'"))
-        .join(", ");
-    let statement = CopyTable::Journal.unowned();
-    assert!(statement.contains(&format!("entity_kind NOT IN ({kinds})")));
-}
 
 /// A table that gains a payload column must join [`CopyTable`], or an erasure
 /// would not know of its copies.

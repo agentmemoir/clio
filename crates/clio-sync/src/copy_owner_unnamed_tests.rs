@@ -29,8 +29,8 @@ use crate::apply_fixtures::{env, fixture};
 use crate::client::client_tests::paired_key;
 use crate::copy_owner_fixtures::{STAMP, Subject, store_copy, wire};
 use crate::protocol::{
-    ENTITY_KIND_BELIEF, ENTITY_KIND_FAILURE, ENTITY_KIND_ITEM, ENTITY_KIND_TASK, OP_UPSERT,
-    SyncContent, SyncMutation,
+    ENTITY_KIND_BELIEF, ENTITY_KIND_FAILURE, ENTITY_KIND_ITEM, ENTITY_KIND_PERSONA,
+    ENTITY_KIND_TASK, OP_UPSERT, SyncContent, SyncMutation,
 };
 use clio_store::{
     ComplianceStore, CopyTable, DeadLetterStatus, DekProvider, OWNERLESS_KINDS, Store, SyncStore,
@@ -203,9 +203,10 @@ fn no_empty_change_after_an_erasure_has_an_unknown_owner_on_postgres() {
 }
 
 /// The store's list of kinds without a subject is every kind of the protocol whose
-/// change gives no owner when its payload says that it names none.
+/// change gives no owner when its payload says that it names none, and the persona,
+/// whose copy records that it belongs to no one.
 #[test]
-fn the_kinds_without_a_subject_are_the_ones_that_give_no_owner() {
+fn the_kinds_without_a_subject_are_the_persona_and_the_ones_that_give_no_owner() {
     let (store, _kms) = fixture();
     let ownerless: Vec<&str> = include_str!("protocol.rs")
         .lines()
@@ -227,6 +228,7 @@ fn the_kinds_without_a_subject_are_the_ones_that_give_no_owner() {
     let mut listed = OWNERLESS_KINDS;
     listed.sort_unstable();
     let mut found = ownerless;
+    found.push(ENTITY_KIND_PERSONA);
     found.sort_unstable();
     assert_eq!(found, listed);
 }
