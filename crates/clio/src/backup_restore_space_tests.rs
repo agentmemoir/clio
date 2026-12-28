@@ -9,6 +9,7 @@
 //!
 //! ## Owns
 //! - `key_destination` behavior and its `missing_key_store` refusal
+//! - `removed_keys_text` for a key store that cannot be read
 //! - `preflight`'s footprints: which members it reserves room for
 //!
 //! ## Does not own
@@ -18,7 +19,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::{key_destination, preflight};
+use super::{key_destination, preflight, removed_keys_text};
 use crate::backup_cli::ResolvedTarget;
 use clio_store::SpaceCheck;
 use clio_types::{AmError, ErrorCode};
@@ -111,6 +112,22 @@ fn a_damaged_key_member_is_refused_before_anything_is_written() {
         "{}",
         error.message()
     );
+}
+
+/// A restore can be the way to replace a damaged key store, so the plan goes on
+/// and says that it did not count.
+#[test]
+fn a_key_store_in_place_that_cannot_be_read_is_named_as_not_counted() {
+    let dir = crate::setup_support_tests::temp_dir("removed-keys-unread");
+    let destination = dir.join("live.kms.db");
+    std::fs::write(&destination, "not a database").expect("write the damaged key store");
+    let text = removed_keys_text(&clio_store::KeyPlacement {
+        staged: staged_key_store(&dir),
+        destination,
+    })
+    .expect("a text");
+    assert!(text.contains("could not be counted"), "{text}");
+    assert!(text.contains("the restore removes them"), "{text}");
 }
 
 #[test]

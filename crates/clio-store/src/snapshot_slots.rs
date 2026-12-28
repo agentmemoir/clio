@@ -113,7 +113,7 @@ pub(crate) fn keep_recorded_slots(staged: &Path, recorded: &RecordedSlots) -> Re
 }
 
 /// The one text column that `sql` selects.
-fn texts(conn: &Connection, sql: &str) -> Result<BTreeSet<String>, AmError> {
+pub(crate) fn texts(conn: &Connection, sql: &str) -> Result<BTreeSet<String>, AmError> {
     let mut statement = conn.prepare(sql).am("prepare the slot read")?;
     statement
         .query_map([], |row| row.get(0))

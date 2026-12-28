@@ -14,6 +14,8 @@
 //!   whole total
 //! - `key_destination`, the key placement, its damaged-key-member refusal, and
 //!   its "nowhere to live" refusal
+//! - `removed_keys_text`, the keys the placement takes out of the key store in
+//!   place
 //!
 //! ## Does not own
 //! - The plan order and the per-backend plan (see `backup_restore_flow`)
@@ -134,6 +136,25 @@ pub(crate) fn key_destination(
         staged: staged.to_path_buf(),
         destination,
     }))
+}
+
+/// What the plan says about the keys of the key store in place that the archive
+/// does not hold, or `None` when it holds all of them. A key store that cannot be
+/// read does not stop the restore that replaces it, so the text says that the keys
+/// were not counted.
+pub(crate) fn removed_keys_text(key: &KeyPlacement) -> Option<String> {
+    let known = match clio_store::live_keys_not_in(&key.staged, &key.destination) {
+        Ok(0) => return None,
+        Ok(count) => format!("keys in that key store that are not in the archive: {count}"),
+        Err(error) => format!(
+            "the keys in that key store that are not in the archive could not be counted: {}",
+            error.message
+        ),
+    };
+    Some(format!(
+        "{known}; the restore removes them, and another database that uses that key store can \
+         then no longer read what they seal"
+    ))
 }
 
 /// The key placement, and its refusals, for a target with this key-store path.

@@ -409,6 +409,10 @@ mod copy_owner_close_tests;
 pub(crate) mod copy_owner_erase_tests;
 
 #[cfg(test)]
+#[path = "copy_owner_released_tests.rs"]
+mod copy_owner_released_tests;
+
+#[cfg(test)]
 #[path = "copy_owner_tests.rs"]
 pub(crate) mod copy_owner_tests;
 
