@@ -13,6 +13,7 @@
 //! - The early-refusal assertions
 //! - The durability warning in text and in the JSON payload
 //! - Every branch of the confirmation prompt's conditional clauses
+//! - What the report's pre-restore line says about a replaced key store
 //!
 //! ## Does not own
 //! - The restore sequence and its refusals (see `backup_restore_flow`)
@@ -176,6 +177,24 @@ fn a_prompt_with_a_pre_restore_snapshot_still_names_the_way_back() {
 /// prompt says so before the operator confirms rather than only in the report
 /// afterwards.
 #[test]
+fn a_report_names_what_the_pre_restore_snapshot_does_not_hold() {
+    let limit = "does not hold a key of one bank and subject that only another database uses";
+    let mut report = not_durable_report();
+    report.pre_restore = PreRestore {
+        reason: None,
+        id: Some("snap-0".to_owned()),
+        path: Some(PathBuf::from("/data/backups/snap-0")),
+    };
+    let without_key = render(&report);
+    assert!(without_key.contains("the way back"), "{without_key}");
+    assert!(!without_key.contains(limit), "{without_key}");
+    report.key_restored = true;
+    report.key_replaced = Some(true);
+    let with_key = render(&report);
+    assert!(with_key.contains(limit), "{with_key}");
+}
+
+#[test]
 fn a_prompt_names_the_key_store_replacement_when_the_archive_carries_one() {
     let with_key = prompt_text("snap-1", "/data/clio.db", &taking(), true);
     let without_key = prompt_text("snap-1", "/data/clio.db", &taking(), false);
@@ -188,6 +207,9 @@ fn a_prompt_names_the_key_store_replacement_when_the_archive_carries_one() {
         !without_key.contains("key store"),
         "an archive with no key member must not claim one: {without_key}"
     );
+    let limit = "does not hold a key of one bank and subject that only another database uses";
+    assert!(with_key.contains(limit), "{with_key}");
+    assert!(!without_key.contains(limit), "{without_key}");
 }
 
 /// A pre-restore decision that will be taken.

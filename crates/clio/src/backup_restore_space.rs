@@ -14,8 +14,8 @@
 //!   whole total
 //! - `key_destination`, the key placement, its damaged-key-member refusal, and
 //!   its "nowhere to live" refusal
-//! - `removed_keys_text`, the keys the placement takes out of the key store in
-//!   place
+//! - `removed_keys` and `removed_keys_text`, the keys the placement takes out of
+//!   the key store in place
 //!
 //! ## Does not own
 //! - The plan order and the per-backend plan (see `backup_restore_flow`)
@@ -139,22 +139,43 @@ pub(crate) fn key_destination(
 }
 
 /// What the plan says about the keys of the key store in place that the archive
-/// does not hold, or `None` when it holds all of them. A key store that cannot be
-/// read does not stop the restore that replaces it, so the text says that the keys
-/// were not counted.
+/// does not hold, or `None` when it holds all of them.
 pub(crate) fn removed_keys_text(key: &KeyPlacement) -> Option<String> {
-    let known = match clio_store::live_keys_not_in(&key.staged, &key.destination) {
-        Ok(0) => return None,
-        Ok(count) => format!("keys in that key store that are not in the archive: {count}"),
-        Err(error) => format!(
-            "the keys in that key store that are not in the archive could not be counted: {}",
-            error.message
+    let (count, text) = removed_keys(key);
+    (count != Some(0)).then_some(text)
+}
+
+/// The keys of the key store in place that the archive does not hold, as a count
+/// and as the sentence that gives it. A key store that cannot be read does not
+/// stop the restore that replaces it, so there is then no count, and the sentence
+/// says that the keys were not counted.
+pub(crate) fn removed_keys(key: &KeyPlacement) -> (Option<usize>, String) {
+    let (count, mut text) = match clio_store::live_keys_not_in(&key.staged, &key.destination) {
+        Ok(count) => (
+            Some(count),
+            format!("keys in that key store that are not in the archive: {count}"),
+        ),
+        Err(error) => (
+            None,
+            format!(
+                "the keys in that key store that are not in the archive could not be counted: {}",
+                error.message
+            ),
         ),
     };
-    Some(format!(
-        "{known}; the restore removes them, and another database that uses that key store can \
-         then no longer read what they seal"
-    ))
+    if count != Some(0) {
+        text.push_str(
+            "; the restore removes them, and another database that uses that key store can \
+             then no longer read what they seal",
+        );
+    }
+    if count.is_some() {
+        text.push_str(
+            "; the count is by slot name and leaves out a key that the restore replaces under \
+             the same name",
+        );
+    }
+    (count, text)
 }
 
 /// The key placement, and its refusals, for a target with this key-store path.
