@@ -5,8 +5,8 @@
 //!
 //! This module is responsible for the MCP `sync_ack_skip` tool: the dry-run
 //! and confirmed shapes of an operator acknowledgement of one permanently
-//! rejected mutation, and the bank gate that keeps a bound caller inside its
-//! credential's grant.
+//! rejected mutation, the transport gate on the confirmed call, and the bank
+//! gate that keeps a bound caller inside its credential's grant.
 //!
 //! ## Owns
 //! - `sync_ack_skip` argument decoding and result shaping
@@ -77,8 +77,9 @@ fn one_bank(mut banks: Vec<String>) -> Result<Option<String>, AmError> {
 /// `sync_ack_skip(sync_mutation_id, bank?, confirm?, reason?)`: operator
 /// ack-skip of one permanently rejected mutation. Without `confirm=true` the call
 /// is a dry-run shape (`{acked: false, would_ack: id}`); with it, the dead-letter
-/// is acknowledged and the pull cursor may advance past the id. The mutation's
-/// bank passes the per-bank gate before the row changes.
+/// is acknowledged and the pull cursor may advance past the id. The confirmed
+/// call passes the transport gate before the dead-letter lookup, and the
+/// mutation's bank passes the per-bank gate before the row changes.
 #[inline(never)]
 pub(crate) fn ack_skip_tool(state: &McpState, args: &Value) -> Result<Value, AmError> {
     let id = req_str(args, "sync_mutation_id")?.to_owned();
@@ -86,6 +87,7 @@ pub(crate) fn ack_skip_tool(state: &McpState, args: &Value) -> Result<Value, AmE
     if !confirm {
         return Ok(json!({ "acked": false, "would_ack": id }));
     }
+    state.require_authenticated_transport()?;
     let acked = match ack_bank(state, &id, opt_str(args, "bank"))? {
         // Acknowledging a dead letter is a local store write: it needs neither an
         // endpoint, a token, nor keys, so none is read from the call.
