@@ -42,7 +42,7 @@ use crate::export_mask::{
     mask_assoc_edges, mask_beliefs, mask_failures, mask_item, mask_preference, mask_stable,
     mask_tasks, mask_triples,
 };
-use clio_store::{InspectValidity, ItemInspectFilter, ItemInspectRow};
+use clio_store::{InspectValidity, ItemInspectFilter, ItemInspectRow, is_purged_content};
 use clio_types::{AmError, ErrorCode, ItemKind};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -137,7 +137,7 @@ pub(crate) fn collect_items(
                 Ok(Some(item)) => item,
                 Ok(None) => return Err(vanished(&row.item_id)),
                 Err(err) if is_shredded(&err) => continue,
-                Err(err) if is_purged(args, bank, &row.item_id, &err)? => {
+                Err(err) if is_purged_content(args.store, bank, &row.item_id, &err)? => {
                     purged += 1;
                     continue;
                 }
@@ -161,13 +161,6 @@ pub(crate) fn collect_items(
 /// is unrecoverable by design and the tombstone metadata attests the erasure.
 fn is_shredded(err: &AmError) -> bool {
     err.code == ErrorCode::ErasedSubject
-}
-
-/// Whether a failed content read is a derived item whose stored content an
-/// erasure purged. Stored content that exists and does not open is damage.
-fn is_purged(args: &ExportArgs<'_>, bank: &str, id: &str, err: &AmError) -> Result<bool, AmError> {
-    Ok(err.code == ErrorCode::UnreadableContent
-        && args.store.inspect_content_ciphertext(bank, id)?.is_none())
 }
 
 fn vanished(id: &str) -> AmError {

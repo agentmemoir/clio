@@ -31,7 +31,7 @@
 use crate::runtime::McpState;
 use crate::write_tools::{opt_bool, req_str};
 use clio_config::bearer_for_effective;
-use clio_store::{InspectValidity, ItemInspectFilter};
+use clio_store::{InspectValidity, ItemInspectFilter, is_purged_content};
 use clio_types::{AmError, ErrorCode, MemoryItem, OpContext};
 use clio_write::{ExtractRequest, Extractor, HttpTransport, Transport, build_extractor_from};
 use serde_json::{Value, json};
@@ -163,8 +163,9 @@ fn summarize_bank(
             .inspect_items(&bank_filter(ctx.bank.as_str(), offset))?;
         let full_page = rows.len() == PAGE;
         for row in &rows {
-            // Archived and discarded items are excluded from active use; report
-            // them as skipped so the bank report is complete (never silent).
+            // Archived and discarded items are excluded from active use, and an
+            // erasure leaves no content to summarize; report them as skipped so
+            // the bank report is complete (never silent).
             if row.archived {
                 skipped.push(skip_entry(&row.item_id, "archived"));
                 continue;
@@ -173,11 +174,9 @@ fn summarize_bank(
                 skipped.push(skip_entry(&row.item_id, "discarded"));
                 continue;
             }
-            if let Some(item) = state
-                .store
-                .get_memory_item(ctx.bank.as_str(), &row.item_id)?
-            {
-                regenerate(
+            let bank = ctx.bank.as_str();
+            match state.store.get_memory_item(bank, &row.item_id) {
+                Ok(Some(item)) => regenerate(
                     state,
                     ctx,
                     &item,
@@ -185,7 +184,15 @@ fn summarize_bank(
                     extractor,
                     &mut summarized,
                     &mut skipped,
-                )?;
+                )?,
+                Ok(None) => {}
+                Err(error)
+                    if error.code == ErrorCode::ErasedSubject
+                        || is_purged_content(&*state.store, bank, &row.item_id, &error)? =>
+                {
+                    skipped.push(skip_entry(&row.item_id, "erased"));
+                }
+                Err(error) => return Err(error),
             }
         }
         if !full_page {
@@ -285,6 +292,10 @@ fn report(
         "skipped": skipped,
     })
 }
+
+#[cfg(test)]
+#[path = "summarize_erased_tests.rs"]
+mod summarize_erased_tests;
 
 #[cfg(test)]
 #[path = "summarize_tools_tests.rs"]

@@ -35,6 +35,10 @@
 
 use crate::fixtures_tests as fx;
 use crate::types::RetrieveRequest;
+use clio_store::{
+    AssocEdgeRecord, AssocKind, ComplianceStore, HUB_DISTILL_EDGE_RELATIONSHIP, Store,
+    SubjectEraseSpec,
+};
 use clio_types::ErrorCode;
 
 fn request(bank: &str, query: &str) -> RetrieveRequest {
@@ -82,6 +86,57 @@ fn every_skippable_content_code_skips_the_candidate_with_a_warning() {
             out.warnings
         );
     }
+}
+
+/// A derived item an erasure purged has no content left to read, so a query whose
+/// window reaches its row leaves it out without a warning about damage.
+#[test]
+fn a_purged_derived_item_is_left_out_without_a_warning() {
+    let store = fx::store();
+    for (id, subject) in [
+        ("kept", "subj-a"),
+        ("source", "subj-b"),
+        ("derived", "subj-a"),
+    ] {
+        let mut item = fx::item(id, "bank", "note");
+        item.subject_id = subject.into();
+        fx::put_lexical(&store, &item, "note");
+    }
+    store
+        .put_assoc_edge(&AssocEdgeRecord {
+            id: "edge".into(),
+            bank_id: "bank".into(),
+            source_id: "derived".into(),
+            target_id: "source".into(),
+            assoc_kind: AssocKind::Explicit,
+            relationship: Some(HUB_DISTILL_EDGE_RELATIONSHIP.into()),
+            weight: 0.5,
+            last_updated_at: "2026-01-01T00:00:00Z".into(),
+        })
+        .unwrap();
+    store
+        .erase_subject(&SubjectEraseSpec {
+            bank_id: "bank",
+            subject_id: "subj-b",
+            request_id: "req",
+            legal_basis: "GDPR_ART_17",
+            reason_code: "COMPLIANCE_CRYPTO_SHRED",
+            deleted_at: "2026-01-02T00:00:00Z",
+            salt: b"test-salt",
+            slot: None,
+            banks: None,
+        })
+        .unwrap();
+    let mut req = request("bank", "what happened this week");
+    req.query_anchor = Some("2026-01-01T12:00:00Z".into());
+    let (_, window) = crate::hybrid_legs::temporal_leg(store.as_ref(), &req, 10).unwrap();
+    assert!(window.contains(&"derived".to_owned()), "{window:?}");
+
+    let out = fx::retriever(&store).retrieve(&req).expect("retrieve");
+
+    assert_eq!(ids(&out), ["kept"]);
+    let about = |id: &str| out.warnings.iter().any(|w| w.contains(&format!("`{id}`")));
+    assert!(!about("derived"), "{:?}", out.warnings);
 }
 
 /// A backend failure is not skippable: the query must fail rather than answer from

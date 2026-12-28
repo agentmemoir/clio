@@ -9,6 +9,7 @@
 //!
 //! ## Owns
 //! - `is_unreadable_content`, the single classification every optional-row reader uses
+//! - `is_purged_content`, the single rule that tells purged content from damaged content
 //! - The documented `Internal` exclusion that keeps backend failures fail-closed
 //! - The novelty consequence of skipping a row, stated in one place
 //!
@@ -36,6 +37,7 @@
 //! published a storage-recovery rule as a property of every error in the
 //! workspace, for callers that have no business skipping authorization failures.
 
+use crate::store::Store;
 use clio_types::{AmError, ErrorCode};
 
 /// True when `error` means *this one row's* stored content could not be opened,
@@ -84,6 +86,32 @@ pub fn is_unreadable_content(error: &AmError) -> bool {
         ErrorCode::UnreadableContent | ErrorCode::Forbidden | ErrorCode::ErasedSubject
     )
 }
+
+/// Whether a failed read of an item found content that an erasure purged, rather
+/// than content that is damaged.
+///
+/// Erasing a subject also purges the items derived from that subject's records:
+/// the row stays, and its stored content is `NULL`. Stored content that exists
+/// and does not open, an empty value included, is damage. An item of an erased
+/// subject reports [`ErrorCode::ErasedSubject`] and is not a purged one.
+///
+/// # Errors
+/// Storage failures.
+pub fn is_purged_content<S: Store + ?Sized>(
+    store: &S,
+    bank_id: &str,
+    item_id: &str,
+    error: &AmError,
+) -> Result<bool, AmError> {
+    Ok(error.code == ErrorCode::UnreadableContent
+        && store
+            .inspect_content_ciphertext(bank_id, item_id)?
+            .is_none())
+}
+
+#[cfg(test)]
+#[path = "purged_content_tests.rs"]
+mod purged_content_tests;
 
 #[cfg(test)]
 #[path = "content_read_errors_tests.rs"]

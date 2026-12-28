@@ -30,7 +30,7 @@
 use crate::cli_args::ParsedArgs;
 use crate::cli_error::CliError;
 use clio_mcp::runtime::{McpState, extract_available_from};
-use clio_store::{InspectValidity, ItemInspectFilter};
+use clio_store::{InspectValidity, ItemInspectFilter, is_purged_content};
 use clio_types::{AmError, ErrorCode};
 use serde_json::{Value, json};
 
@@ -163,13 +163,17 @@ fn summarize_counts(state: &McpState, parsed: &ParsedArgs, bank: &str) -> Result
                         skipped += 1;
                         continue;
                     }
-                    match state
-                        .store
-                        .get_memory_item(bank, &row.item_id)
-                        .map_err(|error| CliError::from_am_error(&error))?
-                    {
-                        Some(item) if item.snapshot.is_some() => gists += 1,
-                        _ => skipped += 1,
+                    match state.store.get_memory_item(bank, &row.item_id) {
+                        Ok(Some(item)) if item.snapshot.is_some() => gists += 1,
+                        Ok(_) => skipped += 1,
+                        Err(error)
+                            if error.code == ErrorCode::ErasedSubject
+                                || is_purged_content(&*state.store, bank, &row.item_id, &error)
+                                    .map_err(|error| CliError::from_am_error(&error))? =>
+                        {
+                            skipped += 1;
+                        }
+                        Err(error) => return Err(CliError::from_am_error(&error)),
                     }
                 }
                 if !full_page {
