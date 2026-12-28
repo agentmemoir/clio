@@ -166,9 +166,19 @@ A new close of this kind that the node can read is stored empty. The node emptie
 
 A node needs the sync key to read a sealed close. A server without that key keeps its sealed closes and still sends them to its peers.
 
+### Upgrading from any earlier release
+
+Stop every process of an earlier release that uses the store before you start this release on it: each `clio mcp` server, each `clio sync serve`, and every scheduled command. This applies to an upgrade from any earlier release, 0.4.0 and 0.4.1 included. Do not start such a process on that store again.
+
+The first open of this release changes stored data once:
+
+- It clears the stored MemTree summaries, and deletes the stored MemTree leaves of erased items and of items without a row. The items stay as they are. A store restored from a backup of an earlier release gets this step at its first open.
+- It empties the content of the refused sync pushes that a release before 0.4.0 stored whole.
+- It rewrites values that an earlier release stored in an older form, such as timestamps and key slots, into the current form.
+
 ### Upgrading from release 0.3.2
 
-Stop every process of an earlier release that uses the store before you start this release on it: each `clio mcp` server, each `clio sync serve`, and every scheduled command. The upgrade itself needs no other step.
+Stop the processes as the section above says. The upgrade itself needs no other step.
 
 This release marks the database when it opens it, and the key store before it writes to it. After that, release 0.3.2 cannot write subject content to the store and cannot erase in it, so an earlier release cannot use the store again and a downgrade is not possible. An archive that release 0.3.2 made still restores with this release, and sync with a 0.3.2 peer is unchanged.
 
@@ -176,7 +186,7 @@ This release marks the database when it opens it, and the key store before it wr
 - A 0.3.2 process that reaches the database another way, such as a server that was still running or one with a key store of its own, gets `a newer Clio release wrote this store; upgrade this Clio to use it` for a write of subject content and for an erasure. No erasure of it answers with success. The refused erasure can leave a denial of the subject in the erasure journal, so run the erasure again with this release.
 - The refusal covers every new and every changed row of the tables with subject content: a restored bundle, a corrected belief context and an item changed in place are refused like a new item. It does not depend on what the row holds. It also covers audit rows, so a command of the old process that only records what it did can fail too.
 - Four things stay open to a 0.3.2 process that reaches the database, so stop it first: it can delete rows; it can write to the search index of the items, which `clio ops reindex` rebuilds; it can write to the tables of settings, bank names, requests, local events, peer actions, and copy and export records, which hold no subject content; and its `clio backup restore` replaces the whole store, on SQLite with the marks.
-- What a 0.3.2 process wrote before this release opened the database stays as it is.
+- What a 0.3.2 process wrote before this release opened the database stays, apart from the changes of the [first open](#upgrading-from-any-earlier-release).
 
 ### Upgrading from a release before 0.3.0
 
@@ -378,11 +388,21 @@ A sync copy that records no owner, or a graph link for which the store knew no s
 
 A refusal is not a defect: do not strip markers, reset the journal, or fabricate new authority to make a restore pass.
 
-Give each database its own key store. A restore replaces the whole key store with the copy in the archive, and that copy holds the keys of one database. When several databases use one `CLIO_KMS_FILE`, the restore of one of them removes the keys that only the others use, and what those keys seal can then no longer be read. Before it asks for confirmation, and also with `--yes`, the restore plan says how many keys of the key store in place are not in the archive. If another database uses that key store, stop there and give the two databases separate key stores first.
+Give each database its own key store. A restore replaces the whole key store with the copy in the archive, which is made for one database. When several databases use one `CLIO_KMS_FILE`, the restore of one of them removes the keys that only the others use, and what those keys seal can then no longer be read. Before it asks for confirmation, and also with `--yes`, the restore plan says how many keys of the key store in place are not in the archive. If another database uses that key store, stop there and [give each database its own](#separate-a-shared-key-store) first.
 
 The passing control: a second store that shares the same current journal and holds no denied-subject references restores cleanly with `clio backup restore --yes` and exits 0. The restore takes a pre-restore snapshot, replaces the key store, and keeps unrelated subjects readable; a survivor item was still present after the restore when checked with `clio inspect`.
 
 Caveat: supported Clio restore refuses old or missing authority, but an operator-held old archive may still be readable outside supported Clio restore. Keep every archive under recorded custody like any other copy. An archive taken before an erasure can also hold old sync push positions, which name the id of the last pushed record, and the id of a link or of a persona entry can hold text a caller wrote; no erasure rewrites an archive, so delete the archives that must not keep such an id.
+
+### Separate a shared key store
+
+Do this for databases that use one key store file:
+
+1. Stop every process that uses the file: each `clio mcp` server, each `clio sync serve`, and every scheduled command.
+2. Copy the file once for each database. If a `-journal` file of the same name is beside it, copy that too, as `<copy>-journal`. Do not give one of these databases a new, empty key store: it cannot read what the keys of the file seal.
+3. Set `CLIO_KMS_FILE` to the copy of each database, for every process that opens that database.
+4. Each copy still holds every key of the file. For each database, run `clio backup create`, then `clio backup restore` with the id that the create printed. The restore replaces the copy with a key store that keeps, of the keys of one bank and subject, only those that this database records. The restore plan counts the keys that it takes out; no other database uses the copy. When the report prints a command that rebuilds the index, run it.
+5. Start the processes and check that each database reads its content. Then delete the shared file, and keep each copy and each archive under recorded custody.
 
 ## Peers
 

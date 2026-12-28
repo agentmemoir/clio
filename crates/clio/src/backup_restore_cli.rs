@@ -36,7 +36,7 @@ use crate::backup_restore_exit::{self, RestoreFailure};
 use crate::backup_restore_flow::{
     self, Plan, PreRestore, RESULT_COUNT_MISMATCH, RESULT_DERIVED_DIFFERENT, RESULT_PARTIAL, Report,
 };
-use crate::backup_restore_report::{payload, render, render_plan};
+use crate::backup_restore_report::{dry_run, payload, render, render_plan};
 use crate::cli_args::{self, FlagSpec, ParsedArgs};
 use crate::cli_error::{CliError, EXIT_OK};
 use crate::cli_help_usage;
@@ -92,8 +92,8 @@ pub(crate) fn run_with_probe(
         Err(error) => return fail(io, mode, &error),
     };
     if plan.dry_run {
-        let report = backup_restore_flow::planned(plan);
-        emit(io, mode, &payload(&report), &render(&report));
+        let (payload, text) = dry_run(plan);
+        emit(io, mode, &payload, &text);
         return ExitCode::from(EXIT_OK);
     }
     // The blast radius goes to stderr, the same stream the prompt reads, so
@@ -200,6 +200,12 @@ pub(crate) fn prompt_text(
     }
     clauses.push(match pre_restore.reason {
         Some(_) => "no pre-restore snapshot will be taken, so there is no way back".to_owned(),
+        None if key_replaced => {
+            "a pre-restore snapshot is taken first and is the way back for this \
+                                 database, but it does not hold a key of one bank and subject that \
+                                 only another database uses"
+                .to_owned()
+        }
         None => "a pre-restore snapshot is taken first and is the way back".to_owned(),
     });
     format!(

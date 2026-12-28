@@ -58,8 +58,9 @@ pub const KMS_SIBLING_SUFFIX: &str = ".kms.json";
 ///
 /// A Postgres database has no file of its own to sit beside, so its key store
 /// is named by a digest of the host, port, and database name the driver reads
-/// from the address. Two databases never share one store: a restore of one
-/// database replaces only its own keys. The password is not part of the digest.
+/// from the address. By default two databases therefore use two stores.
+/// `CLIO_KMS_FILE` can name one file for several databases, and a restore of one
+/// of them then replaces that whole file. The password is not part of the digest.
 /// A host reached under two names (a name and its address) names two stores;
 /// `CLIO_KMS_FILE` keeps one store for both. An erasure through the store that
 /// never sealed a subject refuses instead of reporting a shred.

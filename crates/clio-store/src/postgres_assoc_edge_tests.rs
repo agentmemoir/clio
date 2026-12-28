@@ -296,7 +296,10 @@ fn create_memory_item_encrypt_failure_is_surfaced() {
 #[test]
 fn postgres_bad_assoc_kind_and_readonly_migrate() {
     let _guard = crate::lock_pg_test();
-    let url = postgres_url();
+    // A schema of its own: an open locks key rows when rows that other tests
+    // left need its passes, and a read-only transaction refuses those locks.
+    let schema = crate::ScopedSchema::new(&postgres_url());
+    let url = schema.url().to_owned();
     let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
     let store = PostgresStore::open(&url, Arc::clone(&kms)).unwrap();
     store.put_assoc_edge(&sample_edge("pg-badk")).unwrap();
@@ -307,16 +310,6 @@ fn postgres_bad_assoc_kind_and_readonly_migrate() {
         .test_execute("UPDATE assoc_edges SET assoc_kind = 'distilled' WHERE id = 'pg-badk'")
         .unwrap();
     assert!(store.get_assoc_edge("b", "pg-badk").is_err());
-    // Restore constraint for later tests.
-    store
-        .test_execute("DELETE FROM assoc_edges WHERE id = 'pg-badk'")
-        .unwrap();
-    store
-        .test_execute(
-            "ALTER TABLE assoc_edges ADD CONSTRAINT assoc_edges_assoc_kind_check \
-             CHECK (assoc_kind = ANY (ARRAY['coactivation'::text, 'explicit'::text]))",
-        )
-        .unwrap();
 
     let ro = crate::db_url::postgres_read_only_url(&url);
     drop(

@@ -188,6 +188,9 @@ fn a_prompt_names_the_key_store_replacement_when_the_archive_carries_one() {
         !without_key.contains("key store"),
         "an archive with no key member must not claim one: {without_key}"
     );
+    let limit = "does not hold a key of one bank and subject that only another database uses";
+    assert!(with_key.contains(limit), "{with_key}");
+    assert!(!without_key.contains(limit), "{without_key}");
 }
 
 /// A pre-restore decision that will be taken.

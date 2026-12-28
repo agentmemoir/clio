@@ -149,6 +149,10 @@ fn a_repeat_erasure_leaves_no_content<S>(
             }
         }
     }
+    // The second half of the cases is the dead letters. Without this content,
+    // they would show nothing after the open whatever the open did.
+    let dead_letters = holding(&store, kms, &cases[cases.len() / 2..]);
+    assert_eq!(dead_letters.len(), 2 * CHANGES.len(), "{dead_letters:?}");
     execute(&store, &released);
     drop(store);
     for (.., subject) in &cases {

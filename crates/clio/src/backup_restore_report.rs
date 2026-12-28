@@ -10,6 +10,7 @@
 //! ## Owns
 //! - `render_plan`, the pre-confirmation blast radius
 //! - `render` and `payload`, the text report and the JSON payload
+//! - `dry_run`, both forms of a dry run, with the count of removed keys
 //! - The one-line helpers they compose, including what happened to the key store
 //!
 //! ## Does not own
@@ -26,10 +27,10 @@
 
 use crate::backup_restore_flow::{
     Counts, Plan, PreRestore, RESULT_COUNT_MISMATCH, RESULT_DERIVED_DIFFERENT, RESULT_PARTIAL,
-    RESULT_PLANNED, RESULT_RESTORED, Report,
+    RESULT_PLANNED, RESULT_RESTORED, Report, planned,
 };
 use crate::backup_restore_schema::Schema;
-use crate::backup_restore_space::removed_keys_text;
+use crate::backup_restore_space::{removed_keys, removed_keys_text};
 use crate::count_noun::count_noun;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -94,8 +95,25 @@ pub(super) fn render_plan(plan: &Plan) -> String {
     lines.join("\n")
 }
 
+/// What a dry run reports, as JSON and as text: the restore as planned, and how
+/// many keys its key-store replacement takes out of the key store in place.
+pub(super) fn dry_run(plan: Plan) -> (Value, String) {
+    let keys = plan.key.as_ref().map(removed_keys);
+    let report = planned(plan);
+    let mut payload = payload(&report);
+    payload["key_store"]["keys_not_in_archive"] =
+        json!(keys.as_ref().and_then(|(count, _)| *count));
+    let text = report_text(&report, keys.as_ref().map(|(_, text)| text.as_str()));
+    (payload, text)
+}
+
 /// The human report: the essentials, then the result.
 pub(super) fn render(report: &Report) -> String {
+    report_text(report, None)
+}
+
+/// [`render`], with the line on the removed keys under the key-store line.
+fn report_text(report: &Report, removed_keys: Option<&str>) -> String {
     let mut lines = vec![format!(
         "restore {} over {} ({}, {})",
         report.snapshot_id, report.target.display, report.target.backend, report.target.database
@@ -116,6 +134,9 @@ pub(super) fn render(report: &Report) -> String {
     }
     lines.push("  the store is replaced, not merged".to_owned());
     lines.push(key_store_text(report));
+    if let Some(text) = removed_keys {
+        lines.push(format!("  {text}"));
+    }
     if let Some(command) = reindex_command(report) {
         lines.push(format!("  rebuild the derived index: {command}"));
         lines.push(format!("  {REINDEX_NOTICE}"));
