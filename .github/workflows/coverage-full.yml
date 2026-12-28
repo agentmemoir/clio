@@ -32,9 +32,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CLIO_DATABASE_URL: postgres://clio:clio@127.0.0.1:5432/clio
-  # One compiler at a time, the same cap as ci.yml: the instrumented build is
-  # OOM-killed on a small runner otherwise.
-  CARGO_BUILD_JOBS: "1"
+  # One compiler per core of the standard public runner (4 cores, 16 GB).
+  CARGO_BUILD_JOBS: "4"
 
 jobs:
   # A pull request request gets a check on its head, so progress and the result

@@ -61,14 +61,8 @@ on:
 env:
   CARGO_TERM_COLOR: always
   CLIO_DATABASE_URL: postgres://clio:clio@127.0.0.1:5432/clio
-  # Build parallelism, capped so the gate survives a small runner.
-  #
-  # A single rustc peaks around 386MB RSS on this workspace, so cargo's default of
-  # one compiler per core needs roughly 772MB on a 2-core runner and gets
-  # OOM-killed partway through the instrumented build. One compiler at a time
-  # fits. The wall-clock cost is bounded because the instrumented build is cached
-  # between runs, so only changed crates are recompiled.
-  CARGO_BUILD_JOBS: "1"
+  # One compiler per core of the standard public runner (4 cores, 16 GB).
+  CARGO_BUILD_JOBS: "4"
 
 permissions:
   contents: read

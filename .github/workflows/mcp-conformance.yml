@@ -32,9 +32,8 @@ on:
 env:
   CARGO_TERM_COLOR: always
   CLIO_DATABASE_URL: postgres://clio:clio@127.0.0.1:5432/clio
-  # The same cap the jobs in ci.yml use, so this suite cannot outgrow a small
-  # runner either.
-  CARGO_BUILD_JOBS: "1"
+  # One compiler per core of the standard public runner (4 cores, 16 GB).
+  CARGO_BUILD_JOBS: "4"
 
 permissions:
   contents: read
