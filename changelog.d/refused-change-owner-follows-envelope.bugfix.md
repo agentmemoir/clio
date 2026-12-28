@@ -1,1 +1,1 @@
-A refused sync change that arrives again under the same id with another envelope no longer changes the recorded owner or the text of the stored one, so an erasure judges the stored change by its own owner. A refused change that names no subject and is stored while an erasure commits now loses its content, on SQLite and PostgreSQL.
+A refused sync change is judged by the envelope its dead letter stores, and the check for a recorded erasure runs in the transaction that writes the row, on SQLite and PostgreSQL.
