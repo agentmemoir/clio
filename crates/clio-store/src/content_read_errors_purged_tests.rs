@@ -8,7 +8,7 @@
 //!
 //! ## Owns
 //! - The verdict of `is_purged_content` for purged, erased, and damaged rows
-//! - The coverage count over a purged row and a damaged one
+//! - The index sweep visiting a purged row
 //!
 //! ## Does not own
 //! - The purge itself (`sqlite_erase_purge`, `postgres_erase`)
@@ -40,7 +40,6 @@ fn check(
         .erase_subject(&spec(&bank, &subject, &unique("req")))
         .unwrap();
     let live = seed_hub(store, &bank, &unique("s-live"));
-    let before = store.index_coverage(Some(&bank)).unwrap().indexable_items;
 
     let purged = purged_derivative(store, &bank).id;
     let verdict = |id: &str| {
@@ -56,16 +55,12 @@ fn check(
     let backend = AmError::new(ErrorCode::Internal, "backend failure");
     assert!(!is_purged_content(store, &bank, &purged, &backend).unwrap());
 
-    // The purge adds the erased source to the count, and not the derived item.
-    let coverage = || store.index_coverage(Some(&bank)).unwrap().indexable_items;
-    assert_eq!(coverage(), before + 1);
     for damage in ["not an envelope", ""] {
         execute(&format!(
             "UPDATE items SET content_ciphertext = '{damage}' WHERE id = '{live}'"
         ))
         .unwrap();
         assert_eq!(verdict(&live), (ErrorCode::UnreadableContent, false));
-        assert_eq!(coverage(), before + 1, "damage stays counted");
     }
     // The sweep still visits the purged row, so a rebuild reports it as erased.
     let swept = store.indexable_items(&bank, 10, 0).unwrap();

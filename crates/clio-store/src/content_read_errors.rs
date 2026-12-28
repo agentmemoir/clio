@@ -110,8 +110,8 @@ pub fn is_purged_content<S: Store + ?Sized>(
 }
 
 #[cfg(test)]
-#[path = "purged_content_tests.rs"]
-mod purged_content_tests;
+#[path = "content_read_errors_purged_tests.rs"]
+mod content_read_errors_purged_tests;
 
 #[cfg(test)]
 #[path = "content_read_errors_tests.rs"]

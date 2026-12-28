@@ -101,3 +101,7 @@ pub(crate) fn index_coverage_pg(
         last_error,
     })
 }
+
+#[cfg(test)]
+#[path = "postgres_coverage_tests.rs"]
+mod postgres_coverage_tests;

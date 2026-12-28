@@ -102,3 +102,7 @@ pub(crate) fn index_coverage_sqlite(
         last_error,
     })
 }
+
+#[cfg(test)]
+#[path = "sqlite_coverage_tests.rs"]
+mod sqlite_coverage_tests;
