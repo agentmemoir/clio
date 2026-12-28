@@ -287,12 +287,14 @@ impl HybridRetriever {
         Ok(outcome)
     }
 
-    /// Durable handoff of one reinforce set; validation errors pass through.
+    /// Durable handoff of one reinforce set. A validation error passes through,
+    /// and so does a refusal by the store, which no retry can pass.
     fn reinforce(&self, bank: &str, ids: &[String]) -> Result<usize, AmError> {
         self.assoc
             .reinforce_hits(bank, ids)
             .map_err(|e| match e.code {
                 ErrorCode::MissingBank | ErrorCode::InvalidArgument | ErrorCode::OutOfRange => e,
+                _ if e.message.contains(clio_store::STORE_GATE_REFUSAL) => e,
                 _ => AmError::new(
                     ErrorCode::CoactivationHandoffFailed,
                     format!("co-activation durability handoff failed: {}", e.message),

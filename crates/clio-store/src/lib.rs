@@ -428,6 +428,8 @@ pub use pg_probe::probe as probe_postgres;
 /// Give one test a private Postgres schema: the harness for assertions over a
 /// store-global view (a drain report, coverage counts) on the shared database.
 pub use pg_scoped_schema::ScopedSchema;
+/// The text of a write that the store refuses because a newer release gated it.
+pub use store_gate::REFUSAL as STORE_GATE_REFUSAL;
 /// Let a test write to a store over a `SQLite` connection of its own.
 #[cfg(any(test, feature = "test-support"))]
 pub use store_gate::mark_sqlite;

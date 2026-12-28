@@ -34,7 +34,7 @@ use std::fmt::Write as _;
 /// The refusal. On SQLite it is also the name of a function that a connection
 /// of this release registers: the triggers call it, and `SQLite` names the
 /// missing function in the error of every other connection.
-const REFUSAL: &str = "a newer Clio release wrote this store; upgrade this Clio to use it";
+pub const REFUSAL: &str = "a newer Clio release wrote this store; upgrade this Clio to use it";
 
 /// The tables with subject data and without a `bank_id` column.
 const OTHER_TABLES: [&str; 2] = ["subject_keys", "belief_confidence_entries"];
