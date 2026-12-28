@@ -144,7 +144,7 @@ To upgrade, run the install command again. It replaces the binary in `~/.local/b
 
 To remove Clio from an agent, run `clio uninstall --harness <name>` with the name from the table above.
 
-Warning: `~/.local/share/clio` holds every stored memory. Copy it somewhere safe before you delete it. Then remove Clio itself:
+Warning: with the default SQLite store, `~/.local/share/clio` holds every stored memory; with PostgreSQL, the memories are in the database, not in that folder. With either store, copy the folder somewhere safe before you delete it. Then remove Clio itself:
 
 ```bash
 rm ~/.local/bin/clio
