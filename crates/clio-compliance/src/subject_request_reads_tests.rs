@@ -93,6 +93,9 @@ fn opened(store: &impl Backend, bank: &str, request_id: &str, subject_id: &str) 
     .expect("the request opens");
 }
 
+// A fresh salt per run: no assertion fixes a hash.
+static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
+
 /// Erase `subject_id` from `bank` under the stored request `request_id`.
 fn erased(
     store: &impl Backend,
@@ -106,7 +109,13 @@ fn erased(
     let journal = dir.path().join("erasure-journal.json");
     let (ctx, sink) = (ctx(bank), EraseVecSink::default());
     let mut args = retry_args(
-        store, &ctx, &sink, &journal, request_id, subject_id, b"salt",
+        store,
+        &ctx,
+        &sink,
+        &journal,
+        request_id,
+        subject_id,
+        &SALT[..],
     );
     args.legal_basis = basis;
     args.timestamp = at;
