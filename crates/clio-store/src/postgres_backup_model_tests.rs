@@ -9,6 +9,7 @@
 //! ## Owns
 //! - The assertions for the quoted-identifier rules, the member names a dump
 //!   assigns, and the set comparison that refuses a mismatch
+//! - The check that the released-store fixture drops each later table
 //!
 //! ## Does not own
 //! - The contract itself (see `postgres_backup_model`)
@@ -19,6 +20,17 @@
 //! Test-only, and never compiled into production builds.
 
 use super::*;
+use crate::shared_slot_test_support::RELEASED_SCHEMA;
+
+/// The released-store fixture has the tables of release 0.3.2, the first group.
+/// With a later table left in it, its archive matches no release.
+#[test]
+fn released_schema_drops_every_table_added_after_release_0_3_2() {
+    for table in TABLES_ADDED_SINCE_A_RELEASE[1..].concat() {
+        let drop = format!("DROP TABLE {table};");
+        assert!(RELEASED_SCHEMA.contains(&drop), "{table} is not dropped");
+    }
+}
 
 #[test]
 fn quote_ident_doubles_embedded_quotes_and_nothing_else() {
