@@ -360,5 +360,8 @@ pub struct RetrieveMetrics {
 }
 
 #[cfg(test)]
+#[path = "types_graph_expander_tests.rs"]
+mod types_graph_expander_tests;
+#[cfg(test)]
 #[path = "types_retention_tests.rs"]
 mod types_retention_tests;

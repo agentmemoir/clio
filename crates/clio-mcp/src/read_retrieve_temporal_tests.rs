@@ -73,8 +73,7 @@ const PLAIN_TOP_LEVEL_KEYS: [&str; 11] = [
     "warnings",
 ];
 
-/// Every serialized key of the seeded snapshot-carrying fact on a no-anchor
-/// call: the shape the parameter must not change.
+/// The frozen keys of the seeded snapshot-carrying fact's hit on a no-anchor call.
 const PLAIN_HIT_KEYS: [&str; 14] = [
     "item_id",
     "bank_id",
