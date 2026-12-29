@@ -123,16 +123,6 @@ pub fn open(
     Ok(report_written(env, record))
 }
 
-/// Report the separated status of one stored request of the caller's bank.
-pub fn report(
-    env: &SubjectRequestEnv<'_>,
-    ctx: &OpContext,
-    request_id: &str,
-) -> Result<RequestStatusReport, AmError> {
-    let record = scoped(env, ctx, request_id, "subject_request_status")?;
-    report_of(env, &record)
-}
-
 /// Apply one command to a request of the caller's bank, as a privileged actor.
 pub fn apply_command(
     env: &SubjectRequestEnv<'_>,
@@ -390,7 +380,7 @@ pub(crate) fn load_record(
 }
 
 /// Load one record and refuse it unless it belongs to the caller's bank.
-fn scoped(
+pub(crate) fn scoped(
     env: &SubjectRequestEnv<'_>,
     ctx: &OpContext,
     request_id: &str,
@@ -411,8 +401,7 @@ fn save_record(
     let record = ledger
         .record(request_id)
         .ok_or_else(|| AmError::new(ErrorCode::NotFound, format!("no request {request_id}")))?;
-    save_record_if_current(env.durable, expected, record)?;
-    Ok(record.clone())
+    save_record_if_current(env.durable, expected, record)
 }
 
 fn closure_refusal(block: ClosureBlock) -> AmError {

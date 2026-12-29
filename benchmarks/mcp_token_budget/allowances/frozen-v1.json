@@ -203,6 +203,15 @@
       "candidate_sha256": "3181bfcf5d25055d7774e88aab453d5b55a8445d1d36415f727f60171af55b55",
       "max_bytes": 142397,
       "max_tokens": 30536
+    },
+    {
+      "decision_id": "mcp-dashboard-lists-2026-12-29",
+      "date": "2026-12-29",
+      "reason": "Decision: the catalog gains bank-wide list tools for subject requests, erasures, data subjects and their banks, and for tasks and failures, and subject_request_status and inspect describe the facts they add, and the schema token allowance is raised for it. The canonical tools array measures 149206 bytes and 32037 cl100k_base tokens: 6809 bytes and 1501 tokens above the 142397 bytes and 30536 tokens before it. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "4a6d933e5bbd6f20cf4362688dd10f69768d3635",
+      "candidate_sha256": "93843287dadea31855827cedc0df3a817436b23023424330b4df27c8a74fc62f",
+      "max_bytes": 149206,
+      "max_tokens": 32037
     }
   ]
 }

@@ -141,8 +141,10 @@ pub fn coding_tool_inventory(omit_sync: bool) -> Vec<ToolInventoryEntry> {
         "task_upsert",
         "task_get",
         "task_history",
+        "task_list",
         "failure_record",
         "failures_for_task",
+        "failure_list",
         "memtree_query",
         "memtree_get",
         "temporal_history",
@@ -236,6 +238,10 @@ fn push_subject_request_inventory(entries: &mut Vec<ToolInventoryEntry>) {
         "subject_request_peer_status",
         "subject_request_peer_retry",
         "subject_request_peer_disposition",
+        "subject_request_list",
+        "erasure_list",
+        "subject_list",
+        "subject_banks",
     ] {
         entries.push(tool_entry(name, "subject_request"));
     }

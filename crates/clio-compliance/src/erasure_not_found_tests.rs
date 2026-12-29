@@ -37,8 +37,9 @@ use crate::subject_request::{
     PeerEnablement, PeerState, RequestKind, RequestScope, RequestState, SubjectRequestRecord,
 };
 use crate::subject_request_events::ProtectedAction;
+use crate::subject_request_reads::report;
 use crate::subject_request_service::{
-    SubjectRequestEnv, open, peer_disposition, peer_retry, report, retry_erasure,
+    SubjectRequestEnv, open, peer_disposition, peer_retry, retry_erasure,
 };
 use crate::subject_request_store_wiring::erasure_retry_tests::{Attempt, persisted};
 use crate::subject_request_store_wiring::row_to_record;
@@ -334,7 +335,7 @@ fn a_closed_request_keeps_its_open_peer() {
     assert_closed(&attempt, &store);
 
     let (env, ctx, id) = (service_env(&store), attempt.ctx(), &attempt.request_id);
-    let open = report(&env, &ctx, id).unwrap();
+    let open = report(&env, &store, &ctx, id).unwrap().report;
     assert_eq!(open.peers["peer"], PeerState::Pending);
     let evidence = PeerActionDisposition::RemovalEvidence;
     let done = peer_disposition(&env, &ctx, id, "peer", evidence, Some("proof")).unwrap();

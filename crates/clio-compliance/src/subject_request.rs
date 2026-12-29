@@ -270,6 +270,8 @@ impl SubjectRequestLedger {
                         peer_enablement: enablement,
                         peer_banks: peer_banks.iter().map(|bank| (*bank).to_owned()).collect(),
                         exception: None,
+                        opened_at: None,
+                        finished_at: None,
                     },
                 );
                 Ok(RegisterOutcome::Opened)

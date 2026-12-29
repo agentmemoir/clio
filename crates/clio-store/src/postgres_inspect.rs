@@ -20,7 +20,7 @@
 //!
 //! Keep this module focused on Postgres item inspection.
 
-use crate::inspect_query::compile_inspect;
+use crate::inspect_query::{TASK_ID_COLUMN, compile_inspect};
 use crate::migrate::IntoAmError;
 use crate::model::{ItemInspectFilter, ItemInspectRow};
 use crate::postgres::PostgresStore;
@@ -39,9 +39,11 @@ impl PostgresStore {
             "SELECT id, kind, category, episodic_type, epistemic_kind, source_type,
                     confidence::float8, admission_score::float8, source_ref, valid_from,
                     valid_until, tx_from, tx_until, discarded_at, archived_at,
-                    created_at, updated_at
-             FROM items WHERE {} ORDER BY created_at, id
-             LIMIT ${limit_slot} OFFSET ${offset_slot}",
+                    created_at, updated_at,
+                    {TASK_ID_COLUMN}
+             FROM (SELECT * FROM items WHERE {} ORDER BY created_at, id
+                   LIMIT ${limit_slot} OFFSET ${offset_slot}) AS items
+             ORDER BY created_at, id",
             compiled.where_sql
         );
         let limit = i64::try_from(filter.limit).unwrap_or(i64::MAX);
@@ -75,6 +77,7 @@ impl PostgresStore {
                     archived: r.get::<_, Option<String>>(14).is_some(),
                     created_at: r.get(15),
                     updated_at: r.get(16),
+                    task_id: r.get(17),
                 })
                 .collect())
         })
@@ -105,3 +108,7 @@ impl PostgresStore {
 #[cfg(test)]
 #[path = "postgres_inspect_tests.rs"]
 mod postgres_inspect_tests;
+
+#[cfg(test)]
+#[path = "postgres_inspect_filter_tests.rs"]
+mod postgres_inspect_filter_tests;

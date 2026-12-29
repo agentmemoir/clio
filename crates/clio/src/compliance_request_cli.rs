@@ -16,6 +16,7 @@
 //! ## Does not own
 //! - The command records and their flags (see
 //!   `cli_command_registry_compliance`)
+//! - The list verbs' calls and views (see `compliance_read_cli`)
 //! - The request state machine and the durable stores (see `clio-compliance`)
 //! - The in-process call bridge (see `cli_read`) or argument parsing (see
 //!   `cli_args`)
@@ -35,6 +36,7 @@ use crate::cli_read::{
     CliIo, base_args, call_tool, emit, fail, flag, no_positionals, parse_u64, require_flags,
     required_flags, validate_choice,
 };
+use crate::compliance_read_cli;
 use clio_mcp::runtime::{McpOpenOptions, McpState};
 use serde_json::{Map, Value};
 use std::process::ExitCode;
@@ -144,6 +146,9 @@ fn validate(sub: &str, parsed: &ParsedArgs) -> Result<(), CliError> {
 
 /// Build the tool name and arguments for one request verb.
 fn build_request_call(sub: &str, parsed: &ParsedArgs) -> Result<(&'static str, Value), CliError> {
+    if let Some(call) = compliance_read_cli::list_call(sub, parsed)? {
+        return Ok(call);
+    }
     let mut args = base_args(parsed);
     args.insert("request_id".into(), required(parsed, "request-id"));
     match sub {
@@ -255,7 +260,8 @@ fn render(sub: &str, payload: &Value) -> String {
         "request-retry" => render_retry(payload),
         "peer-status" => render_peers(payload),
         "request-events" => render_events(payload),
-        _ => render_request(payload),
+        _ => compliance_read_cli::render_list(sub, payload)
+            .unwrap_or_else(|| render_request(payload)),
     }
 }
 
@@ -358,7 +364,7 @@ fn render_events(payload: &Value) -> String {
 
 /// The text spelling of one request state: a plain string, or the single-key
 /// object form (`{final: completed}`, `{blocked: {reason}}`).
-fn state_label(state: &Value) -> String {
+pub(crate) fn state_label(state: &Value) -> String {
     match state {
         Value::String(text) => text.clone(),
         Value::Object(map) if map.len() == 1 => {

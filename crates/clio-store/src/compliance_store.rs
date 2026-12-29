@@ -355,7 +355,7 @@ pub struct SubjectBankSlot {
 /// Kept apart from [`ComplianceStore`] so the coordination seam can take the
 /// live set through a `dyn` object without forcing every existing
 /// `dyn ComplianceStore` test double to implement this method.
-pub trait BankScopeStore: Send + Sync {
+pub trait BankScopeStore: crate::SubjectItemStore {
     /// The banks an erasure from `bank_id` covers, sorted: that bank plus every
     /// bank [`Self::subject_bank_set`] returns; read from the live rows, never a
     /// configured list.

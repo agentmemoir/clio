@@ -85,6 +85,7 @@ mod subject_request;
 mod subject_request_events;
 mod subject_request_frozen;
 mod subject_request_manifest;
+mod subject_request_reads;
 mod subject_request_report;
 mod subject_request_scope_gate;
 pub mod subject_request_service;
@@ -173,10 +174,14 @@ pub use subject_request_manifest::{
     CopyCustodyManifest, DIGEST_ALGORITHM_PREFIX, KEY_COPY_DIGEST, KEY_PRODUCED_AT, KEY_PRODUCER,
     KEY_RECEIVED_AT, KEY_RECEIVER,
 };
+pub use subject_request_reads::{
+    ErasureSummary, RequestCopy, RequestDetail, RequestSummary, list_erasures, list_requests,
+    list_subject_banks, list_subjects, report,
+};
 pub use subject_request_service::{
     PendingOperatorAction, RequestOutcome, RequestStatusReport, SubjectRequestEnv,
     TechnicalCompletion, apply_command, close, derive_peer_enablement, open, peer_disposition,
-    peer_report, record_copy, record_exception, report, retry_erasure, review_events,
+    peer_report, record_copy, record_exception, retry_erasure, review_events,
 };
 pub use validate::{ValidateAction, ValidateArgs, ValidateOutcome, validate};
 

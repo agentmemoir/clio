@@ -238,16 +238,16 @@
         }
       },
       "final_target": {
-        "tokens": 30536,
-        "bytes": 142397
+        "tokens": 32037,
+        "bytes": 149206
       },
       "measured_candidate": {
         "path": "crates/clio-mcp/tests/fixtures/schema_pack.json",
-        "sha256": "3181bfcf5d25055d7774e88aab453d5b55a8445d1d36415f727f60171af55b55",
-        "bytes": 142397,
-        "tokens": 30536
+        "sha256": "93843287dadea31855827cedc0df3a817436b23023424330b4df27c8a74fc62f",
+        "bytes": 149206,
+        "tokens": 32037
       },
-      "reason": "The two tools that confirm an erasure take an optional allow_unknown_subject argument and publish bank_values_kept. The all preset keeps its record of the initial row, factor, and target. The final ceilings are the live measurement of clio mcp schema-export --tools all at this change: 30536 tokens and 142397 bytes, sha256 3181bfcf5d25055d7774e88aab453d5b55a8445d1d36415f727f60171af55b55. No later run recomputes or replaces the final ceilings, and the preset is still checked."
+      "reason": "The two tools that confirm an erasure take an optional allow_unknown_subject argument and publish bank_values_kept. Later on the same date the all preset gained the list tools for subject requests, erasures, data subjects and their banks, tasks and failures, and this record was updated to the new measurement. The all preset keeps its record of the initial row, factor, and target. The final ceilings are the live measurement of clio mcp schema-export --tools all at this change: 32037 tokens and 149206 bytes, sha256 93843287dadea31855827cedc0df3a817436b23023424330b4df27c8a74fc62f. No later run recomputes or replaces the final ceilings, and the preset is still checked."
     }
   ],
   "targets": [
@@ -324,8 +324,8 @@
       "baseline_row": "client/synthetic-eager-client/turn/1/tokens",
       "baseline_value": 21691,
       "factor": 70,
-      "target": 30536,
-      "headroom": -8845,
+      "target": 32037,
+      "headroom": -10346,
       "label": "Decision"
     },
     {
@@ -335,8 +335,8 @@
       "baseline_row": "client/synthetic-eager-client/turn/1/bytes",
       "baseline_value": 105632,
       "factor": 80,
-      "target": 142397,
-      "headroom": -36765,
+      "target": 149206,
+      "headroom": -43574,
       "label": "Decision"
     }
   ]

@@ -13,6 +13,7 @@
 //!   and the `inspect` listing
 //!
 //! ## Does not own
+//! - The `inspect` filter arguments (see `read_inspect_filter`)
 //! - The `persona_get` answer (see `persona`)
 //! - Retrieval/compose/graph handlers (see `read_retrieve`)
 //! - History/triple/belief handlers (see `read_history`)
@@ -26,7 +27,7 @@
 //! Keep this module focused on read dispatch plus item-level reads.
 
 use crate::runtime::McpState;
-use crate::write_tools::{opt_str, req_str, strict_string, validate_time_bound};
+use crate::write_tools::{opt_str, req_str, validate_time_bound};
 use clio_types::{AmError, ErrorCode, TimeAxis, ToolResult};
 use jiff::Timestamp;
 use serde::Serialize;
@@ -34,6 +35,9 @@ use serde_json::{Value, json};
 
 #[path = "read_freshness.rs"]
 mod read_freshness;
+
+#[path = "read_inspect_filter.rs"]
+mod read_inspect_filter;
 
 #[path = "read_inspect_supersession.rs"]
 mod read_inspect_supersession;
@@ -257,60 +261,7 @@ fn maintenance_status(state: &McpState, args: &Value) -> Result<Value, AmError> 
 #[inline(never)]
 fn inspect(state: &McpState, args: &Value) -> Result<Value, AmError> {
     let ctx = state.resolve_ctx(args)?;
-    let scope = match args.get("filter") {
-        None | Some(Value::Null) => None,
-        Some(Value::Object(_)) => args.get("filter"),
-        Some(_) => {
-            return Err(AmError::new(
-                ErrorCode::InvalidType,
-                "filter must be an object",
-            ));
-        }
-    };
-    if let Some(fields) = scope.and_then(Value::as_object)
-        && let Some(key) = fields
-            .keys()
-            .find(|key| !INSPECT_FILTER_KEYS.contains(&key.as_str()))
-    {
-        return Err(AmError::new(
-            ErrorCode::InvalidArgument,
-            format!("unknown filter key `{key}`"),
-        ));
-    }
-    let category = inspect_filter_string(scope, "category")?;
-    if let Some(value) = category {
-        clio_types::SemanticCategory::parse(value)?;
-    }
-    let epistemic_kind = inspect_filter_string(scope, "epistemic_kind")?;
-    if let Some(value) = epistemic_kind {
-        clio_types::EpistemicKind::parse(value)?;
-    }
-    let time_start = inspect_filter_string(scope, "time_start")?
-        .map(|value| normalize_time_bound("filter.time_start", value))
-        .transpose()?;
-    let time_end = inspect_filter_string(scope, "time_end")?
-        .map(|value| normalize_time_bound("filter.time_end", value))
-        .transpose()?;
-    let mut filter = clio_store::ItemInspectFilter::new(ctx.bank.as_str());
-    filter.category = category.map(str::to_owned);
-    filter.epistemic_kind = epistemic_kind.map(str::to_owned);
-    if let Some(raw) = inspect_filter_string(scope, "validity")? {
-        filter.validity = clio_store::InspectValidity::parse(raw)?;
-    }
-    filter.time_start = time_start;
-    filter.time_end = time_end;
-    filter.include_discarded = match scope.and_then(|value| value.get("include_discarded")) {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(value)) => *value,
-        Some(_) => {
-            return Err(AmError::new(
-                ErrorCode::InvalidType,
-                "filter.include_discarded must be a boolean",
-            ));
-        }
-    };
-    filter.limit = opt_usize(args, "limit").unwrap_or(50).min(200);
-    filter.offset = opt_usize(args, "offset").unwrap_or(0);
+    let filter = read_inspect_filter::parse(ctx.bank.as_str(), args)?;
     let rows = state.store.inspect_items(&filter)?;
     let total = state.store.count_items(&filter)?;
     let mut items = Vec::with_capacity(rows.len());
@@ -365,26 +316,6 @@ fn inspect(state: &McpState, args: &Value) -> Result<Value, AmError> {
     // Defence in depth: mask any secret-looking field that ever appears here.
     clio_config::secret::mask_value("", &mut payload);
     Ok(payload)
-}
-
-const INSPECT_FILTER_KEYS: &[&str] = &[
-    "category",
-    "epistemic_kind",
-    "validity",
-    "time_start",
-    "time_end",
-    "include_discarded",
-];
-
-/// Read an optional non-empty string selector from an inspect filter.
-fn inspect_filter_string<'a>(
-    filter: Option<&'a Value>,
-    key: &str,
-) -> Result<Option<&'a str>, AmError> {
-    match filter.and_then(|value| value.get(key)) {
-        None | Some(Value::Null) => Ok(None),
-        Some(value) => strict_string(value, &format!("filter.{key}")).map(Some),
-    }
 }
 
 pub(crate) fn normalize_time_bound(key: &str, value: &str) -> Result<String, AmError> {

@@ -111,6 +111,7 @@ fn run_with_state_covers_every_group() {
     let verbs = [
         "task get",
         "task history",
+        "task list",
         "failure list",
         "memtree query",
         "memtree get",
@@ -128,7 +129,9 @@ fn run_with_state_covers_every_group() {
         let args: &[&str] = match verb {
             "history temporal" => &["triple:s:p", "--bank", "bank-a"],
             "intent gate" => &["hello", "--bank", "bank-a"],
-            "memtree query" | "persona get" | "maintenance status" => &["--bank", "bank-a"],
+            "task list" | "memtree query" | "persona get" | "maintenance status" => {
+                &["--bank", "bank-a"]
+            }
             _ => &["ghost", "--bank", "bank-a"],
         };
         let (code, out, err) = run_state(verb, args, &s, false);

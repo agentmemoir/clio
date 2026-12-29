@@ -104,11 +104,17 @@ fn start(state: &McpState, args: &Value) -> Result<Value, AmError> {
     Ok(serde_json::to_value(&report).expect("serialize request report"))
 }
 
-/// `subject_request_status`: report one stored request.
+/// `subject_request_status`: report one stored request with its copy records,
+/// legal bases, and times.
 fn status(state: &McpState, args: &Value) -> Result<Value, AmError> {
     let ctx = state.resolve_ctx(args)?;
-    let report = svc::report(&env(state), &ctx, req_str(args, "request_id")?)?;
-    Ok(serde_json::to_value(&report).expect("serialize request report"))
+    let detail = clio_compliance::report(
+        &env(state),
+        &*state.compliance,
+        &ctx,
+        req_str(args, "request_id")?,
+    )?;
+    Ok(serde_json::to_value(&detail).expect("serialize request report"))
 }
 
 /// `subject_request_retry`: retry a confirmed erasure and report it.

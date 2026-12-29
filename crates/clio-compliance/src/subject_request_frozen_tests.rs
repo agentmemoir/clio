@@ -86,6 +86,8 @@ fn sample_record() -> SubjectRequestRecord {
         peer_enablement: PeerEnablement::Required,
         peer_banks: BTreeSet::from(["bank-b".to_owned()]),
         exception: Some("approved archival hold".to_owned()),
+        opened_at: Some("2026-01-01T00:00:00Z".to_owned()),
+        finished_at: None,
     }
 }
 

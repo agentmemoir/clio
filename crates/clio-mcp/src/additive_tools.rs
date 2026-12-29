@@ -70,6 +70,9 @@ pub(crate) fn dispatch_inner(
         | "subject_request_peer_disposition" => {
             crate::subject_request_tools::dispatch_inner(state, name, args)
         }
+        "subject_request_list" | "erasure_list" | "subject_list" | "subject_banks" => {
+            crate::compliance_read_tools::dispatch_inner(state, name, args)
+        }
         "sync_push" | "sync_pull" | "sync_serve" | "sync_ack_skip" => {
             crate::sync_tools::dispatch_inner(state, name, args)
         }
