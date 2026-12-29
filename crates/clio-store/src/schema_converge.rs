@@ -87,6 +87,12 @@ pub(crate) fn converge_copy_owner_sqlite(conn: &rusqlite::Connection) -> Result<
     converge_column_sqlite(conn, "sync_dead_letter", "copy_owner", "text")
 }
 
+/// Add the peer close that ended a triple edge to a database that predates it.
+/// An existing row reads NULL, so its close names no other.
+pub(crate) fn converge_peer_close_sqlite(conn: &rusqlite::Connection) -> Result<(), AmError> {
+    converge_column_sqlite(conn, "triples", "peer_close", "text")
+}
+
 /// Guarded single-column convergence: no-op when the table is absent (fresh
 /// database; portable DDL declares the column itself) or the column exists.
 /// `ddl` is the full added-column definition (type, default, constraints).

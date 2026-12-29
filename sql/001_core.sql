@@ -260,7 +260,9 @@ CREATE TABLE IF NOT EXISTS triples
   snapshot_ref                                                                                 text,
   gist_ref                                                                                     text,
   created_at                                                                                   text NOT NULL,
-  updated_at                                                                                   text
+  updated_at                                                                                   text,
+  -- The first close behind the peer's close that ended this edge (JSON). NULL: ended here, or open.
+  peer_close                                                                                   text
 );
 
 CREATE INDEX IF NOT EXISTS triples_bank_id_subject_predicate_inx

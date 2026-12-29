@@ -90,8 +90,8 @@ pub use subject::{
 };
 pub use tokens::estimate_tokens;
 pub use triple::{
-    PeerClose, TimeAxis, TripleAddOutcome, TripleEndOutcome, TripleQuery, TripleRecord, UpdateRule,
-    ensure_discrete_update_rule, interval_contains,
+    CloseOrigin, PeerClose, TimeAxis, TripleAddOutcome, TripleEndOutcome, TripleQuery,
+    TripleRecord, UpdateRule, ensure_discrete_update_rule, interval_contains,
 };
 
 #[cfg(test)]

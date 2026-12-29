@@ -9,6 +9,8 @@
 //!
 //! ## Owns
 //! - [`SendQueueStore`] and its row models
+//! - The `triples.peer_close` column: the peer's close that ended an edge, which the
+//!   edge's own close names
 //! - What each feed kind selects past a position (`FeedKind`), written once for
 //!   both backends
 //!
@@ -36,7 +38,7 @@
 
 use crate::push_watermark::{PUSH_WATERMARK_LABEL, decode_watermark};
 use crate::sync_store_rows::split_push_watermark;
-use clio_types::AmError;
+use clio_types::{AmError, CloseOrigin, ErrorCode, PeerClose};
 
 /// The actor of a write that applies a pulled change. The peer sent that record, so
 /// it is not queued for the peer.
@@ -96,6 +98,17 @@ pub trait SendQueueStore {
     /// Storage failures.
     fn send_queue_count(&self, bank_id: &str) -> Result<i64, AmError>;
 
+    /// The first close behind the peer's close that ended a triple edge, or `None` for
+    /// any other edge.
+    ///
+    /// # Errors
+    /// Storage failures, or a stored value that cannot be read.
+    fn peer_close_origin(
+        &self,
+        bank_id: &str,
+        triple_id: &str,
+    ) -> Result<Option<CloseOrigin>, AmError>;
+
     /// Record the answer to one push of one kind, in one transaction: remove what is
     /// done, keep what is held, move the position, and queue every record the move
     /// passes that is not in the handled page.
@@ -110,6 +123,19 @@ pub trait SendQueueStore {
 #[must_use]
 pub fn one_record_body(record_id: &str) -> String {
     format!("{}{record_id}", crate::sync_store_rows::WM_ENTITY_SEP)
+}
+
+/// The `triples.peer_close` value of an edge that a peer's close ends.
+pub(crate) fn peer_close_column(close: &PeerClose<'_>) -> String {
+    serde_json::to_string(&close.origin()).expect("a close origin serializes")
+}
+
+/// The close a `triples.peer_close` value holds.
+pub(crate) fn read_peer_close(column: Option<String>) -> Result<Option<CloseOrigin>, AmError> {
+    column
+        .map(|text| serde_json::from_str(&text))
+        .transpose()
+        .map_err(|error| AmError::new(ErrorCode::Internal, format!("stored peer close: {error}")))
 }
 
 /// A new ticket for a queued record.

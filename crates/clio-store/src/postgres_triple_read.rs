@@ -213,20 +213,24 @@ impl PostgresStore {
         }
         let ts = now_iso();
         // The open edges, and for a peer's close those that may show it is held.
-        let (edge, at, stated) = peer.map_or((None, None, None), |close| {
-            (Some(close.edge), Some(close.at), close.stated)
-        });
+        let edges = peer.map(PeerClose::edges);
+        let ends = peer.map(PeerClose::ends);
+        let first = peer.map(PeerClose::first_mutation);
+        // Kept on each edge the close ends, so that edge's own close names it.
+        let origin = peer.map(crate::send_queue::peer_close_column);
         self.with_client(|client| {
             let mut tx = client.transaction().am("triple_end begin")?;
             let rows = tx
                 .query(
-                    "SELECT id, object_ciphertext, tx_from, valid_from, valid_until, tx_until
+                    "SELECT id, object_ciphertext, tx_from, valid_from, valid_until, tx_until,
+                            peer_close::json ->> 'mutation' AS ended_by
                      FROM triples
                      WHERE bank_id = $1 AND subject = $2 AND predicate = $3
-                       AND (tx_until IS NULL OR id = $4
-                            OR tx_until IN ($5, $6) OR valid_until IN ($5, $6))
+                       AND (tx_until IS NULL OR id = ANY($4)
+                            OR tx_until = ANY($5) OR valid_until = ANY($5)
+                            OR peer_close::json ->> 'mutation' = $6)
                      FOR UPDATE",
-                    &[&bank_id, &subject, &predicate, &edge, &at, &stated],
+                    &[&bank_id, &subject, &predicate, &edges, &ends, &first],
                 )
                 .am("triple_end query")?;
             let mut closed = Vec::new();
@@ -248,7 +252,15 @@ impl PostgresStore {
                 }
                 let stored: Option<String> = r.get(4);
                 let ended: Option<String> = r.get(5);
-                if peer.is_some_and(|c| c.is_held_by(&id, stored.as_deref(), ended.as_deref())) {
+                let ended_by: Option<String> = r.get(6);
+                if peer.is_some_and(|close| {
+                    close.is_held_by(
+                        &id,
+                        stored.as_deref(),
+                        ended.as_deref(),
+                        ended_by.as_deref(),
+                    )
+                }) {
                     closed.clear();
                     break;
                 }
@@ -276,9 +288,9 @@ impl PostgresStore {
                 let tx_until = close_stamp(tx_from, tx_until);
                 tx.execute(
                     "UPDATE triples
-                     SET valid_until = $1, tx_until = $2, updated_at = $3
-                     WHERE id = $4 AND bank_id = $5",
-                    &[end, &tx_until, &ts, id, &bank_id],
+                     SET valid_until = $1, tx_until = $2, updated_at = $3, peer_close = $4
+                     WHERE id = $5 AND bank_id = $6",
+                    &[end, &tx_until, &ts, &origin, id, &bank_id],
                 )
                 .am("triple_end close")?;
                 crate::send_queue_postgres::queue_if_passed(&mut tx, bank_id, "triple", id, "")?;

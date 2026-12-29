@@ -29,14 +29,27 @@ use crate::triple_map::{filter_triples, map_triple_row, query_where_clause};
 use clio_types::{AmError, ErrorCode, PeerClose, TripleEndOutcome, TripleQuery, TripleRecord};
 use rusqlite::{OptionalExtension, params, params_from_iter};
 
+/// A row of [`END_CANDIDATES`], in its column order.
+type EndCandidate = (
+    String,
+    Option<String>,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
 /// The open edges of a fact, and for a peer's close those that may show it is
 /// held.
 const END_CANDIDATES: &str =
-    "SELECT id, object_ciphertext, tx_from, valid_from, valid_until, tx_until
+    "SELECT id, object_ciphertext, tx_from, valid_from, valid_until, tx_until,
+            json_extract(peer_close, '$.mutation') AS ended_by
      FROM triples
      WHERE bank_id = ?1 AND subject = ?2 AND predicate = ?3
-       AND (tx_until IS NULL OR id = ?4
-            OR tx_until IN (?5, ?6) OR valid_until IN (?5, ?6))";
+       AND (tx_until IS NULL OR id IN (SELECT value FROM json_each(?4))
+            OR tx_until IN (SELECT value FROM json_each(?5))
+            OR valid_until IN (SELECT value FROM json_each(?5)) OR ended_by = ?6)";
 
 impl SqliteStore {
     pub(crate) fn get_triple_impl(
@@ -283,30 +296,24 @@ impl SqliteStore {
             ));
         }
         let ts = now_iso();
+        // Kept on each edge the close ends, so that edge's own close names it.
+        let origin = peer.map(crate::send_queue::peer_close_column);
         self.with_conn(|conn| {
             let tx = begin_subject_write(conn, "triple_end begin")?;
-            let (edge, at, stated) = peer.map_or((None, None, None), |close| {
-                (Some(close.edge), Some(close.at), close.stated)
-            });
+            let list = |names: Vec<&str>| serde_json::json!(names).to_string();
+            let edges = peer.map(|close| list(close.edges()));
+            let ends = peer.map(|close| list(close.ends()));
+            let first = peer.map(PeerClose::first_mutation);
             let mut stmt = tx.prepare(END_CANDIDATES).am("triple_end select")?;
             let rows = stmt
                 .query_map(
-                    params![bank_id, subject, predicate, edge, at, stated],
-                    |r| {
-                        Ok((
-                            r.get::<_, String>(0)?,
-                            r.get::<_, Option<String>>(1)?,
-                            r.get::<_, String>(2)?,
-                            r.get::<_, String>(3)?,
-                            r.get::<_, Option<String>>(4)?,
-                            r.get::<_, Option<String>>(5)?,
-                        ))
-                    },
+                    params![bank_id, subject, predicate, edges, ends, first],
+                    |r| EndCandidate::try_from(r),
                 )
                 .am("triple_end query")?;
             let mut closed = Vec::new();
             for row in rows {
-                let (id, cipher, tx_from, valid_from, open_until, ended_at) =
+                let (id, cipher, tx_from, valid_from, open_until, ended_at, ended_by) =
                     row.am("triple_end row")?;
                 // The asserted value is sealed, so an `object` filter
                 // is applied here after opening each candidate row's value
@@ -321,7 +328,12 @@ impl SqliteStore {
                     continue;
                 }
                 if peer.is_some_and(|close| {
-                    close.is_held_by(&id, open_until.as_deref(), ended_at.as_deref())
+                    close.is_held_by(
+                        &id,
+                        open_until.as_deref(),
+                        ended_at.as_deref(),
+                        ended_by.as_deref(),
+                    )
                 }) {
                     closed.clear();
                     break;
@@ -355,9 +367,9 @@ impl SqliteStore {
             for (id, tx_from, end) in &closed {
                 tx.execute(
                     "UPDATE triples
-                     SET valid_until = ?1, tx_until = ?2, updated_at = ?3
-                     WHERE id = ?4 AND bank_id = ?5",
-                    params![end, close_stamp(tx_from, tx_until), ts, id, bank_id],
+                     SET valid_until = ?1, tx_until = ?2, updated_at = ?3, peer_close = ?4
+                     WHERE id = ?5 AND bank_id = ?6",
+                    params![end, close_stamp(tx_from, tx_until), ts, origin, id, bank_id],
                 )
                 .am("triple_end close")?;
                 crate::send_queue_sqlite::queue_if_passed(&tx, bank_id, "triple", id, "")?;

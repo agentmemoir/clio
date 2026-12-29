@@ -26,11 +26,13 @@ use std::fmt::Write as _;
 
 /// The statements that take a store back to the format of release 0.3.2, which
 /// has no table for the key of a bank or for the records a push sends again,
-/// records no owner of a sync copy, keys a dead letter by its mutation id alone,
-/// and has none of the settings that later upgrade steps write.
+/// records no owner of a sync copy and no peer's close of a triple, keys a dead
+/// letter by its mutation id alone, and has none of the settings that later
+/// upgrade steps write.
 pub const RELEASED_SCHEMA: &str = "DROP TABLE subject_bank_keys;
      DROP TABLE sync_send_queue;
      ALTER TABLE sync_mutations DROP COLUMN copy_owner;
+     ALTER TABLE triples DROP COLUMN peer_close;
      CREATE TABLE released_letters AS SELECT * FROM sync_dead_letter;
      DROP TABLE sync_dead_letter;
      CREATE TABLE sync_dead_letter (
