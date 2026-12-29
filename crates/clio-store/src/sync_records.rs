@@ -38,7 +38,25 @@ pub(crate) use persona::{
     feed_beliefs_sqlite, feed_persona_prefs_sqlite, feed_persona_stable_sqlite,
 };
 
-/// Change-feed SQL: items moved past a watermark (SQLite `?N` placeholders).
+/// The one stamp the item feed selects, orders and resumes by: the latest of the
+/// row's change and transaction stamps, a NULL counting as none. A close can end
+/// after the row changed, and an invalidate records the change in epoch millis,
+/// which sorts before ISO text. A `CASE`, which both backends read alike and which
+/// costs far less per row than an aggregate subquery.
+macro_rules! item_stamp {
+    () => {
+        "CASE WHEN tx_until >= COALESCE(updated_at, created_at) AND tx_until >= tx_from \
+         AND tx_until >= COALESCE(discarded_at, '') THEN tx_until \
+         WHEN tx_from >= COALESCE(updated_at, created_at) \
+         AND tx_from >= COALESCE(discarded_at, '') THEN tx_from \
+         WHEN discarded_at >= COALESCE(updated_at, created_at) THEN discarded_at \
+         ELSE COALESCE(updated_at, created_at) END"
+    };
+}
+pub(crate) use item_stamp;
+
+/// Change-feed SQL: items moved past a watermark, for both backends (SQLite `?N`
+/// placeholders; the Postgres body numbers them `$N`).
 /// Task/failure carrier items are excluded: their carrier rows travel with the
 /// structured `task`/`failure` mutations (which carry the item AND the record),
 /// so a generic item upsert would collide with the carrier insert. An item an
@@ -48,18 +66,22 @@ pub(crate) use persona::{
 /// rows resume strictly after `(stamp, entity_id)` in the `ORDER BY stamp, id` order, with the
 /// epoch-millis sentinel guard unchanged. In every feed, an empty stamp selects the one
 /// record with that id (`send_queue::one_record_body`).
-pub(crate) const FEED_ITEMS_SQL: &str = "SELECT id, tx_from, tx_until, discarded_at, \
-  COALESCE(updated_at, created_at) AS stamp FROM items WHERE bank_id = ?1 \
+pub(crate) const FEED_ITEMS_SQL: &str = concat!(
+    "SELECT id, tx_from, tx_until, discarded_at, ",
+    item_stamp!(),
+    " AS stamp FROM items WHERE bank_id = ?1 \
   AND COALESCE(episodic_type, '') NOT IN ('task', 'failure') \
   AND content_ciphertext IS NOT NULL AND NOT COALESCE(\
   (SELECT k.shredded_at IS NOT NULL FROM subject_bank_keys k \
   WHERE k.bank_id = items.bank_id AND k.subject_id = items.subject_id), \
   (SELECT k.shredded_at IS NOT NULL FROM subject_keys k \
-  WHERE k.subject_id = items.subject_id), 0) AND (?2 <> '' OR ?3 IN ('', id)) \
-  AND (?2 = '1970-01-01T00:00:00Z' OR tx_from > ?2 OR COALESCE(tx_until, '') > ?2 \
-  OR COALESCE(discarded_at, '') > ?2 OR COALESCE(updated_at, created_at) > ?2 \
-  OR (COALESCE(updated_at, created_at) = ?2 AND id > ?3)) \
-  ORDER BY stamp, id LIMIT ?4";
+  WHERE k.subject_id = items.subject_id), FALSE) AND (?2 <> '' OR ?3 IN ('', id)) \
+  AND (?2 = '1970-01-01T00:00:00Z' OR ",
+    item_stamp!(),
+    " > ?2 OR (",
+    item_stamp!(),
+    " = ?2 AND id > ?3)) ORDER BY stamp, id LIMIT ?4"
+);
 
 /// Change-feed SQL: association edges updated past a watermark (compound
 /// `(last_updated_at, id)` resume).

@@ -120,10 +120,8 @@ pub(crate) fn ticket() -> String {
 pub(crate) struct FeedKind {
     table: &'static str,
     id: &'static str,
-    /// The stamp the feed orders by.
+    /// The stamp the feed selects, orders and resumes by.
     stamp: &'static str,
-    /// Further stamps the feed compares with the position.
-    also: &'static [&'static str],
     /// The rows the feed can return at all.
     rows: &'static str,
 }
@@ -135,8 +133,7 @@ pub(crate) const FEED_KINDS: [(&str, FeedKind); 8] = [
         FeedKind {
             table: "items",
             id: "id",
-            stamp: "COALESCE(updated_at, created_at)",
-            also: &["tx_from", "tx_until", "discarded_at"],
+            stamp: crate::sync_records::item_stamp!(),
             rows: "COALESCE(episodic_type, '') NOT IN ('task', 'failure') \
                    AND content_ciphertext IS NOT NULL AND NOT COALESCE(
                      (SELECT k.shredded_at IS NOT NULL FROM subject_bank_keys k
@@ -155,7 +152,6 @@ pub(crate) const FEED_KINDS: [(&str, FeedKind); 8] = [
             table: "triples",
             id: "id",
             stamp: "COALESCE(tx_until, valid_until, '')",
-            also: &[],
             rows: "COALESCE(tx_until, valid_until, '') <> ''",
         },
     ),
@@ -182,7 +178,6 @@ const fn stamped(table: &'static str, id: &'static str, stamp: &'static str) -> 
         table,
         id,
         stamp,
-        also: &[],
         rows: "1 = 1",
     }
 }
@@ -198,14 +193,9 @@ impl FeedKind {
     /// Whether the feed selects a row past the position bound to `stamp` and `id`.
     fn selects(&self, stamp: &str, id: &str) -> String {
         let (own, key) = (self.stamp, self.id);
-        let mut any = vec![
-            format!("{stamp} = '{FEED_START}'"),
-            format!("{own} > {stamp}"),
-            format!("({own} = {stamp} AND {key} > {id})"),
-        ];
-        let later = |column: &&str| format!("COALESCE({column}, '') > {stamp}");
-        any.extend(self.also.iter().map(later));
-        format!("({})", any.join(" OR "))
+        format!(
+            "({stamp} = '{FEED_START}' OR {own} > {stamp} OR ({own} = {stamp} AND {key} > {id}))"
+        )
     }
 
     /// Queue record `?3` of bank `?1` when the feed does not select it past the
