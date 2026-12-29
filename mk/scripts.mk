@@ -145,6 +145,7 @@ scripts-check-release-gate:
 	python3 scripts/release_gate_check.py
 	python3 scripts/server_version_check.py
 	python3 scripts/test_mcpb_bundle.py
+	python3 scripts/test_release_macos.py
 
 # The malicious-diff scan reads its input through this filter, so the filter and the one installer line it drops have a test of their own.
 scripts-check-diff-sentry-filter:

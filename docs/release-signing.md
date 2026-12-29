@@ -26,6 +26,12 @@ To replace the keypair, generate a 3072-bit RSA key with `umask 077; openssl gen
 
 Store the private half with `gh secret set CLIO_RELEASE_SIGNING_KEY --env release < release-signing-key.pem` in the `agentmemoir/clio` repository. Keep the key files in `$HOME/clio-release-signing/`. Back up the private half in a password manager or offline storage before you delete the local copy, and delete it only when it is no longer needed.
 
+## A macOS binary built on a Mac
+
+A release run asks GitHub for a macOS runner at most twice. After that, `scripts/release_macos.py` builds the macOS archive on a Mac and puts it on a draft release of the tag ([CONTRIBUTING.md](../CONTRIBUTING.md#when-github-gives-no-macos-runner)). The Mac does not use the signing key. The release job signs `checksums.txt` over that archive like any other, so an install checks it the same way. The release notes say that the macOS binary was built on a Mac.
+
+Anyone with write access can replace a file in a draft. The release job therefore takes the archive only when a review comment that approved the `release` deployment quotes the tag and the SHA-256 of the archive, and only a required reviewer can write that comment. The reviewer vouches for the Mac that built the binary: no CI log shows how it was built.
+
 ## Key pin
 
 The installer fetches `install.sh` from the same release as the manifest, and the public key travels inside that file. So before the installer downloads anything from the release, it checks its key against a list on another channel: `https://agentmemoir.com/s/clio/release-key.sha256`. The agentmemoir.com repository serves that file as `static/s/clio/release-key.sha256`, and a release cannot change it. The file holds one fingerprint per line, in the same form as above; `#` starts a comment. The installer stops, and installs nothing, when its key is not on the list.
