@@ -3,14 +3,15 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for the gated Postgres drain/retrieval path and
-//! the durable backlog visibility checks that exercise the real index store.
+//! This module is responsible for the gated Postgres drain/retrieval path, and
+//! for the backlog visibility and keyword checks on the real index store.
 //!
 //! ## Owns
 //! - A local TEI-compatible HTTP double and the Postgres live-path scenario
 //! - The private schema that scopes this test's store-global drain report
 //! - Retry/backlog setup and `maintenance_status` assertions
 //! - The targeted one-item drain a one-shot write runs after the batch
+//! - The sweeper scenario with a provider call that stays open
 //!
 //! ## Does not own
 //! - Index-drain production policy (`index_drain`)
@@ -23,14 +24,16 @@
 //!
 //! Keep this module focused on index-drain regression coverage.
 
+use crate::index_drain::{INDEX_MAX_BATCH, IndexDrain};
 use crate::runtime::{McpOpenOptions, McpState};
 use crate::write_tools::dispatch;
-use clio_types::{EpistemicKind, ItemKind, MemoryItem, SemanticCategory};
+use clio_index::Embedder;
+use clio_types::{AmError, EpistemicKind, ErrorCode, ItemKind, MemoryItem, SemanticCategory};
 use serde_json::{Value, json};
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpListener;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -344,4 +347,91 @@ fn a_targeted_drain_indexes_the_item_a_write_stored() {
         0,
         "{again:?}"
     );
+}
+
+/// A provider that takes the request and answers only after the test drops the
+/// sender of `released`.
+struct HungEmbedder {
+    dims: usize,
+    model_id: String,
+    called: mpsc::Sender<()>,
+    released: Mutex<mpsc::Receiver<()>>,
+}
+
+impl Embedder for HungEmbedder {
+    fn embed_batch(&self, _texts: &[String]) -> Result<Vec<Vec<f32>>, AmError> {
+        let _ = self.called.send(());
+        let _ = self.released.lock().expect("released").recv();
+        Err(AmError::new(ErrorCode::Internal, "provider gave no answer"))
+    }
+
+    fn health(&self) -> Result<(), AmError> {
+        Ok(())
+    }
+
+    fn model_id(&self) -> String {
+        self.model_id.clone()
+    }
+
+    fn dims(&self) -> usize {
+        self.dims
+    }
+}
+
+/// A leaf write is queryable in under two seconds, also while the sweeper is
+/// inside a provider call that does not answer.
+#[test]
+fn a_hung_provider_does_not_delay_keyword_search_of_a_later_note() {
+    let mut state = sqlite_state();
+    let space = state.store.embedding_space().expect("space");
+    let (called, in_flight) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let embedder = HungEmbedder {
+        dims: space.dims,
+        model_id: space.model_id,
+        called,
+        released: Mutex::new(released),
+    };
+    let drain = IndexDrain::new(
+        Arc::clone(&state.store),
+        Arc::clone(&state.index),
+        Some(Arc::new(embedder)),
+        INDEX_MAX_BATCH,
+    )
+    .expect("drain");
+    Arc::get_mut(&mut state).expect("sole owner").index_drain = Arc::new(drain);
+    let seed = |id: &str| {
+        let item = backlog_item("keyword-bank", id);
+        state
+            .store
+            .create_memory_item(&item, "agent")
+            .expect("seed");
+    };
+    seed("harbour");
+    let sweeper = state.spawn_index_sweeper_with(Duration::from_millis(10));
+    state.nudge_index();
+    in_flight
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the sweeper reached the provider");
+    seed("walnut");
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let found = loop {
+        let hits = state
+            .index
+            .lexical_search("keyword-bank", "walnut", &[], 5)
+            .expect("keyword search");
+        if hits.iter().any(|hit| hit.item_id == "walnut") {
+            break true;
+        }
+        if Instant::now() >= deadline {
+            break false;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+
+    drop(release);
+    drop(state);
+    sweeper.join().expect("join sweeper");
+    assert!(found, "no keyword row for the later note after 2 s");
 }

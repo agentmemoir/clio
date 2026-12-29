@@ -1,0 +1,1 @@
+A note you store is found by keyword search within two seconds even while the embedding service is slow or not answering. Before, it waited behind the embedding calls of earlier notes, about 90 seconds each.

@@ -30,6 +30,7 @@
 //! (exact-KNN scale ceiling is accepted for this store generation).
 
 use crate::embed::Embedder;
+use crate::keyword_ahead::KeywordAhead;
 use crate::rebuild::{Fetched, fetch_indexable_item, requeue_if_changed};
 use crate::report::{
     EmbedStatus, IndexStatus, ProcessReport, RebuildReport, RebuildTargets, RowLoss,
@@ -76,11 +77,12 @@ enum JobOutcome {
 
 /// Drains the index outbox and rebuilds derived indexes for one backend.
 pub struct IndexCoordinator {
-    store: Arc<dyn Store>,
-    index: Arc<dyn IndexStore>,
+    pub(crate) store: Arc<dyn Store>,
+    pub(crate) index: Arc<dyn IndexStore>,
     embedder: Option<Arc<dyn Embedder>>,
     max_attempts: u32,
     state: Mutex<WorkerState>,
+    pub(crate) keywords: Mutex<KeywordAhead>,
 }
 
 impl std::fmt::Debug for IndexCoordinator {
@@ -151,6 +153,7 @@ impl IndexCoordinator {
             embedder,
             max_attempts,
             state: Mutex::new(WorkerState::default()),
+            keywords: Mutex::default(),
         })
     }
 
@@ -384,7 +387,7 @@ impl IndexCoordinator {
         texts: &[String],
     ) -> Result<Vec<Vec<f32>>, AmError> {
         let t0 = Instant::now();
-        let vectors = embedder.embed_batch(texts);
+        let vectors = self.embed_with_keywords_ahead(embedder, texts);
         match &vectors {
             Ok(vectors) => {
                 // Fail closed on any dimension drift before storage sees it.
