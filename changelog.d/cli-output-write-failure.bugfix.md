@@ -1,1 +1,0 @@
-A command whose output cannot be written, for example on a full disk or past a quota, now exits 1 and says so on stderr. It used to exit 0 and leave the output empty or cut short. A reader that stops early, as in `clio recall q | head -1`, ends the command as before.
