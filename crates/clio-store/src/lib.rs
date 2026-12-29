@@ -319,6 +319,7 @@ pub use embedding_space::{
 pub use erase_hash::sha256_hex;
 pub use erasure_denial::{DenialCheck, DenialVerdict, ErasureDenial};
 pub use erasure_plan::{DeniedSlot, ErasurePlan, FoundContent, VALUES_KEPT};
+pub use feed_page::FeedRecord;
 pub use history_store::{HistoryStore, ItemEnd, ItemVersion};
 pub use hygiene_store::{HygieneLogEntry, HygieneStore};
 pub use index_store::{IndexStore, matched_words};

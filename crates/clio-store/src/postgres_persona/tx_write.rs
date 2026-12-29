@@ -288,7 +288,6 @@ pub(crate) fn put_preference_state_postgres_tx(
 /// advisory lock plus tombstone probe (fail closed with `ErasedSubject`,
 /// Then the `persona-write` slot lock so a concurrent first write to
 /// the same `(bank, key)` serializes before the locked predecessor read.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn put_stable_entry_tx_audited(
     tx: &mut Transaction<'_>,
     kms: &dyn DekProvider,

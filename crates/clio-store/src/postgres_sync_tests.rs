@@ -408,13 +408,14 @@ fn pg_sync_record_feeds_and_primitives_roundtrip() {
         .feed_persona_stable(&bank, SENTINEL, 200)
         .expect("feed stable");
     assert_eq!(stable_rows.len(), 1);
-    assert_eq!(stable_rows[0].1.key, "style");
-    assert_eq!(stable_rows[0].1.value, "terse");
+    let stable_row = stable_rows[0].1.as_ref().expect("opened");
+    assert_eq!(stable_row.key, "style");
+    assert_eq!(stable_row.value, "terse");
     let pref_rows = s
         .feed_persona_preferences(&bank, SENTINEL, 200)
         .expect("feed prefs");
     assert_eq!(pref_rows.len(), 1);
-    assert_eq!(pref_rows[0].1.key, "brevity");
+    assert_eq!(pref_rows[0].1.as_ref().expect("opened").key, "brevity");
     let belief_rows = BeliefStore::list_beliefs(&s, &bank).expect("list beliefs");
     assert_eq!(belief_rows.len(), 1);
     assert_eq!(belief_rows[0].proposition, "user prefers oat milk");

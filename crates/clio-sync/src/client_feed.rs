@@ -413,6 +413,9 @@ mod client_feed_stamp_hold_tests;
 #[path = "client_feed_tests.rs"]
 mod client_feed_tests;
 #[cfg(test)]
+#[path = "client_feed_unopened_tests.rs"]
+mod client_feed_unopened_tests;
+#[cfg(test)]
 #[path = "client_feed_wm_page_tests.rs"]
 mod client_feed_wm_page_tests;
 #[cfg(test)]

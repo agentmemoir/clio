@@ -267,7 +267,6 @@ pub(crate) fn put_preference_state_tx(
 /// guard runs here first: a bank-level persona erase tombstone makes
 /// the write fail closed with `ErasedSubject`. SQLite needs no extra lock —
 /// a single writer serializes this probe against the erase transaction.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn put_stable_entry_tx_audited(
     tx: &rusqlite::Transaction<'_>,
     kms: &dyn DekProvider,

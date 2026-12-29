@@ -112,30 +112,26 @@ pub(crate) fn open_optional_text(
 }
 
 /// [`open_optional_text`] for a write that stores the text again, sends it, or
-/// may replace it. `None` only when there is none, its key is destroyed, or it
-/// is damaged.
+/// may replace it. `None` only when there is none or its key is destroyed.
 ///
 /// # Errors
-/// The key store does not hold the key of the row, or cannot be read: a write
-/// that went on would lose the text.
+/// The text is damaged, the key store does not hold the key of the row, or the
+/// key store cannot be read: a write that went on would lose the text.
 pub(crate) fn open_carried_text(
     kms: &dyn DekProvider,
     field: &str,
     row_id: &str,
     stored: Option<&str>,
 ) -> Result<Option<String>, AmError> {
-    let Some(envelope) = stored
-        .filter(|s| !s.is_empty())
-        .and_then(|s| CiphertextEnvelope::from_storage_string(s).ok())
-    else {
+    let Some(stored) = stored.filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
-    match kms.decrypt(field, row_id, &envelope) {
+    let opened = CiphertextEnvelope::from_storage_string(stored)
+        .and_then(|envelope| kms.decrypt(field, row_id, &envelope));
+    match opened {
         Ok(bytes) => Ok(String::from_utf8(bytes).ok()),
-        Err(error) => match error.code {
-            ErrorCode::ErasedSubject | ErrorCode::UnreadableContent => Ok(None),
-            _ => Err(error),
-        },
+        Err(error) if error.code == ErrorCode::ErasedSubject => Ok(None),
+        Err(error) => Err(error),
     }
 }
 

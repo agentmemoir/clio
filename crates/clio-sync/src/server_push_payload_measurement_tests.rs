@@ -224,18 +224,21 @@ fn page_full_push_payload_fits_inside_the_body_cap() {
         .feed_persona_stable(bank, &since("persona_stable"), page)
         .expect("feed");
     for (stamp, entry) in stable_rows {
+        let entry = entry.expect("opened");
         mutations.push(persona_stable_mutation(&cfg, bank, stamp.as_str(), &entry).expect("pkg"));
     }
     let pref_rows = store
         .feed_persona_preferences(bank, &since("persona_preference"), page)
         .expect("feed");
     for (stamp, pref) in pref_rows {
+        let pref = pref.expect("opened");
         mutations.push(persona_pref_mutation(&cfg, bank, stamp.as_str(), &pref).expect("pkg"));
     }
     let belief_rows = store
         .feed_beliefs(bank, &since("belief"), page)
         .expect("feed");
     for (stamp, belief) in belief_rows {
+        let belief = belief.expect("opened");
         mutations.push(belief_mutation(&cfg, bank, stamp.as_str(), &belief).expect("pkg"));
     }
     for (stamp, task) in store

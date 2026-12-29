@@ -24,7 +24,7 @@
 //!
 //! Keep this module focused on the persona/belief sync feed SQL.
 
-use crate::feed_page::{FeedPage, first_open_page, unless_erased};
+use crate::feed_page::{FeedPage, FeedRecord, first_open_page, unless_erased, unless_unopened};
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
 use crate::sync_store_rows::split_push_watermark;
@@ -84,7 +84,7 @@ pub(crate) fn feed_persona_stable_sqlite(
     bank_id: &str,
     since: &str,
     limit: usize,
-) -> Result<Vec<(String, PersonaStableEntry)>, AmError> {
+) -> Result<Vec<(String, FeedRecord<PersonaStableEntry>)>, AmError> {
     let (since_stamp, since_entity) = split_push_watermark(since);
     store.with_conn(|conn| {
         let mut stmt = conn
@@ -123,29 +123,31 @@ pub(crate) fn feed_persona_stable_sqlite(
                 id,
                 stamp,
             ) = row.am("sync feed persona stable row")?;
-            out.push((
-                stamp,
-                PersonaStableEntry {
-                    bank_id: bank_id.to_owned(),
-                    key: key.clone(),
-                    value: crate::persona_store::open_persona_value(
-                        store.kms().as_ref(),
-                        &crate::persona_store::stable_row_id(bank_id, &key, &as_of, &id),
-                        &value_cipher,
-                    )?,
-                    context: crate::persona_store::open_persona_context(
-                        store.kms().as_ref(),
-                        &crate::persona_store::stable_row_id(bank_id, &key, &as_of, &id),
+            let kms = store.kms().as_ref();
+            let row_id = crate::persona_store::stable_row_id(bank_id, &key, &as_of, &id);
+            let opened = crate::persona_store::open_persona_value(kms, &row_id, &value_cipher)
+                .and_then(|value| {
+                    let context = crate::persona_store::carried_persona_context(
+                        kms,
+                        &row_id,
                         context_cipher.as_deref(),
-                    )?,
+                    )?;
+                    Ok((value, context))
+                });
+            let record =
+                unless_unopened(&key, opened)?.map(|(value, context)| PersonaStableEntry {
+                    bank_id: bank_id.to_owned(),
+                    key,
+                    value,
+                    context,
                     confidence,
                     source,
                     source_ref,
                     admission_score,
                     as_of,
                     valid_until: None,
-                },
-            ));
+                });
+            out.push((stamp, record));
         }
         Ok(out)
     })
@@ -157,7 +159,7 @@ pub(crate) fn feed_persona_prefs_sqlite(
     bank_id: &str,
     since: &str,
     limit: usize,
-) -> Result<Vec<(String, PersonaPreference)>, AmError> {
+) -> Result<Vec<(String, FeedRecord<PersonaPreference>)>, AmError> {
     let (since_stamp, since_entity) = split_push_watermark(since);
     store.with_conn(|conn| {
         let mut stmt = conn
@@ -196,25 +198,24 @@ pub(crate) fn feed_persona_prefs_sqlite(
                 as_of,
                 stamp,
             ) = row.am("sync feed persona prefs row")?;
-            out.push((
-                stamp,
-                PersonaPreference {
-                    bank_id: bank_id.to_owned(),
-                    key: key.clone(),
-                    value,
-                    trend,
-                    confidence,
-                    source,
-                    source_ref,
-                    context: crate::persona_store::carried_persona_context(
-                        store.kms().as_ref(),
-                        &crate::persona_store::preference_row_id(bank_id, &key),
-                        context_cipher.as_deref(),
-                    )?,
-                    admission_score,
-                    as_of,
-                },
-            ));
+            let opened = crate::persona_store::carried_persona_context(
+                store.kms().as_ref(),
+                &crate::persona_store::preference_row_id(bank_id, &key),
+                context_cipher.as_deref(),
+            );
+            let record = unless_unopened(&key, opened)?.map(|context| PersonaPreference {
+                bank_id: bank_id.to_owned(),
+                key,
+                value,
+                trend,
+                confidence,
+                source,
+                source_ref,
+                context,
+                admission_score,
+                as_of,
+            });
+            out.push((stamp, record));
         }
         Ok(out)
     })
@@ -266,7 +267,7 @@ pub(crate) fn feed_beliefs_sqlite(
     bank_id: &str,
     since: &str,
     limit: usize,
-) -> Result<Vec<(String, BeliefObject)>, AmError> {
+) -> Result<Vec<(String, FeedRecord<BeliefObject>)>, AmError> {
     first_open_page(since, |since| beliefs_page(store, bank_id, since, limit))
 }
 
@@ -277,7 +278,7 @@ fn beliefs_page(
     bank_id: &str,
     since: &str,
     limit: usize,
-) -> Result<FeedPage<BeliefObject>, AmError> {
+) -> Result<FeedPage<FeedRecord<BeliefObject>>, AmError> {
     let (since_stamp, since_entity) = split_push_watermark(since);
     store.with_conn(|conn| {
         let mut stmt = conn
@@ -334,36 +335,35 @@ fn beliefs_page(
                 })
                 .collect::<Result<Vec<_>, AmError>>()
                 .am("sync feed belief entries parse")?;
-            let Some(proposition) = unless_erased(crate::belief_store::open_proposition(
-                store.kms().as_ref(),
-                &id,
-                &proposition_cipher,
-            ))?
-            else {
+            let kms = store.kms().as_ref();
+            let opened = crate::belief_store::open_proposition(kms, &id, &proposition_cipher)
+                .and_then(|proposition| {
+                    let context = crate::belief_store::carried_belief_context(
+                        kms,
+                        &id,
+                        context_cipher.as_deref(),
+                    )?;
+                    Ok((proposition, context))
+                });
+            let Some(record) = unless_erased(unless_unopened(&id, opened))? else {
                 continue;
             };
             let updated_at = history
                 .last()
                 .map(|entry| entry.as_of.clone())
                 .unwrap_or_else(|| created_at.clone());
-            out.push((
-                stamp,
-                BeliefObject {
-                    id: id.clone(),
-                    bank_id: bank_id.to_owned(),
-                    subject_id,
-                    proposition,
-                    context: crate::belief_store::carried_belief_context(
-                        store.kms().as_ref(),
-                        &id,
-                        context_cipher.as_deref(),
-                    )?,
-                    context_as_of,
-                    confidence_history: history,
-                    created_at,
-                    updated_at,
-                },
-            ));
+            let record = record.map(|(proposition, context)| BeliefObject {
+                id,
+                bank_id: bank_id.to_owned(),
+                subject_id,
+                proposition,
+                context,
+                context_as_of,
+                confidence_history: history,
+                created_at,
+                updated_at,
+            });
+            out.push((stamp, record));
         }
         Ok(FeedPage { rows: out, end })
     })

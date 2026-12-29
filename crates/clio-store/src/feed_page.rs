@@ -3,13 +3,14 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for passing over change-feed rows whose key is
-//! destroyed, so such a row never stops a push page.
+//! This module is responsible for change-feed rows that no longer open, so
+//! such a row never stops a push page.
 //!
 //! ## Owns
 //! - `FeedPage`, the rows of one read that opened and where the read ended
 //! - `first_open_page`, the next page that holds a row to send
 //! - `unless_erased`, content or the fact that its key is destroyed
+//! - `FeedRecord` and `unless_unopened`, a record or the id of a row to hold
 //!
 //! ## Does not own
 //! - The feed statements and the row models (the sync record modules)
@@ -22,8 +23,30 @@
 //!
 //! Keep this module focused on feed rows that no longer open.
 
+use crate::content_read_errors::is_unreadable_content;
 use crate::sync_store_rows::WM_ENTITY_SEP;
 use clio_types::{AmError, ErrorCode};
+
+/// One row of a record feed: the opened record, or the id of a row whose sealed
+/// content this key store cannot open.
+pub type FeedRecord<T> = Result<T, String>;
+
+/// The record of the row `id`, or that id when its content cannot be opened. A
+/// destroyed key stays an error.
+///
+/// # Errors
+/// A destroyed key, and every failure that is not about this row's content.
+pub(crate) fn unless_unopened<T>(
+    id: &str,
+    opened: Result<T, AmError>,
+) -> Result<FeedRecord<T>, AmError> {
+    match opened {
+        Err(error) if error.code != ErrorCode::ErasedSubject && is_unreadable_content(&error) => {
+            Ok(Err(id.to_owned()))
+        }
+        opened => opened.map(Ok),
+    }
+}
 
 /// One read of a change feed.
 pub(crate) struct FeedPage<T> {

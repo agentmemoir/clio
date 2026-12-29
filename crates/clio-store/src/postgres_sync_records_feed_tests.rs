@@ -29,7 +29,6 @@ use crate::pg_scoped_schema::ScopedSchema;
 use crate::sync_store::SyncStore;
 use crate::test_unique::unique;
 use crate::{DekProvider, LocalDevKms, PostgresStore};
-use clio_types::ErrorCode;
 use std::sync::Arc;
 
 fn open_pg() -> PostgresStore {
@@ -188,8 +187,9 @@ fn pg_sync_record_feeds_and_journal_cover_every_body() {
     let stable_feed =
         super::feed_persona_stable_pg(&s, &bank, "1970-01-01T00:00:00Z", 200).expect("stable feed");
     assert_eq!(stable_feed.len(), 1);
-    assert_eq!(stable_feed[0].1.value, "terse");
-    assert_eq!(stable_feed[0].1.context.as_deref(), Some("stable ctx"));
+    let entry_row = stable_feed[0].1.as_ref().expect("opened");
+    assert_eq!(entry_row.value, "terse");
+    assert_eq!(entry_row.context.as_deref(), Some("stable ctx"));
     assert!(
         super::feed_persona_stable_pg(&s, &bank, "9999-01-01T00:00:00Z", 200)
             .expect("stable feed")
@@ -213,8 +213,9 @@ fn pg_sync_record_feeds_and_journal_cover_every_body() {
     let pref_feed =
         super::feed_persona_prefs_pg(&s, &bank, "1970-01-01T00:00:00Z", 200).expect("pref feed");
     assert_eq!(pref_feed.len(), 1);
-    assert!((pref_feed[0].1.value - 0.4).abs() < 1e-12);
-    assert_eq!(pref_feed[0].1.context.as_deref(), Some("pref ctx"));
+    let pref_row = pref_feed[0].1.as_ref().expect("opened");
+    assert!((pref_row.value - 0.4).abs() < 1e-12);
+    assert_eq!(pref_row.context.as_deref(), Some("pref ctx"));
 
     let empty_bank = unique("pg-feed-empty");
     assert!(
@@ -278,8 +279,8 @@ fn a_postgres_preference_push_needs_the_key_of_the_row() {
 
     for (kms, _) in stores_without_the_key() {
         let other = PostgresStore::open(&postgres_url_from_env(), kms).unwrap();
-        let sent = other.feed_persona_preferences(&bank, "", 10);
-        assert_eq!(sent.unwrap_err().code, ErrorCode::Forbidden);
+        let sent = other.feed_persona_preferences(&bank, "", 10).unwrap();
+        assert_eq!(sent[0].1.as_ref().unwrap_err(), "verbosity");
         let read = other.get_preference(&bank, "verbosity").unwrap().unwrap();
         assert_eq!(read.context, None);
     }
@@ -300,6 +301,6 @@ fn a_postgres_belief_push_needs_the_key_of_its_context() {
         .correct_belief_context(&bank, &id, "why", "reason", "agent")
         .unwrap();
 
-    let sent = held.feed_beliefs(&bank, "", 10);
-    assert_eq!(sent.unwrap_err().code, ErrorCode::Forbidden);
+    let sent = held.feed_beliefs(&bank, "", 10).unwrap();
+    assert_eq!(sent[0].1.as_ref().unwrap_err(), &id);
 }

@@ -31,7 +31,7 @@ use crate::sync_store::{
     DeadLetterStatus, JournalAppendOutcome, SyncConflictRow, SyncDeadLetterRow, SyncFeedRow,
     SyncJournalRow, SyncStore,
 };
-use crate::{BeliefStore, PersonaStore};
+use crate::{BeliefStore, FeedRecord, PersonaStore};
 use clio_types::{
     AmError, BeliefObject, ConfidenceEntry, FailureRecord, MemoryItem, PeerClose,
     PersonaPreference, PersonaStableEntry, TaskRecord, TripleEndOutcome,
@@ -195,7 +195,7 @@ impl SyncStore for SqliteStore {
         bank_id: &str,
         since: &str,
         limit: usize,
-    ) -> Result<Vec<(String, PersonaStableEntry)>, AmError> {
+    ) -> Result<Vec<(String, FeedRecord<PersonaStableEntry>)>, AmError> {
         crate::sync_records::feed_persona_stable_sqlite(self, bank_id, since, limit)
     }
 
@@ -204,7 +204,7 @@ impl SyncStore for SqliteStore {
         bank_id: &str,
         since: &str,
         limit: usize,
-    ) -> Result<Vec<(String, PersonaPreference)>, AmError> {
+    ) -> Result<Vec<(String, FeedRecord<PersonaPreference>)>, AmError> {
         crate::sync_records::feed_persona_prefs_sqlite(self, bank_id, since, limit)
     }
 
@@ -213,7 +213,7 @@ impl SyncStore for SqliteStore {
         bank_id: &str,
         since: &str,
         limit: usize,
-    ) -> Result<Vec<(String, BeliefObject)>, AmError> {
+    ) -> Result<Vec<(String, FeedRecord<BeliefObject>)>, AmError> {
         crate::sync_records::feed_beliefs_sqlite(self, bank_id, since, limit)
     }
 
