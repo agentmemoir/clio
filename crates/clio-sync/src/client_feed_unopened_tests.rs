@@ -178,12 +178,11 @@ fn a_pushed_record_that_meets_a_shut_one_is_a_dead_letter<S: Records>(split: &Sp
     let open = split
         .own
         .store
-        .dead_letter_count(BANK, DeadLetterStatus::Open);
-    assert_eq!(
-        open.expect("dead letters"),
-        2,
-        "the belief and the stable entry"
-    );
+        .dead_letter_list(BANK, DeadLetterStatus::Open, 10)
+        .expect("dead letters");
+    let reasons: Vec<&str> = open.iter().map(|row| row.reason_code.as_str()).collect();
+    // The belief and the stable entry.
+    assert_eq!(reasons, ["held_row_unopenable"; 2]);
     assert_held_stays_and_the_rest_applies(split);
     server.stop();
 }
@@ -210,6 +209,7 @@ fn a_pulled_record_that_meets_a_shut_one_is_a_dead_letter<S: Records>(split: &Sp
             .expect("dead letters");
         let listed: serde_json::Value = serde_json::from_str(&open[0].envelope_json).expect("json");
         assert_eq!(listed["entity_kind"], kind);
+        assert_eq!(open[0].reason_code, "held_row_unopenable");
         ack_skip(&receiver, BANK, &open[0].sync_mutation_id, RECENT).expect("ack");
     }
 

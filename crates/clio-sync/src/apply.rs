@@ -46,7 +46,7 @@ use crate::journal_row::append_journal;
 use crate::protocol::{
     ENTITY_KIND_BELIEF, ENTITY_KIND_FAILURE, ENTITY_KIND_ITEM, ENTITY_KIND_PERSONA,
     ENTITY_KIND_TASK, ENTITY_KIND_TRIPLE, OP_DISCARD, OP_INVALIDATE, OP_PRUNE, OP_REINFORCE,
-    OP_UPSERT, SyncMutation,
+    OP_UPSERT, REASON_HELD_ROW_UNOPENABLE, SyncMutation,
 };
 use clio_store::{
     DeadLetterStatus, DekProvider, ErasureDenial, Store, SyncConflictRow, SyncStore,
@@ -74,8 +74,8 @@ use apply_items::{
 pub use apply_dead_letter::quarantine;
 
 pub(crate) use apply_dead_letter::{
-    dead_letter, last_stale_refusal, malformed_payload_stamp, quarantine_stale, record_refusal,
-    stale_refused,
+    dead_letter, dead_letter_as, last_stale_refusal, malformed_payload_stamp, quarantine_stale,
+    record_refusal, stale_refused,
 };
 
 /// Outcome of applying one sync mutation (transitions).
@@ -269,16 +269,14 @@ fn run_effect(
     }
 }
 
-/// Whether `err` is the refusal of this one record: a payload the store refuses
-/// stays refused on every retry, and a persona or belief row that cannot be
-/// opened is not replaced.
-fn refuses_record(m: &SyncMutation, err: &AmError) -> bool {
-    let shut_row = matches!(
+/// Whether `err` says that the persona or belief row this node holds cannot be
+/// opened, so the record is not applied over it.
+fn meets_unopenable_row(m: &SyncMutation, err: &AmError) -> bool {
+    matches!(
         m.entity_kind.as_str(),
         ENTITY_KIND_PERSONA | ENTITY_KIND_BELIEF
     ) && err.code != ErrorCode::ErasedSubject
-        && is_unreadable_content(err);
-    shut_row || matches!(err.code, ErrorCode::InvalidArgument | ErrorCode::OutOfRange)
+        && is_unreadable_content(err)
 }
 
 fn guarded(
@@ -374,7 +372,14 @@ fn guarded(
     }
     let outcome = match run_effect(engine, m, envelope_json) {
         // An error here would stop the whole push or pull at this record.
-        Err(err) if refuses_record(m, &err) => dead_letter(engine, m, envelope_json, &err)?,
+        Err(err) if meets_unopenable_row(m, &err) => {
+            let reason = REASON_HELD_ROW_UNOPENABLE;
+            dead_letter_as(engine, m, envelope_json, reason, &err)?
+        }
+        // A payload the store refuses stays refused on every retry.
+        Err(err) if matches!(err.code, ErrorCode::InvalidArgument | ErrorCode::OutOfRange) => {
+            dead_letter(engine, m, envelope_json, &err)?
+        }
         other => other?,
     };
     if outcome == ApplyOutcome::Applied {

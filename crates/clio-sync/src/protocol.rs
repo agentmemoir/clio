@@ -79,6 +79,9 @@ pub const REASON_UNAUTHORIZED_BANK: &str = "unauthorized_bank";
 pub const REASON_UNAUTHORIZED_ACTOR: &str = "unauthorized_actor";
 /// Dead-letter reason: erased-subject content resurrection attempt.
 pub const REASON_ERASED_SUBJECT: &str = "erased_subject";
+/// Dead-letter reason: the persona or belief row this node holds cannot be
+/// opened, its context or another sealed field, so it is not replaced.
+pub const REASON_HELD_ROW_UNOPENABLE: &str = "held_row_unopenable";
 /// Dead-letter reason: op not supported by this release.
 pub const REASON_UNSUPPORTED_OP: &str = "unsupported_op";
 /// Dead-letter reason: writer stamp outside the receiver's freshness bounds.

@@ -183,7 +183,17 @@ pub(crate) fn dead_letter(
     envelope_json: &str,
     err: &AmError,
 ) -> Result<ApplyOutcome, AmError> {
-    let reason = reason_code_for(err);
+    dead_letter_as(engine, m, envelope_json, reason_code_for(err), err)
+}
+
+/// [`dead_letter`] under a reason that the error code alone does not tell.
+pub(crate) fn dead_letter_as(
+    engine: &ApplyEngine<'_>,
+    m: &SyncMutation,
+    envelope_json: &str,
+    reason: &'static str,
+    err: &AmError,
+) -> Result<ApplyOutcome, AmError> {
     let detail = if is_refused_push(envelope_json) {
         REFUSED_PUSH_DETAIL
     } else {
