@@ -15,7 +15,7 @@ Usage:
   python3 scripts/git_hygiene_check.py --base <rev>
   python3 scripts/git_hygiene_check.py --self-test
 
---base names the revision the change is compared against: `origin/master` on a runner for a pull request, and `HEAD~1` for a push. Every check reports against it, and the history check names it, so a finding says which comparison produced it.
+--base names the revision the change is compared against: `origin/master` on a runner for a pull request, and `HEAD~1` for a push. The diff runs from the merge base of that revision and HEAD. The history check names the revision, so a finding says which comparison produced it.
 
 Exit codes:
   0  no finding: every case-folded path is unique, no changed binary is over the limit, and HEAD shares an ancestor with the base
@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from changelog_diff import merge_base
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -212,21 +213,17 @@ def change_entries(root: Path, commit: str) -> list[tuple[str, int, bool]]:
     return entries
 
 
-def has_ancestor(root: Path, commit: str) -> bool:
-    """Whether HEAD and `commit` share a commit, as `git merge-base` answers."""
-    return _git(root, "merge-base", commit, "HEAD").returncode == 0
-
-
 def run(root: Path, base: str) -> tuple[int, list[str]]:
     """The check against a real repository, as (exit code, printed lines)."""
     try:
         commit = resolve(root, base)
         paths = tracked_paths(root)
-        entries = change_entries(root, commit)
-        ancestor = has_ancestor(root, commit)
+        # The change starts where HEAD left the base, so later base commits are not part of it.
+        fork, _ = merge_base(root, commit)
+        entries = change_entries(root, fork or commit)
     except GitFailure as error:
         return EXIT_GIT, [f"git-hygiene: COULD NOT CHECK {error}"]
-    return evaluate(paths, entries, ancestor, base)
+    return evaluate(paths, entries, fork is not None, base)
 
 
 def _commit(root: Path, message: str) -> None:
@@ -408,6 +405,20 @@ def _self_test() -> int:
             [f"git-hygiene: FINDING history: HEAD shares no ancestor with {first}"],
             failures,
             total,
+        )
+
+        # main rewrites a binary after topic forks from it: only the binary topic adds is a finding.
+        _git(repo, "checkout", "main")
+        for name, size in (("big.bin", LIMIT + 1), ("big.bin", LIMIT + 2), ("own.bin", LIMIT + 3)):
+            if name == "own.bin":
+                _git(repo, "checkout", "-b", "topic", "main~1")
+            (repo / name).write_bytes(bytes(size))
+            _git(repo, "add", name)
+            _commit(repo, name)
+        code, lines = run(repo, "main")
+        failures, total = _report(
+            "a binary the base changed after the branch point is not a finding", code, lines, EXIT_FINDINGS,
+            [f"FINDING blob-size: own.bin is {LIMIT + 3} bytes", "git-hygiene: 1 finding(s)"], failures, total,
         )
 
     if failures:

@@ -149,7 +149,7 @@ impl PostgresStore {
                         created_at, updated_at
                      ) VALUES (
                         $1, $2, $3, $4, $5, $6, $7,
-                        $8::float8, $9::float8, $10, $11, $12,
+                        $8::float8, $9::text::numeric, $10, $11, $12,
                         $13, $14, $15, $16, $17, $18, $19
                      )",
                 &[
@@ -161,7 +161,7 @@ impl PostgresStore {
                     &epistemic,
                     &source_type,
                     &spec.new_item.confidence,
-                    &spec.new_item.admission_score,
+                    &spec.new_item.admission_score.map(|v| v.to_string()),
                     &spec.new_item.source_ref,
                     &cipher,
                     &spec.new_item.subject_id,

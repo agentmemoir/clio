@@ -44,6 +44,40 @@ fn audit_detail(
     serde_json::from_str(&raw).unwrap()
 }
 
+/// The sync apply compares these values for equality with the sender's.
+#[test]
+fn postgres_persona_writes_keep_the_numbers_they_received() {
+    let (_guard, store, _kms) = open_pg();
+    let bank = unique("pg-persona-digits");
+    let sum: f64 = 0.1 + 0.2;
+
+    let mut entry = stable(&bank, "style", "terse", sum, "2026-09-10");
+    entry.confidence = Some(sum);
+    store.put_stable_entry(&entry, "agent").unwrap();
+    let held = &store.stable_history(&bank, "style").unwrap()[0];
+    assert_eq!(
+        [
+            held.admission_score.to_bits(),
+            held.confidence.unwrap().to_bits()
+        ],
+        [sum.to_bits(); 2]
+    );
+
+    let mut preference = pref(&bank, "brevity", sum, sum, sum);
+    preference.confidence = Some(sum);
+    store.put_preference_state(&preference, "agent").unwrap();
+    let held = store.get_preference(&bank, "brevity").unwrap().unwrap();
+    assert_eq!(
+        [
+            held.value.to_bits(),
+            held.trend.to_bits(),
+            held.confidence.unwrap().to_bits(),
+            held.admission_score.to_bits(),
+        ],
+        [sum.to_bits(); 4]
+    );
+}
+
 #[test]
 #[allow(clippy::too_many_lines)]
 fn postgres_persona_writes_preserve_context_and_audit_stats() {

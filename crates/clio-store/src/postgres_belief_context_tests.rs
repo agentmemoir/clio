@@ -398,8 +398,9 @@ fn postgres_belief_change_stamp_never_regresses_past_older_appends() {
     assert_eq!(feed[0].1.context.as_deref(), Some("corrected context"));
 }
 
-/// on Postgres: `context_as_of` is store-derived — `created_at` at
-/// create, the correction stamp after a correction, NULL without a context.
+/// on Postgres: `context_as_of` is `created_at` at create, unless a restore or
+/// sync states the time of a correction, the correction stamp after a
+/// correction, and NULL without a context.
 #[test]
 fn postgres_belief_context_as_of_is_creation_or_correction() {
     let (_guard, store, _kms) = open_pg();

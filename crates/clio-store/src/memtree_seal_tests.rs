@@ -25,7 +25,7 @@
 //!
 //! Keep this module focused on the summary-gist seal and open.
 
-use super::{open_gist, seal_gist};
+use super::{seal_gist, try_open_gist};
 use crate::dek::{CiphertextEnvelope, DekProvider, LocalDevKms};
 use crate::memtree_model::MemTreeNodeRecord;
 
@@ -52,6 +52,10 @@ fn node(bank: &str, id: &str, gist: Option<&str>) -> MemTreeNodeRecord {
         created_at: "100".into(),
         updated_at: "100".into(),
     }
+}
+
+fn open_gist(kms: &LocalDevKms, bank: &str, id: &str, stored: Option<&str>) -> Option<String> {
+    try_open_gist(kms, bank, id, stored).expect("the key store reads")
 }
 
 /// Seal `gist` for `bank`/`id` and hand back the storage text.

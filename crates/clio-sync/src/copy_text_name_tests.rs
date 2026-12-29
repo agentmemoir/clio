@@ -38,7 +38,7 @@ use clio_store::{
 
 /// A subject that is the text name of its own belief, with a record of its own
 /// that an erasure finds.
-fn text_name(store: &impl Store) -> Subject {
+pub(crate) fn text_name(store: &impl Store) -> Subject {
     let mut subject = Subject::seed(store);
     subject.id = format!("belief:{}", subject.marker);
     let named = item(
@@ -109,7 +109,7 @@ const TABLES: [CopyTable; 2] = [CopyTable::Journal, CopyTable::DeadLetter];
 /// Keep the belief change of `subject` in both tables with only the keyed owner, as
 /// an earlier version stored it. A
 /// change that no sync key seals leaves the whole journal row as its dead letter.
-fn owned_copies(
+pub(crate) fn owned_copies(
     store: &(impl Store + SyncStore),
     kms: &dyn DekProvider,
     subject: &Subject,

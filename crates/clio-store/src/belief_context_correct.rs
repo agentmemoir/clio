@@ -145,7 +145,7 @@ impl SqliteStore {
             let (subject_id, prior_cipher, prior_as_of, created_at) =
                 row.ok_or_else(|| crate::belief_tx::belief_not_found(belief_id))?;
             let held = Held {
-                text: open_belief_context(self.kms().as_ref(), belief_id, prior_cipher.as_deref()),
+                text: open_belief_context(self.kms().as_ref(), belief_id, prior_cipher.as_deref())?,
                 corrected: context_corrected_at(prior_as_of.as_deref(), &created_at),
             };
             // Hash-only prior/new stats: the prior sealed cipher never
@@ -262,7 +262,7 @@ impl PostgresStore {
             let (subject_id, prior_cipher, prior_as_of, created_at) =
                 row.ok_or_else(|| crate::belief_tx::belief_not_found(belief_id))?;
             let held = Held {
-                text: open_belief_context(self.kms().as_ref(), belief_id, prior_cipher.as_deref()),
+                text: open_belief_context(self.kms().as_ref(), belief_id, prior_cipher.as_deref())?,
                 corrected: context_corrected_at(prior_as_of.as_deref(), &created_at),
             };
             // Hash-only prior/new stats: the prior sealed cipher never

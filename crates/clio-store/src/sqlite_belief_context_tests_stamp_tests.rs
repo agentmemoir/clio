@@ -5,7 +5,7 @@
 //!
 //! This module is responsible for the SQLite belief change-stamp and effective-
 //! time regression tests: the monotonic `updated_at` change stamp across older
-//! appends and the store-derived `context_as_of` stamp lifecycle.
+//! appends and the `context_as_of` stamp of a creation and of a correction.
 //!
 //! ## Owns
 //! - `sqlite_belief_change_stamp_never_regresses_past_older_appends`
@@ -94,9 +94,9 @@ fn sqlite_belief_change_stamp_never_regresses_past_older_appends() {
     assert_eq!(feed[0].1.context.as_deref(), Some("corrected context"));
 }
 
-/// `context_as_of` is store-derived — set from `created_at` at create,
-/// moved to the correction stamp by an authorized correction, left NULL
-/// without a context, and never taken from a caller (sync apply cannot forge).
+/// `context_as_of` is `created_at` at create, unless a restore or sync states
+/// the time of a correction. An authorized correction moves it to its own stamp,
+/// and it stays NULL without a context.
 #[test]
 fn sqlite_belief_context_as_of_is_creation_or_correction() {
     let store = open_store();

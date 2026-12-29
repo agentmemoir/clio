@@ -59,7 +59,9 @@ fn reseal(store: &impl SyncStore, kms: &dyn DekProvider, subject: &Subject) -> S
         if row.client_encrypted {
             continue;
         }
-        let content = journal_content(&row, &[], Some(kms)).expect("this node sealed it");
+        let content = journal_content(&row, &[], Some(kms))
+            .expect("key store")
+            .expect("this node sealed it");
         let slot = content["subject_id"].as_str().unwrap_or("sync-journal");
         let id = &row.sync_mutation_id;
         let sealed = kms
@@ -113,7 +115,9 @@ fn holding(
                 .journal_list_since(bank, 0, 50)
                 .expect("journal")
                 .iter()
-                .filter_map(|row| journal_content(row, &[&paired_key()], Some(kms)))
+                .filter_map(|row| {
+                    journal_content(row, &[&paired_key()], Some(kms)).expect("key store")
+                })
                 .map(|payload| payload.to_string())
                 .collect(),
             CopyTable::DeadLetter => readable(store, kms, *table, bank),

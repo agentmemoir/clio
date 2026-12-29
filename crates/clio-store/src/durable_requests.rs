@@ -44,8 +44,9 @@ mod durable_requests_cas;
 /// clio-store holds the record without decoding it: the consumer serializes
 /// the request into `record` (and its scope into `scope`) in one canonical
 /// form, and the store persists and compares those values verbatim. `kind`,
-/// `state`, and `deadline` are normalized columns for query and restart use;
-/// every other field the consumer needs — per-path state with its saved
+/// `state`, and `deadline` are normalized columns for query and restart use.
+/// The two times are columns only, so `record` keeps the shape a released
+/// binary reads and writes back. Every other field the consumer needs — per-path state with its saved
 /// attempt and action ids, actions, peers, exception — lives inside `record`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DurableRequestRow {
@@ -59,8 +60,12 @@ pub struct DurableRequestRow {
     pub scope: String,
     /// The operator-supplied deadline, once recorded.
     pub deadline: Option<String>,
-    /// The canonical full-record serialization.
+    /// The canonical record serialization.
     pub record: String,
+    /// When the request was opened; absent for a request of an earlier release.
+    pub opened_at: Option<String>,
+    /// When the request reached its final outcome; absent until then.
+    pub finished_at: Option<String>,
 }
 
 /// Persistence contract for durable subject requests.
@@ -155,8 +160,8 @@ fn lost_row() -> AmError {
     )
 }
 
-const SQLITE_COLUMNS: &str =
-    "request_id, kind, state, scope, deadline, record FROM durable_requests";
+const SQLITE_COLUMNS: &str = "request_id, kind, state, scope, deadline, record, \
+     opened_at, finished_at FROM durable_requests";
 
 fn sqlite_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DurableRequestRow> {
     Ok(DurableRequestRow {
@@ -166,6 +171,8 @@ fn sqlite_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DurableRequestRow> {
         scope: row.get(3)?,
         deadline: row.get(4)?,
         record: row.get(5)?,
+        opened_at: row.get(6)?,
+        finished_at: row.get(7)?,
     })
 }
 
@@ -197,8 +204,8 @@ impl DurableRequestStore for SqliteStore {
                 .am("durable request begin")?;
             tx.execute(
                 "INSERT INTO durable_requests
-                    (request_id, kind, state, scope, deadline, record)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                    (request_id, kind, state, scope, deadline, record, opened_at, finished_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT (request_id) DO NOTHING",
                 rusqlite::params![
                     row.request_id,
@@ -206,7 +213,9 @@ impl DurableRequestStore for SqliteStore {
                     row.state,
                     row.scope,
                     row.deadline,
-                    row.record
+                    row.record,
+                    row.opened_at,
+                    row.finished_at
                 ],
             )
             .am("durable request insert")?;
@@ -217,13 +226,16 @@ impl DurableRequestStore for SqliteStore {
                 }
                 tx.execute(
                     "UPDATE durable_requests
-                     SET kind = ?1, state = ?2, deadline = ?3, record = ?4
-                     WHERE request_id = ?5",
+                     SET kind = ?1, state = ?2, deadline = ?3, record = ?4,
+                         opened_at = ?5, finished_at = ?6
+                     WHERE request_id = ?7",
                     rusqlite::params![
                         row.kind,
                         row.state,
                         row.deadline,
                         row.record,
+                        row.opened_at,
+                        row.finished_at,
                         row.request_id
                     ],
                 )
@@ -270,8 +282,8 @@ impl DurableRequestStore for PostgresStore {
             let mut tx = client.transaction().am("durable request begin")?;
             tx.execute(
                 "INSERT INTO durable_requests
-                    (request_id, kind, state, scope, deadline, record)
-                 VALUES ($1, $2, $3, $4, $5, $6)
+                    (request_id, kind, state, scope, deadline, record, opened_at, finished_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                  ON CONFLICT (request_id) DO NOTHING",
                 &[
                     &row.request_id,
@@ -280,12 +292,15 @@ impl DurableRequestStore for PostgresStore {
                     &row.scope,
                     &row.deadline,
                     &row.record,
+                    &row.opened_at,
+                    &row.finished_at,
                 ],
             )
             .am("durable request insert")?;
             let stored = tx
                 .query_opt(
-                    "SELECT request_id, kind, state, scope, deadline, record
+                    "SELECT request_id, kind, state, scope, deadline, record,
+                         opened_at, finished_at
                      FROM durable_requests WHERE request_id = $1",
                     &[&row.request_id],
                 )
@@ -299,13 +314,16 @@ impl DurableRequestStore for PostgresStore {
                 }
                 tx.execute(
                     "UPDATE durable_requests
-                     SET kind = $1, state = $2, deadline = $3, record = $4
-                     WHERE request_id = $5",
+                     SET kind = $1, state = $2, deadline = $3, record = $4,
+                         opened_at = $5, finished_at = $6
+                     WHERE request_id = $7",
                     &[
                         &row.kind,
                         &row.state,
                         &row.deadline,
                         &row.record,
+                        &row.opened_at,
+                        &row.finished_at,
                         &row.request_id,
                     ],
                 )
@@ -320,7 +338,8 @@ impl DurableRequestStore for PostgresStore {
             converge_pg(client)?;
             client
                 .query_opt(
-                    "SELECT request_id, kind, state, scope, deadline, record
+                    "SELECT request_id, kind, state, scope, deadline, record,
+                         opened_at, finished_at
                      FROM durable_requests WHERE request_id = $1",
                     &[&request_id],
                 )
@@ -335,7 +354,8 @@ impl DurableRequestStore for PostgresStore {
             converge_pg(client)?;
             let rows = client
                 .query(
-                    "SELECT request_id, kind, state, scope, deadline, record
+                    "SELECT request_id, kind, state, scope, deadline, record,
+                         opened_at, finished_at
                      FROM durable_requests ORDER BY request_id",
                     &[],
                 )
@@ -354,6 +374,8 @@ fn pg_row(row: &postgres::Row) -> Result<DurableRequestRow, AmError> {
         scope: required(row, 3, TABLE)?,
         deadline: row.get(4),
         record: required(row, 5, TABLE)?,
+        opened_at: row.get(6),
+        finished_at: row.get(7),
     })
 }
 

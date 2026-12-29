@@ -23,7 +23,7 @@
 //! Changes to the parse or the mode mapping should normally require changes
 //! here. Changes to a query's result shape should not require changes here.
 
-use super::{SslChoice, is_loopback, parse_connection};
+use super::{SslChoice, connect, is_loopback, parse_connection};
 
 #[test]
 fn parses_a_postgres_url_with_its_ssl_mode() {
@@ -94,9 +94,9 @@ fn refuses_the_schemes_this_store_does_not_support() {
 }
 
 #[test]
-fn a_malformed_url_is_refused_with_the_driver_message() {
-    // Read by the driver's own parser, so the message is the driver's: these are
-    // values it rejects, not ones this code inspects.
+fn a_malformed_url_is_refused_before_any_connection() {
+    // Read by the driver's own parser: these are values it rejects, not ones
+    // this code inspects.
     for bad in [
         "postgres://u:p@localhost:notaport/c",
         "postgres://u:p@localhost:99999/c",
@@ -114,6 +114,48 @@ fn a_malformed_url_is_refused_with_the_driver_message() {
     let err =
         parse_connection("postgres://u:p@localhost/c?sslmode=maybe").expect_err("unknown mode");
     assert!(err.contains("sslmode must be"), "{err}");
+}
+
+/// What `connect` says when it fails.
+fn connect_error(url: &str) -> String {
+    match connect(url) {
+        Ok(_) => panic!("the connection must fail"),
+        Err(err) => err.to_string(),
+    }
+}
+
+#[test]
+fn a_refusal_repeats_no_part_of_a_hidden_password() {
+    for url in [
+        // `&` splits a query password; the driver names the rest as an option.
+        "postgres://u@localhost/c?password=Zq7&Xv9kfrag=1",
+        // The driver reads this one as `key=value` text and quotes a whole key.
+        "Postgres://u:Xv9kfrag@localhost/c?application_name=a",
+        // The store's own mode reader quotes the value it refuses.
+        "postgres://u@localhost/c?password=Zq7&sslmode=Xv9kfrag&more=1",
+    ] {
+        for text in [
+            parse_connection(url).expect_err("refused"),
+            connect_error(url),
+        ] {
+            assert!(!text.contains("Xv9k"), "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_connect_error_for_a_hidden_address_gives_only_the_kind() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a closed port");
+    let port = listener.local_addr().expect("addr").port();
+    drop(listener);
+    // An `@` in the query is enough for the address to be shown as `***`.
+    let text = connect_error(&format!(
+        "postgres://u:p@127.0.0.1:{port}/c?application_name=a@b&connect_timeout=2"
+    ));
+    assert!(
+        text.starts_with("internal: postgres connect: error connecting to server (details hidden"),
+        "{text}"
+    );
 }
 
 #[test]

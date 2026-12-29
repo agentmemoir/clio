@@ -70,8 +70,8 @@ const LOCAL_EVENT_COLUMNS: [&str; 8] = [
 ];
 
 /// The `durable_requests` column set, in DDL order.
-const DURABLE_REQUEST_COLUMNS: [&str; 6] =
-    ["request_id", "kind", "state", "scope", "deadline", "record"];
+const DURABLE_REQUEST_COLUMNS: &str =
+    "request_id kind state scope deadline record opened_at finished_at";
 
 /// The `copy_inventory` column set, in DDL order.
 const COPY_INVENTORY_COLUMNS: [&str; 8] = [
@@ -419,8 +419,8 @@ fn the_durable_requests_slot_holds_the_request_columns() {
     let store = SqliteStore::open(&scratch.0.join("store.db"), local_kms())
         .expect("open a fresh sqlite store");
     assert_eq!(
-        sqlite_columns(&store, "durable_requests"),
-        DURABLE_REQUEST_COLUMNS.map(str::to_owned).to_vec(),
+        sqlite_columns(&store, "durable_requests").join(" "),
+        DURABLE_REQUEST_COLUMNS,
         "durable_requests column set changed"
     );
 }
@@ -438,8 +438,8 @@ fn postgres_durable_requests_slot_holds_the_request_columns() {
     let store = PostgresStore::open(&url_for_database(&db.name), local_kms())
         .expect("open a fresh postgres store");
     assert_eq!(
-        postgres_columns(&store, "durable_requests"),
-        DURABLE_REQUEST_COLUMNS.map(str::to_owned).to_vec(),
+        postgres_columns(&store, "durable_requests").join(" "),
+        DURABLE_REQUEST_COLUMNS,
         "durable_requests column set changed"
     );
 }

@@ -202,17 +202,17 @@ pub(crate) fn put_stable_entry_tx(
                 id, bank_id, attr_key, value_cipher, context_cipher, confidence,
                 source, source_ref, admission_score, valid_from, valid_until,
                 tx_from, tx_until, created_at, updated_at
-             ) VALUES ($1, $2, $3, $4, $5, $6::float8, $7, $8, $9::float8, $10, NULL, $11, NULL, $11, $11)",
+             ) VALUES ($1, $2, $3, $4, $5, $6::text::numeric, $7, $8, $9::text::numeric, $10, NULL, $11, NULL, $11, $11)",
             &[
                 &id,
                 &entry.bank_id,
                 &entry.key,
                 &cipher,
                 &context_cipher,
-                &entry.confidence,
+                &entry.confidence.map(|v| v.to_string()),
                 &entry.source,
                 &entry.source_ref,
-                &entry.admission_score,
+                &entry.admission_score.to_string(),
                 &entry.as_of,
                 &ts,
             ],
@@ -245,7 +245,7 @@ pub(crate) fn put_preference_state_postgres_tx(
         "INSERT INTO persona_preferences (
             id, bank_id, attr_key, value, trend, confidence, source, source_ref,
             admission_score, as_of, context_cipher, context_as_of, created_at, updated_at
-         ) VALUES ($1, $2, $3, $4::float8, $5::float8, $6::float8, $7, $8, $9::float8, $10, $11, $12, $13, $13)
+         ) VALUES ($1, $2, $3, $4::text::numeric, $5::text::numeric, $6::text::numeric, $7, $8, $9::text::numeric, $10, $11, $12, $13, $13)
          ON CONFLICT (bank_id, attr_key) DO UPDATE SET
            value = EXCLUDED.value,
            trend = EXCLUDED.trend,
@@ -262,12 +262,12 @@ pub(crate) fn put_preference_state_postgres_tx(
             &id,
             &pref.bank_id,
             &pref.key,
-            &pref.value,
-            &pref.trend,
-            &pref.confidence,
+            &pref.value.to_string(),
+            &pref.trend.to_string(),
+            &pref.confidence.map(|v| v.to_string()),
             &pref.source,
             &pref.source_ref,
-            &pref.admission_score,
+            &pref.admission_score.to_string(),
             &pref.as_of,
             &context_cipher,
             &context_as_of,
@@ -306,13 +306,15 @@ pub(crate) fn put_stable_entry_tx_audited(
     let prior_row = prior_open_stable_context(tx, &entry.bank_id, &entry.key)?;
     let prior_context = prior_row
         .as_ref()
-        .and_then(|(cipher, prior_id, prior_as_of)| {
+        .map(|(cipher, prior_id, prior_as_of)| {
             open_persona_context(
                 kms,
                 &stable_row_id(&entry.bank_id, &entry.key, prior_as_of, prior_id),
                 Some(cipher),
             )
-        });
+        })
+        .transpose()?
+        .flatten();
     let context_cipher = match context_cipher {
         Some(_) => context_cipher.map(str::to_owned),
         None => prior_context
@@ -388,7 +390,7 @@ pub(crate) fn put_preference_state_tx_audited(
         kms,
         &preference_row_id(&pref.bank_id, &pref.key),
         prior_cipher.as_deref(),
-    );
+    )?;
     put_preference_state_postgres_tx(tx, pref, context_cipher)?;
     let supplied = pref.context.is_some();
     let detail = persona_audit_detail(

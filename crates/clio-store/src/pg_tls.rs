@@ -36,6 +36,7 @@
 //! site — including the test helpers — goes through [`connect`].
 
 use crate::pg_url::driver_mode;
+use clio_config::address_display::{HIDDEN, shown_database_address};
 use clio_types::{AmError, ErrorCode, is_loopback_host, url_scheme};
 use postgres::config::Host;
 use postgres::{Client, Config, NoTls};
@@ -266,7 +267,7 @@ pub(crate) fn config_is_local(config: &Config) -> bool {
 ///
 /// # Errors
 /// The scheme is not `postgres` or `postgresql`, or the driver rejects the
-/// string. A rejection from the driver is passed through with its own message.
+/// string. The driver's reason is printed as [`describe_for`] allows.
 pub fn parse_connection(url: &str) -> Result<Connection, String> {
     let scheme = url_scheme(url).ok_or_else(|| {
         // The value is not echoed: with no scheme there is no address shape to
@@ -282,7 +283,7 @@ pub fn parse_connection(url: &str) -> Result<Connection, String> {
     }
     let spec = crate::pg_url::spec(url)?;
     let config = Config::from_str(&spec.driver_url)
-        .map_err(|e| format!("database url is not usable: {}", describe(&e)))?;
+        .map_err(|e| format!("database url is not usable: {}", describe_for(url, &e)))?;
     Ok(Connection::from_config(&config, spec.ssl))
 }
 
@@ -342,8 +343,10 @@ pub(crate) fn open(url: &str) -> Result<Client, Failure> {
     // configuration rather than appended to the string, so a `?`, `&`, or `://`
     // in a password cannot move it into the wrong field.
     let spec = crate::pg_url::spec(url).map_err(Failure::settled)?;
-    let mut config = Config::from_str(&spec.driver_url)
-        .map_err(|e| Failure::settled(format!("postgres url is not usable: {}", describe(&e))))?;
+    let mut config = Config::from_str(&spec.driver_url).map_err(|e| {
+        let reason = describe_for(url, &e);
+        Failure::settled(format!("postgres url is not usable: {reason}"))
+    })?;
     config.ssl_mode(driver_mode(spec.ssl));
     crate::pg_tls_warning::warn_encrypt_no_verify(url);
     let attempt = match spec.ssl {
@@ -354,7 +357,7 @@ pub(crate) fn open(url: &str) -> Result<Client, Failure> {
         SslChoice::EncryptNoVerify => config.connect(crate::tls_trust::unverified_connector()?),
     };
     attempt.map_err(|e| Failure {
-        message: format!("postgres connect: {}", describe(&e)),
+        message: format!("postgres connect: {}", describe_for(url, &e)),
         retryable: is_retryable(&e),
     })
 }
@@ -368,6 +371,33 @@ pub(crate) fn open(url: &str) -> Result<Client, Failure> {
 /// not of the moment.
 fn is_retryable(err: &postgres::Error) -> bool {
     err.as_db_error().is_none() && !CLIENT_REFUSALS.contains(&err.to_string().as_str())
+}
+
+/// Whether a reason read out of `url` must stay unprinted, because it can quote
+/// part of a password.
+///
+/// True for an address shown as `***`, and for a `://` string the driver reads
+/// as `key=value` text (a capital scheme), where it quotes a whole key,
+/// credentials included.
+pub(crate) fn reason_is_hidden(url: &str) -> bool {
+    let text = url.trim_ascii_start();
+    let driver_reads_a_url = text.starts_with("postgres://") || text.starts_with("postgresql://");
+    shown_database_address(url) == HIDDEN || (!driver_reads_a_url && url.contains("://"))
+}
+
+/// [`describe`] for an error met while opening `url`.
+///
+/// When [`reason_is_hidden`], only the driver's fixed name for the kind of
+/// error and the server's SQLSTATE code are kept.
+fn describe_for(url: &str, err: &postgres::Error) -> String {
+    if !reason_is_hidden(url) {
+        return describe(err);
+    }
+    let code = err
+        .code()
+        .map(|code| format!(" SQLSTATE {}", code.code()))
+        .unwrap_or_default();
+    format!("{err}{code} (details hidden with the address; percent-encode a password's symbols)")
 }
 
 /// A driver error as text an operator can act on.

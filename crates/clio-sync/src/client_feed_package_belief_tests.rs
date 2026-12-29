@@ -25,7 +25,7 @@ use clio_types::{ConfidenceEntry, SourceType};
 
 #[test]
 fn a_belief_that_changed_without_a_new_stamp_has_a_new_identity() {
-    let config = sealed_cfg("belief-identity");
+    let config = sealed_cfg(&crate::credential_fixtures::secret("belief-identity"));
     let first = belief("b-1");
     let mut second = first.clone();
     let older = ConfidenceEntry::new("2025-12-01", 0.3, "ev", SourceType::UserStated);
@@ -47,7 +47,9 @@ fn a_belief_that_changed_without_a_new_stamp_has_a_new_identity() {
 /// second record for a repeat of the first never sees the other text.
 #[test]
 fn two_contexts_under_one_stamp_have_two_identities() {
-    let config = sealed_cfg("belief-context-identity");
+    let config = sealed_cfg(&crate::credential_fixtures::secret(
+        "belief-context-identity",
+    ));
     let id = |context: &str| {
         let mut belief = belief("b-1");
         belief.context = Some(context.into());
@@ -62,7 +64,9 @@ fn two_contexts_under_one_stamp_have_two_identities() {
 /// correction, and a peer takes no correction that is later than its record.
 #[test]
 fn a_record_is_never_stamped_before_its_correction() {
-    let config = sealed_cfg("belief-correction-stamp");
+    let config = sealed_cfg(&crate::credential_fixtures::secret(
+        "belief-correction-stamp",
+    ));
     let corrected = "2026-03-01T22:00:00Z";
     let mut belief = belief("b-1");
     belief.context = Some("corrected".into());
