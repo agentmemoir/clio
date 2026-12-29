@@ -31,8 +31,8 @@ use crate::schema_defs::{
     ALLOW_UNKNOWN_SUBJECT, DOMAINS, TIME_AXES, ToolDef, arr, b, context_prop, en, num, s,
 };
 use crate::schema_read_props::{
-    entity_summary_prop, fidelity_prop, include_entities_prop, include_exact_prop, min_scores_prop,
-    provenance_floor_prop,
+    entity_summary_prop, fidelity_prop, include_entities_prop, include_exact_prop,
+    inspect_filter_prop, list_page_props, min_scores_prop, provenance_floor_prop,
 };
 use serde_json::{Value, json};
 /// Schema-published read tools (bound on the shared dispatcher by `read_tools`).
@@ -244,6 +244,18 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
             ],
         ),
         read(
+            "task_list",
+            "Clio lists the latest version of every task in the bank, newest first.",
+            &[],
+            list_page_props(),
+        ),
+        read(
+            "failure_list",
+            "Clio lists every failure in the bank, newest first.",
+            &[],
+            list_page_props(),
+        ),
+        read(
             "failures_for_task",
             "Clio lists prior failures for the same or similar task.",
             &["task_id_or_query"],
@@ -338,25 +350,7 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
             "Clio lists items with epistemic_kind, scores, validity windows, and optional source context for authorized readers (never payloads/DEKs).",
             &[],
             vec![
-                (
-                    "filter",
-                    json!({
-                        "type": "object",
-                        "description": "Optional structured item filter (all fields optional).",
-                        "properties": {
-                            "category": s("Semantic category filter."),
-                            "epistemic_kind": en("Fact or belief.", &["fact", "belief"]),
-                            "validity": en(
-                                "Validity-state filter.",
-                                &["all", "active", "invalidated", "discarded"],
-                            ),
-                            "time_start": s("Inclusive lower bound on created_at."),
-                            "time_end": s("Inclusive upper bound on created_at."),
-                            "include_discarded": b("Include operationally discarded items.")
-                        },
-                        "additionalProperties": false
-                    }),
-                ),
+                ("filter", inspect_filter_prop()),
                 ("limit", num("Optional page size (default 50, max 200).")),
                 ("offset", num("Optional page offset.")),
                 (

@@ -101,6 +101,7 @@
 - [sync status](sync-status.md)
 - [task get](task-get.md)
 - [task history](task-history.md)
+- [task list](task-list.md)
 - [task upsert](task-upsert.md)
 - [triple add](triple-add.md)
 - [triple end](triple-end.md)

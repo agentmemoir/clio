@@ -11,12 +11,14 @@
 //! write, but they are classified under their read head like every other record.
 //!
 //! ## Owns
-//! - The eight `CommandSpec` records and `TASK_HISTORY`, the tranche that
-//!   lists them in head-group order
+//! - The `CommandSpec` records and `TASK_HISTORY`, the tranche that lists
+//!   the nine task and history records in head-group order
 //! - The positionals, examples, and the description, value kind, and default
 //!   of each documented flag
 //!
 //! ## Does not own
+//! - The `task list` and `failure list` records (see
+//!   `cli_command_registry_history_lists`)
 //! - The record model or its rendering (see `cli_command_spec`)
 //! - The registry lookups and the global order of the rendered surfaces (see
 //!   `cli_command_registry` and `cli_command_bindings`)
@@ -30,6 +32,7 @@
 //! Keep this module focused on the task, failure, memtree, and history records.
 
 use crate::cli_command_registry::{GLOBAL_BANK, GLOBAL_OUTPUT};
+use crate::cli_command_registry_history_lists::{FAILURE_LIST, TASK_LIST};
 use crate::cli_command_spec::{CommandSpec, Example, Flag, Positional, Section};
 
 /// The required `TASK_ID` positional of `task get`, `task history`,
@@ -38,13 +41,6 @@ const TASK_ID: Positional = Positional {
     label: "TASK_ID",
     required: true,
     description: "The task record the command reads or writes: `task upsert` writes it and the others read or file against it.",
-};
-
-/// The required `TASK_ID` positional of `failure list`.
-const FAILURE_LIST_TASK_ID: Positional = Positional {
-    label: "TASK_ID",
-    required: true,
-    description: "The task whose failures are listed; when that id has no recorded failures, `failures_for_task` also lists failures of tasks with a similar definition.",
 };
 
 /// The required `NODE_ID` positional of `memtree get`.
@@ -119,7 +115,7 @@ const LESSON: Flag = Flag {
 
 /// The declared globals these commands accept without printing: `--bank` is
 /// documented on each usage line, so it is left out here.
-const UNPRINTED_GLOBALS: &[&str] = &["db", "backend", "actor", "no-input", "yes"];
+pub(crate) const UNPRINTED_GLOBALS: &[&str] = &["db", "backend", "actor", "no-input", "yes"];
 
 /// `clio task get`: one task and its current state, over the `task_get` tool.
 pub(crate) const TASK_GET: CommandSpec = CommandSpec {
@@ -218,38 +214,6 @@ pub(crate) const TASK_UPSERT: CommandSpec = CommandSpec {
     ],
     tool: Some("task_upsert"),
     section: Section::Write,
-};
-
-/// `clio failure list`: failures recorded against one task, over the
-/// `failures_for_task` tool.
-pub(crate) const FAILURE_LIST: CommandSpec = CommandSpec {
-    name: "failure list",
-    aliases: &[],
-    summary: "failures recorded against one task",
-    notes: &[],
-    positionals: &[FAILURE_LIST_TASK_ID],
-    documented: &[
-        Flag {
-            default: Some("20"),
-            ..Flag::uint(
-                "limit",
-                "N",
-                "Caps the failures returned; defaults to 20 when omitted; a limit above 200 is lowered to 200.",
-            )
-        },
-        GLOBAL_BANK,
-        GLOBAL_OUTPUT,
-    ],
-    accepted_extra: UNPRINTED_GLOBALS,
-    flag_aliases: &[],
-    usage_override: None,
-    usage_alternates: &[],
-    examples: &[
-        Example::new("clio failure list t-1 --limit 10 --db ./memory.db", None),
-        Example::new("clio failure list t-1 --limit 5 -o json", None),
-    ],
-    tool: Some("failures_for_task"),
-    section: Section::Read,
 };
 
 /// `clio failure record`: one attempt, its failure, and the lesson, over the
@@ -418,11 +382,12 @@ pub(crate) const HISTORY_TEMPORAL: CommandSpec = CommandSpec {
     section: Section::Read,
 };
 
-/// The eight records, in head-group order: `task`, `failure`, `memtree`, then
+/// The nine records, in head-group order: `task`, `failure`, `memtree`, then
 /// `history`.
 pub(crate) static TASK_HISTORY: &[CommandSpec] = &[
     TASK_GET,
     TASK_HISTORY_RECORD,
+    TASK_LIST,
     TASK_UPSERT,
     FAILURE_LIST,
     FAILURE_RECORD,

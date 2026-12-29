@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - Filter validation, placeholder numbering, and predicate ordering
+//! - The select-list expression that names a row's task
 //!
 //! ## Does not own
 //! - Row mapping or `LIMIT`/`OFFSET` binding (each backend binds those itself)
@@ -21,6 +22,14 @@
 
 use crate::model::{InspectValidity, ItemInspectFilter};
 use clio_types::{AmError, ErrorCode};
+
+/// The task a task or failure item records, for a select list over `items`.
+pub(crate) const TASK_ID_COLUMN: &str = "CASE items.episodic_type
+    WHEN 'task' THEN (SELECT r.task_id FROM task_records r
+        WHERE r.bank_id = items.bank_id AND r.item_id = items.id LIMIT 1)
+    WHEN 'failure' THEN (SELECT r.task_id FROM failure_records r
+        WHERE r.bank_id = items.bank_id AND r.item_id = items.id LIMIT 1)
+    END";
 
 /// A compiled `WHERE` fragment plus the string parameters it references.
 pub(crate) struct CompiledInspect {
@@ -75,17 +84,19 @@ pub(crate) fn compile_inspect(
         "bank_id = {}",
         bind(&mut params, filter.bank_id.clone())
     ));
-    if let Some(category) = &filter.category {
-        clauses.push(format!(
-            "category = {}",
-            bind(&mut params, category.clone())
-        ));
-    }
-    if let Some(kind) = &filter.epistemic_kind {
-        clauses.push(format!(
-            "epistemic_kind = {}",
-            bind(&mut params, kind.clone())
-        ));
+    let equals = [
+        ("category", filter.category.clone()),
+        (
+            "episodic_type",
+            filter.episodic_type.map(|kind| kind.as_str().to_owned()),
+        ),
+        ("subject_id", filter.subject_id.clone()),
+        ("epistemic_kind", filter.epistemic_kind.clone()),
+    ];
+    for (column, value) in equals {
+        if let Some(value) = value {
+            clauses.push(format!("{column} = {}", bind(&mut params, value)));
+        }
     }
     if let Some(source) = filter.source_type {
         match source.as_str() {

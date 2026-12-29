@@ -138,12 +138,12 @@ fn inspect_matches_the_registered_usage_and_parser() {
     let spec = record("inspect");
     assert_eq!(
         spec.full_usage(),
-        "usage: clio inspect [--filter JSON] [--category C] [--epistemic-kind K] [--validity V] [--time-start TS] [--time-end TS] [--limit N] [--offset N] [--include-discarded] [--bank BANK] [--output json|text]",
+        "usage: clio inspect [--filter JSON] [--category C] [--epistemic-kind K] [--episodic-type T] [--subject-id ID] [--validity V] [--time-start TS] [--time-end TS] [--limit N] [--offset N] [--include-discarded] [--bank BANK] [--output json|text]",
         "inspect full usage"
     );
     assert_eq!(
         spec.usage_line(),
-        "clio inspect [--filter JSON] [--category C] [--epistemic-kind K] [--validity V] [--time-start TS] [--time-end TS] [--limit N] [--offset N] [--include-discarded] [--bank BANK] [--output json|text]",
+        "clio inspect [--filter JSON] [--category C] [--epistemic-kind K] [--episodic-type T] [--subject-id ID] [--validity V] [--time-start TS] [--time-end TS] [--limit N] [--offset N] [--include-discarded] [--bank BANK] [--output json|text]",
         "inspect usage line"
     );
     assert_eq!(
@@ -157,6 +157,8 @@ fn inspect_matches_the_registered_usage_and_parser() {
             "filter",
             "category",
             "epistemic-kind",
+            "episodic-type",
+            "subject-id",
             "validity",
             "time-start",
             "time-end",
@@ -288,6 +290,9 @@ fn the_core_reads_flag_kinds_match_their_consumers() {
             let Some(value) = flag.value else { continue };
             let expected = match (spec.name, flag.long) {
                 ("recall", "time-axis") => ValueKind::Enum(&["valid", "transaction"]),
+                ("inspect", "episodic-type") => {
+                    ValueKind::Enum(&["triple", "gist", "task", "failure", "temporal"])
+                }
                 ("inspect", "validity") => {
                     ValueKind::Enum(&["all", "active", "invalidated", "discarded"])
                 }

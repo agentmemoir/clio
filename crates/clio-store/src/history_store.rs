@@ -91,6 +91,18 @@ pub trait HistoryStore: Send + Sync {
         limit: usize,
     ) -> Result<Vec<TaskRecord>, AmError>;
 
+    /// One page of the bank's tasks (the latest version of each), newest
+    /// first, with the number of tasks in the bank.
+    ///
+    /// # Errors
+    /// Crypto or storage failures.
+    fn page_tasks(
+        &self,
+        bank_id: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<(Vec<TaskRecord>, usize), AmError>;
+
     /// Atomically insert a carrier `failure` item and one failure record.
     ///
     /// # Errors
@@ -145,6 +157,18 @@ pub trait HistoryStore: Send + Sync {
         subject_id: &str,
         limit: usize,
     ) -> Result<Vec<FailureRecord>, AmError>;
+
+    /// One page of the bank's failures, newest first, with the number of
+    /// failures in the bank.
+    ///
+    /// # Errors
+    /// Crypto or storage failures.
+    fn page_failures(
+        &self,
+        bank_id: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<(Vec<FailureRecord>, usize), AmError>;
 
     /// Every version of a `(subject, predicate)` triple, oldest transaction
     /// time first, capped by `limit` (includes closed/superseded edges).

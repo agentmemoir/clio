@@ -270,16 +270,8 @@ fn stored_stamps(id: &str, timestamp: &str) -> (String, String) {
     let rows = s
         .store
         .inspect_items(&clio_store::ItemInspectFilter {
-            bank_id: "bank-a".to_owned(),
-            category: None,
-            epistemic_kind: None,
-            source_type: None,
-            validity: clio_store::InspectValidity::All,
-            time_start: None,
-            time_end: None,
-            include_discarded: false,
             limit: 10,
-            offset: 0,
+            ..clio_store::ItemInspectFilter::new("bank-a")
         })
         .expect("inspect");
     let row = rows

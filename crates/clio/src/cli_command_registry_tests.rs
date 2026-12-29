@@ -364,7 +364,7 @@ const PAGE_LIMIT_COMMANDS: &[(&str, &str)] = &[
     ("hygiene audit", "50"),
     ("hygiene log", "50"),
     ("task history", "20"),
-    ("failure list", "20"),
+    ("task list", "50"),
     ("memtree query", "100"),
     ("triple query", "50"),
 ];
@@ -394,4 +394,21 @@ fn every_page_limit_help_names_the_default_and_the_ceiling() {
             flag.description
         );
     }
+}
+
+/// `failure list` defaults differ with and without a `TASK_ID`, so its help names
+/// both and carries no `[default: N]` suffix.
+#[test]
+fn the_failure_list_limit_help_names_both_defaults() {
+    let spec = find("failure list").expect("a record");
+    let flag = spec.documented.iter().find(|flag| flag.long == "limit");
+    let flag = flag.expect("failure list documents --limit");
+    assert_eq!(flag.default, None);
+    assert!(
+        flag.description
+            .contains("20 with a TASK_ID and 50 without"),
+        "{}",
+        flag.description
+    );
+    assert!(flag.description.contains("lowered to 200"));
 }

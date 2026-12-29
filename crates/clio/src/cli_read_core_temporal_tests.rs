@@ -394,6 +394,8 @@ fn core_group_specs_match_the_registered_records() {
                 "filter",
                 "category",
                 "epistemic-kind",
+                "episodic-type",
+                "subject-id",
                 "validity",
                 "time-start",
                 "time-end",
