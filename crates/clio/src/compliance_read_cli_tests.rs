@@ -26,6 +26,7 @@ use crate::cli_read::CliIo;
 use crate::cli_read_test_support::{
     call, erase_journal_serial, json_of, state, tokens, unique_subject,
 };
+use crate::cli_write_test_support::run_write_state;
 use crate::compliance_request_cli::run_with_state;
 use clio_mcp::runtime::{McpOpenOptions, McpState};
 use clio_store::{ScopedSchema, lock_pg_test};
@@ -75,6 +76,23 @@ fn json(state: &Arc<McpState>, args: &[&str]) -> Value {
     json_of(&ok(state, &[args, &["-o", "json"]].concat()))
 }
 
+fn remember_without_a_subject(state: &Arc<McpState>) {
+    let (code, out, err) = run_write_state(
+        "remember",
+        &[
+            "no subject here",
+            "--category",
+            "tool_config",
+            "--bank",
+            BANK,
+        ],
+        state,
+        false,
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
+    assert_eq!(json_of(&out)["pass"], json!(true), "{out}");
+}
+
 fn lists_report_the_bank(state: &Arc<McpState>) {
     let subject = unique_subject("cli-list");
     let stored = call(
@@ -103,7 +121,11 @@ fn lists_report_the_bank(state: &Arc<McpState>) {
         );
     }
 
+    remember_without_a_subject(state);
+
+    // The memory without a subject is not listed; the explicit subject is.
     let subjects = json(state, &["subject-list"]);
+    assert_eq!(subjects["total"], json!(1), "{subjects}");
     assert_eq!(
         subjects["subjects"],
         json!([{"subject_id": subject, "item_count": 1}])

@@ -42,6 +42,8 @@ pub trait SubjectItemStore: Send + Sync {
     /// One page of the subjects with items in `bank_id`, in byte order of the
     /// subject id, and the number of subjects before paging. The rows an erasure
     /// leaves behind name their subject and hold nothing, so they do not count.
+    /// An item stored without a subject sits under its own id; that id is not
+    /// listed, and neither are the later revisions under it.
     ///
     /// # Errors
     /// Storage failures.
@@ -53,9 +55,15 @@ pub trait SubjectItemStore: Send + Sync {
     ) -> Result<(Vec<SubjectItemCount>, usize), AmError>;
 }
 
-/// The items of a bank (`$1`) that hold something of a subject.
+/// The items of a bank (`$1`) that hold something of a subject. An item stored
+/// without a subject sits under its own id, and its later revisions keep that
+/// id, so an id that names such an item of the bank is no subject.
 fn held() -> String {
-    format!("FROM items WHERE bank_id = $1 AND subject_id IS NOT NULL AND NOT {SUBJECT_ERASED}")
+    format!(
+        "FROM items WHERE bank_id = $1 AND subject_id IS NOT NULL AND NOT {SUBJECT_ERASED}
+         AND NOT EXISTS (SELECT 1 FROM items own WHERE own.id = items.subject_id
+             AND own.bank_id = items.bank_id AND own.subject_id = own.id)"
+    )
 }
 
 /// A page bound as SQL takes it; no store holds more rows than `i64::MAX`.

@@ -109,7 +109,7 @@ clio compliance subject-banks --subject-id s1 --actor harness
 
 - `request-list` returns every stored request of the bank, by request id. A request whose stored row is damaged is left out of the rows and of `total`.
 - `erasure-list` returns past erasures, newest first, from the content-free erasure records: the hash of the subject id, the legal basis, the reason code, the time, the number of items, and their categories. It names no item and no plain subject id.
-- `subject-list` returns the data subjects that hold items in the bank, with the number of items of each. An erased subject is not listed.
+- `subject-list` returns the data subjects that hold items in the bank, with the number of items of each. An erased subject is not listed. A memory stored without a subject sits under its own item id, and that id is not listed either.
 - `subject-banks` returns the banks that hold one data subject. Over MCP it covers only the banks of the caller's credential, and it does not say that another bank exists.
 
 Each list takes `--limit` (50 when omitted, 200 at most) and `--offset`, and reports `total`, the number of rows before paging.
