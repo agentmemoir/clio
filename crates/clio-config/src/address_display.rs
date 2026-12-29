@@ -25,7 +25,7 @@
 use std::str::FromStr;
 
 /// What is shown for an address, or a part of one, that must not be printed.
-pub(crate) const HIDDEN: &str = "***";
+pub const HIDDEN: &str = "***";
 
 /// `address` as it may be printed.
 ///
