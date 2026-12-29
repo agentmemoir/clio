@@ -27,11 +27,13 @@
 //!
 //! Journal/conflict/dead-letter column lists are shared by both backends.
 
+pub use crate::sync_store_rows::dead_letter_page::{DeadLetterPageStore, OpenDeadLetter};
 pub(crate) use crate::sync_store_rows::{CONFLICT_COLS, DLQ_COLS, JOURNAL_COLS};
 pub use crate::sync_store_rows::{
     DeadLetterStatus, JournalAppendOutcome, SyncConflictRow, SyncDeadLetterRow, SyncFeedRow,
     SyncJournalRow,
 };
+use crate::{CopyOwnerStore, PairSlotStore, SendQueueStore};
 
 use clio_types::{
     AmError, BeliefObject, ConfidenceEntry, FailureRecord, MemoryItem, PersonaPreference,
@@ -40,7 +42,7 @@ use clio_types::{
 
 /// Sync persistence contract: journal, cursors, conflicts, dead letters, feed.
 pub trait SyncStore:
-    crate::CopyOwnerStore + crate::PairSlotStore + crate::SendQueueStore + Send + Sync
+    CopyOwnerStore + DeadLetterPageStore + PairSlotStore + SendQueueStore + Send + Sync
 {
     /// Append one mutation to the bank journal inside a single transaction
     /// (seq = max(seq) + 1). Idempotent on `sync_mutation_id`: re-append is a
