@@ -247,7 +247,20 @@ impl<S: Records> Device<S> {
     /// Write one open edge of the fact `subject` that begins at `start` and is
     /// recorded at `recorded`, replacing the edge that is open.
     pub(crate) fn record_triple(&self, id: &str, subject: &str, start: &str, recorded: &str) {
-        let (item, triple) = edge_of(id, subject, start, recorded, recorded);
+        self.record_triple_of("s1", id, subject, start, recorded);
+    }
+
+    /// [`Self::record_triple`] with a carrier item of the data subject `owner`.
+    pub(crate) fn record_triple_of(
+        &self,
+        owner: &str,
+        id: &str,
+        subject: &str,
+        start: &str,
+        recorded: &str,
+    ) {
+        let (mut item, triple) = edge_of(id, subject, start, recorded, recorded);
+        item.subject_id = owner.into();
         self.add_triple(&item, &triple, true);
     }
 

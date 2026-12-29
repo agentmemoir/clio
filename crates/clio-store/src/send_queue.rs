@@ -10,7 +10,7 @@
 //! ## Owns
 //! - [`SendQueueStore`] and its row models
 //! - The `triples.peer_close` column: the peer's close that ended an edge, which the
-//!   edge's copy travels as
+//!   edge's own close names
 //! - What each feed kind selects past a position (`FeedKind`), written once for
 //!   both backends
 //!
@@ -97,7 +97,8 @@ pub trait SendQueueStore {
     /// Storage failures.
     fn send_queue_count(&self, bank_id: &str) -> Result<i64, AmError>;
 
-    /// The peer's close that ended a triple edge, or `None` for any other edge.
+    /// The first close behind the peer's close that ended a triple edge, or `None` for
+    /// any other edge.
     ///
     /// # Errors
     /// Storage failures, or a stored value that cannot be read.

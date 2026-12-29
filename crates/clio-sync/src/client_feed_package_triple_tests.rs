@@ -7,7 +7,8 @@
 //! packaged triple edge sends.
 //!
 //! ## Owns
-//! - The close of an edge a peer's close ended: sent again as that close
+//! - The close of an edge a peer's close ended: an identity of its own, and the first
+//!   close it names
 //!
 //! ## Does not own
 //! - The pushes and pulls that carry it (`apply_edges_echo_tests`)
@@ -19,17 +20,17 @@
 //! Changes to how a triple close is named on the wire should normally require
 //! changes here.
 //!
-//! Keep this module focused on the identity of a packaged close.
+//! Keep this module focused on what a packaged close names.
 
 use super::triple_mutation;
+use crate::protocol::{OP_INVALIDATE, SyncMutation};
 use clio_store::SyncStore as _;
-use clio_types::{PeerClose, TimeAxis, TripleQuery};
+use clio_types::{CloseOrigin, PeerClose, TimeAxis, TripleQuery};
 use serde_json::json;
 
-/// A node that holds the close a peer sent drops the copy by its identity, so the
-/// copy keeps that close's id, edge and times.
-#[test]
-fn an_edge_a_peer_ended_sends_that_close_again() {
+/// What a node sends for an edge that a peer's close ended; the close is itself a copy
+/// of `copy_of`.
+fn sent_after_a_peers_close(copy_of: Option<&CloseOrigin>) -> SyncMutation {
     let (store, _kms) = crate::apply_fixtures::fixture();
     let subject = crate::copy_owner_fixtures::Subject::seed(store.as_ref());
     let mut config = crate::client_feed_package_fixtures::plain_cfg();
@@ -49,20 +50,46 @@ fn an_edge_a_peer_ended_sends_that_close_again() {
         edge: "peer-edge",
         at: "2026-01-03T00:00:00Z",
         stated: Some("2026-01-02T00:00:00Z"),
+        copy_of,
     };
     store.triple_end_peer(&close).expect("close");
 
-    let sent = triple_mutation(&config, &subject.bank, &subject.name("triple"))
+    let triple = subject.name("triple");
+    let sent = triple_mutation(&config, &subject.bank, &triple)
         .expect("package")
         .expect("an ended edge is an outbound change");
-
+    assert_eq!(sent.entity_id, triple, "the copy names its own edge");
     assert_eq!(
-        (sent.sync_mutation_id.as_str(), sent.entity_id.as_str()),
-        ("peer-close", "peer-edge")
+        sent.sync_mutation_id,
+        super::mutation_id(&config, &triple, &sent.transaction_time, OP_INVALIDATE),
+        "the copy has an id of its own"
     );
-    assert_eq!(sent.transaction_time, "2026-01-03T00:00:00Z");
+    sent
+}
+
+#[test]
+fn an_edge_a_peer_ended_names_that_close() {
     assert_eq!(
-        sent.content_value().get("closed_at"),
-        Some(&json!("2026-01-02T00:00:00Z"))
+        sent_after_a_peers_close(None).content_value()["copy_of"],
+        json!({
+            "mutation": "peer-close",
+            "edge": "peer-edge",
+            "at": "2026-01-03T00:00:00Z",
+            "stated": "2026-01-02T00:00:00Z",
+        })
+    );
+}
+
+#[test]
+fn a_copy_of_a_copy_names_the_first_close() {
+    let first = CloseOrigin {
+        mutation: "first-close".into(),
+        edge: "first-edge".into(),
+        at: "2026-01-02T00:00:00Z".into(),
+        stated: None,
+    };
+    assert_eq!(
+        sent_after_a_peers_close(Some(&first)).content_value()["copy_of"],
+        json!(first)
     );
 }

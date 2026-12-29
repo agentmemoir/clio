@@ -319,10 +319,12 @@ pub struct PeerClose<'a> {
     pub at: &'a str,
     /// The stated end, where the peer's edge could not record the close at it.
     pub stated: Option<&'a str>,
+    /// The close it is a copy of, where a peer's close ended the edge.
+    pub copy_of: Option<&'a CloseOrigin>,
 }
 
-/// What a peer's close leaves on an edge it ends here, so that the edge's own copy
-/// travels as that close and whoever holds it drops the copy.
+/// The first close of a chain of copies. An edge that a peer's close ends keeps it, and
+/// the edge's own close names it, so whoever holds the first close knows the copy.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloseOrigin {
     /// The id of the change that carried the close.
@@ -337,27 +339,64 @@ pub struct CloseOrigin {
 }
 
 impl PeerClose<'_> {
-    /// What an edge this close ends keeps of it.
+    /// What an edge this close ends keeps of it: the close it is a copy of, or itself.
     #[must_use]
     pub fn origin(&self) -> CloseOrigin {
-        CloseOrigin {
+        self.copy_of.cloned().unwrap_or_else(|| CloseOrigin {
             mutation: self.mutation.to_owned(),
             edge: self.edge.to_owned(),
             at: self.at.to_owned(),
             stated: self.stated.map(str::to_owned),
-        }
+        })
     }
 
-    /// Whether an edge of the fact shows that the close is already held here, as a
-    /// node's own close is when it comes back: it is the edge named and it has
-    /// ended, or it already ends at a time of the close.
+    /// The id of the first close, which every copy of it names.
     #[must_use]
-    pub fn is_held_by(&self, id: &str, valid_until: Option<&str>, tx_until: Option<&str>) -> bool {
-        (id == self.edge && tx_until.is_some())
+    pub fn first_mutation(&self) -> &str {
+        self.copy_of
+            .map_or(self.mutation, |first| first.mutation.as_str())
+    }
+
+    /// The edges it names: the one the peer ended, and the first close's.
+    #[must_use]
+    pub fn edges(&self) -> Vec<&str> {
+        let first = self.copy_of.map(|first| first.edge.as_str());
+        [Some(self.edge), first].into_iter().flatten().collect()
+    }
+
+    /// The times it names, its own and the first close's.
+    #[must_use]
+    pub fn ends(&self) -> Vec<&str> {
+        let first = self.copy_of;
+        [
+            Some(self.at),
+            self.stated,
+            first.map(|first| first.at.as_str()),
+            first.and_then(|first| first.stated.as_deref()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    /// Whether an edge of the fact shows that this close, or the one it is a copy of,
+    /// is already held here, as a node's own close is when it comes back: it is an
+    /// edge named and it has ended, it already ends at a time named, or `ended_by`,
+    /// the id of the first close that ended it, is the same.
+    #[must_use]
+    pub fn is_held_by(
+        &self,
+        id: &str,
+        valid_until: Option<&str>,
+        tx_until: Option<&str>,
+        ended_by: Option<&str>,
+    ) -> bool {
+        ended_by == Some(self.first_mutation())
+            || tx_until.is_some() && self.edges().contains(&id)
             || [valid_until, tx_until]
                 .into_iter()
                 .flatten()
-                .any(|end| end == self.at || Some(end) == self.stated)
+                .any(|end| self.ends().contains(&end))
     }
 }
 

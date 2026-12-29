@@ -88,7 +88,7 @@ pub(crate) fn converge_copy_owner_sqlite(conn: &rusqlite::Connection) -> Result<
 }
 
 /// Add the peer close that ended a triple edge to a database that predates it.
-/// An existing row reads NULL, so its copy travels as this node's own close.
+/// An existing row reads NULL, so its close names no other.
 pub(crate) fn converge_peer_close_sqlite(conn: &rusqlite::Connection) -> Result<(), AmError> {
     converge_column_sqlite(conn, "triples", "peer_close", "text")
 }

@@ -29,7 +29,7 @@ use crate::client_feed_queue_fixtures::{
 use clio_types::{PeerClose, TimeAxis, TripleQuery};
 
 /// The time the fact is stated again, after its close.
-const AGAIN: &str = "2026-04-01T00:00:00Z";
+pub(super) const AGAIN: &str = "2026-04-01T00:00:00Z";
 /// A time after `AGAIN`.
 const LATER: &str = "2026-05-01T00:00:00Z";
 
@@ -44,12 +44,12 @@ fn fact() -> TripleQuery {
     }
 }
 
-fn open_edges<S: Records>(device: &Device<S>) -> Vec<String> {
+pub(super) fn open_edges<S: Records>(device: &Device<S>) -> Vec<String> {
     let edges = device.store.query_triples(&fact()).expect("query");
     edges.into_iter().map(|edge| edge.id).collect()
 }
 
-fn pull_from<S: Records>(device: &Device<S>, addr: &str) {
+pub(super) fn pull_from<S: Records>(device: &Device<S>, addr: &str) {
     pull(&device.config(addr), &[BANK.to_owned()]).expect("pull");
 }
 
@@ -62,6 +62,7 @@ fn take_copy<S: Records>(device: &Device<S>, at: &str) {
         edge: "peer",
         at,
         stated: None,
+        copy_of: None,
     };
     device.store.triple_end_peer(&close).expect("close");
 }
@@ -187,6 +188,39 @@ fn a_copy_of_a_close_taken_with_no_edge<S: Records>(device: &Device<S>, peer: &D
     pull_from(device, server.addr());
     assert_eq!(open_edges(device), ["again"]);
     server.stop();
+}
+
+/// The copy arrives before the close it is a copy of, and at a later time.
+fn a_copy_before_its_close<S: Records>(device: &Device<S>, peer: &Device<S>) {
+    let (server, _relay, _kms) = serve(&[BANK]);
+    on_sqlite(|first| {
+        first.write_triple("first", "s1", OLD, Some(RECENT));
+        first.push(server.addr());
+    });
+    peer.record_triple("theirs", "s1", OLD, AGAIN);
+    pull_from(peer, server.addr());
+    device.record_triple("mine", "s1", OLD, AGAIN);
+    let node = serve_keyed(&device.store);
+    peer.push(node.addr());
+    node.stop();
+    assert!(open_edges(device).is_empty(), "the copy ends the edge");
+    device.record_triple("again", "s1", OLD, LATER);
+    pull_from(device, server.addr());
+    assert_eq!(open_edges(device), ["again"]);
+    let close = device.store.journal_list_since(BANK, 0, 10).expect("rows");
+    let taken = close.iter().filter(|row| row.entity_id == "first").count();
+    assert_eq!(taken, 1, "the close itself arrived");
+    server.stop();
+}
+
+#[test]
+fn sqlite_a_close_after_its_copy_leaves_a_restated_fact_open() {
+    on_sqlite(|device| on_sqlite(|peer| a_copy_before_its_close(device, peer)));
+}
+
+#[test]
+fn postgres_a_close_after_its_copy_leaves_a_restated_fact_open() {
+    on_postgres_pair(a_copy_before_its_close);
 }
 
 #[test]

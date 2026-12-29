@@ -261,7 +261,7 @@ CREATE TABLE IF NOT EXISTS triples
   gist_ref                                                                                     text,
   created_at                                                                                   text NOT NULL,
   updated_at                                                                                   text,
-  -- The close a peer sent that ended this edge (JSON). NULL: ended here, or open.
+  -- The first close behind the peer's close that ended this edge (JSON). NULL: ended here, or open.
   peer_close                                                                                   text
 );
 

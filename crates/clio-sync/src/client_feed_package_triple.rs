@@ -7,8 +7,7 @@
 //! mutation.
 //!
 //! ## Owns
-//! - Which close an edge sends, under what identity: the peer's close that ended
-//!   it, or its own
+//! - The close an edge sends, and the peer's close it names as the one it copies
 //!
 //! ## Does not own
 //! - The packaging the kinds share (`client_feed_package`)
@@ -24,13 +23,14 @@
 use super::{content_hash, finish_mutation, mutation_id, wire_receipt};
 use crate::client::SyncClientConfig;
 use crate::protocol::{ENTITY_KIND_TRIPLE, OP_INVALIDATE, SyncContent, SyncMutation};
-use clio_types::{AmError, CloseOrigin};
+use clio_types::AmError;
 use serde_json::Value;
 
 /// Package one closed triple as an `invalidate` mutation that names its carrier
-/// item's data subject. An open triple is not an outbound change. An edge a peer's
-/// close ended sends that close again, under the identity it came with, so whoever
-/// holds it drops the copy instead of ending a later statement of the fact.
+/// item's data subject. An open triple is not an outbound change. An edge that
+/// a peer's close ended names that close in `copy_of`, so whoever holds it does not end
+/// a later statement of the fact. The copy keeps an identity and a subject of its own,
+/// so an erasure of the peer's close leaves it.
 pub(crate) fn triple_mutation(
     cfg: &SyncClientConfig,
     bank: &str,
@@ -39,17 +39,12 @@ pub(crate) fn triple_mutation(
     let Some(triple) = cfg.store.get_triple(bank, entity_id)? else {
         return Ok(None);
     };
-    let Some(end) = triple.tx_until.as_deref().or(triple.valid_until.as_deref()) else {
+    let Some(close) = triple
+        .tx_until
+        .clone()
+        .or_else(|| triple.valid_until.clone())
+    else {
         return Ok(None);
-    };
-    let close = match cfg.sync.peer_close_origin(bank, &triple.id)? {
-        Some(peer) => peer,
-        None => CloseOrigin {
-            mutation: mutation_id(cfg, &triple.id, end, OP_INVALIDATE),
-            edge: triple.id.clone(),
-            at: end.to_owned(),
-            stated: clio_store::moved_end(&triple).map(str::to_owned),
-        },
     };
     let mut plain = serde_json::json!({
         "subject": triple.subject,
@@ -57,18 +52,21 @@ pub(crate) fn triple_mutation(
         "object": triple.object,
         "subject_id": cfg.sync.item_subjects(bank, std::slice::from_ref(&triple.item_id))?.first(),
     });
-    if let Some(stated) = close.stated {
-        plain["closed_at"] = stated.into();
+    if let Some(end) = clio_store::moved_end(&triple) {
+        plain["closed_at"] = end.into();
+    }
+    if let Some(first) = cfg.sync.peer_close_origin(bank, &triple.id)? {
+        plain["copy_of"] = serde_json::json!(first);
     }
     let content_hash = content_hash(cfg, &plain);
     let m = SyncMutation {
-        sync_mutation_id: close.mutation,
+        sync_mutation_id: mutation_id(cfg, &triple.id, &close, OP_INVALIDATE),
         bank: bank.to_owned(),
         entity_kind: ENTITY_KIND_TRIPLE.into(),
         // A triple id is machine-generated, so it travels as it is.
-        entity_id: close.edge,
+        entity_id: triple.id.clone(),
         op: OP_INVALIDATE.into(),
-        transaction_time: close.at,
+        transaction_time: close,
         device_id: cfg.device_id.clone(),
         content: SyncContent::Plain(Value::Null),
         content_hash,

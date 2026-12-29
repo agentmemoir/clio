@@ -62,7 +62,7 @@ ALTER TABLE distilled_units ADD COLUMN IF NOT EXISTS evidence_json text NOT NULL
 ALTER TABLE sync_mutations ADD COLUMN IF NOT EXISTS copy_owner text;
 ALTER TABLE sync_dead_letter ADD COLUMN IF NOT EXISTS copy_owner text;
 
--- The close a peer sent that ended an edge. 001_core.sql declares the column
+-- The first close behind the peer's close that ended an edge. 001_core.sql declares the column
 -- for fresh databases; pre-existing Postgres databases converge here.
 ALTER TABLE triples ADD COLUMN IF NOT EXISTS peer_close text;
 

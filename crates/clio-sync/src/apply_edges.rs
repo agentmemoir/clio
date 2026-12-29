@@ -28,7 +28,8 @@ use super::{ApplyEngine, ApplyOutcome, dead_letter, lww_loser, malformed_payload
 use crate::apply::apply_freshness::writer_stamp_epoch;
 use crate::protocol::{SyncContent, SyncMutation};
 use clio_store::AssocEdgeRecord;
-use clio_types::{AmError, ErrorCode, PeerClose, TimeAxis, TripleQuery};
+use clio_types::{AmError, CloseOrigin, ErrorCode, PeerClose, TimeAxis, TripleQuery};
+use serde::Deserialize as _;
 
 pub(super) fn apply_assoc(
     engine: &ApplyEngine<'_>,
@@ -135,6 +136,17 @@ pub(super) fn apply_triple_invalidate(
             &AmError::new(ErrorCode::ErasedSubject, "the triple's subject is erased"),
         );
     }
+    // The journal also has a close that found no edge to end here. A copy of a close
+    // held here ends nothing, but it is journaled: the close itself can be erased, and
+    // then the copy is what a later puller gets.
+    let copy_of = v
+        .get("copy_of")
+        .and_then(|first| CloseOrigin::deserialize(first).ok());
+    if let Some(first) = &copy_of
+        && engine.sync.journal_get(&m.bank, &first.mutation)?.is_some()
+    {
+        return Ok(ApplyOutcome::Applied);
+    }
     // The close ends the fact, whichever edge the peer named. An edge that began
     // after it is a later period of the same fact and stays open.
     let fact = TripleQuery {
@@ -151,12 +163,17 @@ pub(super) fn apply_triple_invalidate(
         edge: &m.entity_id,
         at: &m.transaction_time,
         stated: v.get("closed_at").and_then(serde_json::Value::as_str),
+        copy_of: copy_of.as_ref(),
     })?;
     if ended.closed_ids.is_empty() && !ended.already_ended {
         return Ok(ApplyOutcome::Duplicate);
     }
     Ok(ApplyOutcome::Applied)
 }
+
+#[cfg(test)]
+#[path = "apply_edges_copy_tests.rs"]
+mod apply_edges_copy_tests;
 
 #[cfg(test)]
 #[path = "apply_edges_echo_tests.rs"]
