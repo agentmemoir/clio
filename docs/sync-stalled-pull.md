@@ -18,7 +18,15 @@ The line for the bank shows `dead_letters=N`. A value above zero, with a pull cu
 
 ## Find the mutation id
 
-No Clio command lists open dead letters or their ids. Read them from the `sync_dead_letter` table of the node's store, with the database client for its backend:
+List the open dead letters of the bank:
+
+```
+clio sync dead-letter list --banks <bank>
+```
+
+Each line shows the mutation id, the bank, the reason code and the time the row was first seen, oldest first. One page holds 50 rows, or up to 200 with `--limit`. `--offset` reads the next page.
+
+The list does not show `detail`. Read it from the `sync_dead_letter` table of the node's store, with the database client for its backend:
 
 ```sql
 SELECT sync_mutation_id, bank_id, reason_code, detail
