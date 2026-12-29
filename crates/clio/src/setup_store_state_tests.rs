@@ -138,22 +138,6 @@ fn a_missing_current_store_is_unreadable_not_empty() {
 }
 
 #[test]
-fn an_unreadable_connection_string_is_named_without_its_password() {
-    let dir = temp_dir("state-redacted");
-    let config = dir.join("deployment.json");
-    write_config(&config, "sqlite", "host=nowhere password=s3cr3t");
-    let env = env_at(&config);
-
-    let state = current(&env, &config, "sqlite", "/tmp/other.db");
-    assert!(
-        matches!(state, StoreState::Unreadable { ref reason }
-            if reason.ends_with("host=nowhere password=***")),
-        "{state:?}"
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn a_target_that_cannot_be_resolved_is_unreadable() {
     let dir = temp_dir("state-broken");
     let config = dir.join("deployment.json");

@@ -76,10 +76,7 @@ pub(crate) fn current(
             memories: counts.memories,
             subjects: counts.subjects,
         },
-        // A target that is a connection string names itself in the reason.
-        Err(reason) => StoreState::Unreadable {
-            reason: clio_ops::redact_credentials(&reason),
-        },
+        Err(reason) => StoreState::Unreadable { reason },
     }
 }
 

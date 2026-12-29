@@ -205,7 +205,7 @@ fn mcp_stdio(args: impl IntoIterator<Item = String>) -> ExitCode {
     let opts = match mcp_options(collected) {
         Ok(opts) => opts,
         Err(reason) => {
-            eprintln!("open failed: {}", clio_ops::redact_credentials(&reason));
+            eprintln!("open failed: {reason}");
             return ExitCode::from(1);
         }
     };
@@ -274,10 +274,7 @@ pub(crate) fn mcp_stdio_serve<R: std::io::BufRead, W: std::io::Write>(
             }
         }
         Err(e) => {
-            eprintln!(
-                "open failed: {}",
-                clio_ops::redact_credentials(&e.to_string())
-            );
+            eprintln!("open failed: {e}");
             ExitCode::from(1)
         }
     }
@@ -309,7 +306,7 @@ fn mcp_http(args: impl IntoIterator<Item = String>) -> ExitCode {
     let opts = match mcp_options(collected.iter().cloned()) {
         Ok(opts) => opts,
         Err(reason) => {
-            eprintln!("open failed: {}", clio_ops::redact_credentials(&reason));
+            eprintln!("open failed: {reason}");
             return ExitCode::from(1);
         }
     };
@@ -381,10 +378,7 @@ fn mcp_http(args: impl IntoIterator<Item = String>) -> ExitCode {
             }
         }
         Err(e) => {
-            eprintln!(
-                "open failed: {}",
-                clio_ops::redact_credentials(&e.to_string())
-            );
+            eprintln!("open failed: {e}");
             ExitCode::from(1)
         }
     }

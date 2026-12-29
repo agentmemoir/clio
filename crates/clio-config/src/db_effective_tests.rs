@@ -252,6 +252,21 @@ fn paths_and_openable_addresses_pass_the_address_check() {
 }
 
 #[test]
+fn a_connection_string_with_a_password_is_never_opened_as_a_file() {
+    for backend in [None, Some("sqlite")] {
+        let error = resolve_effective_database(
+            &home_env(),
+            &json!({}),
+            Some("host=h user=u password=topsecret"),
+            backend,
+        )
+        .expect_err("a password is never made part of a file path");
+        assert!(!error.contains("topsecret"), "{error}");
+        assert!(error.contains("does not match"), "{error}");
+    }
+}
+
+#[test]
 fn a_sqlite_backend_with_a_postgres_address_is_refused() {
     let error = resolve_effective_database(
         &home_env(),

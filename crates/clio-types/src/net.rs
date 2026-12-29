@@ -19,9 +19,9 @@
 //! - The exact split, which refuses an authority carrying a byte a second parser
 //!   could read as a different host, so the host that was judged is the host
 //!   that will be fetched
+//! - Masking a password inside a URL before a refusal echoes it
 //!
 //! ## Does not own
-//! - Masking the passwords of an address (`redact_url`, re-exported here)
 //! - Sending a request, or the transport's own URL parse. `clio-index` owns the
 //!   HTTP transport, and this crate cannot depend on it
 //! - Which hosts an operator has allowlisted, and the wording of a refusal.
@@ -40,8 +40,6 @@
 //! I/O.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-
-pub use crate::redact_url::redact_url_credentials;
 
 /// The host of the built-in external memory provider endpoint.
 ///
@@ -121,9 +119,86 @@ fn is_denied_ipv6(ip: Ipv6Addr) -> bool {
         || ip.is_unicast_link_local()
 }
 
+/// `url` with a `user:password@` userinfo replaced by `***`, so a refusal can
+/// echo the address without echoing the password in it.
+fn mask_userinfo(url: &str) -> String {
+    redact_url_credentials(url)
+}
+
+/// `text` with the `user:password` userinfo of every `scheme://` address in it
+/// replaced by `***`, in time linear in the text.
+///
+/// The userinfo ends at the last `@` of the address: an `@`, `/`, `?`, `#`
+/// or quote may sit inside a password, so none of them ends it. Where the text
+/// cannot be told apart from a password it is redacted: a wider mask loses
+/// part of a message, a narrower one prints a secret. A userinfo carrying only
+/// a user name is left alone: that address holds no password.
+#[must_use]
+pub fn redact_url_credentials(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut listed = listed_address_commas(text);
+    // Where the address list entry being read ends, and the last `@` before it.
+    let (mut limit, mut last_at) = (0, None);
+    let mut from = 0;
+    while let Some(sep) = text[from..].find("://") {
+        let start = from + sep + 3;
+        out.push_str(&text[from..start]);
+        if limit < start {
+            limit = listed.find(|comma| *comma >= start).unwrap_or(text.len());
+            last_at = text[start..limit].rfind('@').map(|at| start + at);
+        }
+        let end = text[start..limit]
+            .find(|c: char| c.is_whitespace() || "`\"<>".contains(c))
+            .map_or(limit, |at| start + at);
+        let token = &text[start..end];
+        let userinfo_end = match token.rfind('@') {
+            Some(at) => Some(start + at),
+            None if is_cut_password(token) => last_at.filter(|at| *at >= start),
+            None => None,
+        };
+        from = match userinfo_end {
+            Some(at) if text[start..at].contains(':') => {
+                out.push_str("***");
+                at
+            }
+            _ => {
+                out.push_str(token);
+                end
+            }
+        };
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
+/// The position of every comma in `text` that an address of a comma-separated
+/// list follows, in order.
+///
+/// Each `://` is read back over its scheme and the space before it, and no
+/// `://` is read past, so the whole text is walked once.
+fn listed_address_commas(text: &str) -> impl Iterator<Item = usize> {
+    text.match_indices("://").filter_map(|(sep, _)| {
+        let before = text[..sep].trim_end_matches(is_scheme_char);
+        if before.len() == sep {
+            return None;
+        }
+        before.trim_end().strip_suffix(',').map(str::len)
+    })
+}
+
 /// Whether `c` may stand in the scheme of an address.
-pub(crate) fn is_scheme_char(c: char) -> bool {
+fn is_scheme_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')
+}
+
+/// Whether `token` is `user:something` where the something is not a port, so
+/// the space or quote that ended it sat inside a password.
+fn is_cut_password(token: &str) -> bool {
+    let authority = token.split(['/', '?', '#']).next().unwrap_or_default();
+    !authority.starts_with('[')
+        && authority
+            .rsplit_once(':')
+            .is_some_and(|(_, port)| !port.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// The lowercased scheme of `url`, or `None` when it carries no usable
@@ -165,7 +240,7 @@ pub fn url_scheme(url: &str) -> Option<String> {
 /// IPv6 literal, or an empty host.
 pub fn parse_scheme_host(url: &str) -> Result<(String, String), String> {
     let trimmed = url.trim();
-    let shown = redact_url_credentials(trimmed);
+    let shown = mask_userinfo(trimmed);
     let scheme = url_scheme(trimmed)
         .ok_or_else(|| format!("url `{shown}` has no usable `scheme://` prefix"))?;
     let (_, after_prefix) = trimmed
@@ -264,7 +339,7 @@ pub fn http_target(url: &str) -> Result<HttpTarget, String> {
     if scheme != "http" && scheme != "https" {
         return Err(format!(
             "url `{}` must be http:// or https://, got `{scheme}://`",
-            redact_url_credentials(url)
+            mask_userinfo(url)
         ));
     }
     Ok(HttpTarget { scheme, host })
@@ -305,7 +380,7 @@ pub fn strict_http_target(url: &str) -> Result<HttpTarget, String> {
         return Err(format!(
             "url `{}` carries a backslash, which some URL parsers treat as a path separator and \
              others as part of the host, so the host that would be fetched cannot be stated",
-            redact_url_credentials(trimmed)
+            mask_userinfo(trimmed)
         ));
     }
     let after_prefix = trimmed.split_once("://").map_or(trimmed, |(_, rest)| rest);
@@ -316,7 +391,7 @@ pub fn strict_http_target(url: &str) -> Result<HttpTarget, String> {
         return Err(format!(
             "url `{}` carries {byte:?} in its authority, which two URL parsers may read as \
              different hosts, so the host that would be fetched cannot be stated",
-            redact_url_credentials(trimmed)
+            mask_userinfo(trimmed)
         ));
     }
     Ok(target)

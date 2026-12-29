@@ -127,7 +127,7 @@ pub(crate) fn check_connection(url: &str) -> Result<(), String> {
         return Err(format!(
             "database address `{}` names no host. Add the machine the server runs on, as in \
              `postgres://user:password@db.example.com:5432/clio`",
-            redact_credentials(url)
+            clio_config::address_display::shown_database_address(url)
         ));
     }
     Ok(())
@@ -144,7 +144,7 @@ pub(crate) fn check_pasted_connection(url: &str) -> Result<(), String> {
             "a pasted connection must be a complete address starting `postgres://` or \
              `postgresql://`, got `{}`. The provider's own connection string is what belongs \
              here; a bare `host:port` is typed in field by field instead",
-            redact_credentials(url)
+            clio_config::address_display::shown_database_address(url)
         ));
     }
     check_connection(url)

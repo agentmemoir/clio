@@ -158,7 +158,10 @@ fn slug_from_sqlite_path_is_the_file_stem() {
 
 #[test]
 fn slug_from_postgres_url_is_the_path_database_name() {
-    let slug = store_slug("postgres://user:pw@host:5432/prod?x=1", "postgres");
+    let slug = store_slug(
+        "postgres://user:pw@host:5432/prod?connect_timeout=1",
+        "postgres",
+    );
     assert_eq!(slug, "prod");
     assert!(!slug.contains("pw"));
     assert!(!slug.contains(':'));
@@ -309,6 +312,11 @@ fn slug_never_reads_a_path_out_of_a_keyword_password() {
     for url in [
         "host=h password=pa/s3cret",
         "host=/var/run/postgresql password=s3cret",
+        "postgres://u:pa/s3cret@h/db",
+        "postgres://u:pa?/s3cret@h/db",
+        "postgres://u:pa#/s3cret@h/db",
+        "postgres://u:pa /s3cret@h/db",
+        "postgres://h/db?password=pa&x/s3cret",
     ] {
         let slug = store_slug(url, "postgres");
         assert!(slug.starts_with("db-"), "{url:?} -> {slug:?}");
@@ -319,7 +327,7 @@ fn slug_never_reads_a_path_out_of_a_keyword_password() {
 fn slug_uses_the_path_when_a_query_or_fragment_carries_a_slash() {
     // The query and fragment go first, so their `/` never becomes a path.
     let cases = [
-        ("postgres://host/db?redirect=/other", "db"),
+        ("postgres://host/db?options=/other", "db"),
         ("postgres://host/db#frag/other", "db"),
         ("postgres://u:p@host:5432?x=/admin/secret", ""),
         ("postgres://u:p@host:5432#x=/admin/secret", ""),

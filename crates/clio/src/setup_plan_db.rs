@@ -207,7 +207,7 @@ impl DatabasePlan {
     /// redaction leaves it exactly as written.
     #[must_use]
     pub(crate) fn describe(&self) -> String {
-        let shown = clio_ops::redact_credentials(&self.address);
+        let shown = clio_config::address_display::shown_database_address(&self.address);
         match self.choice {
             DatabaseChoice::Sqlite => format!("SQLite file at {shown}"),
             _ => format!("Postgres at {shown} ({})", self.ssl.as_str()),
@@ -302,7 +302,7 @@ fn check_openable(address: &str) -> Result<(), String> {
     crate::setup_validate::check_connection(address).map_err(|reason| {
         format!(
             "these answers do not make a usable address ({reason}): {}",
-            clio_ops::redact_credentials(address)
+            clio_config::address_display::shown_database_address(address)
         )
     })
 }
