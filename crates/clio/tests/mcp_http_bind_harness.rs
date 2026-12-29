@@ -26,35 +26,42 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+mod common;
+use common::{EXIT_BOUND, ServerChild};
+
 /// First and last port of the shared auto-bind range (`34300-34309`).
 const FIRST_PORT: u16 = 34300;
 const LAST_PORT: u16 = 34309;
 
-fn spawn_http(extra: &[&str]) -> Child {
+fn spawn_http(extra: &[&str]) -> ServerChild {
     let mut args = vec!["mcp", "http"];
     args.extend_from_slice(extra);
-    Command::new(env!("CARGO_BIN_EXE_clio"))
-        .args(&args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn clio mcp http")
+    ServerChild(
+        Command::new(env!("CARGO_BIN_EXE_clio"))
+            .args(&args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn clio mcp http"),
+    )
 }
 
 /// Spawn the binary with extra environment entries forced onto the child, and
 /// the token-store path override removed so the host cannot hand the child a
 /// store the test did not ask for.
-fn spawn_http_with_env(extra: &[&str], envs: &[(&str, &str)]) -> Child {
+fn spawn_http_with_env(extra: &[&str], envs: &[(&str, &str)]) -> ServerChild {
     let mut args = vec!["mcp", "http"];
     args.extend_from_slice(extra);
-    Command::new(env!("CARGO_BIN_EXE_clio"))
-        .args(&args)
-        .env_remove("CLIO_AUTH_TOKEN_FILE")
-        .envs(envs.iter().copied())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn clio mcp http")
+    ServerChild(
+        Command::new(env!("CARGO_BIN_EXE_clio"))
+            .args(&args)
+            .env_remove("CLIO_AUTH_TOKEN_FILE")
+            .envs(envs.iter().copied())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn clio mcp http"),
+    )
 }
 
 /// Read the announced listening address from a child's stderr, waiting for the
@@ -76,7 +83,7 @@ fn announced_addr(child: &mut Child) -> String {
 }
 
 /// Kill the child and return everything it wrote to stdout.
-fn kill_and_collect_stdout(mut child: Child) -> Vec<u8> {
+fn kill_and_collect_stdout(mut child: ServerChild) -> Vec<u8> {
     let _ = child.kill();
     let mut out = Vec::new();
     if let Some(mut stdout) = child.stdout.take() {
@@ -120,6 +127,54 @@ fn port_of(addr: &str) -> u16 {
         .next()
         .and_then(|p| p.parse().ok())
         .unwrap_or(0)
+}
+
+/// Run `check` on a new loopback server, expect it to panic, and require that
+/// the server stopped with it. `kill` succeeds only on a live process, so it
+/// also stops a server that outlived the check.
+#[cfg(unix)]
+fn assert_a_failed_check_stops_the_server(check: impl FnOnce(ServerChild)) {
+    let mut pid = None;
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let child = spawn_http(&[
+            "--bind",
+            "127.0.0.1:0",
+            "--db",
+            "sqlite::memory:",
+            "--insecure-no-auth",
+        ]);
+        pid = Some(child.id());
+        check(child);
+    }));
+    assert!(failed.is_err(), "the check must fail");
+    let pid = pid.expect("the server started").to_string();
+    let was_running = Command::new("kill")
+        .arg(&pid)
+        .status()
+        .expect("run kill")
+        .success();
+    assert!(!was_running, "server {pid} outlived the failed check");
+}
+
+/// Issue #1363: a check that fails before the test stops its server must not
+/// leave that server running.
+#[cfg(unix)]
+#[test]
+fn a_failed_check_leaves_no_server_running() {
+    assert_a_failed_check_stops_the_server(|mut child| {
+        let addr = announced_addr(&mut child);
+        panic!("the failing check, after the server announced {addr:?}");
+    });
+}
+
+/// A start that should refuse but serves instead fails at the bound, and the
+/// server stops with that failure.
+#[cfg(unix)]
+#[test]
+fn a_server_that_does_not_exit_is_stopped_at_the_bound() {
+    assert_a_failed_check_stops_the_server(|child| {
+        child.output_within(Duration::from_millis(500));
+    });
 }
 
 #[test]
@@ -220,7 +275,7 @@ fn non_loopback_without_a_credential_fails_closed() {
     ] {
         let mut args = vec!["--bind", "0.0.0.0:0", "--db", "sqlite::memory:"];
         args.extend(extra.iter().copied());
-        let out = spawn_http(&args).wait_with_output().expect("wait");
+        let out = spawn_http(&args).output_within(EXIT_BOUND);
         assert!(!out.status.success(), "must fail closed: {why}");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
@@ -251,8 +306,7 @@ fn non_loopback_with_insecure_no_auth_alone_names_the_bind_any_flag() {
         "sqlite::memory:",
         "--insecure-no-auth",
     ])
-    .wait_with_output()
-    .expect("wait");
+    .output_within(EXIT_BOUND);
     assert!(
         !out.status.success(),
         "a non-loopback bind with one opt-out must fail closed"
@@ -321,7 +375,7 @@ fn the_removed_token_environment_variable_cannot_supply_a_credential() {
         &["--bind", "0.0.0.0:0", "--db", "sqlite::memory:"],
         &[("CLIO_MCP_TOKEN", "a-secret-nobody-reads")],
     );
-    let out = child.wait_with_output().expect("wait");
+    let out = child.output_within(EXIT_BOUND);
     assert!(
         !out.status.success(),
         "the environment variable must not authorize the bind"

@@ -43,6 +43,7 @@
 // binary, so one binary uses the parts it needs and its neighbour uses the rest.
 #![allow(dead_code)]
 
+use crate::common::{EXIT_BOUND, ServerChild};
 use serde_json::Value;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -149,13 +150,16 @@ pub fn export_probe() -> String {
 
 /// Run one `mcp http` to completion (the refusal paths all exit on their own).
 pub fn run_to_end(args: &[&str]) -> Output {
-    clio()
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .expect("spawn clio mcp http")
+    ServerChild(
+        clio()
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn clio mcp http"),
+    )
+    .output_within(EXIT_BOUND)
 }
 
 /// One running server: the child, its announced port, and a live handle on

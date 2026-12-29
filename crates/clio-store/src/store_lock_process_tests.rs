@@ -143,16 +143,19 @@ fn spawn_holder(store: &Path, scratch: &Scratch, probe: bool) -> (Child, PathBuf
     );
     let stdout = std::fs::File::create(scratch.join("child-stdout.log")).expect("child stdout");
     let stderr = std::fs::File::create(scratch.join("child-stderr.log")).expect("child stderr");
-    let child = Command::new(std::env::current_exe().expect("this test binary"))
-        .args([CHILD_TEST, "--exact", "--nocapture"])
-        .env(CHILD_ENV, &brief)
-        .stdout(Stdio::from(stdout))
-        .stderr(Stdio::from(stderr))
-        .spawn()
-        .expect("spawn the second process");
+    // Guarded before the wait, so a lost handshake stops the holder.
+    let child = Child(
+        Command::new(std::env::current_exe().expect("this test binary"))
+            .args([CHILD_TEST, "--exact", "--nocapture"])
+            .env(CHILD_ENV, &brief)
+            .stdout(Stdio::from(stdout))
+            .stderr(Stdio::from(stderr))
+            .spawn()
+            .expect("spawn the second process"),
+    );
     let signalled = probe_path.as_ref().unwrap_or(&marker).clone();
     wait_for_file(&signalled, Duration::from_secs(30));
-    (Child(child), release, probe_path)
+    (child, release, probe_path)
 }
 
 /// Wait for a file to appear, with a deadline so a lost handshake fails

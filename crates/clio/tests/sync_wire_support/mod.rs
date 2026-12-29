@@ -345,7 +345,7 @@ impl Relay {
     #[must_use]
     pub fn start(dir: &NodeDir, db: &Path) -> Self {
         let credentials = write_credential_store(dir);
-        let mut child = clio(dir.path())
+        let child = clio(dir.path())
             .args(["sync", "serve", "--bind", "127.0.0.1:0"])
             .arg("--token-file")
             .arg(&credentials)
@@ -357,13 +357,18 @@ impl Relay {
             .stderr(Stdio::piped())
             .spawn()
             .expect("spawn clio sync serve");
-        let addr = announced_addr(&mut child);
-        assert!(!addr.is_empty(), "the relay never reported a bound address");
-        Self {
+        // The guard exists before the check, so its panic stops the relay.
+        let mut relay = Self {
             child,
-            addr,
+            addr: String::new(),
             _dir: NodeDir::hold(dir.path().to_path_buf()),
-        }
+        };
+        relay.addr = announced_addr(&mut relay.child);
+        assert!(
+            !relay.addr.is_empty(),
+            "the relay never reported a bound address"
+        );
+        relay
     }
 
     /// The endpoint the client connects to. A bare `host:port`, not a URL: the
