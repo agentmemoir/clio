@@ -114,6 +114,7 @@ impl SqliteStore {
                 ],
             )
             .am("belief context audit insert")?;
+            crate::send_queue_sqlite::queue_if_passed(&tx, bank_id, "belief", belief_id, actor)?;
             tx.commit().am("belief correct commit")?;
             Ok(())
         })
@@ -194,6 +195,9 @@ impl PostgresStore {
                 ],
             )
             .am("belief context audit insert")?;
+            crate::send_queue_postgres::queue_if_passed(
+                &mut tx, bank_id, "belief", belief_id, actor,
+            )?;
             tx.commit().am("belief correct commit")?;
             Ok(())
         })

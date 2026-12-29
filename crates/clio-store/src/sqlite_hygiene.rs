@@ -274,6 +274,7 @@ fn hygiene_item_tx(
             ],
         )
         .am("hygiene audit insert")?;
+        crate::send_queue_sqlite::queue_if_passed(&tx, bank_id, "item", item_id, actor)?;
         tx.commit().am("hygiene commit")?;
         Ok(ItemIdentity {
             item_id: item_id.to_owned(),

@@ -162,7 +162,7 @@ pub(crate) fn update_memory_item_sqlite_tx(
     )
     .am("audit update")?;
     crate::sqlite_index_queue::enqueue(tx, &item.bank_id, &item.id)?;
-    Ok(())
+    crate::send_queue_sqlite::queue_if_passed(tx, &item.bank_id, "item", &item.id, actor)
 }
 
 /// Apply the mutable-field update + audit + index enqueue on Postgres.
@@ -267,7 +267,7 @@ pub(crate) fn update_memory_item_postgres_tx(
     )
     .am("audit update")?;
     crate::postgres_index::enqueue_index_pending_tx(tx, &item.bank_id, &item.id)?;
-    Ok(())
+    crate::send_queue_postgres::queue_if_passed(tx, &item.bank_id, "item", &item.id, actor)
 }
 
 #[cfg(test)]

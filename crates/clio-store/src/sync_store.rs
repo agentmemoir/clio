@@ -40,7 +40,9 @@ use clio_types::{
 };
 
 /// Sync persistence contract: journal, cursors, conflicts, dead letters, feed.
-pub trait SyncStore: crate::CopyOwnerStore + crate::PairSlotStore + Send + Sync {
+pub trait SyncStore:
+    crate::CopyOwnerStore + crate::PairSlotStore + crate::SendQueueStore + Send + Sync
+{
     /// Append one mutation to the bank journal inside a single transaction
     /// (seq = max(seq) + 1). Idempotent on `sync_mutation_id`: re-append is a
     /// no-op returning the existing seq.

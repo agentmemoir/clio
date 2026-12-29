@@ -197,6 +197,9 @@ mod restore_swap;
 mod schema_converge;
 mod schema_reshape;
 mod sealed_copies;
+mod send_queue;
+mod send_queue_postgres;
+mod send_queue_sqlite;
 mod slot_move;
 pub use slot_move::subject_sealed_columns;
 mod snapshot_keys;
@@ -355,6 +358,7 @@ pub use restore_state::{SqliteFileState, sqlite_file_state, sqlite_file_state_un
 pub use restore_swap::{
     KeyPlacement, SwapReport, SwapRequest, refuse_not_a_key_store, swap_sqlite_store,
 };
+pub use send_queue::{PushSettlement, QueuedSend, SendQueueStore, one_record_body};
 pub use snapshot_keys::{KeyMemberSource, key_member_source, snapshot_key_store_into};
 pub use snapshot_slots::RecordedSlots;
 pub use space_reconcile::{SpaceReconcile, configured_embedding_space, space_switch_confirmed};

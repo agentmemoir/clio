@@ -80,6 +80,7 @@ sync_dead_letter recheck_: postgres_sync_state sqlite_sync_state
 sync_dead_letter none: refused_push
 sync_dead_letter clears: copy_owner dead_letter_key
 sync_mutations recheck_: postgres_sync_records sync_records
+sync_send_queue notes: send_queue send_queue_postgres send_queue_sqlite
 sync_mutations none: journal_seal
 sync_mutations clears: copy_owner
 task_records subject_slot: postgres_history_write sqlite_history_write
@@ -172,6 +173,62 @@ fn written_tables(code: &str) -> BTreeSet<String> {
         }
     }
     tables
+}
+
+/// The tables a push sends. A statement that writes one can leave a record behind the
+/// push position.
+const SENT: [&str; 9] = [
+    "assoc_edges",
+    "belief_confidence_entries",
+    "beliefs",
+    "failure_records",
+    "items",
+    "persona_preferences",
+    "persona_stable_entries",
+    "task_records",
+    "triples",
+];
+
+/// The files that write a sent table and queue nothing, each with the reason.
+const NOT_QUEUED: &str = "
+belief_entry_insert: the one caller queues the belief
+belief_key: a derived key that is not sent
+belief_subject: the same content under another subject name
+erase_notes: takes content out
+migrate_ts_backfill: writes the form of a time and no other time
+postgres_erase/derived_purge: takes content out
+postgres_erase/note_purge: takes content out
+postgres_index: a derived index that is not sent
+sealed_copies: takes content out
+sqlite_erase_notes: takes content out
+sqlite_erase_purge: takes content out
+";
+
+#[test]
+fn every_writer_of_a_sent_record_queues_it() {
+    let store = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    sources(&store, &mut files);
+    let mut quiet = BTreeSet::new();
+    for path in &files {
+        let code = code(&std::fs::read_to_string(path).unwrap());
+        let sent = written_tables(&code)
+            .iter()
+            .any(|table| SENT.contains(&table.as_str()));
+        if sent && !code.contains("queue_if_passed(") && !code.contains("queue_unmoved(") {
+            let file = path.strip_prefix(&store).unwrap().with_extension("");
+            quiet.insert(file.to_str().unwrap().replace('\\', "/"));
+        }
+    }
+    let listed: BTreeSet<String> = NOT_QUEUED
+        .lines()
+        .filter_map(|line| line.split_once(": "))
+        .map(|(file, _)| file.to_owned())
+        .collect();
+    assert_eq!(
+        quiet, listed,
+        "a new writer calls the send queue or is listed"
+    );
 }
 
 #[test]

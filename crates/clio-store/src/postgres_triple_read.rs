@@ -259,6 +259,7 @@ impl PostgresStore {
                     &[end, &tx_until, &ts, id, &bank_id],
                 )
                 .am("triple_end close")?;
+                crate::send_queue_postgres::queue_if_passed(&mut tx, bank_id, "triple", id, "")?;
             }
             tx.commit().am("triple_end commit")?;
             Ok(TripleEndOutcome {
@@ -386,6 +387,7 @@ pub(crate) fn invalidate_item_tx(
         ],
     )
     .am("invalidate audit insert")?;
+    crate::send_queue_postgres::queue_if_passed(tx, bank_id, "item", item_id, actor)?;
     Ok(TripleEndOutcome {
         closed_ids: vec![item_id.to_owned()],
         already_ended: false,

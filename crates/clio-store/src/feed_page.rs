@@ -35,7 +35,8 @@ pub(crate) struct FeedPage<T> {
 
 /// Read pages from `since` on until one holds a row that opened, or the feed
 /// ends. A push moves its watermark to a row it got, so an empty answer in the
-/// middle of the feed would hide every later row.
+/// middle of the feed would hide every later row. A read of one record
+/// ([`crate::one_record_body`]) has no later page.
 ///
 /// # Errors
 /// What `read` returns.
@@ -44,7 +45,8 @@ pub(crate) fn first_open_page<T>(
     mut read: impl FnMut(&str) -> Result<FeedPage<T>, AmError>,
 ) -> Result<Vec<(String, T)>, AmError> {
     let mut page = read(since)?;
-    while let (true, Some((stamp, id))) = (page.rows.is_empty(), &page.end) {
+    let one_record = since.starts_with(WM_ENTITY_SEP);
+    while let (false, true, Some((stamp, id))) = (one_record, page.rows.is_empty(), &page.end) {
         page = read(&format!("{stamp}{WM_ENTITY_SEP}{id}"))?;
     }
     Ok(page.rows)

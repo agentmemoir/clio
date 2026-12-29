@@ -373,6 +373,13 @@ impl PostgresStore {
             )
             .am("distilled revision lineage link pg")?;
             update_record_tx(&mut tx, record)?;
+            crate::send_queue_postgres::queue_if_passed(
+                &mut tx,
+                &record.bank_id,
+                "item",
+                &prior_id,
+                actor,
+            )?;
             tx.commit().am("distilled revision commit pg")?;
             Ok(())
         })

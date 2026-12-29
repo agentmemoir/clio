@@ -327,6 +327,7 @@ impl SqliteStore {
                     params![end, close_stamp(tx_from, tx_until), ts, id, bank_id],
                 )
                 .am("triple_end close")?;
+                crate::send_queue_sqlite::queue_if_passed(&tx, bank_id, "triple", id, "")?;
             }
             tx.commit().am("triple_end commit")?;
             Ok(TripleEndOutcome {

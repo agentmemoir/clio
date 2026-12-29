@@ -11,11 +11,15 @@
 //! watermark cursors that page that feed.
 //!
 //! ## Owns
-//! - `push_bank` (local feed → wire mutations → remote push → cursor advance)
-//! - The hold rule: a kind whose rows were skipped during packaging does not
-//!   advance its cursor
+//! - `push_bank` (local feed and send queue → wire mutations → remote push →
+//!   settlement)
+//! - What the answer means for each kind (`KindPush`): which records are done,
+//!   which stay queued, and whether the cursor advances
 //!
 //! ## Does not own
+//! - The read of a feed page (`client_feed_kinds`)
+//! - The send queue itself, and the transaction that settles it with the cursor
+//!   (`clio-store` `SendQueueStore`)
 //! - The per-kind watermark cursors themselves: their keys, their read and
 //!   one-shot shared-cursor conversion, and their writes
 //!   (`client_feed_cursor_conversion`)
@@ -55,17 +59,26 @@
 //! locally, missing assoc edge or triple) does not advance: it re-sends from
 //! its current cursor and peer-side dedupe absorbs the re-sends until the
 //! carrier arrives, without blocking the other kinds.
+//!
+//! # Send queue
+//!
+//! A record written with a stamp the cursor has already passed is not in the feed:
+//! the store queues it, and each push sends the queue next to the feed pages. A row
+//! the server refuses goes to the queue too, and so does an item this device cannot
+//! open, so its kind still advances. It is tried again after the records no push has
+//! held.
 
-use crate::apply::{apply_freshness::unplaceable_stamp_value, record_refusal};
 use crate::client::SyncClientConfig;
-use crate::clock::now_utc;
 use crate::http::post_json;
 use crate::protocol::{
-    BankSyncStatus, PushAck, REASON_MALFORMED_STAMP as MALFORMED, SyncMutation, SyncPayload,
-    join_watermark_body,
+    BankSyncStatus, PushAck, RefusedRow, SyncMutation, SyncPayload, join_watermark_body,
 };
-use clio_store::DeadLetterStatus;
-use clio_types::{AmError, ErrorCode, MemoryItem};
+use clio_store::{DeadLetterStatus, PushSettlement, QueuedSend, one_record_body};
+use clio_types::AmError;
+use kinds::{FeedRow, Packed, feed_page};
+
+#[path = "client_feed_kinds.rs"]
+mod kinds;
 
 #[path = "client_feed_package.rs"]
 pub(crate) mod package;
@@ -74,145 +87,182 @@ pub(crate) mod package;
 pub(crate) mod cursor_conversion;
 
 pub(crate) use cursor_conversion::{
-    KindBatch, PUSH_KINDS, fold_item_position, item_row_stamps, kind_watermark, kind_watermark_set,
-    record_kind_batch,
+    PUSH_KINDS, fold_item_position, item_row_stamps, kind_watermark,
 };
 
-use package::{
-    assoc_mutation, belief_mutation, failure_mutation, item_mutation, persona_pref_mutation,
-    persona_stable_mutation, task_mutation, triple_mutation,
-};
-
-/// The bank one push packages: the refusal record a packaging refusal writes
-/// needs the config and the bank, not the row.
-struct BankCtx<'a> {
-    cfg: &'a SyncClientConfig,
-    bank: &'a str,
+/// What one push does for one feed kind.
+struct KindPush {
+    kind: &'static str,
+    /// The watermark body the page was read from.
+    from: String,
+    /// The position after the page.
+    last: Option<(String, String)>,
+    /// A row of the page cannot be sent yet, so the position holds.
+    skipped: bool,
+    /// The id and stamp of each row of the page.
+    page: Vec<(String, String)>,
+    /// The place in the payload and the record id of each row that goes out.
+    sent: Vec<(usize, String)>,
+    /// The queued records of the kind, as the push found them.
+    queued: Vec<QueuedSend>,
+    /// Queued records with nothing left to send.
+    done: Vec<QueuedSend>,
+    /// Queued records that cannot be sent yet.
+    held: Vec<(String, Option<String>)>,
 }
 
-impl BankCtx<'_> {
-    /// Package one row into `mutations`, holding its own kind instead of failing
-    /// the bank push when the row's writer stamp cannot be placed.
-    ///
-    /// Only that one refusal is contained; a storage or seal failure still fails
-    /// the push. It is reported once through `record_refusal`, so the kind holds
-    /// with an operator-visible record rather than the row disappearing. The
-    /// record names the kind alone: no erasure reaches it, and an edge id or a
-    /// persona key is text a caller chose. A row
-    /// whose key an erasure destroyed has nothing left to send: it is passed over
-    /// and does not hold its kind.
-    fn pack(
-        &self,
-        kind: &str,
-        mutations: &mut Vec<SyncMutation>,
-        skipped: &mut bool,
-        result: Result<Option<SyncMutation>, AmError>,
-    ) -> Result<(), AmError> {
-        let stamp = match result {
-            Ok(Some(mutation)) => {
-                mutations.push(mutation);
-                return Ok(());
+impl KindPush {
+    fn new(kind: &'static str, from: String, queue: &[QueuedSend]) -> Self {
+        Self {
+            kind,
+            from,
+            last: None,
+            skipped: false,
+            page: Vec::new(),
+            sent: Vec::new(),
+            queued: queue.iter().filter(|q| q.kind == kind).cloned().collect(),
+            done: Vec::new(),
+            held: Vec::new(),
+        }
+    }
+
+    fn ticket(&self, id: &str) -> Option<&QueuedSend> {
+        self.queued.iter().find(|queued| queued.record_id == id)
+    }
+
+    /// Take the feed page that starts at `from`.
+    fn take_page(&mut self, rows: Vec<FeedRow>, full: bool, mutations: &mut Vec<SyncMutation>) {
+        self.last = rows.last().map(|row| (row.stamp.clone(), row.id.clone()));
+        // An item page that is not full has seen every row the predicate selects,
+        // so the kind advances past every stamp it compared, not just the last
+        // row's ordering stamp: a post-dated close would otherwise re-send forever.
+        if self.kind == "item" && !full {
+            self.last = None;
+            for row in &rows {
+                fold_item_position(&mut self.last, &row.id, &[&row.reach]);
             }
-            Ok(None) => None,
-            Err(err) if err.code == ErrorCode::ErasedSubject => return Ok(()),
-            Err(err) => Some(
-                unplaceable_stamp_value(&err)
-                    .map(str::to_owned)
-                    .ok_or(err)?,
-            ),
-        };
-        *skipped = true;
-        if let Some(stamp) = &stamp {
-            let cfg = self.cfg;
-            record_refusal(
-                cfg.sync.as_ref(),
-                self.bank,
-                &format!("(an unsent {kind} row)"),
-                stamp,
-                &now_utc(),
-                MALFORMED,
-            )?;
+        }
+        for row in rows {
+            match row.packed {
+                Packed::Send(mutation) => {
+                    self.sent.push((mutations.len(), row.id.clone()));
+                    mutations.push(*mutation);
+                }
+                Packed::Nothing => {}
+                Packed::Hold => self.skipped = true,
+                Packed::Unopened => {
+                    let ticket = self.ticket(&row.id).map(|queued| queued.ticket.clone());
+                    self.held.push((row.id.clone(), ticket));
+                }
+            }
+            self.page.push((row.id, row.stamp));
+        }
+    }
+
+    /// Add the queued records the page did not already send, while the payload has
+    /// `room`.
+    fn take_queued(
+        &mut self,
+        cfg: &SyncClientConfig,
+        bank: &str,
+        room: usize,
+        mutations: &mut Vec<SyncMutation>,
+    ) -> Result<(), AmError> {
+        for queued in &self.queued {
+            let id = &queued.record_id;
+            let taken = self.sent.iter().any(|(_, sent)| sent == id)
+                || self.held.iter().any(|(held, _)| held == id);
+            if taken || mutations.len() >= room {
+                continue;
+            }
+            let rows = feed_page(cfg, bank, self.kind, &one_record_body(id), 1, |_| true)?;
+            match rows.into_iter().next() {
+                Some(FeedRow {
+                    packed: Packed::Send(mutation),
+                    ..
+                }) => {
+                    self.sent.push((mutations.len(), id.clone()));
+                    mutations.push(*mutation);
+                }
+                Some(FeedRow {
+                    packed: Packed::Hold | Packed::Unopened,
+                    ..
+                }) => self.held.push((id.clone(), Some(queued.ticket.clone()))),
+                // Erased, or no longer a change the feed carries.
+                _ => self.done.push(queued.clone()),
+            }
         }
         Ok(())
     }
+
+    /// What the store records after the answer, and the ids the server refused.
+    ///
+    /// The stamp of the advance is always the store's own row text, never the
+    /// mutation's wire stamp. A store column may carry epoch millis while the
+    /// wire carries canonical ISO-8601, and every feed predicate compares
+    /// that column to this cursor as text: an ISO cursor over millis rows
+    /// selects nothing, and the kind silently reports an empty backlog forever.
+    ///
+    /// A refusal does not hold the cursor: the refused row is queued in the same
+    /// transaction, so the rows after it go out and it is not lost.
+    fn settle(
+        self,
+        mutations: &[SyncMutation],
+        rejected: &[String],
+    ) -> (PushSettlement<'static>, Vec<String>) {
+        let mut settlement = PushSettlement {
+            kind: self.kind,
+            advance: None,
+            page: Vec::new(),
+            done: self.done.clone(),
+            held: self.held.clone(),
+        };
+        let mut refused = Vec::new();
+        for (at, id) in &self.sent {
+            let queued = self.ticket(id);
+            if rejected.contains(&mutations[*at].sync_mutation_id) {
+                let ticket = queued.map(|queued| queued.ticket.clone());
+                settlement.held.push((id.clone(), ticket));
+                refused.push(id.clone());
+            } else {
+                settlement.done.extend(queued.cloned());
+            }
+        }
+        if let (false, Some((stamp, entity))) = (self.skipped, &self.last) {
+            settlement.advance = Some((self.from, join_watermark_body(stamp, entity)));
+            settlement.page = self.page;
+        }
+        (settlement, refused)
+    }
 }
 
-/// Push one bank's outgoing feed and advance each kind's watermark on ack.
+/// Push one bank's outgoing feed and send queue, and settle each kind on ack.
 ///
 /// # Errors
-/// Transport, auth, or transient storage failures (cursors unchanged).
+/// Transport, auth, or transient storage failures (cursors and queue unchanged).
 pub(crate) fn push_bank(
     cfg: &SyncClientConfig,
     remote: &str,
     bank: &str,
 ) -> Result<BankSyncStatus, AmError> {
     let page = crate::PULL_PAGE_LIMIT;
-    let ctx = BankCtx { cfg, bank };
     let mut mutations = Vec::new();
-    let mut batches = Vec::new();
-
-    // Item feed: a missing local item is skipped, holding the item cursor
-    // (never jumped over; peer-side dedupe absorbs the re-send). A page that is
-    // not full advances past every close stamp it returned, not just the last
-    // row's ordering stamp; otherwise a post-dated close re-sends forever.
-    let since = kind_watermark(cfg, bank, "item")?;
-    let rows = cfg.sync.feed_items(bank, &since, page)?;
-    let base = mutations.len();
-    let mut skipped = false;
-    let mut reach: Option<(String, String)> = None;
-    for row in &rows {
-        let item = match cfg.store.get_memory_item(bank, &row.entity_id) {
-            Err(err) if err.code == ErrorCode::ErasedSubject => {
-                fold_item_position(&mut reach, &row.entity_id, &[&row.transaction_time]);
-                continue;
-            }
-            read => read?,
-        };
-        let Some(item) = item else {
-            skipped = true;
-            continue;
-        };
-        fold_item_position(&mut reach, &row.entity_id, &item_row_stamps(row, &item));
-        let packed = item_mutation(cfg, &item, row.op.as_str()).map(Some);
-        ctx.pack("item", &mut mutations, &mut skipped, packed)?;
+    let mut kinds = Vec::new();
+    // Read before any record, so a ticket is never newer than what is sent for it.
+    let queue = cfg.sync.send_queue_page(bank, page)?;
+    for kind in PUSH_KINDS {
+        let mut push = KindPush::new(kind, kind_watermark(cfg, bank, kind)?, &queue);
+        let changed = |id: &str| push.ticket(id).is_some();
+        let rows = feed_page(cfg, bank, kind, &push.from, page, changed)?;
+        let full = rows.len() >= page;
+        push.take_page(rows, full, &mut mutations);
+        kinds.push(push);
     }
-    record_kind_batch("item", &rows, base, &mutations, skipped, &mut batches);
-    // A page that is not full has seen every row the predicate selects, so the
-    // kind advances past every stamp it compared, not just the last row's
-    // ordering stamp: a post-dated close would otherwise re-select its row.
-    if rows.len() < page
-        && let Some(batch) = batches.last_mut()
-    {
-        batch.last = reach;
+    // The server takes one full page of each kind in one push.
+    let room = PUSH_KINDS.len() * page;
+    for push in &mut kinds {
+        push.take_queued(cfg, bank, room, &mut mutations)?;
     }
-
-    // Association-edge feed.
-    let since = kind_watermark(cfg, bank, "assoc_edge")?;
-    let rows = cfg.sync.feed_assoc(bank, &since, page)?;
-    let base = mutations.len();
-    let mut skipped = false;
-    for row in &rows {
-        let Some(edge) = cfg.store.get_assoc_edge(bank, &row.entity_id)? else {
-            skipped = true;
-            continue;
-        };
-        let packed = assoc_mutation(cfg, bank, &edge).map(Some);
-        ctx.pack("assoc_edge", &mut mutations, &mut skipped, packed)?;
-    }
-    record_kind_batch("assoc_edge", &rows, base, &mutations, skipped, &mut batches);
-
-    // Closed-triple feed (open/missing triples are skipped, holding the kind).
-    let since = kind_watermark(cfg, bank, "triple")?;
-    let rows = cfg.sync.feed_triples(bank, &since, page)?;
-    let base = mutations.len();
-    let mut skipped = false;
-    for row in &rows {
-        let packed = triple_mutation(cfg, bank, &row.entity_id);
-        ctx.pack("triple", &mut mutations, &mut skipped, packed)?;
-    }
-    record_kind_batch("triple", &rows, base, &mutations, skipped, &mut batches);
-
-    batches.extend(package_record_kinds(cfg, bank, &mut mutations)?);
 
     let payload = SyncPayload {
         device_id: cfg.device_id.clone(),
@@ -229,30 +279,14 @@ pub(crate) fn push_bank(
     if response.rejected.is_empty() {
         cfg.sync.cursor_set(bank, "push", &response.cursor)?;
     }
-    // Per-kind advance: each kind moves to the compound position of its last
-    // returned row, so a page-full push resumes strictly after it and no row
-    // is skipped by a stamp tie. A kind that skipped any row holds.
-    //
-    // The stamp written here is always the store's own row text, never the
-    // mutation's wire stamp. A store column may carry epoch millis while the
-    // wire now carries canonical ISO-8601, and every feed predicate compares
-    // that column to this cursor as text: an ISO cursor over millis rows
-    // selects nothing, and the kind silently reports an empty backlog forever.
-    //
-    // The advance is deliberately NOT nested inside the `rejected.is_empty()`
-    // guard above: the bank-level cursor must hold when anything was rejected,
-    // but a rejection in one kind says nothing about the others, and gating
-    // them all froze all eight watermarks on a single dead-lettered mutation,
-    // which re-sent the whole backlog on every retry. A kind advances only
-    // when none of its own mutations was rejected.
-    for batch in &batches {
-        if batch.skipped || batch.has_rejection(&mutations, &response.rejected) {
-            continue;
-        }
-        let Some((stamp, entity)) = &batch.last else {
-            continue;
-        };
-        kind_watermark_set(cfg, bank, batch.kind, &join_watermark_body(stamp, entity))?;
+    let mut refused_rows = Vec::new();
+    for push in kinds {
+        let (settlement, refused) = push.settle(&mutations, &response.rejected);
+        cfg.sync.push_settle(bank, &settlement)?;
+        refused_rows.extend(refused.into_iter().map(|record_id| RefusedRow {
+            entity_kind: settlement.kind.to_owned(),
+            record_id,
+        }));
     }
     Ok(BankSyncStatus {
         bank_id: bank.to_owned(),
@@ -263,129 +297,14 @@ pub(crate) fn push_bank(
         conflicts: cfg.sync.conflict_count(bank)?,
         stale_refused: crate::apply::stale_refused(cfg.sync.as_ref(), bank)?,
         conflict_sample: Vec::new(),
+        refused_rows,
     })
-}
-
-/// Package the five domain-record kinds (persona stable/preferences, beliefs,
-/// tasks, failures) and report each kind's batch.
-///
-/// Task and failure records whose carrier item is missing locally are
-/// skipped: the carrier travels on the item feed, and its structured row is
-/// only sent once the item exists. A skipped row holds that kind's cursor.
-fn package_record_kinds(
-    cfg: &SyncClientConfig,
-    bank: &str,
-    mutations: &mut Vec<SyncMutation>,
-) -> Result<Vec<KindBatch>, AmError> {
-    let page = crate::PULL_PAGE_LIMIT;
-    let ctx = BankCtx { cfg, bank };
-    let mut batches = Vec::new();
-
-    let since = kind_watermark(cfg, bank, "persona_stable")?;
-    let rows = cfg.sync.feed_persona_stable(bank, &since, page)?;
-    let base = mutations.len();
-    let mut skipped = false;
-    for (stamp, entry) in &rows {
-        let packed = persona_stable_mutation(cfg, bank, stamp.as_str(), entry).map(Some);
-        ctx.pack("persona_stable", mutations, &mut skipped, packed)?;
-    }
-    batches.push(KindBatch {
-        kind: "persona_stable",
-        last: rows.last().map(|(s, e)| (s.clone(), e.key.clone())),
-        skipped,
-        base,
-        end: mutations.len(),
-    });
-
-    let since = kind_watermark(cfg, bank, "persona_preference")?;
-    let rows = cfg.sync.feed_persona_preferences(bank, &since, page)?;
-    let base = mutations.len();
-    let mut skipped = false;
-    for (stamp, pref) in &rows {
-        let packed = persona_pref_mutation(cfg, bank, stamp.as_str(), pref).map(Some);
-        ctx.pack("persona_preference", mutations, &mut skipped, packed)?;
-    }
-    batches.push(KindBatch {
-        kind: "persona_preference",
-        last: rows.last().map(|(s, p)| (s.clone(), p.key.clone())),
-        skipped,
-        base,
-        end: mutations.len(),
-    });
-
-    let since = kind_watermark(cfg, bank, "belief")?;
-    let rows = cfg.sync.feed_beliefs(bank, &since, page)?;
-    let base = mutations.len();
-    let mut skipped = false;
-    for (stamp, belief) in &rows {
-        let packed = belief_mutation(cfg, bank, stamp.as_str(), belief).map(Some);
-        ctx.pack("belief", mutations, &mut skipped, packed)?;
-    }
-    batches.push(KindBatch {
-        kind: "belief",
-        last: rows.last().map(|(s, b)| (s.clone(), b.id.clone())),
-        skipped,
-        base,
-        end: mutations.len(),
-    });
-
-    let since = kind_watermark(cfg, bank, "task")?;
-    let rows = cfg.sync.feed_tasks(bank, &since, page)?;
-    let base = mutations.len();
-    let mut skipped = false;
-    for (stamp, task) in &rows {
-        let packed = carrier(cfg, bank, &task.item_id, |item| {
-            task_mutation(cfg, bank, stamp.as_str(), task, item)
-        });
-        ctx.pack("task", mutations, &mut skipped, packed)?;
-    }
-    batches.push(KindBatch {
-        // The tiebreak entity id is the version record id (`task.id`), not the
-        // wire `task_id`: several versions share one task id, and the feed
-        // orders versions by record id.
-        kind: "task",
-        last: rows.last().map(|(s, t)| (s.clone(), t.id.clone())),
-        skipped,
-        base,
-        end: mutations.len(),
-    });
-
-    let since = kind_watermark(cfg, bank, "failure")?;
-    let rows = cfg.sync.feed_failures(bank, &since, page)?;
-    let base = mutations.len();
-    let mut skipped = false;
-    for (stamp, failure) in &rows {
-        let packed = carrier(cfg, bank, &failure.item_id, |item| {
-            failure_mutation(cfg, bank, stamp.as_str(), failure, item)
-        });
-        ctx.pack("failure", mutations, &mut skipped, packed)?;
-    }
-    batches.push(KindBatch {
-        kind: "failure",
-        last: rows.last().map(|(s, f)| (s.clone(), f.id.clone())),
-        skipped,
-        base,
-        end: mutations.len(),
-    });
-    Ok(batches)
-}
-
-/// Package a record with its carrier item, or `None` when the item is missing.
-fn carrier(
-    cfg: &SyncClientConfig,
-    bank: &str,
-    item_id: &str,
-    package: impl FnOnce(&MemoryItem) -> Result<SyncMutation, AmError>,
-) -> Result<Option<SyncMutation>, AmError> {
-    cfg.store
-        .get_memory_item(bank, item_id)?
-        .map(|item| package(&item))
-        .transpose()
 }
 
 /// Outbound mutation count for `bank`: each feed kind's rows past that kind's
 /// own push watermark (item, assoc edge, triple, persona stable/preference,
-/// belief, task, failure; the retired shared `push_wm` converts once).
+/// belief, task, failure; the retired shared `push_wm` converts once), and the
+/// records in the send queue.
 /// `push_bank`, `pull_bank`, and `sync_status` report it, never a hard-coded
 /// zero. Bounded by `PULL_PAGE_LIMIT` per kind and approximate: it never
 /// subtracts rows a push would skip for a missing carrier.
@@ -395,7 +314,10 @@ pub(crate) fn pending_push(cfg: &SyncClientConfig, bank: &str) -> Result<i64, Am
         let since = kind_watermark(cfg, bank, kind)?;
         count += feed_kind_count(cfg, bank, kind, &since)?;
     }
-    Ok(i64::try_from(count).unwrap_or(i64::MAX))
+    let queued = cfg.sync.send_queue_count(bank)?;
+    Ok(i64::try_from(count)
+        .unwrap_or(i64::MAX)
+        .saturating_add(queued))
 }
 
 /// One kind's next feed page size (bounded by `PULL_PAGE_LIMIT`), used for
@@ -423,6 +345,9 @@ pub(crate) fn feed_kind_count(
 #[cfg(test)]
 #[path = "client_feed_documentation_tests.rs"]
 mod client_feed_documentation_tests;
+#[cfg(test)]
+#[path = "client_feed_queue_tests.rs"]
+mod client_feed_queue_tests;
 #[cfg(test)]
 #[path = "client_feed_stamp_hold_tests.rs"]
 mod client_feed_stamp_hold_tests;

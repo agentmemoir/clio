@@ -46,7 +46,8 @@ pub(crate) use persona::{
 /// a read of it fails. The key row of the bank and subject decides that, and
 /// the shared one without it. `since` binds as a compound `(stamp, entity)` pair:
 /// rows resume strictly after `(stamp, entity_id)` in the `ORDER BY stamp, id` order, with the
-/// epoch-millis sentinel guard unchanged.
+/// epoch-millis sentinel guard unchanged. In every feed, an empty stamp selects the one
+/// record with that id (`send_queue::one_record_body`).
 pub(crate) const FEED_ITEMS_SQL: &str = "SELECT id, tx_from, tx_until, discarded_at, \
   COALESCE(updated_at, created_at) AS stamp FROM items WHERE bank_id = ?1 \
   AND COALESCE(episodic_type, '') NOT IN ('task', 'failure') \
@@ -54,7 +55,7 @@ pub(crate) const FEED_ITEMS_SQL: &str = "SELECT id, tx_from, tx_until, discarded
   (SELECT k.shredded_at IS NOT NULL FROM subject_bank_keys k \
   WHERE k.bank_id = items.bank_id AND k.subject_id = items.subject_id), \
   (SELECT k.shredded_at IS NOT NULL FROM subject_keys k \
-  WHERE k.subject_id = items.subject_id), 0) \
+  WHERE k.subject_id = items.subject_id), 0) AND (?2 <> '' OR ?3 IN ('', id)) \
   AND (?2 = '1970-01-01T00:00:00Z' OR tx_from > ?2 OR COALESCE(tx_until, '') > ?2 \
   OR COALESCE(discarded_at, '') > ?2 OR COALESCE(updated_at, created_at) > ?2 \
   OR (COALESCE(updated_at, created_at) = ?2 AND id > ?3)) \
@@ -63,7 +64,8 @@ pub(crate) const FEED_ITEMS_SQL: &str = "SELECT id, tx_from, tx_until, discarded
 /// Change-feed SQL: association edges updated past a watermark (compound
 /// `(last_updated_at, id)` resume).
 pub(crate) const FEED_ASSOC_SQL: &str = "SELECT id, last_updated_at FROM assoc_edges \
-  WHERE bank_id = ?1 AND (?2 = '1970-01-01T00:00:00Z' OR last_updated_at > ?2 \
+  WHERE bank_id = ?1 AND (?2 <> '' OR ?3 IN ('', id)) \
+  AND (?2 = '1970-01-01T00:00:00Z' OR last_updated_at > ?2 \
   OR (last_updated_at = ?2 AND id > ?3)) \
   ORDER BY last_updated_at, id LIMIT ?4";
 
@@ -71,7 +73,7 @@ pub(crate) const FEED_ASSOC_SQL: &str = "SELECT id, last_updated_at FROM assoc_e
 /// key is the row's close stamp (`COALESCE(tx_until, valid_until, '')`), the
 /// same stamp the packaged invalidate mutation carries.
 pub(crate) const FEED_TRIPLES_SQL: &str = "SELECT id, COALESCE(tx_until, valid_until, '') \
-  FROM triples WHERE bank_id = ?1 \
+  FROM triples WHERE bank_id = ?1 AND (?2 <> '' OR ?3 IN ('', id)) \
   AND (?2 = '1970-01-01T00:00:00Z' OR COALESCE(tx_until, '') > ?2 \
   OR COALESCE(valid_until, '') > ?2 \
   OR COALESCE(tx_until, valid_until, '') > ?2 \

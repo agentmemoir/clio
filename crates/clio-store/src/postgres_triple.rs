@@ -209,6 +209,10 @@ pub(crate) fn commit_triple_add_tx(
     )
     .am("audit insert")?;
     crate::postgres_index::enqueue_index_pending_tx(tx, &item.bank_id, &item.id)?;
+    crate::send_queue_postgres::queue_if_passed(tx, &item.bank_id, "item", &item.id, actor)?;
+    for id in prior_edge_ids.iter().chain([&edge.id]) {
+        crate::send_queue_postgres::queue_if_passed(tx, &item.bank_id, "triple", id, actor)?;
+    }
     Ok(TripleAddOutcome {
         new_edge_id: edge.id.clone(),
         prior_edge_ids,

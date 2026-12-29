@@ -170,7 +170,7 @@ pub(crate) fn put_assoc_edge_tx(
         ],
     )
     .am("assoc_edges upsert")?;
-    Ok(())
+    crate::send_queue_sqlite::queue_if_passed(tx, &edge.bank_id, "assoc_edge", &edge.id, "")
 }
 
 /// Transaction-scoped generic audit-event append (validate telemetry,
@@ -331,6 +331,7 @@ impl SqliteStore {
                 params![id, bank_id, lo, hi, eta, now, ts],
             )
             .am("assoc_edges reinforce")?;
+            crate::send_queue_sqlite::queue_if_passed(&tx, bank_id, "assoc_edge", &id, "")?;
             tx.commit().am("assoc reinforce commit")?;
             Ok(())
         })?;

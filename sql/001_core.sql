@@ -744,6 +744,23 @@ CREATE TABLE IF NOT EXISTS sync_dead_letter
   PRIMARY KEY (bank_id, sync_mutation_id)
 );
 
+-- Records the next push sends although their change stamp is not after the push
+-- position. The row goes when the server accepts the record. `entity_id` is a row
+-- id, or the attribute key of a persona record.
+CREATE TABLE IF NOT EXISTS sync_send_queue
+(
+  bank_id                                                                                      text NOT NULL,
+  entity_kind                                                                                  text NOT NULL,
+  entity_id                                                                                    text NOT NULL,
+  -- New for each write that queues the record, so an answer to an earlier send
+  -- does not remove a later change.
+  ticket                                                                                       text NOT NULL,
+  queued_at                                                                                    text NOT NULL,
+  -- When a push last held the record: the server refused it, or it cannot be sent yet.
+  held_at                                                                                      text,
+  PRIMARY KEY (bank_id, entity_kind, entity_id)
+);
+
 -- The rows the per-bank limit on refused pushes counts. The predicate is
 -- repeated word for word in that count (`refused_push.rs`), so counting never
 -- reads a row that holds a full envelope.
@@ -854,6 +871,7 @@ FROM (
   UNION SELECT bank_id FROM sync_mutations
   UNION SELECT bank_id FROM sync_conflicts
   UNION SELECT bank_id FROM sync_dead_letter
+  UNION SELECT bank_id FROM sync_send_queue
   UNION SELECT bank_id FROM persona_erase_tombstones
   UNION SELECT bank_id FROM distilled_units
   UNION SELECT bank_id FROM distill_intents

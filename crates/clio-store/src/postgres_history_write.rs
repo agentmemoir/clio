@@ -189,6 +189,7 @@ pub(crate) fn commit_task_upsert_tx(
     )
     .am("task audit insert")?;
     crate::postgres_index::enqueue_index_pending_tx(tx, &item.bank_id, &item.id)?;
+    crate::send_queue_postgres::queue_if_passed(tx, &item.bank_id, "task", &draft.id, actor)?;
     Ok(version)
 }
 
@@ -286,7 +287,7 @@ pub(crate) fn commit_failure_record_tx(
     )
     .am("failure audit insert")?;
     crate::postgres_index::enqueue_index_pending_tx(tx, &item.bank_id, &item.id)?;
-    Ok(())
+    crate::send_queue_postgres::queue_if_passed(tx, &item.bank_id, "failure", &draft.id, actor)
 }
 
 impl PostgresStore {

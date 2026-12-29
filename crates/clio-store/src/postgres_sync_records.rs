@@ -122,7 +122,7 @@ pub(crate) fn feed_items_pg(
                  (SELECT k.shredded_at IS NOT NULL FROM subject_bank_keys k \
                  WHERE k.bank_id = items.bank_id AND k.subject_id = items.subject_id), \
                  (SELECT k.shredded_at IS NOT NULL FROM subject_keys k \
-                 WHERE k.subject_id = items.subject_id), FALSE) \
+                 WHERE k.subject_id = items.subject_id), FALSE) AND ($2 <> '' OR $3 IN ('', id)) \
                  AND ($2 = '1970-01-01T00:00:00Z' OR tx_from > $2 \
                       OR COALESCE(tx_until, '') > $2 \
                       OR COALESCE(discarded_at, '') > $2 \
@@ -158,8 +158,8 @@ pub(crate) fn feed_assoc_pg(
     store.with_client(|client| {
         let rows = client
             .query(
-                "SELECT id, last_updated_at FROM assoc_edges \
-                 WHERE bank_id = $1 AND ($2 = '1970-01-01T00:00:00Z' OR last_updated_at > $2 \
+                "SELECT id, last_updated_at FROM assoc_edges WHERE ($2 <> '' OR $3 IN ('', id)) \
+                 AND bank_id = $1 AND ($2 = '1970-01-01T00:00:00Z' OR last_updated_at > $2 \
                       OR (last_updated_at = $2 AND id > $3)) \
                  ORDER BY 2, id LIMIT $4",
                 &[&bank_id, &since_stamp, &since_entity, &limit_i64(limit)],
@@ -189,7 +189,7 @@ pub(crate) fn feed_triples_pg(
         let rows = client
             .query(
                 "SELECT id, COALESCE(tx_until, valid_until, '') FROM triples \
-                 WHERE bank_id = $1 \
+                 WHERE bank_id = $1 AND ($2 <> '' OR $3 IN ('', id)) \
                  AND ($2 = '1970-01-01T00:00:00Z' OR COALESCE(tx_until, '') > $2 \
                       OR COALESCE(valid_until, '') > $2 \
                       OR COALESCE(tx_until, valid_until, '') > $2 \
@@ -225,7 +225,7 @@ pub(crate) fn feed_persona_stable_pg(
                 "SELECT p.attr_key, p.value_cipher, p.context_cipher, p.confidence::float8, \
                  p.source, p.source_ref, p.admission_score::float8, p.valid_from, p.id, \
                  COALESCE(p.updated_at, p.created_at) FROM persona_stable_entries p \
-                 WHERE p.bank_id = $1 AND p.valid_until IS NULL \
+                 WHERE p.bank_id = $1 AND p.valid_until IS NULL AND ($2 <> '' OR $3 IN ('', p.attr_key)) \
                  AND ($2 = '1970-01-01T00:00:00Z' OR COALESCE(p.updated_at, p.created_at) > $2 \
                       OR (COALESCE(p.updated_at, p.created_at) = $2 AND p.attr_key > $3)) \
                  AND NOT EXISTS ( \
@@ -287,7 +287,7 @@ pub(crate) fn feed_persona_prefs_pg(
                 "SELECT attr_key, value::float8, trend::float8, context_cipher, \
                  confidence::float8, source, source_ref, admission_score::float8, as_of, \
                  COALESCE(updated_at, created_at) FROM persona_preferences \
-                 WHERE bank_id = $1 \
+                 WHERE bank_id = $1 AND ($2 <> '' OR $3 IN ('', attr_key)) \
                  AND ($2 = '1970-01-01T00:00:00Z' OR COALESCE(updated_at, created_at) > $2 \
                       OR (COALESCE(updated_at, created_at) = $2 AND attr_key > $3)) \
                  ORDER BY 10, attr_key LIMIT $4",
@@ -346,7 +346,7 @@ fn beliefs_page(
             .query(
                 "SELECT id, bank_id, subject_id, proposition_ciphertext, context_cipher, \
                  context_as_of, created_at, COALESCE(updated_at, created_at) FROM beliefs \
-                 WHERE bank_id = $1 \
+                 WHERE bank_id = $1 AND ($2 <> '' OR $3 IN ('', id)) \
                  AND ($2 = '1970-01-01T00:00:00Z' OR COALESCE(updated_at, created_at) > $2 \
                       OR (COALESCE(updated_at, created_at) = $2 AND id > $3)) \
                  ORDER BY 8, id LIMIT $4",

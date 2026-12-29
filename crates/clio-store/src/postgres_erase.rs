@@ -204,6 +204,7 @@ fn purge_subject(
     }
 
     key.mark_shredded(&mut tx, spec.subject_id, spec.deleted_at)?;
+    crate::send_queue_postgres::drop_lost(&mut tx)?;
     // The purge and the shred marker commit before the irreversible
     // step that follows them, so a crash inside the KMS destroy leaves
     // the subject closed for writes instead of leaving a destroyed key
