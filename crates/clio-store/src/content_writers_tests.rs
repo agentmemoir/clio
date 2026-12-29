@@ -63,6 +63,7 @@ items subject_slot: sqlite_distilled_unit/projection
 items holds_live_item: postgres_index
 items item_is_erased: postgres_discard postgres_hygiene sqlite_discard sqlite_hygiene
 items none: migrate_ts_backfill postgres_triple_read sqlite_triple_invalidate
+items caller: item_task
 items clears: postgres_erase/derived_purge postgres_erase/note_purge sealed_copies
 items clears: erase_notes sqlite_erase_notes sqlite_erase_purge
 items_fts holds_live_item: sqlite_index
@@ -202,6 +203,8 @@ belief_key::REWRITE_SQLITE: a derived key that is not sent
 belief_subject::MOVE_POSTGRES: the same content under another subject name
 belief_subject::MOVE_SQLITE: the same content under another subject name
 erase_notes::blank_erased_item_notes: takes content out
+item_task::set_postgres: the write of the item in the same transaction queues it
+item_task::set_sqlite: the write of the item in the same transaction queues it
 migrate_ts_backfill::backfill_sqlite: writes the form of a time and no other time
 migrate_ts_backfill::rewrite_postgres: writes the form of a time and no other time
 postgres_erase/derived_purge::purge_bank: takes content out
