@@ -8,8 +8,9 @@
 //!
 //! A process keeps its own tree in memory, and a row does not tell which items its
 //! summary was built from. So every erasure raises a count of its bank, as every
-//! stored change of a tree does, a tree remembers the count it last matched, and the
-//! store takes a row only from a tree that has seen every change.
+//! stored change of a tree and every discard does, a tree remembers the count it
+//! last matched, and the store takes a row only from a tree that has seen every
+//! change.
 //!
 //! ## Owns
 //! - The count of erasures of a bank, and the read of the erased items of a tree
@@ -41,8 +42,9 @@ use std::collections::BTreeSet;
 /// What a tree in memory has to know of the erasures of its bank.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemTreeErasures {
-    /// How many changes the bank records, erasures and stored tree changes. A tree
-    /// passes it to [`MemTreeErasureStore::commit_memtree_rows`].
+    /// How many changes the bank records: erasures, discards and stored tree
+    /// changes. A tree passes it to
+    /// [`MemTreeErasureStore::commit_memtree_rows`].
     pub count: i64,
     /// The items asked for whose content an erasure cleared.
     pub erased_items: Vec<String>,
@@ -68,6 +70,19 @@ pub trait MemTreeErasureStore {
     /// # Errors
     /// Storage failures.
     fn memtree_rows(&self, bank_id: &str) -> Result<(i64, Vec<MemTreeNodeRecord>), AmError>;
+
+    /// Up to `limit` items of `bank_id` with an id after `after` that no stored
+    /// node names, in id order. An erased item and a discarded one are not among
+    /// them, nor a closed one that was built from a discarded item.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn memtree_unplaced(
+        &self,
+        bank_id: &str,
+        after: &str,
+        limit: usize,
+    ) -> Result<Vec<String>, AmError>;
 
     /// Store `nodes`, all of `bank_id`, and raise the count of the bank, unless it
     /// records another count than `seen`. All nodes are stored or none. Returns
@@ -192,6 +207,17 @@ impl MemTreeErasureStore for SqliteStore {
         Ok((count, nodes))
     }
 
+    fn memtree_unplaced(
+        &self,
+        bank_id: &str,
+        after: &str,
+        limit: usize,
+    ) -> Result<Vec<String>, AmError> {
+        self.with_conn(|conn| {
+            crate::memtree_bank::memtree_unplaced::unplaced_sqlite(conn, bank_id, after, limit)
+        })
+    }
+
     fn commit_memtree_rows(
         &self,
         bank_id: &str,
@@ -226,6 +252,17 @@ impl MemTreeErasureStore for PostgresStore {
             self.with_client(|client| crate::memtree_bank::rows_postgres(client, bank_id))?;
         open_gists(self.kms().as_ref(), &mut nodes)?;
         Ok((count, nodes))
+    }
+
+    fn memtree_unplaced(
+        &self,
+        bank_id: &str,
+        after: &str,
+        limit: usize,
+    ) -> Result<Vec<String>, AmError> {
+        self.with_client(|client| {
+            crate::memtree_bank::memtree_unplaced::unplaced_postgres(client, bank_id, after, limit)
+        })
     }
 
     fn commit_memtree_rows(

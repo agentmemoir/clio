@@ -384,7 +384,11 @@ pub(crate) fn attach_leaf(
             .forest
             .lock()
             .map_err(|_| AmError::new(ErrorCode::Internal, "memtree forest poisoned"))?;
-        forest.tree_mut(&bank).attach_leaf(attach)?;
+        let tree = forest.tree_mut(&bank);
+        // A tree load can have given the stored item its leaf already.
+        if tree.leaf_node_id_for_item(&item.id).is_none() {
+            tree.attach_leaf(attach)?;
+        }
     }
     state.leaves.publish(item.clone());
     Ok(MaintenanceSignal::leaf_attached(item.id.clone(), bank))

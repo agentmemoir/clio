@@ -256,3 +256,7 @@ fn refused_envelope(mut value: Value, code: &str, message: &str) -> Value {
 #[cfg(test)]
 #[path = "store_write_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "store_write_leaf_tests.rs"]
+mod store_write_leaf_tests;
