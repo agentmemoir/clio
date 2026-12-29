@@ -1,0 +1,1 @@
+- **The memory tree leaves out discarded memories.** `memtree_query` and `memtree_get` no longer answer the entry of a discarded memory, and a discard clears the stored summaries, which are built again at the next write. The first start after an upgrade clears the summaries an earlier release stored.

@@ -18,6 +18,7 @@
 //!
 //! Keep this module focused on SQLite MemTree persistence.
 
+use crate::memtree_erasures::memtree_discarded::NOT_DISCARDED;
 use crate::memtree_model::{MemTreeNodeRecord, MemTreeQuery};
 use crate::migrate::IntoAmError;
 use clio_types::{AmError, ErrorCode};
@@ -124,7 +125,10 @@ pub(crate) fn get(
     node_id: &str,
 ) -> Result<Option<MemTreeNodeRecord>, AmError> {
     conn.query_row(
-        &format!("SELECT {SELECT_COLS} FROM memtree_nodes WHERE id = ?1 AND bank_id = ?2"),
+        &format!(
+            "SELECT {SELECT_COLS} FROM memtree_nodes
+             WHERE id = ?1 AND bank_id = ?2 AND {NOT_DISCARDED}"
+        ),
         params![node_id, bank_id],
         map_row,
     )
@@ -156,7 +160,7 @@ pub(crate) fn query(
     // Fetch bank-scoped rows then filter in-process (keeps SQL portable/simple).
     let mut stmt = conn
         .prepare(&format!(
-            "SELECT {SELECT_COLS} FROM memtree_nodes WHERE bank_id = ?1
+            "SELECT {SELECT_COLS} FROM memtree_nodes WHERE bank_id = ?1 AND {NOT_DISCARDED}
              ORDER BY interval_start, id"
         ))
         .am("memtree query prepare")?;

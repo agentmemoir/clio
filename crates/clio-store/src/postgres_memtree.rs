@@ -18,6 +18,7 @@
 //!
 //! Keep this module focused on Postgres MemTree persistence.
 
+use crate::memtree_erasures::memtree_discarded::NOT_DISCARDED;
 use crate::memtree_model::{MemTreeNodeRecord, MemTreeQuery};
 use crate::migrate::IntoAmError;
 use clio_types::{AmError, ErrorCode};
@@ -120,10 +121,12 @@ pub(crate) fn get(
 ) -> Result<Option<MemTreeNodeRecord>, AmError> {
     let rows = client
         .query(
-            "SELECT id, bank_id, parent_id, item_id, depth, interval_start, interval_end,
-                    child_ids_json, summary_gist, dirty, generation, refreshing, task_id,
-                    last_error, created_at, updated_at
-             FROM memtree_nodes WHERE id = $1 AND bank_id = $2",
+            &format!(
+                "SELECT id, bank_id, parent_id, item_id, depth, interval_start, interval_end,
+                        child_ids_json, summary_gist, dirty, generation, refreshing, task_id,
+                        last_error, created_at, updated_at
+                 FROM memtree_nodes WHERE id = $1 AND bank_id = $2 AND {NOT_DISCARDED}"
+            ),
             &[&node_id, &bank_id],
         )
         .am("memtree get pg")?;
@@ -158,17 +161,20 @@ pub(crate) fn query(
     let limit = i64::try_from(q.limit.unwrap_or(100).min(1000)).unwrap_or(100);
     let rows = client
         .query(
-            "SELECT id, bank_id, parent_id, item_id, depth, interval_start, interval_end,
-                    child_ids_json, summary_gist, dirty, generation, refreshing, task_id,
-                    last_error, created_at, updated_at
-             FROM memtree_nodes
-             WHERE bank_id = $1
-               AND ($2::text IS NULL OR interval_end >= $2)
-               AND ($3::text IS NULL OR interval_start <= $3)
-               AND ($4::int IS NULL OR depth = $4)
-               AND ($5::text IS NULL OR task_id = $5)
-             ORDER BY interval_start, id
-             LIMIT $6",
+            &format!(
+                "SELECT id, bank_id, parent_id, item_id, depth, interval_start, interval_end,
+                        child_ids_json, summary_gist, dirty, generation, refreshing, task_id,
+                        last_error, created_at, updated_at
+                 FROM memtree_nodes
+                 WHERE bank_id = $1
+                   AND ($2::text IS NULL OR interval_end >= $2)
+                   AND ($3::text IS NULL OR interval_start <= $3)
+                   AND ($4::int IS NULL OR depth = $4)
+                   AND ($5::text IS NULL OR task_id = $5)
+                   AND {NOT_DISCARDED}
+                 ORDER BY interval_start, id
+                 LIMIT $6"
+            ),
             &[
                 &q.bank_id,
                 &q.time_start,

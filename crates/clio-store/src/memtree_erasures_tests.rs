@@ -209,7 +209,8 @@ fn states(store: &impl Store, bank: &str) -> Vec<(String, Option<String>, bool, 
 
 /// The statement that takes the setting of the pass back, as an earlier release
 /// left the database.
-const EARLIER: &str = "DELETE FROM schema_settings WHERE key = 'earlier_memtree_summaries_cleared'";
+const EARLIER: &str =
+    "DELETE FROM schema_settings WHERE key = 'earlier_memtree_summaries_cleared_2'";
 
 /// The first open of a database an earlier release wrote clears its summaries and
 /// deletes the leaves of erased and absent items, also in a bank without a summary.
@@ -244,6 +245,12 @@ fn check_first_open<S: SlotStore + MemTreeErasureStore>(open: &dyn Fn() -> S) {
     assert_eq!(["a", "b"].map(|bank| states(&store, bank)), new);
     assert_eq!(["a", "b"].map(|bank| count(&store, bank)), [0, 0]);
     store.sql(EARLIER);
+    // The mark of a release that kept the text of discarded items in summaries.
+    store.sql(
+        "INSERT INTO schema_settings (key, value, created_at)
+         VALUES ('earlier_memtree_summaries_cleared', 'done', '2026-06-01T00:00:00Z')
+         ON CONFLICT (key) DO NOTHING",
+    );
     drop(store);
 
     let store = open();
@@ -285,7 +292,7 @@ fn postgres_settings_replaced_during_the_pass_make_the_next_open_clear_again() {
     let open = || PostgresStore::open(schema.url(), Arc::clone(&kms)).unwrap();
     let setting = |store: &PostgresStore| {
         let query = "SELECT value FROM schema_settings WHERE key = $1";
-        store.strings(query, "earlier_memtree_summaries_cleared")
+        store.strings(query, "earlier_memtree_summaries_cleared_2")
     };
     let summary = node("a", "a-summary", None);
     let store = open();

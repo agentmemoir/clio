@@ -3,8 +3,8 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for keeping what an erasure cleared out of the stored
-//! MemTree, whose rows hold text built from the items of a bank.
+//! This module is responsible for keeping what an erasure or a discard removed out
+//! of the stored MemTree, whose rows hold text built from the items of a bank.
 //!
 //! A process keeps its own tree in memory, and a row does not tell which items its
 //! summary was built from. So every erasure raises a count of its bank, as every
@@ -15,7 +15,7 @@
 //! ## Owns
 //! - The count of erasures of a bank, and the read of the erased items of a tree
 //! - The node write that compares the count, for SQLite and Postgres
-//! - The clearing of the stored MemTree of a bank by an erasure
+//! - The clearing of the stored MemTree of a bank by an erasure or a discard
 //! - The pass the first open runs once over the nodes an earlier release stored
 //!
 //! ## Does not own
@@ -39,6 +39,10 @@ use clio_types::AmError;
 use rusqlite::{OptionalExtension, params};
 use std::collections::BTreeSet;
 
+#[path = "memtree_discarded.rs"]
+pub(crate) mod memtree_discarded;
+use memtree_discarded::removed_items;
+
 /// What a tree in memory has to know of the erasures of its bank.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemTreeErasures {
@@ -46,15 +50,16 @@ pub struct MemTreeErasures {
     /// changes. A tree passes it to
     /// [`MemTreeErasureStore::commit_memtree_rows`].
     pub count: i64,
-    /// The items asked for whose content an erasure cleared.
+    /// The items asked for that a tree must not hold: an erasure cleared their
+    /// content, or they are discarded.
     pub erased_items: Vec<String>,
 }
 
 /// The erasures and the stored tree of a bank, for a tree that holds text of its
 /// items in memory.
 pub trait MemTreeErasureStore {
-    /// The count of `bank_id`, and which of `item_ids` are erased. An item
-    /// without a row is not. The count is never newer than the items.
+    /// The count of `bank_id`, and which of `item_ids` are erased or discarded.
+    /// An item without a row is neither. The count is never newer than the items.
     ///
     /// # Errors
     /// Storage failures.
@@ -117,8 +122,9 @@ const NODE_BANKS: &str = "SELECT DISTINCT bank_id FROM memtree_nodes";
 
 /// The setting that says whether the nodes of earlier releases are cleared:
 /// `pending` or `done`. A backup of an earlier release has no such row, so the
-/// first open after its restore clears the restored ones.
-const EARLIER_CLEARED: &str = "earlier_memtree_summaries_cleared";
+/// first open after its restore clears the restored ones. The number goes up when
+/// the nodes must be cleared once more.
+const EARLIER_CLEARED: &str = "earlier_memtree_summaries_cleared_2";
 
 /// Write the value `$2` of the setting `$1` at the time `$3`, unless it has one.
 pub(crate) const START_CLEARING: &str =
@@ -187,7 +193,7 @@ impl MemTreeErasureStore for SqliteStore {
         self.with_conn(|conn| {
             let count = count_sqlite(conn, bank_id)?;
             let erased_items = conn
-                .prepare(&erased_items("IN (SELECT value FROM json_each($2))"))
+                .prepare(&removed_items("IN (SELECT value FROM json_each($2))"))
                 .am("memtree erased items prepare")?
                 .query_map([bank_id, &ids], |row| row.get(0))
                 .am("memtree erased items")?
@@ -238,7 +244,7 @@ impl MemTreeErasureStore for PostgresStore {
         self.with_client(|client| {
             let count = count_postgres(client, bank_id)?;
             let rows = client
-                .query(&erased_items("= ANY($2)"), &[&bank_id, &item_ids])
+                .query(&removed_items("= ANY($2)"), &[&bank_id, &item_ids])
                 .am("memtree erased items")?;
             Ok(MemTreeErasures {
                 count,
@@ -317,8 +323,8 @@ pub(crate) fn upsert_postgres(
     Ok(true)
 }
 
-/// Record an erasure of `bank_id`, delete the leaves of `item_ids`, and clear every
-/// summary of the bank. Returns the rows deleted and cleared.
+/// Record an erasure or a discard in `bank_id`, delete the leaves of `item_ids`,
+/// and clear every summary of the bank. Returns the rows deleted and cleared.
 ///
 /// # Errors
 /// Storage failures.
