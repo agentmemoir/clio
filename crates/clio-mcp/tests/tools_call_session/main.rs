@@ -191,6 +191,11 @@ fn legacy_base_result_differs_only_in_the_text_block() {
         .unwrap_or_else(|err| panic!("base fixture is not JSON ({err}): {REGENERATE_BASE}"));
     let mut rebuilt = after["result"].clone();
     rebuilt["content"][0]["text"] = json!("ok");
+    // The tool has reported this field since after the base capture.
+    let added = rebuilt["structuredContent"]
+        .as_object_mut()
+        .and_then(|fields| fields.remove("default_retention_half_life_days"));
+    assert_eq!(added, Some(json!(30.0)));
     assert_eq!(
         rebuilt, before["result"],
         "the base result differs from the current one outside the text block: {REGENERATE_BASE}"
