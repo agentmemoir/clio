@@ -29,6 +29,10 @@
 
 use crate::copy_owner::CopyOwner;
 
+/// The content-free listing of the open rows.
+#[path = "dead_letter_page.rs"]
+pub(crate) mod dead_letter_page;
+
 pub(crate) const JOURNAL_COLS: &str = "seq, sync_mutation_id, bank_id, entity_kind, entity_id, op, \
                             transaction_time, device_id, content_hash, content_sealed, \
                             encrypted, admission_receipt, created_at, copy_owner";

@@ -4,12 +4,12 @@
 //! # Responsibility
 //!
 //! This module is responsible for the `clio sync` CLI surface: masked local
-//! status, push/pull against a remote peer, and serving the sync endpoint, with
+//! status, the dead-letter list, push/pull against a remote peer, and serving the sync endpoint, with
 //! a single-host explanation for `sync status` instead of an obscure failure.
 //!
 //! ## Owns
-//! - The `sync status|push|pull|serve` verbs and their text views; the
-//!   accepted flags and usage text are the verbs' registry records'
+//! - The `sync status|dead-letter list|push|pull|serve` verbs and their
+//!   text views; the accepted flags and usage text are the verbs' registry records'
 //! - The single-host detection (`sync.omit`) and explanation path
 //! - The serve lifecycle: emit the bound address, then hold the process for the
 //!   resolved TTL so the background server is reachable
@@ -35,7 +35,7 @@ use crate::cli_args::{self, FlagSpec, ParsedArgs};
 use crate::cli_error::{CliError, EXIT_OK};
 use crate::cli_help;
 use crate::cli_output::{self, OutputMode};
-use crate::cli_read::{CliIo, call_tool, emit, fail};
+use crate::cli_read::{CliIo, add_requested_limit, call_tool, emit, fail};
 use crate::sync_cli_render::render;
 use clio::Runtime;
 use clio_mcp::runtime::{McpOpenOptions, McpState};
@@ -48,7 +48,7 @@ use std::time::Duration;
 mod sync_cli_serve;
 
 /// The sync subcommands this surface binds.
-const SUBCOMMANDS: &[&str] = &["status", "push", "pull", "serve"];
+const SUBCOMMANDS: &[&str] = &["status", "push", "pull", "serve", "dead-letter"];
 
 /// Dispatch `clio sync <subcommand>`.
 pub(crate) fn sync(args: Vec<String>) -> ExitCode {
@@ -118,7 +118,27 @@ fn run(
     if !SUBCOMMANDS.contains(&sub.as_str()) {
         return fail(io, fallback, &unknown_subcommand(&sub));
     }
-    let verb = format!("sync {sub}");
+    // `dead-letter` groups one verb, `list`, so its leaf is part of the name.
+    let leaf = (sub == "dead-letter").then(|| tokens.next().unwrap_or_default());
+    let verb = match leaf.as_deref() {
+        None => format!("sync {sub}"),
+        Some("list") => format!("sync {sub} list"),
+        Some("--help" | "-h") => {
+            let help = cli_help::group_help("sync dead-letter", &["list"]);
+            let _ = cli_output::write_text(&mut io.out, &help);
+            return ExitCode::from(EXIT_OK);
+        }
+        Some(_) => {
+            return fail(
+                io,
+                fallback,
+                &CliError::usage_hint(
+                    "`sync dead-letter` requires the subcommand `list`",
+                    "try `clio sync dead-letter list`",
+                ),
+            );
+        }
+    };
     let parsed = match cli_args::parse(&spec(&verb), tokens) {
         Ok(parsed) => parsed,
         Err(error) => return fail(io, fallback, &error),
@@ -168,7 +188,8 @@ fn run(
         };
     }
     match call_tool(&state, tool, &tool_args) {
-        Ok(payload) => {
+        Ok(mut payload) => {
+            add_requested_limit(&mut payload, &parsed);
             emit(io, mode, &payload, &render(&verb, &payload));
             ExitCode::from(EXIT_OK)
         }
@@ -238,6 +259,10 @@ fn build(
 ) -> Result<(&'static str, Value), CliError> {
     match verb {
         "sync status" => Ok(("sync_status", Value::Object(status_args(parsed)?))),
+        "sync dead-letter list" => Ok((
+            "sync_dead_letter_list",
+            Value::Object(dead_letter_args(parsed)?),
+        )),
         "sync push" | "sync pull" => transfer_args(verb, parsed, env),
         _ => serve_args(parsed),
     }
@@ -250,6 +275,13 @@ fn status_args(parsed: &ParsedArgs) -> Result<Map<String, Value>, CliError> {
     if let Some(banks) = banks_arg(parsed)? {
         args.insert("banks".into(), banks);
     }
+    Ok(args)
+}
+
+/// `sync dead-letter list [--banks a,b] [--limit N] [--offset N]`.
+fn dead_letter_args(parsed: &ParsedArgs) -> Result<Map<String, Value>, CliError> {
+    let mut args = status_args(parsed)?;
+    crate::cli_read::page_bounds(parsed, &mut args)?;
     Ok(args)
 }
 
@@ -406,6 +438,9 @@ pub(crate) fn release_serve_hold() {
     SERVE_HOLD.1.notify_all();
 }
 
+#[cfg(test)]
+#[path = "sync_cli_dead_letter_tests.rs"]
+mod sync_cli_dead_letter_tests;
 #[cfg(test)]
 #[path = "sync_cli_tests.rs"]
 mod tests;

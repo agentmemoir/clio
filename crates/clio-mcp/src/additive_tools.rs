@@ -96,6 +96,7 @@ pub(crate) fn dispatch_read(
             crate::hygiene_tools::dispatch_inner(state, name, args)
         }
         "sync_status" | "sync_key_status" => crate::sync_tools::dispatch_inner(state, name, args),
+        "sync_dead_letter_list" => crate::sync_dead_letters::list_tool(state, args),
         _ => return None,
     };
     Some(result)
