@@ -45,6 +45,23 @@ fn an_undeclared_argument_is_refused_by_name() {
 }
 
 #[test]
+fn a_refused_argument_name_comes_with_the_names_the_tool_takes() {
+    // A client without the schema can only learn the names from the refusal.
+    let message = refusal("store", &json!({"text": "hello"}));
+    assert!(
+        message.contains("names the accepted arguments: "),
+        "{message}"
+    );
+    for name in [
+        "category,",
+        "epistemic_kind (required),",
+        "item (required),",
+    ] {
+        assert!(message.contains(name), "{name} in {message}");
+    }
+}
+
+#[test]
 fn a_missing_required_argument_is_refused() {
     let message = refusal("store", &json!({"epistemic_kind": "fact"}));
     assert_eq!(message, "item is required");

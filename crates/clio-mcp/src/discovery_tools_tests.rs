@@ -251,6 +251,15 @@ fn the_arguments_are_the_published_name_field_only() {
         );
         assert!(response.get("result").is_none(), "{args}");
     }
+    let extra = call(
+        &state,
+        "tool_describe",
+        &json!({ "name": "store", "extra": 1 }),
+    );
+    assert_eq!(
+        extra["error"]["message"],
+        json!("unknown argument `extra` for `tool_describe`; it takes `name`")
+    );
     // A request with no `arguments` key at all is refused the same way.
     let request = json!({
         "jsonrpc": "2.0",

@@ -293,10 +293,23 @@ pub(crate) fn check(name: &str, args: &Value) -> Result<(), AmError> {
                     .any(|(name, _)| *name == key.as_str())
         })
     {
+        // A model that guessed the name may not be able to read the schema.
+        let mut names: Vec<String> = declared
+            .iter()
+            .map(|name| {
+                if contract.required.contains(name) {
+                    format!("{name} (required)")
+                } else {
+                    name.clone()
+                }
+            })
+            .collect();
+        names.sort_unstable();
         return Err(AmError::new(
             ErrorCode::InvalidArgument,
             format!(
-                "unknown argument `{unknown}` for `{name}`; tools/list names the accepted arguments"
+                "unknown argument `{unknown}` for `{name}`; tools/list names the accepted arguments: {}",
+                names.join(", ")
             ),
         ));
     }
