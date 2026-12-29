@@ -1,0 +1,1 @@
+The session-start memory recall now waits up to 6 seconds for Clio, up from 3, and Claude Code allows its hook 10 seconds, up from 5, so a slow recall, which can take about 4 seconds when the model endpoints do not answer, is no longer cut off at session start.
