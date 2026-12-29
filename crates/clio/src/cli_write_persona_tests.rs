@@ -19,7 +19,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use crate::cli_read_test_support::{TS, call, json_of, state};
+use crate::cli_read_test_support::{TS, call, json_of, seed_item, state};
 use crate::cli_write_group::WriteGroup;
 use crate::cli_write_test_support::{run_write_resolved, run_write_state};
 use serde_json::json;
@@ -205,6 +205,32 @@ fn task_upsert_stores_the_record_and_counts_one_item() {
         before["items_total"].as_u64().map(|n| n + 1),
         "{before} {after}"
     );
+}
+
+#[test]
+fn task_upsert_records_the_named_source_memory_and_no_assistant() {
+    let s = state();
+    seed_item(&s, "demo", "mem-1", "release steps");
+    let (code, out, err) = run_write_state(
+        "task upsert",
+        &[
+            "task-1",
+            "--definition",
+            "ship the release",
+            "--status",
+            "done",
+            "--source-memory-id",
+            "mem-1",
+            "--bank",
+            "demo",
+        ],
+        &s,
+        false,
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let record = json_of(&out)["record"].clone();
+    assert_eq!(record["source_memory_id"], json!("mem-1"), "{record}");
+    assert_eq!(record.get("assistant"), Some(&json!(null)), "{record}");
 }
 
 #[test]

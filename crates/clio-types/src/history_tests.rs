@@ -37,6 +37,8 @@ fn task() -> TaskRecord {
         steps: vec!["run tests".into()],
         status: "in_progress".into(),
         evidence_ref: Some("turn-1".into()),
+        assistant: None,
+        source_memory_id: None,
         context: None,
         admission_score: 0.7,
         created_at: "2026-01-01T00:00:00Z".into(),

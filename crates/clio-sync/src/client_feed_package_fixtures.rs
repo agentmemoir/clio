@@ -115,6 +115,8 @@ pub(crate) fn task_record(task_id: &str, row_id: &str) -> TaskRecord {
         steps: vec![],
         status: "open".into(),
         evidence_ref: None,
+        assistant: None,
+        source_memory_id: None,
         context: None,
         admission_score: 0.5,
         created_at: STAMP.into(),

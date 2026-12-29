@@ -25,7 +25,7 @@
 
 use crate::runtime::{McpState, StderrSinks, StoreSignals};
 use crate::write_tools::{admission_policy, opt_bool, opt_context, opt_num, opt_str, req_str};
-use clio_types::{AmError, ErrorCode};
+use clio_types::{AmError, ErrorCode, MemoryItem};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -55,6 +55,31 @@ pub(crate) fn attempt_n_arg(args: &Value) -> Result<i64, AmError> {
             ),
         )),
     }
+}
+
+/// The `source_memory_id` of a task version: the id of a memory of the bank,
+/// stored already or staged by an earlier operation of the same batch. Shared
+/// with the batch pre-flight so the two decoders cannot disagree.
+pub(crate) fn source_memory_arg<'a>(
+    state: &McpState,
+    bank: &str,
+    args: &'a Value,
+    staged: &[MemoryItem],
+) -> Result<Option<&'a str>, AmError> {
+    let Some(id) = opt_str(args, "source_memory_id") else {
+        return Ok(None);
+    };
+    if staged
+        .iter()
+        .any(|item| item.id == id && item.bank_id == bank)
+        || state.store.get_memory_item(bank, id)?.is_some()
+    {
+        return Ok(Some(id));
+    }
+    Err(AmError::new(
+        ErrorCode::ItemNotFound,
+        format!("source_memory_id `{id}` names no memory of the bank"),
+    ))
 }
 
 /// The `task_upsert` arguments its record snapshot is built from.
@@ -188,7 +213,10 @@ pub(crate) fn task_upsert(state: &McpState, args: &Value) -> Result<Value, AmErr
         });
     let signals = StoreSignals::new(Arc::clone(&state.store), Arc::clone(&state.index));
     let context = opt_context(args, "context")?;
+    let source_memory_id = source_memory_arg(state, ctx.bank.as_str(), args, &[])?;
     let t_args = clio_history::TaskUpsertArgs {
+        assistant: state.assistant(),
+        source_memory_id,
         store: &*state.history,
         ctx: &ctx,
         subject_id: task_id,
@@ -280,6 +308,9 @@ pub(crate) fn failure_record(state: &McpState, args: &Value) -> Result<Value, Am
     }
 }
 
+#[cfg(test)]
+#[path = "mutator_record_tools_provenance_tests.rs"]
+mod mutator_record_tools_provenance_tests;
 #[cfg(test)]
 #[path = "mutator_record_tools_tests.rs"]
 mod mutator_record_tools_tests;

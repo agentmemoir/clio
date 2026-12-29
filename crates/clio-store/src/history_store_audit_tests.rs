@@ -87,6 +87,8 @@ fn task_draft(bank: &str, item_id: &str, task_id: &str, context: Option<&str>) -
         steps: vec!["run tests".into()],
         status: "in_progress".into(),
         evidence_ref: None,
+        assistant: None,
+        source_memory_id: None,
         context: context.map(str::to_owned),
         admission_score: 0.7,
         created_at: "2026-06-01T00:00:00Z".into(),

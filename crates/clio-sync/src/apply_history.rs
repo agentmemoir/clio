@@ -420,10 +420,15 @@ pub(crate) fn failure_apply(
 /// carrier item carries no present `context` preserves the stored value (no
 /// difference), while a present, differing context is an equal-version
 /// divergence the caller resolves as a journaled conflict loser (never
-/// silently dropped).
+/// silently dropped). The assistant and source memory follow the same rule: a
+/// peer that does not carry them sends none, which is no difference.
 fn task_equal(a: &TaskRecord, b: &TaskRecord, incoming_has_context: bool) -> bool {
     let context_equal = !incoming_has_context || a.context == b.context;
+    let assistant_equal = b.assistant.is_none() || a.assistant == b.assistant;
+    let source_equal = b.source_memory_id.is_none() || a.source_memory_id == b.source_memory_id;
     context_equal
+        && assistant_equal
+        && source_equal
         && a.task_id == b.task_id
         && a.definition == b.definition
         && a.steps == b.steps

@@ -190,6 +190,11 @@ pub(crate) const TASK_UPSERT: CommandSpec = CommandSpec {
             "Names supporting evidence; `cli_write_persona::task_upsert_call` sends it as `evidence_ref`.",
         ),
         Flag::text(
+            "source-memory-id",
+            "ID",
+            "Names the memory of the bank this version came from; `cli_write_persona::task_upsert_call` sends it as `source_memory_id`.",
+        ),
+        Flag::text(
             "context",
             "TEXT",
             "Adds freeform context; `cli_write_persona::task_upsert_call` sends it as `context`.",

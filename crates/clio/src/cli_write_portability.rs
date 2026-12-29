@@ -36,7 +36,8 @@ use crate::cli_args::{FlagSpec, ParsedArgs};
 use crate::cli_error::{CliError, EXIT_OK};
 use crate::cli_output::OutputMode;
 use crate::cli_read::{
-    CliIo, base_args, emit, fail, flag, parse_u64, require_flags, required_flags, validate_choice,
+    CliIo, MAX_PAGE_LIMIT, add_requested_limit, base_args, emit, fail, flag, lowered_note,
+    page_bounds, require_flags, required_flags, validate_choice,
 };
 use crate::cli_write_group::{Refusal, WriteCall, WriteGroup};
 use serde_json::{Map, Value, json};
@@ -310,12 +311,14 @@ pub(crate) fn run_review_export(
     let destination = flag(&parsed, "out").to_owned();
     match review_export_write(io, &parsed) {
         Ok(()) => {
-            let payload = json!({"ok": true, "destination": destination});
+            let mut payload = json!({"ok": true, "destination": destination});
+            add_requested_limit(&mut payload, &parsed);
+            let note = lowered_note(&payload, MAX_PAGE_LIMIT);
             emit(
                 io,
                 mode,
                 &payload,
-                &format!("review export wrote {destination}"),
+                &format!("review export wrote {destination}{note}"),
             );
             ExitCode::from(EXIT_OK)
         }
@@ -381,9 +384,7 @@ fn review_export_write(io: &CliIo, parsed: &ParsedArgs) -> Result<(), CliError> 
     install_export_root(&mut state, &get);
     let mut args = base_args(parsed);
     args.insert("destination".into(), Value::from(flag(parsed, "out")));
-    if let Some(limit) = parsed.value("limit") {
-        args.insert("limit".into(), Value::from(parse_u64("limit", limit)?));
-    }
+    page_bounds(parsed, &mut args)?;
     if let Some(cursor) = parsed.value("cursor") {
         args.insert("cursor".into(), Value::from(cursor));
     }

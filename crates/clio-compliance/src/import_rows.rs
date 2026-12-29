@@ -287,6 +287,12 @@ impl Planner<'_> {
             // Hand-crafted bundles can carry a secret-shaped context; scrub it
             // rather than trusting that the exporter masked it.
             record.context = scrub_context(record.context.as_deref());
+            // A source memory that this bundle also carries moves with its row.
+            if let Some(id) = task.source_memory_id.as_deref()
+                && self.bundle_owns(id)
+            {
+                record.source_memory_id = Some(import_id(bank, &task.bank_id, id).into_owned());
+            }
             let Some(carrier) = self.stageable_carrier(&record.item_id, "task", &record.task_id)?
             else {
                 continue;

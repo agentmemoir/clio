@@ -386,6 +386,10 @@ fn copy_error(step: &str, table: &str, error: impl std::fmt::Display) -> AmError
 #[cfg(test)]
 #[path = "postgres_restore_index_tests.rs"]
 mod index_tests;
+/// The task origin fields through a dump and restore.
+#[cfg(test)]
+#[path = "postgres_restore_origin_tests.rs"]
+mod origin_tests;
 /// The restore's count while a second connection waits on its lock.
 #[cfg(test)]
 #[path = "postgres_restore_race_tests.rs"]

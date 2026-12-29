@@ -309,6 +309,8 @@ CREATE TABLE IF NOT EXISTS task_records
   definition_cipher                                                                            text NOT NULL,
   steps_cipher                                                                                 text NOT NULL,
   evidence_ref                                                                                 text,
+  assistant                                                                                    text,
+  source_memory_id                                                                             text,
   admission_score                                                                              numeric NOT NULL CHECK (admission_score >= 0 AND admission_score <= 1),
   created_at                                                                                   text NOT NULL,
   UNIQUE (bank_id, task_id, version)

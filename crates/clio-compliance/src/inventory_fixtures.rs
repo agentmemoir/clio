@@ -23,15 +23,16 @@
 
 use crate::erase::{EraseArgs, EraseVecSink, erase_request};
 use crate::inventory::{InventoryFacts, InventoryInput, InventoryPaths};
+pub(crate) use crate::inventory_direct_fixtures::write_direct_link_class;
 use crate::test_unique::unique;
 use clio_config::kms_path::KMS_SIBLING_SUFFIX;
 use clio_store::{
-    AssocEdgeRecord, AssocKind, BeliefStore, ComplianceStore, DekProvider, HistoryStore,
-    LocalDevKms, PersonaStore, SqliteStore, Store, sqlite_file_state,
+    AssocEdgeRecord, AssocKind, ComplianceStore, DekProvider, LocalDevKms, PersonaStore,
+    SqliteStore, Store, sqlite_file_state,
 };
 use clio_types::{
-    Actor, Bank, BeliefObject, EpisodicType, EpistemicKind, FailureRecord, ItemKind, MemoryItem,
-    OpContext, PersonaPreference, PersonaStableEntry, SemanticCategory, TaskRecord, TripleRecord,
+    Actor, Bank, EpisodicType, EpistemicKind, ItemKind, MemoryItem, OpContext, PersonaPreference,
+    PersonaStableEntry, SemanticCategory, TripleRecord,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -208,7 +209,7 @@ pub(crate) fn carrier(id: &str, bank: &str, subject: &str, tag: EpisodicType) ->
 /// One SPO triple carried by the item named by `class`'s triple id: the
 /// triple names no data subject, so its only subject link runs through the
 /// carrier item, never through the SPO subject.
-fn write_fixture_triple(
+pub(crate) fn write_fixture_triple(
     store: &SqliteStore,
     class: &str,
     bank: &str,
@@ -246,87 +247,6 @@ fn write_fixture_triple(
     store
         .commit_triple_add(&carrier_item, &edge, false, ACTOR)
         .expect("write the fixture triple");
-}
-
-/// An item, a task record, a failure record, and a belief that all carry one
-/// data subject in a direct, non-null `subject_id` column.
-pub(crate) fn write_direct_link_class(store: &SqliteStore, bank: &str, subject: &str) {
-    let mut direct = semantic_item(&fixture_id(subject, "item"), bank, subject);
-    direct.admission_score = Some(0.9);
-    store
-        .create_memory_item(&direct, ACTOR)
-        .expect("write the fixture item");
-
-    let task_item_id = fixture_id(subject, "task");
-    let task_item = carrier(&task_item_id, bank, subject, EpisodicType::Task);
-    let task = TaskRecord {
-        context: None,
-        id: fixture_id(subject, "task-record"),
-        bank_id: bank.into(),
-        item_id: task_item_id,
-        task_id: fixture_id(subject, "task"),
-        subject_id: subject.into(),
-        version: 1,
-        definition: "fix the build".into(),
-        steps: vec!["edit".into()],
-        status: "in_progress".into(),
-        evidence_ref: None,
-        admission_score: 0.6,
-        created_at: TS.into(),
-    };
-    store
-        .commit_task_upsert(&task_item, &task, ACTOR)
-        .expect("write the fixture task");
-
-    let failure_item_id = fixture_id(subject, "failure");
-    let mut failure_item = carrier(&failure_item_id, bank, subject, EpisodicType::Failure);
-    failure_item.epistemic_kind = EpistemicKind::Belief;
-    failure_item.source_type = Some(clio_types::SourceType::AgentInferred);
-    let failure = FailureRecord {
-        context: None,
-        id: fixture_id(subject, "failure-record"),
-        bank_id: bank.into(),
-        item_id: failure_item_id,
-        task_id: task.task_id,
-        subject_id: subject.into(),
-        attempt_n: 1,
-        what_failed: "compile error".into(),
-        lesson: "run the check first".into(),
-        lesson_tokens: 5,
-        evidence_ref: None,
-        admission_score: 0.6,
-        epistemic_kind: EpistemicKind::Belief,
-        created_at: TS.into(),
-    };
-    store
-        .commit_failure_record(&failure_item, &failure, ACTOR)
-        .expect("write the fixture failure");
-
-    let belief = BeliefObject {
-        context: None,
-        context_as_of: None,
-        id: fixture_id(subject, "belief"),
-        bank_id: bank.into(),
-        subject_id: subject.into(),
-        proposition: format!("the deploy runs the smoke task checklist for {subject}"),
-        confidence_history: vec![crate::import_fixture::entry("2026-01-01", 0.7, "turn_1")],
-        created_at: TS.into(),
-        updated_at: TS.into(),
-    };
-    store
-        .create_belief(&belief, ACTOR)
-        .expect("write the fixture belief");
-
-    // One SPO triple carried by its own item.
-    write_fixture_triple(
-        store,
-        subject,
-        bank,
-        subject,
-        "attribute",
-        &format!("attribute-{subject}"),
-        &format!("the {subject} attribute value"),
-    );
 }
 
 /// An association edge between the two subjects' items plus a bank-scoped

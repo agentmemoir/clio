@@ -6,7 +6,7 @@ create or update one task
 ## Usage
 
 ```
-clio task upsert TASK_ID --definition D --status S [--steps a,b] [--evidence-ref E] [--context TEXT] [--dry-run] [--bank BANK] [--output json|text]
+clio task upsert TASK_ID --definition D --status S [--steps a,b] [--evidence-ref E] [--source-memory-id ID] [--context TEXT] [--dry-run] [--bank BANK] [--output json|text]
 ```
 
 ## Arguments
@@ -23,6 +23,7 @@ clio task upsert TASK_ID --definition D --status S [--steps a,b] [--evidence-ref
 | `--status S` | text |  | Sets the task status; `cli_write_persona::task_upsert_call` sends it as `status` to `task_upsert`. |
 | `--steps a,b` | text |  | Lists task steps as comma-separated text; `cli_write_persona::task_upsert_call` splits it into the `steps` array. |
 | `--evidence-ref E` | text |  | Names supporting evidence; `cli_write_persona::task_upsert_call` sends it as `evidence_ref`. |
+| `--source-memory-id ID` | text |  | Names the memory of the bank this version came from; `cli_write_persona::task_upsert_call` sends it as `source_memory_id`. |
 | `--context TEXT` | text |  | Adds freeform context; `cli_write_persona::task_upsert_call` sends it as `context`. |
 | `--dry-run` |  |  | Previews the write without storing it; `cli_write_persona` sends `dry_run` as true to the write tool. |
 | `--bank BANK` | text |  | Scopes the command to one bank; `cli_read_args::base_args` passes it to the tool and the write scope defaults to `default`. |

@@ -56,9 +56,10 @@ fn leaf(bank: &str, item: &str) -> MemTreeNodeRecord {
 fn a_peers_discard_of_a_source_refuses_the_older_revision(node: &Node<'_>) {
     let store = node.store;
     let bank = unique_name("b-peer-discard");
-    let [source, older, current] = ["source", "older", "current"].map(|n| format!("{bank}-{n}"));
+    let [source, older, current, kept] =
+        ["source", "older", "current", "kept"].map(|n| format!("{bank}-{n}"));
     let fresh = |id: &str| item(&bank, id, &format!("subject-{id}"), STAMP, "text");
-    for id in [&source, &older] {
+    for id in [&source, &older, &kept] {
         store.create_memory_item(&fresh(id), "agent").expect("item");
     }
     let quotes = AssocEdgeRecord {
@@ -91,7 +92,10 @@ fn a_peers_discard_of_a_source_refuses_the_older_revision(node: &Node<'_>) {
         named.sort();
         named
     };
-    assert_eq!(named(), [current.clone(), older.clone(), source.clone()]);
+    assert_eq!(
+        named(),
+        [current, kept.clone(), older.clone(), source.clone()]
+    );
     let seen = store.memtree_erasures(&bank, &[]).expect("count").count;
 
     let discard = env(
@@ -111,7 +115,8 @@ fn a_peers_discard_of_a_source_refuses_the_older_revision(node: &Node<'_>) {
         .commit_memtree_rows(&bank, &nodes, seen)
         .expect("commit");
     assert!(!stored, "the older revision quotes the discarded source");
-    assert_eq!(named(), [current]);
+    // The corrected revision copies the older one, so it holds the source's text too.
+    assert_eq!(named(), [kept]);
 }
 
 #[test]

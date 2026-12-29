@@ -34,6 +34,8 @@ pub const RELEASED_SCHEMA: &str = "DROP TABLE subject_bank_keys;
      DROP TABLE sync_closes;
      ALTER TABLE sync_mutations DROP COLUMN copy_owner;
      ALTER TABLE triples DROP COLUMN peer_close;
+     ALTER TABLE task_records DROP COLUMN assistant;
+     ALTER TABLE task_records DROP COLUMN source_memory_id;
      CREATE TABLE released_letters AS SELECT * FROM sync_dead_letter;
      DROP TABLE sync_dead_letter;
      CREATE TABLE sync_dead_letter (

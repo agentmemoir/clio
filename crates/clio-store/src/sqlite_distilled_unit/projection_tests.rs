@@ -26,6 +26,7 @@ use crate::erase_test_support::{local_kms, memory_item, unique};
 use crate::send_queue::{PushSettlement, SendQueueStore};
 use crate::sqlite::SqliteStore;
 use crate::store::Store;
+use crate::sync_store::SyncStore;
 use clio_types::MemoryItem;
 
 /// The unit's first write, with milliseconds as a store writes them.
@@ -68,14 +69,13 @@ fn seed(store: &SqliteStore, bank: &str) -> DistilledUnitRecord {
     store
         .commit_distilled_unit(&unit, &record, "agent")
         .unwrap();
-    let sent = sources.iter().chain([&record.item_id]);
+    let start = "1970-01-01T00:00:00Z\u{1f}";
+    // Sent means with the mark the feed read with the row.
+    let sent = store.feed_items(bank, start, 10).unwrap().into_iter();
     let passed = PushSettlement {
         kind: "item",
-        advance: Some((
-            "1970-01-01T00:00:00Z\u{1f}".to_owned(),
-            format!("{POSITION}\u{1f}z"),
-        )),
-        page: sent.map(|id| (id.clone(), FIRST.to_owned())).collect(),
+        advance: Some((start.to_owned(), format!("{POSITION}\u{1f}z"))),
+        page: sent.map(|row| (row.entity_id, row.change_mark)).collect(),
         ..PushSettlement::default()
     };
     store.push_settle(bank, &passed).unwrap();

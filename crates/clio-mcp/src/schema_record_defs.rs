@@ -90,6 +90,10 @@ pub(crate) fn record_defs() -> Vec<ToolDef> {
                 ("steps", arr("Ordered steps taken so far.", &s("One step."))),
                 ("status", s("Free-form status label (required).")),
                 ("evidence_ref", s("Optional evidence reference.")),
+                (
+                    "source_memory_id",
+                    s("Optional id of the bank memory this version came from."),
+                ),
                 context_prop(),
                 ("dry_run", b("Validate and score without a durable write.")),
             ]

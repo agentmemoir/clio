@@ -28,7 +28,9 @@ use crate::cli_args::{self, FlagSpec, ParsedArgs};
 use crate::cli_error::{CliError, EXIT_OK};
 use crate::cli_help_usage;
 use crate::cli_output::{self, OutputMode};
-use crate::cli_read::{CliIo, emit, fail};
+use crate::cli_read::{
+    CliIo, MAX_PAGE_LIMIT, add_requested_limit, emit, fail, lowered_note, page_limit,
+};
 use clio_backup::SnapshotRow;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -78,7 +80,14 @@ pub(crate) fn run(
         Err(error) if error.code == clio_types::ErrorCode::NotFound => Vec::new(),
         Err(error) => return fail(io, mode, &CliError::from_am_error(&error)),
     };
-    emit(io, mode, &payload(&rows), &render(&rows));
+    let mut body = payload(&rows);
+    add_requested_limit(&mut body, &parsed);
+    let mut text = render(&rows);
+    let note = lowered_note(&body, MAX_PAGE_LIMIT);
+    if !note.is_empty() {
+        text = format!("{text}\nsnapshots: {}{note}", rows.len());
+    }
+    emit(io, mode, &body, &text);
     ExitCode::from(EXIT_OK)
 }
 
@@ -91,14 +100,19 @@ fn spec() -> FlagSpec {
     }
 }
 
-/// `--limit`, refused when it is not a count.
+/// `--limit` under the shared page-size rule ([`page_limit`]); an omitted flag
+/// lists every snapshot.
 fn limit(parsed: &ParsedArgs) -> Result<Option<usize>, CliError> {
     match parsed.value("limit") {
         None => Ok(None),
-        Some(raw) => raw.parse::<usize>().map(Some).map_err(|_| {
-            CliError::usage(format!("`--limit` takes a count, got `{raw}`"))
-                .with_hint("try `--limit 10`")
-        }),
+        Some(raw) => {
+            let count = raw.parse::<u64>().map_err(|_| {
+                CliError::usage(format!("`--limit` takes a count, got `{raw}`"))
+                    .with_hint("try `--limit 10`")
+            })?;
+            let served = page_limit("limit", Some(count))?;
+            Ok(Some(usize::try_from(served).unwrap_or(usize::MAX)))
+        }
     }
 }
 
