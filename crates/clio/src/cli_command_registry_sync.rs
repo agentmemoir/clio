@@ -43,6 +43,9 @@ use crate::cli_command_spec::{CommandSpec, Example, Flag, Positional, Section};
 /// `--output` list the other six here.
 const SYNC_UNPRINTED: &[&str] = &["db", "backend", "bank", "actor", "no-input", "yes"];
 
+#[path = "cli_command_registry_sync_reads.rs"]
+mod reads;
+
 /// The required `--remote HOST:PORT` selector of `push` and `pull`: the usage
 /// line writes it bare because the transfer refuses to run without it.
 const REMOTE: Flag = Flag {
@@ -414,9 +417,10 @@ pub(crate) const SYNC_KEY_RETIRE: CommandSpec = CommandSpec {
     section: Section::Write,
 };
 
-/// The eight sync records, in capture order.
+/// The sync records, in capture order.
 pub(crate) static SYNC_LEAVES: &[CommandSpec] = &[
     SYNC_STATUS,
+    reads::SYNC_DEAD_LETTER_LIST,
     SYNC_PUSH,
     SYNC_PULL,
     SYNC_SERVE,

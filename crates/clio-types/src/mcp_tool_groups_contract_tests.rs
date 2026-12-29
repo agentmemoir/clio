@@ -6,7 +6,7 @@
 //! This module is responsible for contract tests that pin the approved tool-group data to an independent fixture.
 //!
 //! ## Owns
-//! - The 92-tool name-to-group fixture, written independently of catalog order
+//! - The 93-tool name-to-group fixture, written independently of catalog order
 //! - Exact table, row-order, and per-group count checks
 //! - Mutation proofs that each contract check rejects a broken catalog
 //!
@@ -25,7 +25,7 @@ use super::*;
 use crate::mcp_tools::bound_tools;
 use std::collections::{BTreeMap, BTreeSet};
 
-const APPROVED_TOOL_GROUPS: [(&str, ToolGroup); 92] = [
+const APPROVED_TOOL_GROUPS: [(&str, ToolGroup); 93] = [
     ("admit_preview", ToolGroup::ItemWrite),
     ("admit_preview_batch", ToolGroup::ItemWrite),
     ("associations", ToolGroup::Retrieval),
@@ -102,6 +102,7 @@ const APPROVED_TOOL_GROUPS: [(&str, ToolGroup); 92] = [
     ("subject_request_status", ToolGroup::Compliance),
     ("summarize", ToolGroup::ItemRead),
     ("sync_ack_skip", ToolGroup::Sync),
+    ("sync_dead_letter_list", ToolGroup::Sync),
     ("sync_key_status", ToolGroup::Sync),
     ("sync_pull", ToolGroup::Sync),
     ("sync_push", ToolGroup::Sync),
@@ -136,7 +137,7 @@ const APPROVED_GROUP_COUNTS: [(ToolGroup, usize); 17] = [
     (ToolGroup::Retention, 2),
     (ToolGroup::Config, 4),
     (ToolGroup::Ranking, 2),
-    (ToolGroup::Sync, 6),
+    (ToolGroup::Sync, 7),
     (ToolGroup::Compliance, 16),
 ];
 
@@ -229,7 +230,7 @@ fn check_table(rows: &[(ToolGroup, &'static [&'static str])]) -> Result<(), Stri
 fn approved_fixture_covers_every_bound_tool() {
     let approved: BTreeSet<&str> = APPROVED_TOOL_GROUPS.iter().map(|(name, _)| *name).collect();
     let bound: BTreeSet<&str> = bound_tools().into_iter().collect();
-    assert_eq!(APPROVED_TOOL_GROUPS.len(), 92);
+    assert_eq!(APPROVED_TOOL_GROUPS.len(), 93);
     assert_eq!(approved, bound);
 }
 

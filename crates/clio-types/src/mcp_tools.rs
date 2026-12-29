@@ -114,6 +114,7 @@ pub const BOUND_READ_TOOLS: &[&str] = &[
     "doctor",
     "sync_status",
     "sync_key_status",
+    "sync_dead_letter_list",
     "admit_preview_batch",
     "retention_profile_get",
     "summarize",

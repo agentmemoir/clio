@@ -41,7 +41,7 @@ The Clio-managed PostgreSQL setup is unchanged by any of this: loopback-only, no
 
 ## Bound read tools
 
-`intent_gate`, `retrieve`, `compose_context`, `associations`, `get`, `get_snapshot`, `get_gist`, `maintenance_status`, `persona_get`, `task_get`, `task_history`, `task_list`, `failures_for_task`, `failure_list`, `memtree_query`, `memtree_get`, `temporal_history`, `triple_query`, `belief_history`, `graph_query`, `inspect`, `sync_status`, `sync_key_status`. Every read tool except the sync routes accepts `bank`, `actor`, and `explain` (§4.9.4.G). The sync routes take `banks` and refuse any bank outside the credential's list or a `shared` bank the deployment has not enabled.
+`intent_gate`, `retrieve`, `compose_context`, `associations`, `get`, `get_snapshot`, `get_gist`, `maintenance_status`, `persona_get`, `task_get`, `task_history`, `task_list`, `failures_for_task`, `failure_list`, `memtree_query`, `memtree_get`, `temporal_history`, `triple_query`, `belief_history`, `graph_query`, `inspect`, `sync_status`, `sync_key_status`, `sync_dead_letter_list`. Every read tool except the sync routes accepts `bank`, `actor`, and `explain` (§4.9.4.G). The sync routes take `banks` and refuse any bank outside the credential's list or a `shared` bank the deployment has not enabled.
 
 ## Raw-ingest binding decision
 
