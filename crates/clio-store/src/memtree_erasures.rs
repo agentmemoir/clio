@@ -69,6 +69,19 @@ pub trait MemTreeErasureStore {
     /// Storage failures.
     fn memtree_rows(&self, bank_id: &str) -> Result<(i64, Vec<MemTreeNodeRecord>), AmError>;
 
+    /// Up to `limit` items of `bank_id` with an id after `after` that no stored
+    /// node names, in id order. An erased item and a discarded one are not among
+    /// them.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn memtree_unplaced(
+        &self,
+        bank_id: &str,
+        after: &str,
+        limit: usize,
+    ) -> Result<Vec<String>, AmError>;
+
     /// Store `nodes`, all of `bank_id`, and raise the count of the bank, unless it
     /// records another count than `seen`. All nodes are stored or none. Returns
     /// whether they were.
@@ -192,6 +205,15 @@ impl MemTreeErasureStore for SqliteStore {
         Ok((count, nodes))
     }
 
+    fn memtree_unplaced(
+        &self,
+        bank_id: &str,
+        after: &str,
+        limit: usize,
+    ) -> Result<Vec<String>, AmError> {
+        self.with_conn(|conn| crate::memtree_bank::unplaced_sqlite(conn, bank_id, after, limit))
+    }
+
     fn commit_memtree_rows(
         &self,
         bank_id: &str,
@@ -226,6 +248,17 @@ impl MemTreeErasureStore for PostgresStore {
             self.with_client(|client| crate::memtree_bank::rows_postgres(client, bank_id))?;
         open_gists(self.kms().as_ref(), &mut nodes)?;
         Ok((count, nodes))
+    }
+
+    fn memtree_unplaced(
+        &self,
+        bank_id: &str,
+        after: &str,
+        limit: usize,
+    ) -> Result<Vec<String>, AmError> {
+        self.with_client(|client| {
+            crate::memtree_bank::unplaced_postgres(client, bank_id, after, limit)
+        })
     }
 
     fn commit_memtree_rows(

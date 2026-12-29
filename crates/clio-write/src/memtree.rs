@@ -127,6 +127,9 @@ pub struct BankMemTree {
     pub(crate) unstored: bool,
     /// Items placed since that check: one of them can have been erased before it.
     pub(crate) unchecked: HashSet<String>,
+    /// The id after which the search for stored items without a leaf goes on. Set
+    /// when the stored tree is read, `None` once every item was looked at.
+    pub(crate) unplaced_after: Option<String>,
     /// Nodes a read marked dirty. A read has no hold on the refresh queue, so
     /// the next wave takes them from here.
     pub(crate) unqueued: HashSet<String>,
@@ -147,6 +150,7 @@ impl BankMemTree {
             seen_erasures: None,
             unstored: false,
             unchecked: HashSet::new(),
+            unplaced_after: None,
             unqueued: HashSet::new(),
         }
     }

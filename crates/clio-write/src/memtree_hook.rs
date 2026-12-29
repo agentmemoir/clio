@@ -137,13 +137,24 @@ impl MemTreeMaint {
     ///
     /// A pass that fails leaves the tree marked, and the next one reads it again
     /// and stores what differs from the rows, also while the count stays.
+    ///
+    /// Stored items without a leaf get one after these rows are stored, and are
+    /// stored apart, so a process that ends in between keeps the rows it came for.
     fn store_rows(
         &self,
         store: &dyn Store,
         bank_id: &str,
         node_ids: HashSet<String>,
     ) -> Result<(), AmError> {
-        let stored = self.try_store_rows(store, bank_id, node_ids);
+        let stored = self
+            .try_store_rows(store, bank_id, node_ids)
+            .and_then(|()| self.attach_unplaced(store, bank_id))
+            .and_then(|added| {
+                if added.is_empty() {
+                    return Ok(());
+                }
+                self.try_store_rows(store, bank_id, added)
+            });
         if stored.is_err() {
             let mut forest = self.forest.lock().expect("forest");
             if forest.tree(bank_id).is_some() {
@@ -236,6 +247,7 @@ impl MemTreeMaint {
             }
             let changed = tree.restore(stored)?;
             tree.seen_erasures = Some(count);
+            tree.unplaced_after = Some(String::new());
             (changed, tree.dirty_node_ids())
         };
         self.enqueue_dirty(bank_id, &dirty);
@@ -379,6 +391,9 @@ fn now_stamp() -> String {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
     clio_store::millis_to_rfc3339(millis)
 }
+
+#[path = "memtree_backfill.rs"]
+mod memtree_backfill;
 
 #[cfg(test)]
 #[path = "memtree_hook_tests.rs"]

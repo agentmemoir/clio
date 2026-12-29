@@ -1,0 +1,1 @@
+The memory tree adds the leaves that stored memories lack, such as those an earlier release overwrote, those a short-lived process did not store in time, and those of memories written by imports, sync or corrections. It does this from the first write or consolidate that reads the stored tree, 64 memories at a time. Erased and discarded memories get none.

@@ -15,6 +15,7 @@
 //! - The write that stores all the nodes of a change or none, comparing and raising
 //!   the count, for SQLite and Postgres
 //! - The stored form of the gists of such a set of nodes
+//! - Which items of a bank no stored node names
 //!
 //! ## Does not own
 //! - The row SQL (`sqlite_memtree`, `postgres_memtree`)
@@ -25,11 +26,11 @@
 //!
 //! Changes to how a change of a tree is stored should normally require changes here.
 //!
-//! Keep this module focused on the whole-bank read and write.
+//! Keep this module focused on what a tree reads and writes for its whole bank.
 
 use crate::dek::DekProvider;
 use crate::distilled_source_guard::share_unit_writes;
-use crate::memtree_erasures::{RAISE, count_key, count_postgres, count_sqlite};
+use crate::memtree_erasures::{RAISE, count_key, count_postgres, count_sqlite, erased_items};
 use crate::memtree_model::MemTreeNodeRecord;
 use crate::memtree_seal::{seal_gist, try_open_gist};
 use crate::migrate::IntoAmError;
@@ -95,6 +96,50 @@ pub(crate) fn rows_postgres(
 ) -> Result<(i64, Vec<MemTreeNodeRecord>), AmError> {
     let count = count_postgres(client, bank_id)?;
     Ok((count, crate::postgres_memtree::of_bank(client, bank_id)?))
+}
+
+/// The items of the bank `$1` after the id `$2` that no stored node names, in id
+/// order and at most `$3`. An erased item and a discarded one are not among them.
+fn unplaced() -> String {
+    format!(
+        "SELECT o.id FROM items o
+         WHERE o.bank_id = $1 AND o.id > $2 AND o.discarded_at IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM memtree_nodes n WHERE n.item_id = o.id AND n.bank_id = $1)
+           AND NOT EXISTS ({})
+         ORDER BY o.id LIMIT $3",
+        erased_items("= o.id")
+    )
+}
+
+/// Run [`unplaced`] on `SQLite`.
+pub(crate) fn unplaced_sqlite(
+    conn: &rusqlite::Connection,
+    bank_id: &str,
+    after: &str,
+    limit: usize,
+) -> Result<Vec<String>, AmError> {
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    conn.prepare(&unplaced())
+        .am("memtree unplaced items prepare")?
+        .query_map(rusqlite::params![bank_id, after, limit], |row| row.get(0))
+        .am("memtree unplaced items")?
+        .collect::<Result<_, _>>()
+        .am("memtree unplaced item")
+}
+
+/// The Postgres twin of [`unplaced_sqlite`].
+pub(crate) fn unplaced_postgres(
+    client: &mut postgres::Client,
+    bank_id: &str,
+    after: &str,
+    limit: usize,
+) -> Result<Vec<String>, AmError> {
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let rows = client
+        .query(&unplaced(), &[&bank_id, &after, &limit])
+        .am("memtree unplaced items")?;
+    Ok(rows.iter().map(|row| row.get(0)).collect())
 }
 
 /// Store `nodes` and raise the count of `bank_id`, unless the bank records another
