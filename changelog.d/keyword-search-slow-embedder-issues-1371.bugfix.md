@@ -1,1 +1,0 @@
-A note you store now enters the keyword index within two seconds even while the embedding service is slow or not answering. Before, it waited behind the embedding calls of earlier notes, about 90 seconds each. This does not change how long a search itself waits for that service.

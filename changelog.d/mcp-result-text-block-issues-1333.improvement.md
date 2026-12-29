@@ -1,1 +1,0 @@
-A tool with an output schema now puts its serialized `structuredContent` in the text block, on success and on error, in place of `ok` or `error: <code>: <message>`, so a client that passes only the text block to its model receives the result. Such a response holds the payload twice. A client that matched the short text reads `isError` and `structuredContent` instead.

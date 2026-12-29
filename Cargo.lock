@@ -318,7 +318,7 @@ dependencies = [
 
 [[package]]
 name = "clio"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "anstyle",
  "base64",
@@ -358,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "clio-admission"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clio-config",
  "clio-types",
@@ -368,7 +368,7 @@ dependencies = [
 
 [[package]]
 name = "clio-backup"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clio-config",
  "clio-types",
@@ -381,7 +381,7 @@ dependencies = [
 
 [[package]]
 name = "clio-belief"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clio-admission",
  "clio-config",
@@ -393,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "clio-compliance"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64",
  "chacha20poly1305",
@@ -415,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "clio-config"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "apple-native-keyring-store",
  "base64",
@@ -437,7 +437,7 @@ dependencies = [
 
 [[package]]
 name = "clio-history"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clio-admission",
  "clio-retrieve",
@@ -449,7 +449,7 @@ dependencies = [
 
 [[package]]
 name = "clio-hygiene"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clio-config",
  "clio-store",
@@ -460,7 +460,7 @@ dependencies = [
 
 [[package]]
 name = "clio-index"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clio-config",
  "clio-store",
@@ -472,7 +472,7 @@ dependencies = [
 
 [[package]]
 name = "clio-mcp"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64",
  "clio-admission",
@@ -499,7 +499,7 @@ dependencies = [
 
 [[package]]
 name = "clio-ops"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clio-index",
  "clio-store",
@@ -510,7 +510,7 @@ dependencies = [
 
 [[package]]
 name = "clio-persona"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clio-admission",
  "clio-config",
@@ -524,7 +524,7 @@ dependencies = [
 
 [[package]]
 name = "clio-retrieve"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clio-config",
  "clio-index",
@@ -537,7 +537,7 @@ dependencies = [
 
 [[package]]
 name = "clio-store"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "async-trait",
  "base64",
@@ -566,7 +566,7 @@ dependencies = [
 
 [[package]]
 name = "clio-sync"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "argon2",
  "base64",
@@ -585,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "clio-types"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -593,7 +593,7 @@ dependencies = [
 
 [[package]]
 name = "clio-write"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clio-admission",
  "clio-config",

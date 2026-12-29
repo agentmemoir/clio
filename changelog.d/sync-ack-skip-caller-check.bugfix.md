@@ -1,1 +1,0 @@
-On an HTTP listener that serves without credentials, `sync_ack_skip` with `confirm=true` answers `forbidden` and the dead letter stays open, while the dry run answers there too. Local transports and calls with a credential can confirm the acknowledgement.
