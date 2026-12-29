@@ -30,9 +30,10 @@ use crate::belief_store::belief_context_order::{
     ContextMerge, RankedContext, context_corrected_at, context_stamp, merge_contexts,
 };
 use crate::belief_store::{
-    belief_context_correction_detail, open_belief_context, seal_belief_context, unique_entry_id,
-    validate_belief_context_correction,
+    belief_context_correction_detail, carried_belief_context, open_belief_context,
+    seal_belief_context, unique_entry_id, validate_belief_context_correction,
 };
+use crate::dek::DekProvider;
 use crate::item_persist::shredded_subject_err;
 use crate::migrate::{IntoAmError, now_iso, now_iso8601, stamp_instant};
 use crate::postgres::PostgresStore;
@@ -50,6 +51,22 @@ enum Source {
     Here,
     /// A peer holds it, and it was corrected there at this instant, or never.
     Peer(Option<i64>),
+}
+
+impl Source {
+    /// The context the row holds. A correction made here replaces it whether or
+    /// not it opens; a peer's is compared with it, so it must open.
+    fn open_held(
+        self,
+        kms: &dyn DekProvider,
+        belief_id: &str,
+        cipher: Option<&str>,
+    ) -> Result<Option<String>, AmError> {
+        match self {
+            Source::Here => open_belief_context(kms, belief_id, cipher),
+            Source::Peer(_) => carried_belief_context(kms, belief_id, cipher),
+        }
+    }
 }
 
 /// The context a row holds before a write.
@@ -145,7 +162,7 @@ impl SqliteStore {
             let (subject_id, prior_cipher, prior_as_of, created_at) =
                 row.ok_or_else(|| crate::belief_tx::belief_not_found(belief_id))?;
             let held = Held {
-                text: open_belief_context(self.kms().as_ref(), belief_id, prior_cipher.as_deref())?,
+                text: from.open_held(self.kms().as_ref(), belief_id, prior_cipher.as_deref())?,
                 corrected: context_corrected_at(prior_as_of.as_deref(), &created_at),
             };
             // Hash-only prior/new stats: the prior sealed cipher never
@@ -262,7 +279,7 @@ impl PostgresStore {
             let (subject_id, prior_cipher, prior_as_of, created_at) =
                 row.ok_or_else(|| crate::belief_tx::belief_not_found(belief_id))?;
             let held = Held {
-                text: open_belief_context(self.kms().as_ref(), belief_id, prior_cipher.as_deref())?,
+                text: from.open_held(self.kms().as_ref(), belief_id, prior_cipher.as_deref())?,
                 corrected: context_corrected_at(prior_as_of.as_deref(), &created_at),
             };
             // Hash-only prior/new stats: the prior sealed cipher never

@@ -296,7 +296,7 @@ pub(crate) fn feed_persona_prefs_pg(
                     confidence: row.get(4),
                     source: row.get(5),
                     source_ref: row.get(6),
-                    context: crate::persona_store::open_persona_context(
+                    context: crate::persona_store::carried_persona_context(
                         store.kms().as_ref(),
                         &crate::persona_store::preference_row_id(bank_id, &key),
                         context_cipher.as_deref(),
@@ -408,7 +408,7 @@ fn beliefs_page(
                     bank_id: bank_id.to_owned(),
                     subject_id: row.get(2),
                     proposition,
-                    context: crate::belief_store::open_belief_context(
+                    context: crate::belief_store::carried_belief_context(
                         store.kms().as_ref(),
                         &id,
                         context_cipher.as_deref(),

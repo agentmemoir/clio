@@ -20,12 +20,16 @@
 
 use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
+use crate::content_read_errors::content_read_errors_tests::stores_without_the_key;
+use crate::dek::LocalDevKms;
 use crate::migrate::IntoAmError;
 use crate::persona_store::PersonaStore;
 use crate::persona_store::persona_store_persona_tests::{pref, stable};
+use crate::sqlite::SqliteStore;
 use crate::sqlite::sqlite_history_tests::store;
-use crate::test_unique::unique;
+use crate::test_unique::{scratch_dir, unique};
 use clio_types::{ConfidenceEntry, ErrorCode, SourceType};
+use std::sync::Arc;
 
 const EPOCH: &str = "1970-01-01T00:00:00Z";
 const LATER: &str = "9999-01-01T00:00:00Z";
@@ -196,4 +200,39 @@ fn feeds_fail_closed_on_a_swapped_cipher() {
             .code,
         ErrorCode::Forbidden
     );
+}
+
+#[test]
+fn a_belief_push_needs_the_key_of_its_context() {
+    let db = scratch_dir("carried-belief-push").join("clio.db");
+    let held = SqliteStore::open(&db, Arc::new(LocalDevKms::new())).unwrap();
+    let (bank, id) = (unique("carried-belief-push"), unique("carried-belief"));
+    let belief = mk_belief(&id, &bank, &unique("carried-subject"));
+    held.create_belief(&belief, "agent").unwrap();
+    // The context is sealed under a key that the first store does not hold.
+    let other = SqliteStore::open(&db, Arc::new(LocalDevKms::new())).unwrap();
+    other
+        .correct_belief_context(&bank, &id, "why", "reason", "agent")
+        .unwrap();
+
+    let sent = super::feed_beliefs_sqlite(&held, &bank, EPOCH, 10);
+    assert_eq!(sent.unwrap_err().code, ErrorCode::Forbidden);
+}
+
+#[test]
+fn a_preference_push_needs_the_key_of_the_row() {
+    let db = scratch_dir("carried-push").join("clio.db");
+    let held = SqliteStore::open(&db, Arc::new(LocalDevKms::new())).unwrap();
+    let bank = unique("carried-push");
+    let mut preference = pref(&bank, "verbosity", 0.4, 0.1, 0.6);
+    preference.context = Some("why".into());
+    held.put_preference_state(&preference, "agent").unwrap();
+
+    for (kms, _) in stores_without_the_key() {
+        let other = SqliteStore::open(&db, kms).unwrap();
+        let sent = super::feed_persona_prefs_sqlite(&other, &bank, EPOCH, 10);
+        assert_eq!(sent.unwrap_err().code, ErrorCode::Forbidden);
+        let read = other.get_preference(&bank, "verbosity").unwrap().unwrap();
+        assert_eq!(read.context, None);
+    }
 }

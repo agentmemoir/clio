@@ -33,8 +33,9 @@
 use crate::dek::DekProvider;
 use crate::migrate::{IntoAmError, now_iso, refuse_close_before_start};
 use crate::persona_store::{
-    map_persona_insert, open_persona_context, persona_audit_detail, persona_context_action,
-    preference_row_id, seal_persona_context, stable_row_id, unique_persona_id,
+    carried_persona_context, map_persona_insert, open_persona_context, persona_audit_detail,
+    persona_context_action, preference_row_id, seal_persona_context, seal_persona_value,
+    stable_row_id, unique_persona_id,
 };
 use clio_types::{AmError, ErrorCode, PersonaPreference, PersonaStableEntry};
 use postgres::Transaction;
@@ -292,10 +293,6 @@ pub(crate) fn put_stable_entry_tx_audited(
     tx: &mut Transaction<'_>,
     kms: &dyn DekProvider,
     entry: &PersonaStableEntry,
-    id: &str,
-    cipher: &str,
-    dek_ref: &str,
-    context_cipher: Option<&str>,
     actor: &str,
 ) -> Result<(), AmError> {
     check_persona_erase_tombstone(tx, &entry.bank_id)?;
@@ -303,43 +300,37 @@ pub(crate) fn put_stable_entry_tx_audited(
     // Prior open version's context, read before the write helper closes it:
     // it feeds the audit stats, and the closed prior version row retains its
     // own ciphertext (the prior stays reconstructable through stable_history).
-    let prior_row = prior_open_stable_context(tx, &entry.bank_id, &entry.key)?;
-    let prior_context = prior_row
-        .as_ref()
+    // A version written without a context carries it, re-sealed under the new
+    // version's identity. It is opened before any key is made, so a write that
+    // cannot carry it is refused and leaves the key store as it was.
+    let open = if entry.context.is_some() {
+        open_persona_context
+    } else {
+        carried_persona_context
+    };
+    let prior_context = prior_open_stable_context(tx, &entry.bank_id, &entry.key)?
         .map(|(cipher, prior_id, prior_as_of)| {
-            open_persona_context(
-                kms,
-                &stable_row_id(&entry.bank_id, &entry.key, prior_as_of, prior_id),
-                Some(cipher),
-            )
+            let row_id = stable_row_id(&entry.bank_id, &entry.key, &prior_as_of, &prior_id);
+            open(kms, &row_id, Some(&cipher))
         })
         .transpose()?
         .flatten();
-    let context_cipher = match context_cipher {
-        Some(_) => context_cipher.map(str::to_owned),
-        None => prior_context
-            .as_deref()
-            .map(|text| {
-                seal_persona_context(
-                    kms,
-                    &stable_row_id(&entry.bank_id, &entry.key, &entry.as_of, id),
-                    &entry.bank_id,
-                    Some(text),
-                )
-            })
-            .transpose()?
-            .flatten(),
-    };
     // The bank's own key slot, never the bank id: a subject id may equal a
     // bank id, and erasing that subject must not shred this row.
     let slot = crate::bank_slot::bank_slot(kms, &entry.bank_id)?;
+    let dek_ref = kms.ensure_dek(&slot)?;
+    let id = unique_persona_id("pse", &entry.bank_id, &entry.key);
+    let row_id = stable_row_id(&entry.bank_id, &entry.key, &entry.as_of, &id);
+    let cipher = seal_persona_value(kms, &row_id, &entry.bank_id, &entry.value)?;
+    let context = entry.context.as_deref().or(prior_context.as_deref());
+    let context_cipher = seal_persona_context(kms, &row_id, &entry.bank_id, context)?;
     put_stable_entry_tx(
         tx,
         entry,
-        id,
-        cipher,
+        &id,
+        &cipher,
         &slot,
-        dek_ref,
+        &dek_ref,
         context_cipher.as_deref(),
     )?;
     let detail = persona_audit_detail(
@@ -347,7 +338,7 @@ pub(crate) fn put_stable_entry_tx_audited(
         &entry.key,
         persona_context_action(entry.context.is_some(), prior_context.is_some()),
         prior_context.as_deref(),
-        entry.context.as_deref().or(prior_context.as_deref()),
+        context,
     );
     write_persona_audit(
         tx,
