@@ -34,7 +34,7 @@ use crate::cli_read::{
     one_positional, page_limit, parse_u64, read_args, validate_time_axis,
 };
 use crate::cli_read_group::ReadGroup;
-use crate::cli_read_history_lists::{page_args, render_page};
+use crate::cli_read_history_lists::{discarded_mark, page_args, render_page};
 use clio_config::secret::{mask_string_secrets, scrub_inline_secrets};
 use serde_json::{Map, Value};
 
@@ -264,6 +264,9 @@ fn render_task_get(payload: &Value) -> String {
                 "status: {}",
                 record.get("status").and_then(Value::as_str).unwrap_or("?")
             ));
+            if record.get("discarded").and_then(Value::as_bool) == Some(true) {
+                lines.push("discarded: true".to_owned());
+            }
         }
         _ => lines.push("no task".to_owned()),
     }
@@ -288,10 +291,11 @@ fn render_task_history(payload: &Value) -> String {
     if let Some(records) = records {
         for record in records {
             lines.push(format!(
-                "{} v{} {}",
+                "{} v{} {}{}",
                 record.get("task_id").and_then(Value::as_str).unwrap_or("?"),
                 record.get("version").and_then(Value::as_u64).unwrap_or(0),
-                record.get("status").and_then(Value::as_str).unwrap_or("?")
+                record.get("status").and_then(Value::as_str).unwrap_or("?"),
+                discarded_mark(record)
             ));
         }
     }
@@ -317,7 +321,7 @@ fn render_failure_list(payload: &Value) -> String {
     if let Some(failures) = failures {
         for failure in failures {
             lines.push(format!(
-                "{} attempt {}",
+                "{} attempt {}{}",
                 failure
                     .get("task_id")
                     .and_then(Value::as_str)
@@ -325,7 +329,8 @@ fn render_failure_list(payload: &Value) -> String {
                 failure
                     .get("attempt_n")
                     .and_then(Value::as_i64)
-                    .unwrap_or(0)
+                    .unwrap_or(0),
+                discarded_mark(failure)
             ));
         }
     }
@@ -378,14 +383,31 @@ fn render_temporal(payload: &Value) -> String {
         .get("entries")
         .or_else(|| payload.get("versions"))
         .or_else(|| payload.get("points"))
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
-    format!("target_kind: {kind}\nentries: {entries}")
+        .and_then(Value::as_array);
+    let discarded = entries
+        .into_iter()
+        .flatten()
+        .filter(|entry| !discarded_mark(entry).is_empty())
+        .count();
+    let mut view = format!(
+        "target_kind: {kind}\nentries: {}",
+        entries.map_or(0, Vec::len)
+    );
+    // The view counts its records rather than listing them.
+    if discarded > 0 {
+        use std::fmt::Write as _;
+        let _ = write!(view, "\ndiscarded: {discarded}");
+    }
+    view
 }
 
 #[cfg(test)]
 #[path = "cli_read_history_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cli_read_history_discarded_tests.rs"]
+mod discarded_tests;
 
 // The page-limit clamp tests are a child module so both files keep real
 // headroom under the 450-line source-file limit.

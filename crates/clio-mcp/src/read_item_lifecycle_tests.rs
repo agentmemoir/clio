@@ -21,7 +21,7 @@
 //!
 //! Keep this module focused on the two markers and the failure contract.
 
-use super::{ARCHIVED_KEY, DISCARDED_KEY, attach};
+use super::{ARCHIVED_KEY, DISCARDED_KEY, attach, mark_discarded};
 use crate::runtime::{McpOpenOptions, McpState};
 use crate::write_tools::dispatch;
 use clio_store::{
@@ -238,4 +238,8 @@ fn a_store_failure_is_an_error_and_never_a_false() {
     );
     assert!(payload.get(DISCARDED_KEY).is_none(), "{payload}");
     assert!(payload.get(ARCHIVED_KEY).is_none(), "{payload}");
+
+    let mut history = json!({"records": [{"item_id": "itm-1"}]});
+    let failed = mark_discarded(&FailingStore, "bank-a", &mut history, "records");
+    assert!(failed.is_err(), "a history record must not answer false");
 }

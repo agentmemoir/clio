@@ -4,10 +4,11 @@
 //! # Responsibility
 //!
 //! This module is responsible for stamping an item's stored lifecycle state
-//! onto a read payload as two additive top-level booleans.
+//! onto a read payload as additive booleans.
 //!
 //! ## Owns
 //! - `attach`, the two store probes plus the two payload keys they fill
+//! - `mark_discarded`, the discard marker on the records of a history read
 //! - `DISCARDED_KEY` and `ARCHIVED_KEY`, the response keys the flags ride under
 //!
 //! ## Does not own
@@ -52,6 +53,34 @@ pub(crate) fn attach(
     if let Some(object) = payload.as_object_mut() {
         object.insert(DISCARDED_KEY.into(), Value::from(discarded));
         object.insert(ARCHIVED_KEY.into(), Value::from(archived));
+    }
+    Ok(())
+}
+
+/// Insert `discarded` into every history record under `key`, which holds one
+/// record or a list of them.
+///
+/// A record names its memory in `item_id`. One that names none (a preference
+/// point, a belief confidence entry) stays as it is.
+///
+/// # Errors
+/// Storage failures reading a marker.
+pub(crate) fn mark_discarded(
+    store: &dyn Store,
+    bank_id: &str,
+    payload: &mut Value,
+    key: &str,
+) -> Result<(), AmError> {
+    let records = match payload.get_mut(key) {
+        Some(Value::Array(rows)) => rows.as_mut_slice(),
+        Some(one) => std::slice::from_mut(one),
+        None => return Ok(()),
+    };
+    for record in records {
+        if let Some(item_id) = record.get("item_id").and_then(Value::as_str) {
+            let discarded = store.get_item_identity(bank_id, item_id)?.is_none();
+            record[DISCARDED_KEY] = Value::from(discarded);
+        }
     }
     Ok(())
 }

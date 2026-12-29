@@ -22,6 +22,7 @@
 //! Changes to history read binding or result shaping should normally require
 //! changes here. Changes to storage/façade semantics should not.
 
+use crate::read_tools::read_item_lifecycle::mark_discarded;
 use crate::read_tools::{opt_usize, time_axis};
 use crate::runtime::{McpState, StderrSinks};
 use crate::write_tools::{opt_str, opt_u64, req_str};
@@ -66,6 +67,13 @@ fn require_task(state: &McpState, bank: &str, task_id: &str) -> Result<(), AmErr
     }
 }
 
+/// `payload` with `discarded` on the records under `key`: a history read keeps
+/// returning a discarded memory, and says so.
+fn marked(state: &McpState, bank: &str, mut payload: Value, key: &str) -> Result<Value, AmError> {
+    mark_discarded(&*state.store, bank, &mut payload, key)?;
+    Ok(payload)
+}
+
 /// `task_get(task_id)`: latest task version + optional ancestor gist.
 #[inline(never)]
 fn task_get(state: &McpState, args: &Value) -> Result<Value, AmError> {
@@ -80,10 +88,11 @@ fn task_get(state: &McpState, args: &Value) -> Result<Value, AmError> {
     if outcome.record.is_none() {
         return Err(task_not_found(task_id));
     }
-    Ok(json!({
+    let payload = json!({
         "record": outcome.record,
         "ancestor_gist": outcome.ancestor_gist
-    }))
+    });
+    marked(state, ctx.bank.as_str(), payload, "record")
 }
 
 /// `task_history(task_id, limit?)`: prior versions, newest first, hard-capped.
@@ -101,10 +110,11 @@ fn task_history(state: &McpState, args: &Value) -> Result<Value, AmError> {
     if outcome.records.is_empty() {
         require_task(state, ctx.bank.as_str(), task_id)?;
     }
-    Ok(json!({
+    let payload = json!({
         "records": outcome.records,
         "limit": outcome.limit
-    }))
+    });
+    marked(state, ctx.bank.as_str(), payload, "records")
 }
 
 /// `failures_for_task(task_id_or_query, limit?)`: exact-first then similar.
@@ -125,12 +135,13 @@ fn failures_for_task(state: &McpState, args: &Value) -> Result<Value, AmError> {
     if outcome.mode == "none" {
         require_task(state, ctx.bank.as_str(), query)?;
     }
-    Ok(json!({
+    let payload = json!({
         "failures": outcome.failures,
         "matched_task_ids": outcome.matched_task_ids,
         "mode": outcome.mode,
         "limit": outcome.limit
-    }))
+    });
+    marked(state, ctx.bank.as_str(), payload, "failures")
 }
 
 /// `(limit, offset)` of a bank-wide list: 50 rows unless named, 200 at most.
@@ -147,7 +158,8 @@ fn task_list(state: &McpState, args: &Value) -> Result<Value, AmError> {
     let ctx = state.resolve_ctx(args)?;
     let (limit, offset) = list_page(args);
     let (tasks, total) = state.history.page_tasks(ctx.bank.as_str(), limit, offset)?;
-    Ok(json!({"tasks": tasks, "total": total, "limit": limit, "offset": offset}))
+    let payload = json!({"tasks": tasks, "total": total, "limit": limit, "offset": offset});
+    marked(state, ctx.bank.as_str(), payload, "tasks")
 }
 
 /// `failure_list(limit?, offset?)`: every failure of the bank, newest first.
@@ -158,7 +170,8 @@ fn failure_list(state: &McpState, args: &Value) -> Result<Value, AmError> {
     let (failures, total) = state
         .history
         .page_failures(ctx.bank.as_str(), limit, offset)?;
-    Ok(json!({"failures": failures, "total": total, "limit": limit, "offset": offset}))
+    let payload = json!({"failures": failures, "total": total, "limit": limit, "offset": offset});
+    marked(state, ctx.bank.as_str(), payload, "failures")
 }
 
 /// Hard cap on `memtree_query` depth (memory/DoS guard).
@@ -236,7 +249,14 @@ fn temporal_history(state: &McpState, args: &Value) -> Result<Value, AmError> {
         policy: &state.history_policy,
         sink: &StderrSinks,
     })?;
-    Ok(temporal_outcome_json(&outcome))
+    // A triple target answers `entries`, an item target `versions`.
+    let payload = marked(
+        state,
+        ctx.bank.as_str(),
+        temporal_outcome_json(&outcome),
+        "entries",
+    )?;
+    marked(state, ctx.bank.as_str(), payload, "versions")
 }
 
 /// Serialize the non-`Serialize` temporal outcome into a tagged JSON payload.
@@ -346,12 +366,13 @@ fn triple_query(state: &McpState, args: &Value) -> Result<Value, AmError> {
             ));
         }
     }
-    Ok(json!({
+    let payload = json!({
         "triples": triples,
         "total": total,
         "limit": limit,
         "offset": offset,
-    }))
+    });
+    marked(state, ctx.bank.as_str(), payload, "triples")
 }
 
 /// `belief_history(belief_id_or_proposition)`: full confidence trajectory.
@@ -386,3 +407,7 @@ mod read_history_list_tests;
 #[cfg(test)]
 #[path = "read_history_item_tests.rs"]
 mod read_history_item_tests;
+
+#[cfg(test)]
+#[path = "read_history_discarded_tests.rs"]
+mod read_history_discarded_tests;
