@@ -186,7 +186,9 @@ impl PostgresStore {
     }
 
     /// End the open edges of a fact. `skip_later` leaves out a row of a later period
-    /// ([`began_after_close`]); without it such a row refuses the call.
+    /// ([`began_after_close`]); without it such a row refuses the call. It also
+    /// marks a peer's close: where an edge of the fact already ended at `tx_until`,
+    /// the close is held here, so it changes nothing when it comes back.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn triple_end_impl(
         &self,
@@ -211,15 +213,18 @@ impl PostgresStore {
             ));
         }
         let ts = now_iso();
+        let held_at = skip_later.then_some(tx_until);
         self.with_client(|client| {
             let mut tx = client.transaction().am("triple_end begin")?;
             let rows = tx
                 .query(
-                    "SELECT id, object_ciphertext, tx_from, valid_from, valid_until FROM triples
+                    "SELECT id, object_ciphertext, tx_from, valid_from, valid_until, tx_until
+                     FROM triples
                      WHERE bank_id = $1 AND subject = $2 AND predicate = $3
-                       AND tx_until IS NULL
+                       AND (tx_until IS NULL OR tx_until = $4)
+                     ORDER BY tx_until IS NULL
                      FOR UPDATE",
-                    &[&bank_id, &subject, &predicate],
+                    &[&bank_id, &subject, &predicate, &held_at],
                 )
                 .am("triple_end query")?;
             let mut closed = Vec::new();
@@ -238,6 +243,10 @@ impl PostgresStore {
                     )? != wanted
                 {
                     continue;
+                }
+                // Held rows come first, so nothing is collected yet.
+                if r.get::<_, Option<String>>(5).is_some() {
+                    break;
                 }
                 let stored: Option<String> = r.get(4);
                 if skip_later

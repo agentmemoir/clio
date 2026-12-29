@@ -219,7 +219,21 @@ impl<S: Records> Device<S> {
 
     /// Write one edge of the fact `subject` that begins at `start` and ends at `end`.
     pub(crate) fn write_triple(&self, id: &str, subject: &str, start: &str, end: Option<&str>) {
-        let stamp = end.unwrap_or(start);
+        self.add_triple(id, subject, start, start, end.unwrap_or(start));
+        if let Some(end) = end {
+            self.writer
+                .triple_end(BANK, subject, "uses", None, end, end)
+                .expect("triple close");
+        }
+    }
+
+    /// Write one open edge of the fact `subject` that begins at `start` and is
+    /// recorded at `recorded`.
+    pub(crate) fn restate_triple(&self, id: &str, subject: &str, start: &str, recorded: &str) {
+        self.add_triple(id, subject, start, recorded, recorded);
+    }
+
+    fn add_triple(&self, id: &str, subject: &str, start: &str, recorded: &str, stamp: &str) {
         let item = carrier(&format!("{id}-carrier"), EpisodicType::Triple, stamp);
         let triple = TripleRecord {
             id: id.into(),
@@ -233,7 +247,7 @@ impl<S: Records> Device<S> {
             confidence: None,
             valid_from: start.into(),
             valid_until: None,
-            tx_from: start.into(),
+            tx_from: recorded.into(),
             tx_until: None,
             snapshot_ref: None,
             gist_ref: None,
@@ -244,11 +258,6 @@ impl<S: Records> Device<S> {
         self.writer
             .commit_triple_add(&item, &triple, false, "agent")
             .expect("triple");
-        if let Some(end) = end {
-            self.writer
-                .triple_end(BANK, subject, "uses", None, end, end)
-                .expect("triple close");
-        }
     }
 
     fn write_task(&self, id: &str, stamp: &str) {

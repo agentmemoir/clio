@@ -248,7 +248,9 @@ impl SqliteStore {
     }
 
     /// End the open edges of a fact. `skip_later` leaves out a row of a later period
-    /// ([`began_after_close`]); without it such a row refuses the call.
+    /// ([`began_after_close`]); without it such a row refuses the call. It also
+    /// marks a peer's close: where an edge of the fact already ended at `tx_until`,
+    /// the close is held here, so it changes nothing when it comes back.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn triple_end_impl(
         &self,
@@ -275,27 +277,32 @@ impl SqliteStore {
         let ts = now_iso();
         self.with_conn(|conn| {
             let tx = begin_subject_write(conn, "triple_end begin")?;
+            let held_at = skip_later.then_some(tx_until);
             let mut stmt = tx
                 .prepare(
-                    "SELECT id, object_ciphertext, tx_from, valid_from, valid_until FROM triples
+                    "SELECT id, object_ciphertext, tx_from, valid_from, valid_until, tx_until
+                     FROM triples
                      WHERE bank_id = ?1 AND subject = ?2 AND predicate = ?3
-                       AND tx_until IS NULL",
+                       AND (tx_until IS NULL OR tx_until = ?4)
+                     ORDER BY tx_until IS NULL",
                 )
                 .am("triple_end select")?;
             let rows = stmt
-                .query_map(params![bank_id, subject, predicate], |r| {
+                .query_map(params![bank_id, subject, predicate, held_at], |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, Option<String>>(1)?,
                         r.get::<_, String>(2)?,
                         r.get::<_, String>(3)?,
                         r.get::<_, Option<String>>(4)?,
+                        r.get::<_, Option<String>>(5)?,
                     ))
                 })
                 .am("triple_end query")?;
             let mut closed = Vec::new();
             for row in rows {
-                let (id, cipher, tx_from, valid_from, open_until) = row.am("triple_end row")?;
+                let (id, cipher, tx_from, valid_from, open_until, ended_at) =
+                    row.am("triple_end row")?;
                 // The asserted value is sealed, so an `object` filter
                 // is applied here after opening each candidate row's value
                 // rather than in SQL.
@@ -307,6 +314,10 @@ impl SqliteStore {
                     )? != wanted
                 {
                     continue;
+                }
+                // Held rows come first, so nothing is collected yet.
+                if ended_at.is_some() {
+                    break;
                 }
                 if skip_later
                     && began_after_close(&valid_from, open_until.as_deref(), &tx_from, valid_until)

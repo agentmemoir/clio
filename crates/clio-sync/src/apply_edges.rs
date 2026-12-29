@@ -153,5 +153,9 @@ pub(super) fn apply_triple_invalidate(
 }
 
 #[cfg(test)]
+#[path = "apply_edges_echo_tests.rs"]
+mod apply_edges_echo_tests;
+
+#[cfg(test)]
 #[path = "apply_edges_tests.rs"]
 mod apply_edges_tests;
