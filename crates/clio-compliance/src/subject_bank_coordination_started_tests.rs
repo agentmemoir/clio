@@ -30,13 +30,14 @@ use clio_store::{LocalEventIntent, LocalEventStore, SqliteStore};
 use std::path::Path;
 
 const REQUEST: &str = "req-started";
-const SALT: [u8; 32] = [7; 32];
+// A fresh salt per process: no assertion fixes a hash.
+static SALT: std::sync::LazyLock<[u8; 32]> = std::sync::LazyLock::new(rand::random);
 
 /// The banks of `REQUEST` for an erasure of `subject` asked for in `bank`.
 fn started(store: &SqliteStore, bank: &str, subject: &str) -> Option<Vec<String>> {
     let (ctx, sink) = (ctx(bank), EraseVecSink::default());
     let journal = Path::new("unused");
-    let args = retry_args(store, &ctx, &sink, journal, REQUEST, subject, &SALT);
+    let args = retry_args(store, &ctx, &sink, journal, REQUEST, subject, &SALT[..]);
     started_erase_banks(&env(store), &args).expect("started banks")
 }
 
@@ -53,7 +54,7 @@ fn confirm(store: &SqliteStore, kind: RequestKind, scope: &RequestScope) {
 fn start(store: &SqliteStore, scope: &RequestScope) {
     let (ctx, sink) = (ctx("bank-a"), EraseVecSink::default());
     let journal = Path::new("unused");
-    let args = retry_args(store, &ctx, &sink, journal, REQUEST, "subject-1", &SALT);
+    let args = retry_args(store, &ctx, &sink, journal, REQUEST, "subject-1", &SALT[..]);
     store
         .record_intent(&LocalEventIntent {
             action_id: &erasure_action_id(REQUEST),

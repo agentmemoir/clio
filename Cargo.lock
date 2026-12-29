@@ -491,6 +491,7 @@ dependencies = [
  "clio-write",
  "jiff",
  "jsonschema",
+ "rand",
  "serde",
  "serde_json",
  "yaml_serde",
