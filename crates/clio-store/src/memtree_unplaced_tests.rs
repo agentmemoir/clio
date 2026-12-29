@@ -110,12 +110,18 @@ fn check_eligibility(store: &impl Store) {
     assert_eq!(found(), sorted(all.to_vec()));
 
     // A source of the older revision is discarded after the search named it.
-    let seen = count(store, &bank);
+    let old_count = count(store, &bank);
     discard(store, &bank, &source);
-    assert!(!store_leaf(store, &bank, &older, seen), "quotes the source");
-    let seen = count(store, &bank);
+    assert!(
+        !store_leaf(store, &bank, &older, old_count),
+        "quotes the source"
+    );
+    let old_count = count(store, &bank);
     discard(store, &bank, &gone);
-    assert!(!store_leaf(store, &bank, &gone, seen), "discarded itself");
+    assert!(
+        !store_leaf(store, &bank, &gone, old_count),
+        "discarded itself"
+    );
     assert_eq!(store.memtree_rows(&bank).unwrap().1.len(), 0);
 
     let left = [&kept, &current].map(Clone::clone);

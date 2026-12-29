@@ -5,7 +5,7 @@
 //!
 //! This module is responsible for proving that a discard applied from a peer
 //! keeps a leaf of an item built from the discarded one out of the stored
-//! MemTree, on SQLite and Postgres.
+//! `MemTree`, on SQLite and Postgres.
 //!
 //! ## Owns
 //! - A peer's discard of a source between the search for missing leaves and the
