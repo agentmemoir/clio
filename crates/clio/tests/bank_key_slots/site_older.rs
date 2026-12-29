@@ -88,6 +88,11 @@ impl Site {
     /// The MCP server of another `clio` binary on the store of this deployment,
     /// with a credential that reaches `bank`. Port zero means it did not start.
     pub fn server_of(&self, binary: &Path, own: Own, bank: &str) -> Server {
+        Server::spawn(self.server_command(binary, own, bank))
+    }
+
+    /// The command that starts the server of [`Self::server_of`].
+    pub fn server_command(&self, binary: &Path, own: Own, bank: &str) -> Command {
         let credentials = write_credential_store_for(&self.dir, &[bank]);
         let mut server = self.binary(binary, own);
         server
@@ -102,7 +107,7 @@ impl Site {
             .arg("--token-file")
             .arg(credentials)
             .args(["--tools", "all"]);
-        Server::spawn(server)
+        server
     }
 
     /// Run a statement over a connection without the mark of this release, and
