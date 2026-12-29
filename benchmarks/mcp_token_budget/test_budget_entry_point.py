@@ -56,6 +56,11 @@ class BudgetEntryPointTest(unittest.TestCase):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertRegex(workflow, WORKFLOW_CALL)
 
+    def test_budget_job_checks_out_the_history_its_tests_read(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        budget_job = workflow.split("\n  budget:\n", 1)[1]
+        self.assertRegex(budget_job, r"uses: actions/checkout@.*\n\s+with:\n(?:\s+#.*\n)*\s+fetch-depth: 0\n")
+
     def test_entry_point_runs_the_check(self):
         script = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("benchmarks/mcp_token_budget/budget_check.py", script)
