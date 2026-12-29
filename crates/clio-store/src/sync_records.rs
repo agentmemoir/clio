@@ -74,6 +74,7 @@ pub(crate) const FEED_ASSOC_SQL: &str = "SELECT id, last_updated_at FROM assoc_e
 /// same stamp the packaged invalidate mutation carries.
 pub(crate) const FEED_TRIPLES_SQL: &str = "SELECT id, COALESCE(tx_until, valid_until, '') \
   FROM triples WHERE bank_id = ?1 AND (?2 <> '' OR ?3 IN ('', id)) \
+  AND COALESCE(tx_until, valid_until, '') <> '' \
   AND (?2 = '1970-01-01T00:00:00Z' OR COALESCE(tx_until, '') > ?2 \
   OR COALESCE(valid_until, '') > ?2 \
   OR COALESCE(tx_until, valid_until, '') > ?2 \
