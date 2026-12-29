@@ -27,6 +27,9 @@ use clio_store::{
 use clio_types::{EpistemicKind, ItemKind, SemanticCategory};
 use clio_write::ExtractCandidate;
 
+// A fresh salt per run: no assertion fixes a hash.
+static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
+
 const BANK: &str = "bank-summarize-erased";
 const TS: &str = "2026-01-01T00:00:00Z";
 
@@ -99,7 +102,7 @@ fn erased_bank(options: &McpOpenOptions) -> Arc<McpState> {
             legal_basis: "GDPR_ART_17",
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: TS,
-            salt: b"test-salt",
+            salt: &SALT[..],
             slot: None,
             banks: None,
         })

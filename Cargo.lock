@@ -454,6 +454,7 @@ dependencies = [
  "clio-config",
  "clio-store",
  "clio-types",
+ "rand",
  "serde",
  "serde_json",
 ]
@@ -531,6 +532,7 @@ dependencies = [
  "clio-store",
  "clio-types",
  "jiff",
+ "rand",
  "serde",
  "serde_json",
 ]
@@ -601,6 +603,7 @@ dependencies = [
  "clio-store",
  "clio-types",
  "jiff",
+ "rand",
  "serde",
  "serde_json",
  "unicode-normalization",

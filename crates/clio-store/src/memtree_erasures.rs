@@ -188,7 +188,7 @@ impl MemTreeErasureStore for SqliteStore {
     fn memtree_rows(&self, bank_id: &str) -> Result<(i64, Vec<MemTreeNodeRecord>), AmError> {
         let (count, mut nodes) =
             self.with_conn(|conn| crate::memtree_bank::rows_sqlite(conn, bank_id))?;
-        open_gists(self.kms().as_ref(), &mut nodes);
+        open_gists(self.kms().as_ref(), &mut nodes)?;
         Ok((count, nodes))
     }
 
@@ -224,7 +224,7 @@ impl MemTreeErasureStore for PostgresStore {
     fn memtree_rows(&self, bank_id: &str) -> Result<(i64, Vec<MemTreeNodeRecord>), AmError> {
         let (count, mut nodes) =
             self.with_client(|client| crate::memtree_bank::rows_postgres(client, bank_id))?;
-        open_gists(self.kms().as_ref(), &mut nodes);
+        open_gists(self.kms().as_ref(), &mut nodes)?;
         Ok((count, nodes))
     }
 

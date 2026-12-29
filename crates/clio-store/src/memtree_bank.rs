@@ -31,7 +31,7 @@ use crate::dek::DekProvider;
 use crate::distilled_source_guard::share_unit_writes;
 use crate::memtree_erasures::{RAISE, count_key, count_postgres, count_sqlite};
 use crate::memtree_model::MemTreeNodeRecord;
-use crate::memtree_seal::{open_gist, seal_gist};
+use crate::memtree_seal::{seal_gist, try_open_gist};
 use crate::migrate::IntoAmError;
 use crate::subject_slot::begin_subject_write;
 use clio_types::{AmError, ErrorCode};
@@ -52,11 +52,19 @@ pub(crate) fn sealed_nodes(
 }
 
 /// Open the stored gist of each node in place.
-pub(crate) fn open_gists(kms: &dyn DekProvider, nodes: &mut [MemTreeNodeRecord]) {
+///
+/// # Errors
+/// The key store cannot be read. A tree built without its texts would store them
+/// as none.
+pub(crate) fn open_gists(
+    kms: &dyn DekProvider,
+    nodes: &mut [MemTreeNodeRecord],
+) -> Result<(), AmError> {
     for node in nodes {
         let stored = node.summary_gist.take();
-        node.summary_gist = open_gist(kms, &node.bank_id, &node.id, stored.as_deref());
+        node.summary_gist = try_open_gist(kms, &node.bank_id, &node.id, stored.as_deref())?;
     }
+    Ok(())
 }
 
 /// Refuse a node of another bank: the count of `bank_id` guards its own nodes.

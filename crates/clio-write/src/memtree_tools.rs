@@ -182,6 +182,11 @@ pub fn consolidate_tool(
         return ToolResult::failure(AmError::new(ErrorCode::MissingBank, "bank is required"));
     }
     if force {
+        // A new process has no node to mark until it read the stored tree.
+        maint.forest.lock().expect("forest").tree_mut(bank_id);
+        if let Err(error) = maint.sync(bank_id) {
+            maint.record_persist_failure(&error);
+        }
         let mut forest = maint.forest.lock().expect("forest");
         let ids = forest.tree_mut(bank_id).force_dirty_all_internal();
         drop(forest);
