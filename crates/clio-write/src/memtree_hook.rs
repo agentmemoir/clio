@@ -134,7 +134,26 @@ impl MemTreeMaint {
     /// since the last check are erased. When the count moved, the tree is read
     /// again. The rows are stored together, and only while the count stays the
     /// one the snapshot was checked against. The caller holds the persist gate.
+    ///
+    /// A pass that fails leaves the tree marked, and the next one reads it again
+    /// and stores what differs from the rows, also while the count stays.
     fn store_rows(
+        &self,
+        store: &dyn Store,
+        bank_id: &str,
+        node_ids: HashSet<String>,
+    ) -> Result<(), AmError> {
+        let stored = self.try_store_rows(store, bank_id, node_ids);
+        if stored.is_err() {
+            let mut forest = self.forest.lock().expect("forest");
+            if forest.tree(bank_id).is_some() {
+                forest.tree_mut(bank_id).unstored = true;
+            }
+        }
+        stored
+    }
+
+    fn try_store_rows(
         &self,
         store: &dyn Store,
         bank_id: &str,
@@ -153,7 +172,8 @@ impl MemTreeMaint {
                     .map(|node| record_from_node(node, &now))
                     .collect();
                 let asked: Vec<String> = tree.unchecked.iter().cloned().collect();
-                (records, tree.seen_erasures, asked)
+                let seen = tree.seen_erasures.filter(|_| !tree.unstored);
+                (records, seen, asked)
             };
             let erasures = store.memtree_erasures(bank_id, &asked)?;
             if seen != Some(erasures.count) {
@@ -214,8 +234,8 @@ impl MemTreeMaint {
             for item_id in &asked {
                 tree.unchecked.remove(item_id);
             }
-            tree.seen_erasures = Some(count);
             let changed = tree.restore(stored)?;
+            tree.seen_erasures = Some(count);
             (changed, tree.dirty_node_ids())
         };
         self.enqueue_dirty(bank_id, &dirty);
@@ -375,3 +395,7 @@ mod memtree_hook_split_tests;
 #[cfg(test)]
 #[path = "memtree_hook_restart_tests.rs"]
 mod memtree_hook_restart_tests;
+
+#[cfg(test)]
+#[path = "memtree_hook_fault_tests.rs"]
+mod memtree_hook_fault_tests;

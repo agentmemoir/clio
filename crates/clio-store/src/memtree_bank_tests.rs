@@ -21,6 +21,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
+use crate::dek::{CiphertextEnvelope, DekProvider, LocalDevKms};
 use crate::erase_test_support::local_kms;
 use crate::memtree_erasures::{MemTreeErasureStore, RAISE, count_key};
 use crate::memtree_model::MemTreeNodeRecord;
@@ -31,7 +32,10 @@ use crate::postgres_subject_slot::postgres_subject_slot_lock_tests::{
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::subject_slot_fixtures::SlotStore;
 use crate::test_unique::unique;
-use clio_types::ErrorCode;
+use clio_types::{AmError, ErrorCode};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use zeroize::Zeroizing;
 
 fn node(bank: &str, id: &str) -> MemTreeNodeRecord {
     MemTreeNodeRecord {
@@ -92,6 +96,92 @@ fn check_commit(store: &(impl SlotStore + MemTreeErasureStore)) {
         both,
         "the first node is not stored either"
     );
+}
+
+/// A key store that cannot open anything while armed.
+#[derive(Debug, Default)]
+struct LockedKms {
+    inner: LocalDevKms,
+    tag_locked: AtomicBool,
+    slot_locked: AtomicBool,
+}
+
+fn refused(locked: &AtomicBool) -> Result<(), AmError> {
+    if locked.load(Ordering::Relaxed) {
+        return Err(AmError::new(ErrorCode::Internal, "key store is locked"));
+    }
+    Ok(())
+}
+
+impl DekProvider for LockedKms {
+    fn ensure_dek(&self, subject_id: &str) -> Result<String, AmError> {
+        self.inner.ensure_dek(subject_id)
+    }
+    fn dek_destroyed(&self, subject_id: &str) -> Result<bool, AmError> {
+        self.inner.dek_destroyed(subject_id)
+    }
+    fn dek_held(&self, subject_id: &str) -> Result<bool, AmError> {
+        self.inner.dek_held(subject_id)
+    }
+    fn blind_index_key(&self) -> Result<Zeroizing<[u8; 32]>, AmError> {
+        self.inner.blind_index_key()
+    }
+    fn ensure_blind_index_key(&self) -> Result<Zeroizing<[u8; 32]>, AmError> {
+        self.inner.ensure_blind_index_key()
+    }
+    fn bank_slot_tag(&self) -> Result<Option<String>, AmError> {
+        refused(&self.tag_locked)?;
+        self.inner.bank_slot_tag()
+    }
+    fn ensure_bank_slot_tag(&self) -> Result<String, AmError> {
+        self.inner.ensure_bank_slot_tag()
+    }
+    fn encrypt(
+        &self,
+        field: &str,
+        row_id: &str,
+        subject_id: &str,
+        plaintext: &[u8],
+    ) -> Result<CiphertextEnvelope, AmError> {
+        self.inner.encrypt(field, row_id, subject_id, plaintext)
+    }
+    fn decrypt(
+        &self,
+        field: &str,
+        row_id: &str,
+        envelope: &CiphertextEnvelope,
+    ) -> Result<Vec<u8>, AmError> {
+        refused(&self.slot_locked)?;
+        self.inner.decrypt(field, row_id, envelope)
+    }
+    fn destroy_dek(&self, subject_id: &str) -> Result<(), AmError> {
+        self.inner.destroy_dek(subject_id)
+    }
+    fn diagnose_masked(&self, subject_id: &str) -> String {
+        self.inner.diagnose_masked(subject_id)
+    }
+}
+
+#[test]
+fn a_locked_key_store_fails_the_read_of_a_tree() {
+    let kms = Arc::new(LockedKms::default());
+    let store = SqliteStore::open_in_memory(Arc::clone(&kms) as _).unwrap();
+    let bank = unique("b-locked");
+    assert!(
+        store
+            .commit_memtree_rows(&bank, &[node(&bank, "a")], 0)
+            .unwrap()
+    );
+    for locked in [&kms.tag_locked, &kms.slot_locked] {
+        locked.store(true, Ordering::Relaxed);
+        let error = store.memtree_rows(&bank).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Internal);
+        locked.store(false, Ordering::Relaxed);
+    }
+    // A gist whose key is destroyed reads as no text.
+    kms.destroy_dek(&crate::bank_slot(kms.as_ref(), &bank).unwrap())
+        .unwrap();
+    assert_eq!(read(&store, &bank).1, [(format!("{bank}:a"), None)]);
 }
 
 #[test]

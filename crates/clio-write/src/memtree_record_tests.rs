@@ -50,6 +50,13 @@ fn internal_node_roundtrip_keeps_child_order() {
 }
 
 #[test]
+fn a_stored_row_never_reads_as_refreshing() {
+    let mut record = record_from_node(&leaf(), "t0");
+    record.refreshing = true;
+    assert!(!node_from_record(record).refreshing);
+}
+
+#[test]
 fn record_stamps_both_time_columns_with_the_write_time() {
     let record = record_from_node(&leaf(), "2026-06-02T00:00:00Z");
     assert_eq!(record.created_at, "2026-06-02T00:00:00Z");

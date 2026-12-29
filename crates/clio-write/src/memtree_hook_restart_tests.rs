@@ -24,11 +24,13 @@
 use crate::maintenance::{LeafIndex, MaintenanceHook, MaintenanceSignal};
 use crate::memtree::{DEFAULT_FANOUT, MemForest};
 use crate::memtree_maint::MemTreeMaint;
+use crate::memtree_tools::consolidate_tool;
+use clio_config::retention::ResolvedRetention;
 use clio_store::{
     ComplianceStore, LocalDevKms, MemTreeNodeRecord, MemTreeQuery, PostgresStore, ScopedSchema,
     SqliteStore, Store, SubjectEraseSpec, lock_pg_test,
 };
-use clio_types::{EpisodicType, EpistemicKind, ItemKind, MemoryItem};
+use clio_types::{EpisodicType, EpistemicKind, ItemKind, MemoryItem, ToolResult};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
@@ -327,6 +329,30 @@ fn an_erased_item_stays_out_of_a_loaded_tree_on_sqlite() {
 #[test]
 fn processes_that_write_at_the_same_time_lose_no_leaf_on_sqlite() {
     processes_that_write_at_the_same_time_lose_no_leaf(&sqlite(), "restart-parallel");
+}
+
+#[test]
+fn a_new_process_forces_a_refresh_of_the_stored_tree_on_sqlite() {
+    let store = sqlite();
+    let bank = "restart-force";
+    let writer = Process::start(&store);
+    for id in &ids(bank, 3) {
+        writer.write(bank, id);
+    }
+    writer.maint.refresh_bank(bank);
+
+    let ToolResult::Ok { data, .. } = consolidate_tool(
+        &Process::start(&store).maint,
+        None,
+        None,
+        bank,
+        ResolvedRetention::default(),
+        true,
+        true,
+    ) else {
+        panic!("consolidate should succeed");
+    };
+    assert_eq!(data.refreshed.len(), 1, "the root: {:?}", data.refreshed);
 }
 
 #[test]

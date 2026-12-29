@@ -63,7 +63,9 @@ pub fn record_from_node(node: &MemTreeNode, now: &str) -> MemTreeNodeRecord {
 ///
 /// Narrowing is saturating for the same reason widening is: a row this build
 /// cannot represent must still rebuild the forest instead of aborting it. The
-/// stored `created_at` / `updated_at` have no in-memory counterpart.
+/// stored `created_at` / `updated_at` have no in-memory counterpart. A row never
+/// reads as refreshing: it is stored so when a write lands during a wave, and no
+/// wave of the reading tree holds the node.
 #[must_use]
 pub fn node_from_record(record: MemTreeNodeRecord) -> MemTreeNode {
     MemTreeNode {
@@ -78,7 +80,7 @@ pub fn node_from_record(record: MemTreeNodeRecord) -> MemTreeNode {
         summary_gist: record.summary_gist,
         dirty: record.dirty,
         generation: u64::try_from(record.generation).unwrap_or(0),
-        refreshing: record.refreshing,
+        refreshing: false,
         task_id: record.task_id,
         last_error: record.last_error,
     }
