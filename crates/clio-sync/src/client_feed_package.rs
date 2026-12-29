@@ -126,12 +126,15 @@ pub(crate) fn triple_mutation(
     else {
         return Ok(None);
     };
-    let plain = serde_json::json!({
+    let mut plain = serde_json::json!({
         "subject": triple.subject,
         "predicate": triple.predicate,
         "object": triple.object,
-        "subject_id": cfg.sync.item_subjects(bank, &[triple.item_id])?.first(),
+        "subject_id": cfg.sync.item_subjects(bank, std::slice::from_ref(&triple.item_id))?.first(),
     });
+    if let Some(end) = clio_store::moved_end(&triple) {
+        plain["closed_at"] = end.into();
+    }
     let content_hash = content_hash(cfg, &plain);
     let m = SyncMutation {
         sync_mutation_id: mutation_id(cfg, &triple.id, &close, OP_INVALIDATE),

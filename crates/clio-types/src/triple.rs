@@ -306,6 +306,33 @@ pub struct TripleEndOutcome {
     pub replacement_id: Option<String>,
 }
 
+/// A close of a fact received from a peer.
+#[derive(Debug, Clone, Copy)]
+pub struct PeerClose<'a> {
+    /// The fact it ends.
+    pub fact: &'a TripleQuery,
+    /// The edge the peer ended.
+    pub edge: &'a str,
+    /// The time the close travels with.
+    pub at: &'a str,
+    /// The stated end, where the peer's edge could not record the close at it.
+    pub stated: Option<&'a str>,
+}
+
+impl PeerClose<'_> {
+    /// Whether an edge of the fact shows that the close is already held here, as a
+    /// node's own close is when it comes back: it is the edge named and it has
+    /// ended, or it already ends at a time of the close.
+    #[must_use]
+    pub fn is_held_by(&self, id: &str, valid_until: Option<&str>, tx_until: Option<&str>) -> bool {
+        (id == self.edge && tx_until.is_some())
+            || [valid_until, tx_until]
+                .into_iter()
+                .flatten()
+                .any(|end| end == self.at || Some(end) == self.stated)
+    }
+}
+
 #[cfg(test)]
 #[path = "triple_tests.rs"]
 mod triple_tests;
