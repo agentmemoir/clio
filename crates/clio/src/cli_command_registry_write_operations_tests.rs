@@ -144,7 +144,9 @@ fn batch_renders_the_stdin_alternate_and_the_parser_sets() {
     );
     assert_eq!(
         spec.parser_spec().value_flags(),
-        ["db", "backend", "bank", "actor", "output", "file", "task-id"]
+        [
+            "db", "backend", "bank", "actor", "output", "file", "task-id"
+        ]
     );
     assert_eq!(
         spec.parser_spec().bool_flags(),
