@@ -286,6 +286,18 @@ fn temporal_outcome_json(outcome: &clio_history::TemporalHistoryOutcome) -> Valu
             }
             payload
         }
+        clio_history::TemporalHistoryOutcome::Item {
+            item_id,
+            versions,
+            as_of,
+            time_axis,
+        } => json!({
+            "target_kind": "item",
+            "item_id": item_id,
+            "versions": versions,
+            "as_of": as_of,
+            "time_axis": axis_str(*time_axis)
+        }),
     }
 }
 
@@ -370,3 +382,7 @@ mod not_found_tests;
 #[cfg(test)]
 #[path = "read_history_list_tests.rs"]
 mod read_history_list_tests;
+
+#[cfg(test)]
+#[path = "read_history_item_tests.rs"]
+mod read_history_item_tests;

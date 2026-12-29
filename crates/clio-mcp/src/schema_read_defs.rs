@@ -294,10 +294,13 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
         ),
         read(
             "temporal_history",
-            "Clio returns the trajectory for a fact, preference trend, or belief, with optional source context per record.",
+            "Clio returns the trajectory for a fact, preference trend, or belief, with optional source context per record, or every version of one item.",
             &["target"],
             vec![
-                ("target", s("Target item/attribute/belief.")),
+                (
+                    "target",
+                    s("triple:subject:predicate, preference:key, belief:id, or item:ID."),
+                ),
                 ("as_of", s("Optional point-in-time.")),
                 (
                     "time_axis",

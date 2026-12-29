@@ -27,8 +27,9 @@
 //!
 //! No history tool replays a full transcript. Every read resolves a hard row
 //! limit (`HistoryPolicy`) and the similar-task path scans only the bounded
-//! `list_tasks`/`list_failures` window. There is deliberately no "list all
-//! messages" or full-log API.
+//! `list_tasks`/`list_failures` window. The one exception is the correction
+//! chain of a single item, which `temporal_history` returns whole. There is
+//! deliberately no "list all messages" or full-log API.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]

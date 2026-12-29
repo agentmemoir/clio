@@ -319,7 +319,7 @@ pub use embedding_space::{
 pub use erase_hash::sha256_hex;
 pub use erasure_denial::{DenialCheck, DenialVerdict, ErasureDenial};
 pub use erasure_plan::{DeniedSlot, ErasurePlan, FoundContent, VALUES_KEPT};
-pub use history_store::HistoryStore;
+pub use history_store::{HistoryStore, ItemEnd, ItemVersion};
 pub use hygiene_store::{HygieneLogEntry, HygieneStore};
 pub use index_store::IndexStore;
 pub use journal_seal::{generated_text_subject, journal_seal_slot, journal_subject};

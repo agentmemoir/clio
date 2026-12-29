@@ -63,9 +63,9 @@ use clio_store::{
     AssocEdgeRecord, AssocKind, AssocPolicy, BatchStore, BatchWrite, BeliefStore, ComplianceStore,
     ComplianceTombstoneView, ContinuousStore, CorrectionSpec, DEFAULT_EMBEDDING_MODEL,
     DistilledUnitRecord, EMBEDDING_DIMS, EmbeddingSpace, HistoryStore, HygieneLogEntry,
-    HygieneStore, IndexCoverage, IndexJob, IndexStore, IntegritySignals, ItemIdentity, KnnHit,
-    MemTreeNodeRecord, OpsStore, PersonaStore, STALE_SOURCE_CHANGED, SearchHit, Store, StoreCounts,
-    SubjectEraseOutcome, SubjectEraseSpec, VectorSlot,
+    HygieneStore, IndexCoverage, IndexJob, IndexStore, IntegritySignals, ItemIdentity, ItemVersion,
+    KnnHit, MemTreeNodeRecord, OpsStore, PersonaStore, STALE_SOURCE_CHANGED, SearchHit, Store,
+    StoreCounts, SubjectEraseOutcome, SubjectEraseSpec, VectorSlot,
 };
 use clio_types::{
     AmError, AttributeSchema, BeliefObject, ConfidenceEntry, ContinuousPoint, ContinuousState,
@@ -395,7 +395,7 @@ impl BeliefStore for ViewDouble<dyn BeliefStore> {
 
 impl HistoryStore for ViewDouble<dyn HistoryStore> {
     view_store! {
-        reads { get_task(bank_id: &str, task_id: &str) -> Result<Option<TaskRecord>, AmError>; task_history(bank_id: &str, task_id: &str, limit: usize) -> Result<Vec<TaskRecord>, AmError>; list_tasks(bank_id: &str, limit: usize) -> Result<Vec<TaskRecord>, AmError>; list_tasks_for_subject(bank_id: &str, subject_id: &str, limit: usize) -> Result<Vec<TaskRecord>, AmError>; get_failure(bank_id: &str, failure_id: &str) -> Result<Option<FailureRecord>, AmError>; failures_for_task_exact(bank_id: &str, task_id: &str, limit: usize) -> Result<Vec<FailureRecord>, AmError>; list_failures(bank_id: &str, limit: usize) -> Result<Vec<FailureRecord>, AmError>; list_failures_for_subject(bank_id: &str, subject_id: &str, limit: usize) -> Result<Vec<FailureRecord>, AmError>; triple_history(bank_id: &str, subject: &str, predicate: &str, limit: usize) -> Result<Vec<TripleRecord>, AmError>; triple_history_at(bank_id: &str, subject: &str, predicate: &str, as_of: &str, axis: TimeAxis, limit: usize) -> Result<Vec<TripleRecord>, AmError>; page_tasks(bank_id: &str, limit: usize, offset: usize) -> Result<(Vec<TaskRecord>, usize), AmError>; page_failures(bank_id: &str, limit: usize, offset: usize) -> Result<(Vec<FailureRecord>, usize), AmError>; }
+        reads { item_versions(bank_id: &str, item_id: &str) -> Result<Vec<ItemVersion>, AmError>; get_task(bank_id: &str, task_id: &str) -> Result<Option<TaskRecord>, AmError>; task_history(bank_id: &str, task_id: &str, limit: usize) -> Result<Vec<TaskRecord>, AmError>; list_tasks(bank_id: &str, limit: usize) -> Result<Vec<TaskRecord>, AmError>; list_tasks_for_subject(bank_id: &str, subject_id: &str, limit: usize) -> Result<Vec<TaskRecord>, AmError>; get_failure(bank_id: &str, failure_id: &str) -> Result<Option<FailureRecord>, AmError>; failures_for_task_exact(bank_id: &str, task_id: &str, limit: usize) -> Result<Vec<FailureRecord>, AmError>; list_failures(bank_id: &str, limit: usize) -> Result<Vec<FailureRecord>, AmError>; list_failures_for_subject(bank_id: &str, subject_id: &str, limit: usize) -> Result<Vec<FailureRecord>, AmError>; triple_history(bank_id: &str, subject: &str, predicate: &str, limit: usize) -> Result<Vec<TripleRecord>, AmError>; triple_history_at(bank_id: &str, subject: &str, predicate: &str, as_of: &str, axis: TimeAxis, limit: usize) -> Result<Vec<TripleRecord>, AmError>; page_tasks(bank_id: &str, limit: usize, offset: usize) -> Result<(Vec<TaskRecord>, usize), AmError>; page_failures(bank_id: &str, limit: usize, offset: usize) -> Result<(Vec<FailureRecord>, usize), AmError>; }
         writes { commit_task_upsert(item: &MemoryItem, draft: &TaskRecord, actor: &str) -> Result<TaskRecord, AmError>; commit_failure_record(item: &MemoryItem, draft: &FailureRecord, actor: &str) -> Result<FailureRecord, AmError>; }
     }
 }

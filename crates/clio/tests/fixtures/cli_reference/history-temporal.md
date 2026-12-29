@@ -13,7 +13,7 @@ clio history temporal TARGET [--as-of TS] [--time-axis valid|transaction] [--ban
 
 | Argument | Required | Description |
 | --- | --- | --- |
-| `TARGET` | yes | The trajectory target: `triple:subject:predicate`, `preference:key`, or `belief:id-or-proposition`. |
+| `TARGET` | yes | The trajectory target: `triple:subject:predicate`, `preference:key`, `belief:id-or-proposition`, or `item:ID` for every version of one item. |
 
 ## Options
 
@@ -43,6 +43,11 @@ clio history temporal triple:Bob:city --as-of 2026-02-01 --db ./memory.db
 
 ```
 clio history temporal preference:reply-style
+```
+
+every version of one item
+```
+clio history temporal item:itm-sample-1 -o json
 ```
 
 ```
