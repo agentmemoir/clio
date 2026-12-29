@@ -235,6 +235,8 @@ impl Harness {
                 steps: vec!["edit".into()],
                 status: "in_progress".into(),
                 evidence_ref: None,
+                assistant: None,
+                source_memory_id: None,
                 admission_score: 0.5,
                 created_at: TS.into(),
             }],

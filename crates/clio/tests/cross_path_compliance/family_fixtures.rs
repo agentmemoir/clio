@@ -193,6 +193,8 @@ fn write_task<S: HistoryStore>(store: &S, bank: &str, subject: &str) {
         steps: vec!["export".to_owned(), "erase".to_owned()],
         status: "in_progress".to_owned(),
         evidence_ref: None,
+        assistant: None,
+        source_memory_id: None,
         context: None,
         admission_score: 0.6,
         created_at: NOW.into(),

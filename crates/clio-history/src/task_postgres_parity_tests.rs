@@ -78,6 +78,8 @@ fn t14_postgres_task_and_failure_parity() {
             steps: &steps,
             status: "in_progress",
             evidence_ref: Some("turn_1"),
+            assistant: None,
+            source_memory_id: None,
             policy: AdmissionPolicy::new(&env),
             signal_source: &EMPTY_SIGNALS,
             admission_sink: vars,

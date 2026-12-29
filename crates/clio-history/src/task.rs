@@ -49,6 +49,10 @@ pub struct TaskUpsertArgs<'a> {
     pub status: &'a str,
     /// Optional evidence reference.
     pub evidence_ref: Option<&'a str>,
+    /// The assistant writing this version, when the transport knows one.
+    pub assistant: Option<&'a str>,
+    /// The memory this version came from; the caller has checked it exists.
+    pub source_memory_id: Option<&'a str>,
     /// Optional bounded task context validated, sealed into the carrier.
     pub context: Option<&'a str>,
     /// Threshold / weights for the episodic admission gate.
@@ -131,6 +135,8 @@ pub fn task_upsert(args: &TaskUpsertArgs<'_>) -> Result<TaskUpsertOutcome, AmErr
         steps: args.steps.to_vec(),
         status: args.status.to_owned(),
         evidence_ref: args.evidence_ref.map(str::to_owned),
+        assistant: args.assistant.map(str::to_owned),
+        source_memory_id: args.source_memory_id.map(str::to_owned),
         context: args.context.map(str::to_owned),
         admission_score: 0.0,
         created_at: args.timestamp.to_owned(),

@@ -36,8 +36,8 @@ use rusqlite::params;
 /// `(created_at, record id)` resume; the record id, not `task_id`, breaks
 /// ties because several versions share one task id).
 const FEED_TASKS_SQL: &str = "SELECT t.id, t.item_id, t.task_id, t.subject_id, t.version, \
-  t.status, t.definition_cipher, t.steps_cipher, t.evidence_ref, t.admission_score, t.created_at \
-  FROM task_records t WHERE t.bank_id = ?1 AND (?2 <> '' OR ?3 IN ('', t.id)) \
+  t.status, t.definition_cipher, t.steps_cipher, t.evidence_ref, t.admission_score, t.created_at, \
+  t.assistant, t.source_memory_id FROM task_records t WHERE t.bank_id = ?1 AND (?2 <> '' OR ?3 IN ('', t.id)) \
   AND (?2 = '1970-01-01T00:00:00Z' OR t.created_at > ?2 \
   OR (t.created_at = ?2 AND t.id > ?3)) \
   ORDER BY t.created_at, t.id LIMIT ?4";
@@ -97,6 +97,8 @@ fn tasks_page(
                         r.get::<_, Option<String>>(8)?,
                         r.get::<_, f64>(9)?,
                         r.get::<_, String>(10)?,
+                        r.get::<_, Option<String>>(11)?,
+                        r.get::<_, Option<String>>(12)?,
                     ))
                 },
             )
@@ -118,6 +120,8 @@ fn tasks_page(
                 evidence_ref,
                 admission_score,
                 created_at,
+                assistant,
+                source_memory_id,
             ) = row;
             let Some(definition) = unless_erased(crate::history_store::open_history_text(
                 store.kms().as_ref(),
@@ -146,6 +150,8 @@ fn tasks_page(
                     )?,
                     status,
                     evidence_ref,
+                    assistant,
+                    source_memory_id,
                     context: None,
                     admission_score,
                     created_at,

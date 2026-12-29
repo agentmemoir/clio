@@ -63,7 +63,7 @@ fn tasks_page(
             .query(
                 "SELECT t.id, t.item_id, t.task_id, t.subject_id, t.version, t.status, \
                  t.definition_cipher, t.steps_cipher, t.evidence_ref, t.admission_score::float8, \
-                 t.created_at FROM task_records t WHERE t.bank_id = $1 \
+                 t.created_at, t.assistant, t.source_memory_id FROM task_records t WHERE t.bank_id = $1 \
                  AND ($2 <> '' OR $3 IN ('', t.id)) \
                  AND ($2 = '1970-01-01T00:00:00Z' OR t.created_at > $2 \
                       OR (t.created_at = $2 AND t.id > $3)) \
@@ -104,6 +104,8 @@ fn tasks_page(
                     )?,
                     status: row.get(5),
                     evidence_ref: row.get(8),
+                    assistant: row.get(11),
+                    source_memory_id: row.get(12),
                     context: None,
                     admission_score: row.get(9),
                     created_at: row.get(10),

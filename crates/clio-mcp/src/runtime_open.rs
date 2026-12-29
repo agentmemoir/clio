@@ -306,9 +306,9 @@ impl McpState {
             config: Arc::new(std::sync::Mutex::new(config)),
             id_counter: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             calls: Arc::new(DirectCallAccounting::default()),
-            // Unbound at construction: only a credential-bearing transport ever
-            // attaches a principal, and it does so per request.
+            // No identity at construction: a transport attaches one per request.
             principal: None,
+            client_name: None,
             // Never born untrusted: the fact is a property of the listener, and
             // only the HTTP boundary marks one (see `http_post::scoped_state`).
             network_untrusted: false,

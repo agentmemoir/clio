@@ -252,6 +252,9 @@ fn exit_code(report: &Report) -> u8 {
 }
 
 #[cfg(test)]
+#[path = "backup_restore_cli_origin_tests.rs"]
+mod backup_restore_cli_origin_tests;
+#[cfg(test)]
 #[path = "backup_restore_cli_tests.rs"]
 mod tests;
 

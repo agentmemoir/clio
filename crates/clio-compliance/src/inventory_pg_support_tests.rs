@@ -258,6 +258,8 @@ pub(crate) fn write_direct_link_class(store: &PostgresStore, bank: &str, subject
         steps: vec!["edit".into()],
         status: "in_progress".into(),
         evidence_ref: None,
+        assistant: None,
+        source_memory_id: None,
         admission_score: 0.6,
         created_at: TS.into(),
     };

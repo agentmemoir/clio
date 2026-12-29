@@ -32,6 +32,8 @@ fn record(task_id: &str, definition: &str, created_at: &str) -> TaskRecord {
         steps: vec![],
         status: "done".into(),
         evidence_ref: None,
+        assistant: None,
+        source_memory_id: None,
         admission_score: 0.5,
         created_at: created_at.into(),
     }

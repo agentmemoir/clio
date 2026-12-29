@@ -93,6 +93,8 @@ fn carrier_guards_reject_mismatches() {
         steps: vec![],
         status: "s".into(),
         evidence_ref: None,
+        assistant: None,
+        source_memory_id: None,
         context: None,
         admission_score: 0.5,
         created_at: "t".into(),

@@ -93,6 +93,13 @@ pub(crate) fn converge_peer_close_sqlite(conn: &rusqlite::Connection) -> Result<
     converge_column_sqlite(conn, "triples", "peer_close", "text")
 }
 
+/// Add the assistant and source-memory columns of a task version to a database
+/// that predates them. An existing version reads NULL for both.
+pub(crate) fn converge_task_origin_sqlite(conn: &rusqlite::Connection) -> Result<(), AmError> {
+    converge_column_sqlite(conn, "task_records", "assistant", "text")?;
+    converge_column_sqlite(conn, "task_records", "source_memory_id", "text")
+}
+
 /// Guarded single-column convergence: no-op when the table is absent (fresh
 /// database; portable DDL declares the column itself) or the column exists.
 /// `ddl` is the full added-column definition (type, default, constraints).
@@ -136,6 +143,9 @@ pub(crate) fn converge_column_sqlite(
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "schema_converge_task_tests.rs"]
+mod schema_converge_task_tests;
 #[cfg(test)]
 #[path = "schema_converge_tests.rs"]
 mod schema_converge_tests;

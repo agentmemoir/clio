@@ -83,6 +83,8 @@ fn task_record(bank: &str) -> TaskRecord {
         steps: vec!["step".into()],
         status: "open".into(),
         evidence_ref: None,
+        assistant: None,
+        source_memory_id: None,
         context: None,
         admission_score: 0.85,
         created_at: "2026-01-01T00:00:00Z".into(),
