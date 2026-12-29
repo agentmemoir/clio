@@ -22,7 +22,7 @@
 //! Keep this module focused on belief mutations.
 
 use super::{content_hash, record_mutation};
-use crate::apply::apply_freshness::writer_stamp_millis;
+use crate::apply::apply_freshness::{canonical_writer_stamp, writer_stamp_millis};
 use crate::client::SyncClientConfig;
 use crate::protocol::{ENTITY_KIND_BELIEF, SyncMutation};
 use clio_store::{context_corrected_at, millis_to_rfc3339};
@@ -63,7 +63,8 @@ pub(crate) fn changed_belief_mutation(
 /// earlier instant than the correction when an entry's time has a UTC offset.
 fn sent_stamp(stamp: &str, belief: &BeliefObject) -> String {
     let corrected = context_corrected_at(belief.context_as_of.as_deref(), &belief.created_at);
-    match (corrected, writer_stamp_millis(stamp)) {
+    let changed = canonical_writer_stamp(stamp).ok();
+    match (corrected, changed.as_deref().and_then(writer_stamp_millis)) {
         (Some(at), Some(changed)) if at > changed => millis_to_rfc3339(at),
         _ => stamp.to_owned(),
     }

@@ -147,10 +147,10 @@ fn record(context: &str, created_at: &str, corrected: Option<&str>) -> SyncMutat
     if corrected.is_none() {
         belief.context_as_of = Some(created_at.into());
     }
-    let content = serde_json::to_value(&belief).expect("json");
+    let plain = serde_json::to_value(&belief).expect("json");
     let id = format!("m-{context}");
     let (kind, op) = (ENTITY_KIND_BELIEF, OP_UPSERT);
-    env(&id, "late", kind, "bel-late", op, sent, "dev-a", content)
+    env(&id, "late", kind, "bel-late", op, sent, "dev-a", plain)
 }
 
 /// A belief stored without a context takes a first one that was never corrected,
