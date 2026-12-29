@@ -23,7 +23,7 @@
 //!
 //! Keep this module focused on subject-request schema definitions.
 
-use crate::schema_defs::{ToolDef, b, bank_actor, en, num, s};
+use crate::schema_defs::{ALLOW_UNKNOWN_SUBJECT, ToolDef, b, bank_actor, en, num, s};
 
 /// All subject-request tool definitions.
 #[must_use]
@@ -89,7 +89,8 @@ fn retry_def() -> ToolDef {
     ToolDef {
         name: "subject_request_retry",
         description: "Clio retries a confirmed erasure through its durable request id, then reports \
-                      the request. It requires a harness or system actor and confirm=true.",
+                      the request. It also removes all persona and attribute rows of the bank. \
+                      It requires a harness or system actor and confirm=true.",
         required: &["request_id", "subject_id", "legal_basis"],
         props: props(vec![
             ("request_id", s("Durable request id.")),
@@ -103,6 +104,7 @@ fn retry_def() -> ToolDef {
                 "confirm",
                 b("Perform the retry; default false (unconfirmed calls never mutate)."),
             ),
+            ("allow_unknown_subject", b(ALLOW_UNKNOWN_SUBJECT)),
         ]),
     }
 }

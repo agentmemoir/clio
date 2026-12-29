@@ -100,6 +100,7 @@ fn a_bank_scoped_resume_does_not_settle_over_another_subjects_purge() {
         request_id: &request_id,
         reason_code: None,
         confirm: true,
+        allow_unknown_subject: false,
         salt: &salt,
         timestamp: NOW,
         sink: &sink,

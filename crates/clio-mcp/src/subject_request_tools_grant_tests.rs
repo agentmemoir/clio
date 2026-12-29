@@ -361,6 +361,7 @@ fn erase_grant_needs_only_the_banks_on_the_same_key() {
         request_id: "request",
         reason_code: None,
         confirm: true,
+        allow_unknown_subject: false,
         salt: &rand::random::<[u8; 32]>(),
         timestamp: "2026-01-01T00:00:00Z",
         sink: &StderrSinks,

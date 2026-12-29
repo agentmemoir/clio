@@ -220,6 +220,7 @@ impl Fixture {
             request_id: "req-lost-session",
             reason_code: None,
             confirm: true,
+            allow_unknown_subject: false,
             salt: &SALT[..],
             timestamp: "2026-09-17T11:00:00Z",
             sink,

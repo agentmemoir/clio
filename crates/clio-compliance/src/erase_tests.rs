@@ -117,6 +117,7 @@ fn args<'a>(
         request_id: request,
         reason_code: None,
         confirm,
+        allow_unknown_subject: false,
         salt: &SALT[..],
         timestamp: "2026-09-17T11:00:00Z",
         sink,
@@ -327,12 +328,17 @@ fn a_completed_erasure_denies_the_subject_in_the_durable_journal() {
     let JournalState::Current(journal) = load_journal(&f.journal) else {
         panic!("a completed erasure must leave a current journal");
     };
+    // An entry without banks is the marker of the bank whose rows the erasure took.
+    let (denials, markers): (Vec<_>, Vec<_>) =
+        journal.denials.iter().partition(|d| !d.banks.is_empty());
+    let marked: Vec<_> = markers.iter().map(|d| d.subject_hash.clone()).collect();
+    assert_eq!(marked, [crate::erased_bank_values_hash(&salt, &f.bank)]);
     // No other bank holds the subject, so the erasure closes the shared slot too.
-    assert!(journal.denials.iter().all(|d| d.subject_hash == expected));
-    let mut denied: Vec<_> = journal.denials.iter().map(|d| d.bank.clone()).collect();
+    assert!(denials.iter().all(|d| d.subject_hash == expected));
+    let mut denied: Vec<_> = denials.iter().map(|d| d.bank.clone()).collect();
     denied.sort();
     assert_eq!(denied, [None, Some(f.bank.clone())]);
-    assert!(journal.denials.iter().all(|d| d.banks == [f.bank.clone()]));
+    assert!(denials.iter().all(|d| d.banks == [f.bank.clone()]));
     assert!(journal.generation >= 1, "generation {}", journal.generation);
     assert_eq!(journal.deployment_id.len(), 64);
 }

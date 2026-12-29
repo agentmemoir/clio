@@ -167,7 +167,7 @@ pub(crate) fn a_changed_holder_is_refused<S: EraseStore>(open: Open<'_, S>) {
     let erased = store.erase_subject(&SubjectEraseSpec {
         slot: Some(DeniedSlot {
             slot: &subject,
-            request_bank: "bank-a",
+            value_banks: &confirmed,
         }),
         ..spec("bank-a", &subject, "request")
     });

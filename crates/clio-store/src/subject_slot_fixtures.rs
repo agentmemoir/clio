@@ -74,9 +74,8 @@ impl SlotStore for SqliteStore {
         self.kms().as_ref()
     }
 
-    // A row a fixture takes back leaves no bytes in the file.
     fn sql(&self, statement: &str) {
-        self.with_secure_delete(|conn| conn.execute_batch(statement).am("test sql"))
+        self.with_conn(|conn| conn.execute_batch(statement).am("test sql"))
             .unwrap();
     }
 

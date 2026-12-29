@@ -80,7 +80,9 @@ fn a_journal_lock_held_by_another_run_is_a_refusal() {
 fn a_journal_lock_file_that_cannot_be_opened_is_a_runtime_failure() {
     let scratch = Scratch::new("restore-class-journal-open");
     let id = snapshot(&scratch, 1);
-    std::fs::create_dir(journal_lock(&scratch)).expect("put a directory at the lock's name");
+    let lock = journal_lock(&scratch);
+    std::fs::remove_file(&lock).expect("the create that took the snapshot left its lock file");
+    std::fs::create_dir(&lock).expect("put a directory at the lock's name");
 
     let err = stopped_restore(&scratch, &id, 1);
 

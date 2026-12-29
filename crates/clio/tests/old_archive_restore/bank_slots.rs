@@ -168,6 +168,7 @@ impl Site {
             request_id: "req-bank-slots",
             reason_code: None,
             confirm: true,
+            allow_unknown_subject: false,
             salt: &salt_bytes(),
             timestamp: "2026-09-17T11:00:00Z",
             sink: &EraseVecSink::default(),

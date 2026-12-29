@@ -10,12 +10,13 @@
 //! ## Owns
 //! - The journal model: schema version, deployment identity, generation,
 //!   subject-salt fingerprint, and denials
-//! - The journal-state load and the denial, init, and handoff operations
+//! - The journal-state load and the init and handoff operations
 //!
 //! ## Does not own
 //! - Where the journal lives (`clio-config::resolve_journal_path`) or minting
 //!   deployment identities (`clio-config::new_deployment_id`)
 //! - The owner-only file mechanics and atomic write (`erasure_journal_file`)
+//! - The writes that add a denial (`erasure_journal_record`)
 //! - The archive authority check a restore runs (`archive_authority` owns that)
 //! - Archive member scanning or restore orchestration (callers own those)
 //!
@@ -274,72 +275,6 @@ pub fn check_recorded_salt(
     Err(divergent_salt(path, journal.salt_fingerprint.is_some()))
 }
 
-/// Record a durable denial of one key slot of `subject_hash` before any key
-/// loss, returning the generation the journal carries after the call. The slot
-/// is the one of `bank`, or the shared slot when `bank` is `None`.
-///
-/// A missing journal starts a new deployment: a fresh deployment id,
-/// generation 0, then this denial, which makes generation 1. A damaged
-/// journal refuses; it is never overwritten, because that would drop recorded
-/// denials. A current journal that already denies the slot makes no change
-/// and returns the current generation, so a recorded scope is never widened. A
-/// current journal recorded under a different deployment salt than the one this
-/// process resolves refuses and writes nothing: a denial hashed under this salt
-/// would not be comparable with the denials the journal already holds.
-///
-/// # Errors
-/// [`ErrorCode::ConfigCorrupt`] when the journal is damaged, was recorded under
-/// a different deployment salt (or records no fingerprint to verify), or the
-/// deployment salt beside a missing journal cannot be resolved;
-/// [`ErrorCode::OutOfRange`] when the generation is exhausted;
-/// [`ErrorCode::Internal`] when the journal cannot be read, when the write fails,
-/// or when the journal changed under the write, which is refused rather than clobbered. The write is
-/// durable before this returns.
-pub fn record_denial(
-    path: &Path,
-    subject_hash: &str,
-    bank: Option<&str>,
-    banks: &[String],
-) -> Result<u64, AmError> {
-    let loaded = read_body(path);
-    let (expected, parsed) = match &loaded {
-        ReadBody::Bytes(bytes) => (ExpectedBody::Bytes(bytes), parse(bytes)),
-        _ => (ExpectedBody::Absent, None),
-    };
-    let mut journal = match parsed {
-        Some(journal) => {
-            let live = crate::salt::tombstone_salt_fingerprint_at(path)?;
-            check_recorded_salt(path, &journal, &live)?;
-            journal
-        }
-        None => match loaded {
-            ReadBody::Absent => empty_journal(path)?,
-            ReadBody::Unreadable(kind) => return Err(io_error("read", path, &kind.into())),
-            _ => return Err(damaged_journal(path, "refusing")),
-        },
-    };
-    if journal.denies_slot(subject_hash, bank) {
-        return Ok(journal.generation);
-    }
-    let mut record = DenialRecord {
-        subject_hash: subject_hash.to_owned(),
-        bank: bank.map(str::to_owned),
-        banks: banks.to_vec(),
-    };
-    // The recorded bank scope is sorted and deduplicated.
-    record.banks.sort();
-    record.banks.dedup();
-    journal.denials.push(record);
-    journal.generation = journal.generation.checked_add(1).ok_or_else(|| {
-        AmError::new(
-            ErrorCode::OutOfRange,
-            "the erasure journal generation is exhausted",
-        )
-    })?;
-    write_journal(path, &expected, &journal)?;
-    Ok(journal.generation)
-}
-
 /// Create a new empty deployment journal at `path`.
 ///
 /// Refuses when anything already exists at the path — current or damaged —
@@ -426,6 +361,13 @@ pub fn handoff(source: &Path, destination: &Path) -> Result<ErasureJournal, AmEr
         )),
     }
 }
+
+/// The writes that add a denial to the journal.
+#[path = "erasure_journal_record.rs"]
+mod erasure_journal_record;
+
+pub use erasure_journal_record::record_denial;
+pub(crate) use erasure_journal_record::record_markers;
 
 /// The archive authority check: what an archive claims, what its members show,
 /// and the refuse-or-pass rule. It lives in its own module so this one stays

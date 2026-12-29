@@ -161,6 +161,9 @@ fn build_request_call(sub: &str, parsed: &ParsedArgs) -> Result<(&'static str, V
             args.insert("legal_basis".into(), required(parsed, "legal-basis"));
             insert_opt(&mut args, parsed, "reason-code", "reason_code");
             args.insert("confirm".into(), Value::Bool(parsed.has("confirm")));
+            if parsed.has("allow-unknown-subject") {
+                args.insert("allow_unknown_subject".into(), Value::Bool(true));
+            }
             Ok(("subject_request_retry", Value::Object(args)))
         }
         "request-copy" => {
@@ -275,7 +278,12 @@ pub(crate) fn render_request(payload: &Value) -> String {
         .get("request_outcome")
         .and_then(Value::as_str)
         .unwrap_or("?");
-    let reasons: String = ["unfinished_reason", "report_unread_reason"]
+    let keys = [
+        "bank_values_kept",
+        "unfinished_reason",
+        "report_unread_reason",
+    ];
+    let reasons: String = keys
         .iter()
         .filter_map(|key| Some(format!("; {key}={}", payload.get(key)?.as_str()?)))
         .collect();

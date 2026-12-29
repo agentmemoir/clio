@@ -31,6 +31,7 @@
 //! Keep this module focused on the compliance request records.
 
 use crate::cli_command_registry::{GLOBAL_ACTOR, GLOBAL_BANK, GLOBAL_OUTPUT};
+use crate::cli_command_registry_write_operations::ALLOW_UNKNOWN_SUBJECT;
 use crate::cli_command_spec::{CommandSpec, Example, Flag, Section};
 
 // The request records' flags: each maps one CLI flag to one tool argument.
@@ -234,13 +235,14 @@ pub(crate) const COMPLIANCE_REQUEST_STATUS: CommandSpec = request_spec(
 
 pub(crate) const COMPLIANCE_REQUEST_RETRY: CommandSpec = request_spec(
     "compliance request-retry",
-    "Retry a confirmed erasure through its durable request id and report the pending action and effect counts",
+    "Retry a confirmed erasure through its durable request id and report the pending action and effect counts; it also removes every persona and attribute row of the bank",
     &[
         REQUEST_ID,
         RETRY_SUBJECT,
         RETRY_BASIS,
         REQUEST_REASON_CODE,
         REQUEST_CONFIRM,
+        ALLOW_UNKNOWN_SUBJECT,
         GLOBAL_BANK,
         GLOBAL_ACTOR,
         GLOBAL_OUTPUT,

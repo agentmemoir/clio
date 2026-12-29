@@ -316,8 +316,9 @@ pub(crate) fn take_snapshot(
 /// records no authority.
 ///
 /// # Errors
-/// The new journal cannot be written and no other writer created one, or any
-/// error of [`current_authority`].
+/// The new journal cannot be written and no other writer created one, an erasure
+/// or a restore held the journal for the whole bounded wait, or any error of
+/// [`current_authority`].
 fn create_authority(journal_path: &Path) -> Result<Option<ManifestAuthority>, AmError> {
     if load_journal(journal_path) == JournalState::Missing
         && let Err(error) = clio_compliance::initialize_new_empty(journal_path)
@@ -327,6 +328,11 @@ fn create_authority(journal_path: &Path) -> Result<Option<ManifestAuthority>, Am
     {
         return Err(error);
     }
+    // An erasure records its denial, then deletes. The generation read in between
+    // would call an archive that still holds the content newer than the denial.
+    let _hold = matches!(load_journal(journal_path), JournalState::Current(_))
+        .then(|| clio_compliance::JournalHold::acquire(journal_path))
+        .transpose()?;
     current_authority(journal_path)
 }
 

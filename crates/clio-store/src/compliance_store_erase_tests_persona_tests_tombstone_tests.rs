@@ -75,8 +75,8 @@ fn sqlite_erase_proceeds_for_persona_only_bank() {
     assert_eq!(outcome.tombstones_written, 1);
     assert_eq!(outcome.persona_context_rows_purged, 2);
     let doc = PersonaStore::get_persona_document(&store, &bank).unwrap();
-    assert!(doc.stable[0].context.is_none());
-    assert!(doc.preferences[0].context.is_none());
+    assert_eq!(doc.stable.len(), 0);
+    assert_eq!(doc.preferences.len(), 0);
     assert_eq!(store.read_tombstones(&bank, &request).unwrap().len(), 1);
     assert_persona_tombstone(
         &sqlite_column(
@@ -130,8 +130,8 @@ fn postgres_erase_proceeds_for_persona_only_bank() {
     assert_eq!(outcome.tombstones_written, 1);
     assert_eq!(outcome.persona_context_rows_purged, 2);
     let doc = PersonaStore::get_persona_document(&store, &bank).unwrap();
-    assert!(doc.stable[0].context.is_none());
-    assert!(doc.preferences[0].context.is_none());
+    assert_eq!(doc.stable.len(), 0);
+    assert_eq!(doc.preferences.len(), 0);
     assert_persona_tombstone(
         &pg_column(
             &store,

@@ -28,9 +28,12 @@ use crate::inventory::{Custody, Owner, Readability, RetentionAction, RowSource};
 /// A subject's key: the shared slot of the subject, or the slot a bank has for it.
 const SUBJECT_DEK: &str = "subject DEK (subject_keys.dek_ref or subject_bank_keys.dek_ref)";
 
+#[path = "inventory_plan_bank.rs"]
+mod inventory_plan_bank;
 #[path = "inventory_plan_slots.rs"]
 mod inventory_plan_slots;
 
+use self::inventory_plan_bank::{BANK_STRUCTURES, CONTINUOUS_ATTRIBUTES};
 use self::inventory_plan_slots::{
     ARCHIVE_EXPERIMENTS, COPY_INVENTORY, DURABLE_REQUESTS, ERASURE_ADAPTERS, LOCAL_ERASURE_JOURNAL,
     LOCAL_EVENTS, PEER_ACTIONS, RESTORE_GUARDS, SUBJECT_FAMILY_LINKS,
@@ -186,25 +189,8 @@ pub(crate) static ROW_PLAN: &[RowPlan] = &[
         action: RetentionAction::Regenerate,
         proof: "sql/002_vectors_sqlite.sql",
     },
-    RowPlan {
-        family: "bank_structures",
-        tables: &[
-            "banks",
-            "attribute_schemas",
-            "continuous_state",
-            "continuous_observations",
-            "schema_settings",
-        ],
-        source: RowSource::Tables,
-        link: None,
-        gap: Some("no subject column: bank structures key on (bank_id, attr_key)"),
-        owner: Owner::Clio,
-        custody: Custody::Clio,
-        readability: Readability::Plaintext,
-        key_path: None,
-        action: RetentionAction::Retain,
-        proof: "sql/001_core.sql",
-    },
+    BANK_STRUCTURES,
+    CONTINUOUS_ATTRIBUTES,
     RowPlan {
         family: "events",
         tables: &["audit_events", "hygiene_audit_logs"],

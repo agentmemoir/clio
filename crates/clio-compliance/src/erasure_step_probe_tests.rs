@@ -48,6 +48,7 @@ fn the_probes_follow_the_erasure_of_the_bank() {
             request_id: "request",
             reason_code: None,
             confirm: true,
+            allow_unknown_subject: false,
             salt: &salt,
             timestamp: "2026-09-17T11:00:00Z",
             sink: &sink,

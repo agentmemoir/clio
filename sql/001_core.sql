@@ -86,7 +86,8 @@ CREATE TABLE IF NOT EXISTS continuous_state
   PRIMARY KEY (bank_id, attr_key)
 );
 
--- Append-only observation history; prior points are never overwritten or deleted.
+-- Append-only observation history; prior points are never overwritten, and only a
+-- verified compliance erasure in the bank deletes them.
 CREATE TABLE IF NOT EXISTS continuous_observations
 (
   id                                                                                           text PRIMARY KEY,
@@ -751,11 +752,11 @@ CREATE INDEX IF NOT EXISTS sync_dead_letter_bank_id_content_free_inx
 WHERE status = 'open' AND envelope_json IN ('{"erased":true}', '{"refused":true}');
 
 -- ---------------------------------------------------------------------------
--- Persona-context erasure tombstone: a verified compliance
--- erasure purges the persona context of every bank it touches (persona rows
+-- Persona erasure tombstone: a verified compliance
+-- erasure purges the persona rows of every bank it touches (persona rows
 -- carry no subject attribution, so the purge is bank-scoped). The tombstone
 -- row records that purge per bank and fail-closes later persona writes into
--- that bank, so purged context can never be regenerated — locally or through
+-- that bank, so purged content can never be regenerated — locally or through
 -- a delayed sync mutation.
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS persona_erase_tombstones

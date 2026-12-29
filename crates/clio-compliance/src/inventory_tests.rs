@@ -34,6 +34,7 @@ const EXPECTED_FAMILIES: &[&str] = &[
     "backup_archives",
     "bank_structures",
     "beliefs",
+    "continuous_attributes",
     "copy_inventory",
     "derived_item_structures",
     "durable_requests",

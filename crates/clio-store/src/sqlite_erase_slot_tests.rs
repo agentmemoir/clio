@@ -32,6 +32,7 @@ use crate::erase_key::ERASE_KEY_STORE_REFUSAL;
 use crate::erase_test_support::{
     as_released, local_kms, on_shared_slot, persona_with_context, seed, spec, unique,
 };
+use crate::erasure_plan::{DeniedSlot, FoundContent};
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::subject_slot_fixtures::{
     NO_REFS, give_own_key, semantic, shared_refs, shred_shared_key,
@@ -225,7 +226,13 @@ pub(crate) fn every_bank_on_the_shared_slot<S: EraseStore>(open: Open<'_, S>) {
         .flat_map(|bank| store.strings(ITEMS, bank))
         .collect();
 
-    let outcome = erase(&store, a, &subject).unwrap();
+    let found = store.check_found(a, &subject, a, false).unwrap();
+    let mut decided = spec(a, &subject, "request");
+    decided.slot = Some(DeniedSlot {
+        slot: &subject,
+        value_banks: &found.value_banks,
+    });
+    let outcome = store.erase_subject(&decided).unwrap();
 
     assert_eq!(outcome.item_ids, items);
     for bank in [a, b, named] {
@@ -292,27 +299,54 @@ pub(crate) fn subject_of_another_bank<S: EraseStore>(open: Open<'_, S>) {
 }
 
 /// The question a caller asks before it records a denial has the answer of the
-/// erasure, and persona context counts only for the bank the request names.
+/// erasure. Persona context counts for the bank the request names, when the subject
+/// owns something there or the caller allows an unknown subject.
 pub(crate) fn check_before_a_denial<S: EraseStore>(open: Open<'_, S>) {
     let store = open(local_kms());
     let subject = unique("subject");
     let (holder, empty) = ("bank-holder", "bank-empty");
     give_own_key(&store, holder, &subject);
 
-    store.check_found(holder, &subject, holder).unwrap();
+    let asked = |bank, id, request_bank, allow| {
+        store
+            .check_found(bank, id, request_bank, allow)
+            .and_then(|found| found.require(id))
+    };
+    let taken = |bank: &str| FoundContent {
+        value_banks: vec![bank.to_owned()],
+        ..FoundContent::default()
+    };
+
+    assert_eq!(
+        asked(holder, &subject, holder, false).unwrap(),
+        taken(holder)
+    );
     for id in [subject.as_str(), "nobody"] {
-        let asked = store.check_found(empty, id, empty).unwrap_err();
+        let refused = asked(empty, id, empty, false).unwrap_err();
         let erased = erase(&store, empty, id).unwrap_err();
-        assert_eq!(asked.code, ErrorCode::NotFound);
-        assert_eq!(asked.message, erased.message);
+        assert_eq!(refused.code, ErrorCode::NotFound);
+        assert_eq!(refused.message, erased.message);
     }
 
-    store
-        .put_stable_entry(&persona_with_context(empty), "agent")
-        .unwrap();
-    store.check_found(empty, "nobody", empty).unwrap();
-    let other = store.check_found(empty, "nobody", holder).unwrap_err();
+    for bank in [holder, empty] {
+        store
+            .put_stable_entry(&persona_with_context(bank), "agent")
+            .unwrap();
+    }
+    assert_eq!(
+        asked(holder, &subject, holder, false).unwrap(),
+        taken(holder)
+    );
+    assert_eq!(asked(empty, "nobody", empty, true).unwrap(), taken(empty));
+    let kept = asked(empty, "nobody", empty, false).unwrap_err();
+    assert_eq!(kept.code, ErrorCode::NotFound);
+    assert!(kept.message.contains("--allow-unknown-subject"), "{kept:?}");
+    let other = asked(empty, "nobody", holder, true).unwrap_err();
     assert_eq!(other.code, ErrorCode::NotFound);
+    assert!(
+        !other.message.contains("--allow-unknown-subject"),
+        "{other:?}"
+    );
 }
 
 /// The live key row of the pair names a slot this key store never held: the

@@ -132,15 +132,21 @@ const ERASE_ACTOR: Flag = Flag::choice(
     &["harness", "system"],
 );
 
+/// `--allow-unknown-subject`, as every command that confirms an erasure takes it.
+pub(crate) const ALLOW_UNKNOWN_SUBJECT: Flag = Flag::toggle(
+    "allow-unknown-subject",
+    "Also removes the persona and attribute rows of the bank when the subject id owns nothing in it; without it those rows stay and the answer says so.",
+);
+
 /// The `batch` alternate: the stdin spelling of `--file`.
 const BATCH_STDIN_ALTERNATE: &str = "clio batch --file - (reads operations JSON from stdin)";
 
 /// The `erase` printed line: the accepted `--dry-run` never prints, so the
 /// line is pinned.
-const ERASE_USAGE: &str = "clio erase --subject S --basis B --request R [--reason-code C] --confirm [--actor harness|system] [--bank BANK] [--output json|text]";
+const ERASE_USAGE: &str = "clio erase --subject S --basis B --request R [--reason-code C] [--allow-unknown-subject] --confirm [--actor harness|system] [--bank BANK] [--output json|text]";
 
 /// The `erase` note: what compliance erasure is and is not.
-const ERASE_NOTE: &str = "compliance erasure is IRREVERSIBLE (DEK destruction) and is distinct from `discard` and hygiene cleanup";
+const ERASE_NOTE: &str = "compliance erasure is IRREVERSIBLE (DEK destruction) and is distinct from `discard` and hygiene cleanup; it also removes every persona and attribute row of the bank, whoever they describe";
 
 /// `clio validate`: attest, update, invalidate, or delete one item.
 pub(crate) const VALIDATE: CommandSpec = CommandSpec {
@@ -394,6 +400,7 @@ pub(crate) const ERASE: CommandSpec = CommandSpec {
             "confirm",
             "Passes the confirmation gate that `cli_confirm::require_confirm` enforces before `cli_write_portability::erase_call` runs the erasure.",
         ),
+        ALLOW_UNKNOWN_SUBJECT,
         Flag::toggle(
             "dry-run",
             "Previews the irreversible erasure with zero writes; `cli_write_portability::erase_call` returns a `WriteCall::Preview`.",

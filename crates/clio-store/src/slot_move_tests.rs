@@ -118,7 +118,7 @@ fn a_move_seals_every_value_of_one_bank_again<S: EraseStore + PairSlotStore>(ope
     let mut erase = spec(&a, &subject, "request");
     erase.slot = Some(DeniedSlot {
         slot: &own,
-        request_bank: &a,
+        value_banks: &banks,
     });
     erase.banks = Some(&banks);
     store.erase_subject(&erase).unwrap();

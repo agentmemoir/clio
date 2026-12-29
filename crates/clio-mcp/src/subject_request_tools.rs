@@ -141,6 +141,7 @@ fn retry(state: &McpState, args: &Value) -> Result<Value, AmError> {
         request_id: &request_id,
         reason_code: opt_str(args, "reason_code"),
         confirm,
+        allow_unknown_subject: opt_bool(args, "allow_unknown_subject", false)?,
         salt: &salt,
         timestamp: &timestamp,
         sink: &StderrSinks,
@@ -160,6 +161,9 @@ pub(crate) fn retry_value(retry: &svc::RetryReport) -> Value {
         map.insert("effects_before".to_owned(), json!(retry.effects_before));
         map.insert("effects_after".to_owned(), json!(retry.effects_after));
         map.insert("erased_banks".to_owned(), json!(retry.erased_banks));
+        if let Some(kept) = &retry.bank_values_kept {
+            map.insert("bank_values_kept".to_owned(), json!(kept));
+        }
         if let Some(reason) = &retry.unfinished_reason {
             map.insert("unfinished_reason".to_owned(), json!(reason));
             map.insert("code".to_owned(), json!(retry.unfinished_code));

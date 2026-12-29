@@ -13,7 +13,7 @@
 //!   DEK destruction, then the tombstones and audit row
 //! - The repeat of a transaction that Postgres aborts for a concurrent write
 //! - The bank-level persona erase tombstone and per-bank advisory lock taken
-//!   for every bank whose persona context this erasure purges (fail-closes
+//!   for every bank whose persona content this erasure purges (fail-closes
 //!   later persona writes)
 //! - Fan-out of the derived-structure purge to the banks on the erased slot,
 //!   which commits before the DEK is destroyed
@@ -42,7 +42,7 @@ use crate::distilled_source_guard::lock_unit_writes;
 use crate::erase_hash::sha256_hex;
 use crate::erase_key::destroy_slot;
 use crate::erase_ledger::{audit_id, old_audit_id};
-use crate::erasure_plan::{ErasurePlan, names_request_bank, persona_banks, require_denied_slot};
+use crate::erasure_plan::{ErasurePlan, FoundContent, not_found, require_denied_slot, value_banks};
 use crate::late_copy::await_unnamed_copies;
 use crate::migrate::IntoAmError;
 use crate::model::ItemIdentity;
@@ -50,7 +50,8 @@ use crate::postgres::PostgresStore;
 use crate::postgres_erase::derived_purge::{purge_bank, select_items};
 use crate::postgres_erase::note_purge::{purge_lost_belief_notes, purge_notes};
 use crate::postgres_erase::persona_purge::{
-    lock_persona_erase, purge_persona_context, write_persona_erase_tombstone,
+    lock_persona_erase, purge_continuous_values, purge_persona_content,
+    write_persona_erase_tombstone,
 };
 use crate::postgres_erase::slot::{ErasureSlot, banks_on_slot, close_shared};
 use crate::postgres_erase::tombstone::insert_tombstone;
@@ -119,13 +120,14 @@ fn purge_subject(
     let key = ErasureSlot::lock(&mut tx, spec.bank_id, spec.subject_id)?;
     require_denied_slot(spec.slot, &key.slot)?;
     key.require_erasable(&mut tx, kms, spec.subject_id, spec.banks)?;
-    key.require_found(
-        &mut tx,
-        kms,
-        spec.bank_id,
-        spec.subject_id,
-        names_request_bank(spec),
-    )?;
+    let value_banks = value_banks(spec);
+    let takes_values = value_banks.iter().any(|bank| bank == spec.bank_id);
+    // A caller that decided about the values of the bank has found content already,
+    // and an earlier run of its request can have deleted that content.
+    let decided = spec.slot.is_some() && takes_values;
+    if !decided && !key.finds(&mut tx, kms, spec.bank_id, spec.subject_id, takes_values)? {
+        return Err(not_found(spec.subject_id));
+    }
     let mut all_rows = select_items(&mut tx, spec.bank_id, spec.subject_id)?;
     let subject_banks = banks_on_slot(&mut tx, &key.slot, &["items"], spec.subject_id)?;
     let belief_banks = banks_on_slot(&mut tx, &key.slot, &["beliefs"], spec.subject_id)?;
@@ -168,10 +170,9 @@ fn purge_subject(
     // in a bank that has moved to a slot of its own: no key opens it from
     // now on.
     blank_postgres(&mut tx, &key.slot)?;
-    let persona_banks = persona_banks(spec, subject_banks);
     // A persona write holds the lock of its bank to its commit, so the audit row it
     // stores beside is one of the notes the next step finds.
-    for bank in &persona_banks {
+    for bank in &value_banks {
         lock_persona_erase(&mut tx, bank)?;
     }
     purge_notes(&mut tx, &sync, spec.bank_id)?;
@@ -179,21 +180,22 @@ fn purge_subject(
         purge_lost_belief_notes(&mut tx, &sync.banks)?;
     }
 
-    // Persona context is bank-scoped (persona rows carry no subject
-    // attribution): purge it in the banks `persona_banks` names, in
-    // their order. Each bank is serialized under its
+    // Persona rows and continuous attribute values are bank-scoped (they
+    // carry no subject attribution): purge them in the banks
+    // `value_banks` names, in their order. Each bank is serialized under its
     // `persona-erase` advisory lock above, so a concurrent persona
     // write transaction for that bank commits (or fails closed on the
     // tombstone) before this erase purges it;
     // each purged bank then gets a bank-level persona erase tombstone
     // so later persona writes into it fail closed instead of
-    // resurrecting the purged context (persona rows cannot name the
+    // resurrecting the purged content (persona rows cannot name the
     // erased subject).
     let mut persona_rows = 0usize;
-    for bank in &persona_banks {
-        let bank_rows = purge_persona_context(&mut tx, bank)?;
+    for bank in &value_banks {
+        purge_continuous_values(&mut tx, bank)?;
+        let bank_rows = purge_persona_content(&mut tx, bank)?;
         // Tombstone only a bank whose purge destroyed persona content:
-        // nothing purged leaves no purged context to resurrect, so the
+        // nothing purged leaves no purged content to resurrect, so the
         // bank stays writable for later persona rows.
         if bank_rows > 0 {
             write_persona_erase_tombstone(&mut tx, bank, spec.deleted_at)?;
@@ -365,16 +367,17 @@ impl ComplianceStore for PostgresStore {
         bank_id: &str,
         subject_id: &str,
         request_bank: &str,
-    ) -> Result<(), AmError> {
-        let (kms, with_persona) = (self.kms.as_ref(), request_bank == bank_id);
+        allow_unknown: bool,
+    ) -> Result<FoundContent, AmError> {
+        let kms = self.kms.as_ref();
         self.with_client(|client| {
             let mut tx = client.transaction().am("erase check begin")?;
-            ErasureSlot::lock(&mut tx, bank_id, subject_id)?.require_found(
+            let names = [bank_id, subject_id, request_bank];
+            ErasureSlot::lock(&mut tx, bank_id, subject_id)?.found(
                 &mut tx,
                 kms,
-                bank_id,
-                subject_id,
-                with_persona,
+                names,
+                allow_unknown,
             )
         })
     }
