@@ -138,10 +138,10 @@ macro_rules! forward_store {
     };
 }
 
-/// The 19 mutating `Store` trait methods and the 5 mutating
-/// `DistilledUnitStore` methods; four do not begin with a write verb
-/// (`reinforce_assoc_edge`, `invalidate_item`, `discard_item`, `correct_item`).
-/// Each counts, then delegates.
+/// The 19 mutating `Store` trait methods, the 5 mutating
+/// `DistilledUnitStore` methods and the `MemTree` commit; four of the former do
+/// not begin with a write verb (`reinforce_assoc_edge`, `invalidate_item`,
+/// `discard_item`, `correct_item`). Each counts, then delegates.
 macro_rules! count_store {
     ($($name:ident($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty;)*) => {
         $(
@@ -351,5 +351,11 @@ impl clio_store::MemTreeErasureStore for CountingStore {
         item_ids: &[String],
     ) -> Result<clio_store::MemTreeErasures, AmError> {
         self.inner.memtree_erasures(bank_id, item_ids)
+    }
+    forward_store! {
+        memtree_rows(bank_id: &str) -> Result<(i64, Vec<MemTreeNodeRecord>), AmError>;
+    }
+    count_store! {
+        commit_memtree_rows(bank_id: &str, nodes: &[MemTreeNodeRecord], seen: i64) -> Result<bool, AmError>;
     }
 }

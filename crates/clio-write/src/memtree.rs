@@ -23,6 +23,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Default max children per internal node (MemForest-aligned).
 pub const DEFAULT_FANOUT: usize = 8;
@@ -119,15 +120,14 @@ pub struct BankMemTree {
     /// leaf is not in. A write path can attach before the hook runs, so attaches
     /// add up here.
     pub(crate) split: HashSet<String>,
-    /// The count of erasures of the bank the placed items were last checked
-    /// against; `None` before the first check.
+    /// The count of the bank this tree matched last: every stored change of the
+    /// tree and every erasure raises it. `None` before the stored tree was read.
     pub(crate) seen_erasures: Option<i64>,
     /// Items placed since that check: one of them can have been erased before it.
     pub(crate) unchecked: HashSet<String>,
     /// Nodes a read marked dirty. A read has no hold on the refresh queue, so
     /// the next wave takes them from here.
     pub(crate) unqueued: HashSet<String>,
-    pub(crate) seq: AtomicU64,
 }
 
 impl BankMemTree {
@@ -145,7 +145,6 @@ impl BankMemTree {
             seen_erasures: None,
             unchecked: HashSet::new(),
             unqueued: HashSet::new(),
-            seq: AtomicU64::new(1),
         }
     }
 
@@ -167,9 +166,15 @@ impl BankMemTree {
         self.fanout
     }
 
+    /// An id no other tree hands out, so a process never writes over the node
+    /// of another one.
     pub(crate) fn next_id(&self, kind: &str) -> String {
-        let n = self.seq.fetch_add(1, Ordering::Relaxed);
-        format!("{}:{kind}:{n}", self.bank_id)
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        format!("{}:{kind}:{nanos}-{n}-{}", self.bank_id, std::process::id())
     }
 
     /// Look up a node by id (bank-local).

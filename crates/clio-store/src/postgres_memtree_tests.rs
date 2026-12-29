@@ -10,7 +10,7 @@
 //! - The refusal of a node or a query without a bank
 //!
 //! ## Does not own
-//! - SQLite node persistence (`memtree_model_persist_tests`)
+//! - SQLite node persistence (`sqlite_memtree_tests`)
 //!
 //! ## Boundary
 //!
@@ -20,6 +20,7 @@
 //! Test-only. Never compiled into production builds.
 
 use super::decode_children;
+use crate::memtree_erasures::MemTreeErasureStore;
 use crate::memtree_model::{MemTreeNodeRecord, MemTreeQuery};
 use crate::store::Store;
 use crate::test_unique::unique;
@@ -66,6 +67,8 @@ fn postgres_memtree_parity() {
         })
         .unwrap();
     assert!(q.iter().any(|n| n.id == id));
+    let (_, rows) = store.memtree_rows("bank-pg").unwrap();
+    assert_eq!(rows.iter().map(|n| &n.id).collect::<Vec<_>>(), [&id]);
     let no_bank = MemTreeNodeRecord {
         bank_id: String::new(),
         ..node

@@ -16,7 +16,7 @@
 //!
 //! ## Does not own
 //! - Envelope shape and DEK provider behaviour (see `dek`, `dek_tests`)
-//! - MemTree row persistence and SQL (see `memtree_model_persist_tests`)
+//! - MemTree row persistence and SQL (see `sqlite_memtree_tests`)
 //!
 //! ## Boundary
 //!

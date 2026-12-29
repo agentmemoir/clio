@@ -309,4 +309,8 @@ impl clio_store::MemTreeErasureStore for FaultyStore {
     ) -> Result<clio_store::MemTreeErasures, AmError> {
         self.inner.memtree_erasures(bank_id, item_ids)
     }
+    forward_store! {
+        memtree_rows(bank_id: &str) -> Result<(i64, Vec<MemTreeNodeRecord>), AmError>;
+        commit_memtree_rows(bank_id: &str, nodes: &[MemTreeNodeRecord], seen: i64) -> Result<bool, AmError>;
+    }
 }
