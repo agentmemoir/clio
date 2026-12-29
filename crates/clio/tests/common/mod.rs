@@ -260,6 +260,23 @@ impl Drop for ServerChild {
     }
 }
 
+/// Run `check` on `server`, expect it to panic, and require that the server
+/// stopped with it.
+#[cfg(unix)]
+pub(crate) fn assert_a_failed_check_stops(server: ServerChild, check: impl FnOnce(ServerChild)) {
+    let pid = server.id().to_string();
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(server)));
+    assert!(failed.is_err(), "the check must fail");
+    // `kill` succeeds only on a live process, so it also stops a server that
+    // outlived the check.
+    let was_running = Command::new("kill")
+        .arg(&pid)
+        .status()
+        .expect("run kill")
+        .success();
+    assert!(!was_running, "server {pid} outlived the failed check");
+}
+
 /// How long a refused start may take to exit.
 pub(crate) const EXIT_BOUND: Duration = Duration::from_secs(60);
 

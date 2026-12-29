@@ -27,6 +27,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 mod common;
+#[cfg(unix)]
+use common::assert_a_failed_check_stops;
 use common::{EXIT_BOUND, ServerChild};
 
 /// First and last port of the shared auto-bind range (`34300-34309`).
@@ -129,31 +131,16 @@ fn port_of(addr: &str) -> u16 {
         .unwrap_or(0)
 }
 
-/// Run `check` on a new loopback server, expect it to panic, and require that
-/// the server stopped with it. `kill` succeeds only on a live process, so it
-/// also stops a server that outlived the check.
+/// A loopback server for the two checks that fail on purpose.
 #[cfg(unix)]
-fn assert_a_failed_check_stops_the_server(check: impl FnOnce(ServerChild)) {
-    let mut pid = None;
-    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let child = spawn_http(&[
-            "--bind",
-            "127.0.0.1:0",
-            "--db",
-            "sqlite::memory:",
-            "--insecure-no-auth",
-        ]);
-        pid = Some(child.id());
-        check(child);
-    }));
-    assert!(failed.is_err(), "the check must fail");
-    let pid = pid.expect("the server started").to_string();
-    let was_running = Command::new("kill")
-        .arg(&pid)
-        .status()
-        .expect("run kill")
-        .success();
-    assert!(!was_running, "server {pid} outlived the failed check");
+fn spawn_loopback() -> ServerChild {
+    spawn_http(&[
+        "--bind",
+        "127.0.0.1:0",
+        "--db",
+        "sqlite::memory:",
+        "--insecure-no-auth",
+    ])
 }
 
 /// Issue #1363: a check that fails before the test stops its server must not
@@ -161,7 +148,7 @@ fn assert_a_failed_check_stops_the_server(check: impl FnOnce(ServerChild)) {
 #[cfg(unix)]
 #[test]
 fn a_failed_check_leaves_no_server_running() {
-    assert_a_failed_check_stops_the_server(|mut child| {
+    assert_a_failed_check_stops(spawn_loopback(), |mut child| {
         let addr = announced_addr(&mut child);
         panic!("the failing check, after the server announced {addr:?}");
     });
@@ -172,7 +159,7 @@ fn a_failed_check_leaves_no_server_running() {
 #[cfg(unix)]
 #[test]
 fn a_server_that_does_not_exit_is_stopped_at_the_bound() {
-    assert_a_failed_check_stops_the_server(|child| {
+    assert_a_failed_check_stops(spawn_loopback(), |child| {
         child.output_within(Duration::from_millis(500));
     });
 }

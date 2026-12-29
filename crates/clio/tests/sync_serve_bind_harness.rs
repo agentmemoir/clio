@@ -151,41 +151,28 @@ fn kill_and_collect_stderr(mut child: ServerChild) -> Vec<u8> {
 }
 
 /// Issue #1363: a check that fails before the test stops its server must not
-/// leave that server running. `kill` succeeds only on a live process, so it
-/// also stops the server this test would otherwise leave behind.
+/// leave that server running.
 #[cfg(unix)]
 #[test]
 fn a_failed_check_leaves_no_server_running() {
     let scratch = NodeDir::new("bind-failed-check");
-    let mut pid = None;
-    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut child = spawn_serve(
-            &scratch,
-            &[
-                "--bind",
-                "127.0.0.1:0",
-                "--dev",
-                "--ttl-secs",
-                "30",
-                "--output",
-                "text",
-                "--db",
-                "sqlite::memory:",
-            ],
-            &[],
-        );
-        pid = Some(child.id());
+    let child = spawn_serve(
+        &scratch,
+        &[
+            "--bind",
+            "127.0.0.1:0",
+            "--dev",
+            "--output",
+            "text",
+            "--db",
+            "sqlite::memory:",
+        ],
+        &[],
+    );
+    common::assert_a_failed_check_stops(child, |mut child| {
         let listening = stdout_listening(&mut child);
         panic!("the failing check, after listening: {listening}");
-    }));
-    assert!(failed.is_err(), "the check must fail");
-    let pid = pid.expect("the server started").to_string();
-    let was_running = std::process::Command::new("kill")
-        .arg(&pid)
-        .status()
-        .expect("run kill")
-        .success();
-    assert!(!was_running, "server {pid} outlived the failed check");
+    });
 }
 
 /// A public bind admits on the operator setting with a credential store, then
