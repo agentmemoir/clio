@@ -24,6 +24,9 @@ use crate::test_unique::unique;
 use clio_store::{ComplianceStore, SqliteStore, Store, SubjectEraseSpec};
 use clio_types::ErrorCode;
 
+// A fresh salt per run: no assertion fixes a hash.
+static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
+
 /// A store that holds one item of an erased subject.
 fn erased_item() -> (SqliteStore, String, String) {
     let store = store();
@@ -39,7 +42,7 @@ fn erased_item() -> (SqliteStore, String, String) {
             legal_basis: "GDPR_ART_17",
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: "2026-01-01T00:00:00Z",
-            salt: b"test-salt",
+            salt: &SALT[..],
             slot: None,
             banks: None,
         })

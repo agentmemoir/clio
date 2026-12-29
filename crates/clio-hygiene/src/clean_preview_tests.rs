@@ -28,6 +28,9 @@ use crate::clean::{CleanAction, clean};
 use clio_store::{ComplianceStore, HygieneStore, Store, SubjectEraseSpec};
 use clio_types::ErrorCode;
 
+// A fresh salt per run: no assertion fixes a hash.
+static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
+
 #[test]
 fn an_apply_suggested_preview_counts_each_suggestion() {
     let s = store();
@@ -118,7 +121,7 @@ fn a_discarded_item_of_an_erased_subject_is_skipped_as_settled() {
         legal_basis: "GDPR_ART_17",
         reason_code: "COMPLIANCE_CRYPTO_SHRED",
         deleted_at: "2026-09-19T00:00:00Z",
-        salt: b"test-salt",
+        salt: &SALT[..],
         slot: None,
         banks: None,
     })

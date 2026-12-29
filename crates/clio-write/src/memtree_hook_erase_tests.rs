@@ -33,6 +33,9 @@ use clio_store::{
 use clio_types::{EpisodicType, EpistemicKind, ItemKind, MemoryItem};
 use std::sync::{Arc, Mutex};
 
+// A fresh salt per run: no assertion fixes a hash.
+static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
+
 const BANK: &str = "hook-erase-bank";
 const STAMP: &str = "2026-06-01T00:00:00Z";
 
@@ -144,7 +147,7 @@ fn erase(store: &SqliteStore, id: &str) {
             legal_basis: "GDPR_ART_17",
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: STAMP,
-            salt: &[7; 16],
+            salt: &SALT[..],
             slot: None,
             banks: None,
         })

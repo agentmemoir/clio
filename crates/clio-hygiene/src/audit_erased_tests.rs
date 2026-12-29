@@ -34,6 +34,9 @@ use clio_types::{AmError, ErrorCode};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+// A fresh salt per run: no assertion fixes a hash.
+static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
+
 const BANK: &str = "bank-erased";
 
 fn erase(store: &dyn ComplianceStore, subject_id: &str) {
@@ -45,7 +48,7 @@ fn erase(store: &dyn ComplianceStore, subject_id: &str) {
             legal_basis: "GDPR_ART_17",
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: "2026-09-19T00:00:00Z",
-            salt: b"test-salt",
+            salt: &SALT[..],
             slot: None,
             banks: None,
         })

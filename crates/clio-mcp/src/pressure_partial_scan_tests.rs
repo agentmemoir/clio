@@ -27,6 +27,9 @@ use clio_types::{EpistemicKind, ItemKind, MemoryItem, SemanticCategory};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+// A fresh salt per run: no assertion fixes a hash.
+static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
+
 fn item(id: &str) -> MemoryItem {
     MemoryItem {
         id: id.into(),
@@ -83,7 +86,7 @@ fn counts_are_held_back_for_damaged_rows_but_not_for_erased_or_purged_ones() {
                 legal_basis: "GDPR_ART_17",
                 reason_code: "COMPLIANCE_CRYPTO_SHRED",
                 deleted_at: NOW,
-                salt: b"test-salt",
+                salt: &SALT[..],
                 slot: None,
                 banks: None,
             })

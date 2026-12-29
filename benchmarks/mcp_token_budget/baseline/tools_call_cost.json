@@ -38,45 +38,45 @@
     },
     {
       "row": "session.after.bytes",
-      "value": 2545,
+      "value": 2627,
       "unit": "bytes",
       "label": "Measured",
-      "input_sha256": "e88030cfb7eecd939b7a0f7c0bf8add04cfb8f8edc21dfe058aacd18f2ac0a4e"
+      "input_sha256": "73f0b41c4410e496922e5d476ecb2c646b725739099b2335090fbfd214600641"
     },
     {
       "row": "call.after.bytes",
-      "value": 1849,
+      "value": 1931,
       "unit": "bytes",
       "label": "Measured",
-      "input_sha256": "a2432bb8918c5690e370db97f576a7a599579139b34e681fc66fdb0a21d1398e"
+      "input_sha256": "be9a69927dc9fe8211c4267e6dbd910fb72f497ca9127354ca4d3fb7ea4790c8"
     },
     {
       "row": "call.after.payload_copies",
       "value": 2,
       "unit": "count",
       "label": "Measured",
-      "input_sha256": "a2432bb8918c5690e370db97f576a7a599579139b34e681fc66fdb0a21d1398e"
+      "input_sha256": "be9a69927dc9fe8211c4267e6dbd910fb72f497ca9127354ca4d3fb7ea4790c8"
     },
     {
       "row": "session.after.tokens",
-      "value": 770,
+      "value": 792,
       "unit": "tokens",
       "label": "Measured",
-      "input_sha256": "e88030cfb7eecd939b7a0f7c0bf8add04cfb8f8edc21dfe058aacd18f2ac0a4e"
+      "input_sha256": "73f0b41c4410e496922e5d476ecb2c646b725739099b2335090fbfd214600641"
     },
     {
       "row": "session.delta.bytes",
-      "value": 854,
+      "value": 936,
       "unit": "bytes",
       "label": "Measured",
-      "input_sha256": "6207917270e2459fcbe14973f0cdd6203c881d982653b256f2905c06260a0e39"
+      "input_sha256": "c6386230851dcc8dcb7c5f03ef6283c7e978ad779935065f21a2280372f92789"
     },
     {
       "row": "session.delta.tokens",
-      "value": 275,
+      "value": 297,
       "unit": "tokens",
       "label": "Measured",
-      "input_sha256": "6207917270e2459fcbe14973f0cdd6203c881d982653b256f2905c06260a0e39"
+      "input_sha256": "c6386230851dcc8dcb7c5f03ef6283c7e978ad779935065f21a2280372f92789"
     }
   ]
 }

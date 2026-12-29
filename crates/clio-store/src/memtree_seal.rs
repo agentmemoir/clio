@@ -23,6 +23,7 @@
 //!
 //! Keep this module focused on the summary-gist seal and open.
 
+use crate::content_read_errors::is_unreadable_content;
 use crate::dek::{CiphertextEnvelope, DekProvider};
 use crate::memtree_model::MemTreeNodeRecord;
 use clio_types::AmError;
@@ -68,16 +69,35 @@ pub(crate) fn open_gist(
     node_id: &str,
     stored: Option<&str>,
 ) -> Option<String> {
-    let stored = stored.filter(|s| !s.is_empty())?;
-    let envelope = CiphertextEnvelope::from_storage_string(stored).ok()?;
-    let own = crate::bank_slot::existing_bank_slot(kms, bank_id)
-        .ok()
-        .flatten();
+    try_open_gist(kms, bank_id, node_id, stored).ok().flatten()
+}
+
+/// [`open_gist`] for a caller that stores what it read, and so must not take a
+/// key store it cannot read for a node without a gist.
+///
+/// # Errors
+/// The key store cannot be read.
+pub(crate) fn try_open_gist(
+    kms: &dyn DekProvider,
+    bank_id: &str,
+    node_id: &str,
+    stored: Option<&str>,
+) -> Result<Option<String>, AmError> {
+    let Some(envelope) = stored
+        .filter(|s| !s.is_empty())
+        .and_then(|s| CiphertextEnvelope::from_storage_string(s).ok())
+    else {
+        return Ok(None);
+    };
+    let own = crate::bank_slot::existing_bank_slot(kms, bank_id)?;
     if own.as_deref() != Some(envelope.subject_id.as_str()) && envelope.subject_id != bank_id {
-        return None;
+        return Ok(None);
     }
-    let bytes = kms.decrypt(GIST_FIELD, node_id, &envelope).ok()?;
-    String::from_utf8(bytes).ok()
+    match kms.decrypt(GIST_FIELD, node_id, &envelope) {
+        Ok(bytes) => Ok(String::from_utf8(bytes).ok()),
+        Err(error) if is_unreadable_content(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]
