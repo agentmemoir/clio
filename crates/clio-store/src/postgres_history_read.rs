@@ -61,7 +61,7 @@ impl PostgresStore {
                 })?
                 .flatten();
             let item_id = record.item_id.clone();
-            record.context = open_context(self.kms().as_ref(), &item_id, cipher.as_deref());
+            record.context = open_context(self.kms().as_ref(), &item_id, cipher.as_deref())?;
         }
         Ok(())
     }
@@ -123,7 +123,7 @@ impl PostgresStore {
                 self.kms().as_ref(),
                 &t.get::<_, String>(2),
                 t.get::<_, Option<String>>(12).as_deref(),
-            ),
+            )?,
         })
     }
 
@@ -156,7 +156,7 @@ impl PostgresStore {
                 self.kms().as_ref(),
                 &f.get::<_, String>(2),
                 f.get::<_, Option<String>>(13).as_deref(),
-            ),
+            )?,
         })
     }
 

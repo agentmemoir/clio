@@ -55,6 +55,18 @@ fn chain(store: &impl HistoryStore, bank: &str, id: &str) -> Vec<(String, ItemEn
     versions.into_iter().map(|v| (v.item_id, v.ended)).collect()
 }
 
+/// The audit trail lists one chain in the order its history does.
+fn assert_audit_order(store: &(impl Store + HistoryStore), bank: &str, named: &str) {
+    let versions: Vec<String> = chain(store, bank, named)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    let trail = store.audit_trail(bank, named).expect("audit trail");
+    let revised: Vec<String> = trail.revisions.into_iter().map(|r| r.item_id).collect();
+    assert_eq!(revised, versions, "{named}");
+    assert_eq!(trail.lineage_ids, versions, "{named}");
+}
+
 /// Chain pointers order the versions, whatever the stamps and ids say.
 fn assert_pointer_order(store: &(impl Store + HistoryStore), bank: &str, subject: &str) {
     // Two corrections in one second, under ids that sort against the chain.
@@ -69,6 +81,7 @@ fn assert_pointer_order(store: &(impl Store + HistoryStore), bank: &str, subject
         (newest, ItemEnd::Current),
     ];
     assert_eq!(chain(store, bank, &middle), expected);
+    assert_audit_order(store, bank, &middle);
 
     // A replacement recorded before the item it replaced still follows it.
     let [replaced, replacement] = ["z-replaced", "a-replacement"].map(unique);
@@ -85,6 +98,7 @@ fn assert_pointer_order(store: &(impl Store + HistoryStore), bank: &str, subject
         (replacement.clone(), ItemEnd::Current),
     ];
     assert_eq!(chain(store, bank, &replacement), expected);
+    assert_audit_order(store, bank, &replacement);
 }
 
 pub(crate) fn assert_item_chains(store: &(impl Store + HistoryStore + ComplianceStore)) {

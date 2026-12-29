@@ -72,7 +72,7 @@ impl PostgresStore {
                     r.get(16),
                 )?;
                 let cipher: Option<String> = r.get(17);
-                rec.context = open_context(self.kms().as_ref(), &item_id, cipher.as_deref());
+                rec.context = open_context(self.kms().as_ref(), &item_id, cipher.as_deref())?;
                 Ok(rec)
             })
             .transpose()
@@ -125,7 +125,7 @@ impl PostgresStore {
                     r.get(16),
                 )?;
                 let cipher: Option<String> = r.get(17);
-                rec.context = open_context(self.kms().as_ref(), &item_id, cipher.as_deref());
+                rec.context = open_context(self.kms().as_ref(), &item_id, cipher.as_deref())?;
                 out.push(rec);
             }
             Ok(out)
@@ -178,7 +178,7 @@ impl PostgresStore {
                     r.get(16),
                 )?;
                 let cipher: Option<String> = r.get(17);
-                rec.context = open_context(self.kms().as_ref(), &item_id, cipher.as_deref());
+                rec.context = open_context(self.kms().as_ref(), &item_id, cipher.as_deref())?;
                 out.push(rec);
             }
             Ok(out)

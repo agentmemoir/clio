@@ -49,8 +49,11 @@ impl SqliteStore {
                 })?
                 .flatten();
             let item_id = record.item_id.clone();
-            record.context =
-                crate::item_persist::open_context(self.kms().as_ref(), &item_id, cipher.as_deref());
+            record.context = crate::item_persist::open_context(
+                self.kms().as_ref(),
+                &item_id,
+                cipher.as_deref(),
+            )?;
         }
         Ok(())
     }
@@ -207,4 +210,4 @@ fn triple_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TripleRowValues> {
 
 #[cfg(test)]
 #[path = "sqlite_history_triple_tests.rs"]
-mod sqlite_history_triple_tests;
+pub(crate) mod sqlite_history_triple_tests;

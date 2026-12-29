@@ -436,4 +436,4 @@ pub(crate) mod persona_store_persona_tests;
 
 #[cfg(test)]
 #[path = "persona_store_context_read_tests.rs"]
-mod persona_store_context_read_tests;
+pub(crate) mod persona_store_context_read_tests;

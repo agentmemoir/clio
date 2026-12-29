@@ -26,6 +26,7 @@
 use crate::audit_model::{AuditTrailEntry, BeliefConfidencePoint, ItemAuditTrail, ItemRevision};
 use std::fmt::Write;
 
+use crate::history_store::{chain_ids, order_trail, sqlite_links};
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
 use clio_types::{AmError, ErrorCode};
@@ -65,16 +66,16 @@ impl SqliteStore {
                     belief_confidence: Vec::new(),
                 });
             }
-            let anchor_items: Option<(Option<String>, Option<String>)> = conn
+            let is_item = conn
                 .query_row(
-                    "SELECT corrects_item_id, superseded_by_id FROM items
-                     WHERE id = ?1 AND bank_id = ?2",
+                    "SELECT 1 FROM items WHERE id = ?1 AND bank_id = ?2",
                     params![item_id, bank_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |_| Ok(()),
                 )
                 .optional()
-                .am("audit trail anchor lookup")?;
-            let is_belief = if anchor_items.is_none() {
+                .am("audit trail anchor lookup")?
+                .is_some();
+            if !is_item {
                 let exists: i64 = conn
                     .query_row(
                         "SELECT COUNT(*) FROM beliefs WHERE id = ?1 AND bank_id = ?2",
@@ -82,30 +83,18 @@ impl SqliteStore {
                         |r| r.get(0),
                     )
                     .am("audit trail belief lookup")?;
-                exists > 0
-            } else {
-                false
-            };
-            if anchor_items.is_none() && !is_belief {
-                return Err(AmError::new(
-                    ErrorCode::ItemNotFound,
-                    format!("item `{item_id}` not found in bank"),
-                ));
-            }
-            let lineage_ids = match anchor_items {
-                Some((corrects, superseded)) => {
-                    walk_lineage(conn, bank_id, item_id, corrects, superseded)?
+                if exists == 0 {
+                    return Err(AmError::new(
+                        ErrorCode::ItemNotFound,
+                        format!("item `{item_id}` not found in bank"),
+                    ));
                 }
-                None => vec![item_id.to_owned()],
-            };
-            let mut trail = ItemAuditTrail {
-                item_id: item_id.to_owned(),
-                lineage_ids: lineage_ids.clone(),
-                revisions: Vec::new(),
-                events: Vec::new(),
-                belief_confidence: Vec::new(),
-            };
-            for id in &lineage_ids {
+            }
+            // The same chain `item_versions` reads; a belief has no pointers.
+            let links = sqlite_links(conn, bank_id)?;
+            let chain = chain_ids(item_id, &links);
+            let mut revisions = Vec::new();
+            for id in &chain {
                 let row: Option<(ItemRevision, Option<String>)> = conn
                     .query_row(
                         "SELECT id, corrects_item_id, superseded_by_id, valid_from, valid_until,
@@ -123,13 +112,18 @@ impl SqliteStore {
                         self.kms().as_ref(),
                         id,
                         cipher.as_deref(),
-                    );
-                    trail.revisions.push(revision);
+                    )?;
+                    revisions.push(revision);
                 }
             }
-            trail
-                .revisions
-                .sort_by(|a, b| a.tx_from.cmp(&b.tx_from).then(a.item_id.cmp(&b.item_id)));
+            let (revisions, lineage_ids) = order_trail(revisions, chain, &links);
+            let mut trail = ItemAuditTrail {
+                item_id: item_id.to_owned(),
+                lineage_ids: lineage_ids.clone(),
+                revisions,
+                events: Vec::new(),
+                belief_confidence: Vec::new(),
+            };
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT created_at, operation, item_id, category, epistemic_kind,
@@ -231,58 +225,6 @@ fn map_revision_row(r: &rusqlite::Row<'_>) -> Result<ItemRevision, rusqlite::Err
         created_at: r.get(13)?,
         updated_at: r.get(14)?,
     })
-}
-
-/// Walk the full lineage both ways with a cycle guard.
-fn walk_lineage(
-    conn: &rusqlite::Connection,
-    bank_id: &str,
-    anchor_id: &str,
-    corrects: Option<String>,
-    superseded: Option<String>,
-) -> Result<Vec<String>, AmError> {
-    let mut visited: Vec<String> = vec![anchor_id.to_owned()];
-    let mut backwards: Vec<String> = Vec::new();
-    let mut cur = corrects;
-    while let Some(prev) = cur {
-        if visited.contains(&prev) || backwards.contains(&prev) {
-            break;
-        }
-        let next: Option<Option<String>> = conn
-            .query_row(
-                "SELECT corrects_item_id FROM items WHERE id = ?1 AND bank_id = ?2",
-                params![prev, bank_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .am("audit trail backward walk")?;
-        backwards.push(prev);
-        cur = next.flatten();
-    }
-    backwards.reverse();
-    let mut forwards: Vec<String> = Vec::new();
-    let mut forward = superseded;
-    while let Some(next_id) = forward {
-        if visited.contains(&next_id) || forwards.contains(&next_id) {
-            break;
-        }
-        visited.push(next_id.clone());
-        forwards.push(next_id.clone());
-        forward = conn
-            .query_row(
-                "SELECT superseded_by_id FROM items WHERE id = ?1 AND bank_id = ?2",
-                params![next_id, bank_id],
-                |r| r.get::<_, Option<String>>(0),
-            )
-            .optional()
-            .am("audit trail forward walk")?
-            .flatten();
-    }
-    Ok(backwards
-        .into_iter()
-        .chain(std::iter::once(anchor_id.to_owned()))
-        .chain(forwards)
-        .collect())
 }
 
 /// Append-only belief confidence trajectory for the lineage ids.

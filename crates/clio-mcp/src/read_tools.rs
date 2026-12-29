@@ -255,9 +255,11 @@ fn maintenance_status(state: &McpState, args: &Value) -> Result<Value, AmError> 
 /// it leaves. The listing never aborts because one row's sealed body is
 /// unreadable (missing DEK, DEK version mismatch, AEAD authentication failure,
 /// crypto-shredded subject, or legacy opaque row): that row keeps its metadata
-/// and simply omits `context`. The only caller authorization here is the
-/// bank-scoped query itself; a direct `get` on the id still reports the
-/// underlying per-row error.
+/// and simply omits `context`. Every other read failure, such as a key store
+/// that cannot be read, fails the call: a row without its context would read as
+/// a row that has none. The only caller authorization here is the bank-scoped
+/// query itself; a direct `get` on the id still reports the underlying per-row
+/// error.
 #[inline(never)]
 fn inspect(state: &McpState, args: &Value) -> Result<Value, AmError> {
     let ctx = state.resolve_ctx(args)?;
@@ -274,7 +276,12 @@ fn inspect(state: &McpState, args: &Value) -> Result<Value, AmError> {
         // row intact and simply omits `context`. Same resilience policy as
         // `clio_store`'s `open_context` used by audit views and as
         // retrieval's unreadable-item skip.
-        if let Ok(Some(item)) = state.store.get_memory_item(ctx.bank.as_str(), &row.item_id) {
+        let item = match state.store.get_memory_item(ctx.bank.as_str(), &row.item_id) {
+            Ok(item) => item,
+            Err(error) if clio_store::is_unreadable_content(&error) => None,
+            Err(error) => return Err(error),
+        };
+        if let Some(item) = item {
             if let Some(context) = item.context
                 && let Some(object) = value.as_object_mut()
             {
@@ -370,3 +377,7 @@ mod read_tools_lifecycle_tests;
 #[cfg(test)]
 #[path = "read_tools_inspect_echo_tests.rs"]
 mod read_tools_inspect_echo_tests;
+
+#[cfg(test)]
+#[path = "read_tools_inspect_key_tests.rs"]
+mod read_tools_inspect_key_tests;

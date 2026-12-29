@@ -8,6 +8,7 @@
 //! ## Owns
 //! - `--episodic-type`, `--subject-id`, their `--filter` keys, and `task_id`
 //!   on task and failure rows
+//! - The failure of the command when the key store cannot be read
 //!
 //! ## Does not own
 //! - The command implementation under test (`cli_read_core`)
@@ -17,7 +18,7 @@
 //! Test-only. Never compiled into production builds.
 
 use crate::cli_read_test_support::{json_of, run_state, seed_failure, seed_item, seed_task, state};
-use clio_mcp::runtime::McpState;
+use clio_mcp::runtime::{McpOpenOptions, McpState};
 use serde_json::{Value, json};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -87,6 +88,28 @@ fn inspect_selects_by_data_subject() {
 
     let keyed = inspect(&s, &["--filter", r#"{"subject_id":"s"}"#]);
     assert_eq!(task_ids(&keyed), ["-"], "{keyed}");
+}
+
+#[test]
+fn inspect_fails_when_the_key_store_cannot_be_read() {
+    clio_config::secret_seal::test_key::install_process_key(
+        [0x6b; clio_config::secret_key::KEY_LEN],
+    );
+    let dir = std::env::temp_dir().join(format!("clio-cli-inspect-keys-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let keys = dir.join("clio.kms.json");
+    let options = McpOpenOptions {
+        kms_path: Some(keys.clone()),
+        ..McpOpenOptions::default()
+    };
+    let s = McpState::open_with_effective(&options, &json!({})).expect("state");
+    seed_item(&s, "bank-a", "itm-1", "terse answers");
+    std::fs::write(&keys, [b'x'; 8192]).expect("damage the key store");
+
+    let (code, out, err) = run_state("inspect", &["--bank", "bank-a"], &s, false);
+    assert_eq!(code, ExitCode::from(1), "{out}{err}");
+    assert!(!out.contains("itm-1"), "{out}");
+    std::fs::remove_dir_all(&dir).expect("cleanup");
 }
 
 #[test]

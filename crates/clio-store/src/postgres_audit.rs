@@ -24,6 +24,7 @@
 //! Keep this module focused on the Postgres audit reconstruction.
 
 use crate::audit_model::{AuditTrailEntry, BeliefConfidencePoint, ItemAuditTrail, ItemRevision};
+use crate::history_store::{chain_ids, order_trail, postgres_links};
 use crate::migrate::IntoAmError;
 use std::fmt::Write;
 
@@ -64,48 +65,34 @@ impl PostgresStore {
                     belief_confidence: Vec::new(),
                 });
             }
-            let anchor = client
+            let is_item = client
                 .query_opt(
-                    "SELECT corrects_item_id, superseded_by_id FROM items
-                     WHERE id = $1 AND bank_id = $2",
+                    "SELECT 1 FROM items WHERE id = $1 AND bank_id = $2",
                     &[&item_id, &bank_id],
                 )
-                .am("audit trail anchor lookup")?;
-            let is_belief = if anchor.is_none() {
-                client
+                .am("audit trail anchor lookup")?
+                .is_some();
+            if !is_item {
+                let exists: i64 = client
                     .query_one(
                         "SELECT COUNT(*) FROM beliefs WHERE id = $1 AND bank_id = $2",
                         &[&item_id, &bank_id],
                     )
                     .am("audit trail belief lookup")?
-                    .get::<_, i64>(0)
-                    > 0
-            } else {
-                false
-            };
-            if anchor.is_none() && !is_belief {
-                return Err(AmError::new(
-                    ErrorCode::ItemNotFound,
-                    format!("item `{item_id}` not found in bank"),
-                ));
-            }
-            let lineage_ids = match anchor {
-                Some(row) => {
-                    let corrects: Option<String> = row.get(0);
-                    let superseded: Option<String> = row.get(1);
-                    walk_lineage(client, bank_id, item_id, corrects, superseded)?
+                    .get(0);
+                if exists == 0 {
+                    return Err(AmError::new(
+                        ErrorCode::ItemNotFound,
+                        format!("item `{item_id}` not found in bank"),
+                    ));
                 }
-                None => vec![item_id.to_owned()],
-            };
-            let mut trail = ItemAuditTrail {
-                item_id: item_id.to_owned(),
-                lineage_ids: lineage_ids.clone(),
-                revisions: Vec::new(),
-                events: Vec::new(),
-                belief_confidence: Vec::new(),
-            };
-            for id in &lineage_ids {
-                let revision = client
+            }
+            // The same chain `item_versions` reads; a belief has no pointers.
+            let links = postgres_links(client, bank_id)?;
+            let chain = chain_ids(item_id, &links);
+            let mut revisions = Vec::new();
+            for id in &chain {
+                let row = client
                     .query_opt(
                         "SELECT id, corrects_item_id, superseded_by_id, valid_from, valid_until,
                                 tx_from, tx_until, discarded_at, category, epistemic_kind,
@@ -114,24 +101,26 @@ impl PostgresStore {
                          FROM items WHERE id = $1 AND bank_id = $2",
                         &[&id, &bank_id],
                     )
-                    .am("audit trail revision read")?
-                    .map(|r| {
-                        let mut revision = map_revision_row(&r);
-                        let cipher: Option<String> = r.get(15);
-                        revision.context = crate::item_persist::open_context(
-                            self.kms().as_ref(),
-                            id,
-                            cipher.as_deref(),
-                        );
-                        revision
-                    });
-                if let Some(revision) = revision {
-                    trail.revisions.push(revision);
+                    .am("audit trail revision read")?;
+                if let Some(r) = row {
+                    let mut revision = map_revision_row(&r);
+                    let cipher: Option<String> = r.get(15);
+                    revision.context = crate::item_persist::open_context(
+                        self.kms().as_ref(),
+                        id,
+                        cipher.as_deref(),
+                    )?;
+                    revisions.push(revision);
                 }
             }
-            trail
-                .revisions
-                .sort_by(|a, b| a.tx_from.cmp(&b.tx_from).then(a.item_id.cmp(&b.item_id)));
+            let (revisions, lineage_ids) = order_trail(revisions, chain, &links);
+            let mut trail = ItemAuditTrail {
+                item_id: item_id.to_owned(),
+                lineage_ids: lineage_ids.clone(),
+                revisions,
+                events: Vec::new(),
+                belief_confidence: Vec::new(),
+            };
             let mut sql = String::from(
                 "SELECT created_at, operation, item_id, category, epistemic_kind,
                         confidence::float8, admission_score::float8, actor, detail_json
@@ -235,54 +224,6 @@ fn map_revision_row(row: &postgres::Row) -> ItemRevision {
         created_at: row.get(13),
         updated_at: row.get(14),
     }
-}
-
-/// Walk the full lineage both ways with a cycle guard.
-fn walk_lineage(
-    client: &mut postgres::Client,
-    bank_id: &str,
-    anchor_id: &str,
-    corrects: Option<String>,
-    superseded: Option<String>,
-) -> Result<Vec<String>, AmError> {
-    let mut visited: Vec<String> = vec![anchor_id.to_owned()];
-    let mut backwards: Vec<String> = Vec::new();
-    let mut cur = corrects;
-    while let Some(prev) = cur {
-        if visited.contains(&prev) || backwards.contains(&prev) {
-            break;
-        }
-        let row = client
-            .query_opt(
-                "SELECT corrects_item_id FROM items WHERE id = $1 AND bank_id = $2",
-                &[&prev, &bank_id.to_owned()],
-            )
-            .am("audit trail backward walk")?;
-        backwards.push(prev);
-        cur = row.and_then(|r| r.get(0));
-    }
-    backwards.reverse();
-    let mut forwards: Vec<String> = Vec::new();
-    let mut forward = superseded;
-    while let Some(next_id) = forward {
-        if visited.contains(&next_id) || forwards.contains(&next_id) {
-            break;
-        }
-        visited.push(next_id.clone());
-        forwards.push(next_id.clone());
-        forward = client
-            .query_opt(
-                "SELECT superseded_by_id FROM items WHERE id = $1 AND bank_id = $2",
-                &[&next_id, &bank_id.to_owned()],
-            )
-            .am("audit trail forward walk")?
-            .and_then(|r| r.get(0));
-    }
-    Ok(backwards
-        .into_iter()
-        .chain(std::iter::once(anchor_id.to_owned()))
-        .chain(forwards)
-        .collect())
 }
 
 /// Append-only belief confidence trajectory for the lineage ids.
