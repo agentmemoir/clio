@@ -133,9 +133,11 @@ fn memtree_query_serves_the_cap_for_a_limit_above_it_and_discloses_the_request()
     assert_eq!(page["requested_limit"], json!(500), "{page}");
     assert_eq!(page["truncated"], json!(false), "{page}");
 
+    // The memory tree backfills leaves, so compare with the count the page holds.
+    let nodes = page["nodes"].as_array().map_or(0, Vec::len);
     let (_, text, _) = run_state("memtree query", &args, &s, true);
     assert!(
-        text.contains("nodes: 2 (limit 200, lowered from 500)"),
+        text.contains(&format!("nodes: {nodes} (limit 200, lowered from 500)")),
         "{text}"
     );
 
