@@ -146,7 +146,13 @@ pub(crate) fn unique_entry_id(belief_id: &str, as_of: &str) -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    format!("bce-{belief_id}-{as_of}-{nanos}-{seq}")
+    entry_id(belief_id, as_of, nanos, seq)
+}
+
+/// Entries of one `as_of` read in id order, so the sequence number has a fixed
+/// width: as text, an unpadded 10 sorts before 9.
+pub(crate) fn entry_id(belief_id: &str, as_of: &str, nanos: u128, seq: u64) -> String {
+    format!("bce-{belief_id}-{as_of}-{nanos}-{seq:020}")
 }
 
 /// Seal proposition text under the subject DEK for storage.
