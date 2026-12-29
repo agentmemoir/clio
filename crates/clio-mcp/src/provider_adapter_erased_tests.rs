@@ -25,6 +25,9 @@ use crate::sync_tools::sync_tools_test_support_tests::TempDir;
 use clio_store::{ScopedSchema, SubjectEraseSpec, is_erased_content, lock_pg_test};
 use serde_json::json;
 
+// A fresh salt per run: no assertion fixes a hash.
+static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
+
 const BANK: &str = "provider-erased";
 const FIRST: &str = "item-mem0-first";
 
@@ -55,7 +58,7 @@ fn a_pull_keeps_the_erasure(options: &McpOpenOptions) {
             legal_basis: "GDPR_ART_17",
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: "2026-06-01T00:00:00Z",
-            salt: b"test-salt",
+            salt: &SALT[..],
             slot: None,
             banks: None,
         })

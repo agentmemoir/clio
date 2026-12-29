@@ -34,6 +34,9 @@ use clio_store::{
 use clio_types::{ErrorCode, ToolResult};
 use std::sync::{Arc, Mutex};
 
+// A fresh salt per run: no assertion fixes a hash.
+static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
+
 /// A process that holds a bank in memory, over a store another process can reach.
 struct Server {
     store: Arc<dyn Store>,
@@ -92,7 +95,7 @@ impl Server {
                 legal_basis: "GDPR_ART_17",
                 reason_code: "COMPLIANCE_CRYPTO_SHRED",
                 deleted_at: "2026-06-02T00:00:00Z",
-                salt: &[7; 16],
+                salt: &SALT[..],
                 slot: None,
                 banks: None,
             })

@@ -21,6 +21,7 @@ unicode-normalization = { workspace = true }
 [dev-dependencies]
 # The Postgres tests gate on the store's test-support seam.
 clio-store = { workspace = true, features = ["test-support"] }
+rand = { workspace = true }
 
 [lints]
 workspace = true

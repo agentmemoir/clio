@@ -44,6 +44,9 @@ use clio_store::{
 use clio_types::ErrorCode;
 use std::sync::Arc;
 
+// A fresh salt per run: no assertion fixes a hash.
+static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
+
 fn request(bank: &str, query: &str) -> RetrieveRequest {
     RetrieveRequest::new(bank, query)
 }
@@ -125,7 +128,7 @@ where
             legal_basis: "GDPR_ART_17",
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: "2026-01-02T00:00:00Z",
-            salt: b"test-salt",
+            salt: &SALT[..],
             slot: None,
             banks: None,
         })

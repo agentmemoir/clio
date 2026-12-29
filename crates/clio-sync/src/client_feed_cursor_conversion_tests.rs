@@ -30,6 +30,9 @@ use crate::server::SyncServer;
 use clio_store::{ComplianceStore, Store, SubjectEraseSpec, SyncStore};
 use clio_types::ErrorCode;
 
+// A fresh salt per run: no assertion fixes a hash.
+static SALT: std::sync::LazyLock<[u8; 32]> = std::sync::LazyLock::new(rand::random);
+
 /// Drop guard for the shared `serve` test server: stops the accept loop even
 /// when an assertion panics, so a failed test never leaks the server thread.
 /// Drop-guard pattern from `crates/clio/tests/sync_wire_support/mod.rs`
@@ -376,7 +379,7 @@ fn the_cursor_of_every_kind_drops_the_id_of_a_missing_row() {
             legal_basis: "GDPR_ART_17",
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: "2026-01-02T00:00:00Z",
-            salt: &[7; 32],
+            salt: &SALT[..],
             slot: None,
             banks: None,
         })
