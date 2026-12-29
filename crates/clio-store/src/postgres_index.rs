@@ -107,10 +107,11 @@ impl IndexStore for PostgresStore {
             if !holds_live_item_postgres(&mut tx, bank_id, item_id)? {
                 return Err(item_not_found(bank_id, item_id));
             }
+            // `updated_at` is the time sync orders by; a derived write leaves it.
             tx.execute(
-                "UPDATE items SET content_tsv = to_tsvector('simple', $3), updated_at = $4
+                "UPDATE items SET content_tsv = to_tsvector('simple', $3)
                  WHERE id = $1 AND bank_id = $2",
-                &[&item_id, &bank_id, &encoded, &now_iso()],
+                &[&item_id, &bank_id, &encoded],
             )
             .am("lexical put")?;
             tx.commit().am("lexical put commit")

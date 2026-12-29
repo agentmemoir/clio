@@ -49,6 +49,7 @@
 
 mod embed;
 mod http;
+mod keyword_ahead;
 mod openai;
 mod probe;
 mod provider;

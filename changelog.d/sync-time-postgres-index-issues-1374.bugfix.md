@@ -1,0 +1,1 @@
+On PostgreSQL, indexing a note no longer changes the time sync uses to decide which version of it is newer. Before, an older copy that was only indexed again could replace a newer edit from another device. Times that indexing already moved stay as they are.
