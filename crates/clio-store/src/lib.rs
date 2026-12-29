@@ -287,7 +287,7 @@ pub use audit_model::{
 };
 pub use bank_slot::{bank_slot, subject_bank_slot};
 pub use batch_model::{BatchStore, BatchWrite, MAX_BATCH_OPS};
-pub use belief_store::BeliefStore;
+pub use belief_store::{BeliefStore, ContextMerge, context_corrected_at};
 pub use belief_subject::keyed_generated_subject;
 pub use bootstrap::{StoreBackend, StoreOpenOptions, open_store};
 pub use compliance_store::{

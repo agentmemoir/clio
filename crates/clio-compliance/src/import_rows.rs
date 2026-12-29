@@ -47,14 +47,13 @@ fn import_belief_id(bank: &str) -> String {
 /// The time of a restored context correction, which orders it on every node it is
 /// sent to. A bundle states what it likes, so a time that is unreadable, or more
 /// than an hour ahead, is dropped: a later correction could not replace it.
-fn restored_context_time(stated: Option<&str>) -> Option<String> {
+fn restored_context_time(stated: Option<&str>, created_at: &str) -> Option<String> {
     let hour_ahead = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() + 3_600_000);
-    let latest = clio_store::millis_to_rfc3339(i64::try_from(hour_ahead).unwrap_or(i64::MAX));
-    stated
-        .and_then(clio_store::canonical_stamp)
-        .filter(|at| *at <= latest)
+    let latest = i64::try_from(hour_ahead).unwrap_or(i64::MAX);
+    let corrected = clio_store::context_corrected_at(stated, created_at)?;
+    stated.filter(|_| corrected <= latest).map(str::to_owned)
 }
 
 impl Planner<'_> {
@@ -378,7 +377,10 @@ impl Planner<'_> {
                 // path can persist an unscrubbed context; an empty result is
                 // absent, never `Some("")`.
                 context: scrub_context(belief.context.as_deref()),
-                context_as_of: restored_context_time(belief.context_as_of.as_deref()),
+                context_as_of: restored_context_time(
+                    belief.context_as_of.as_deref(),
+                    &belief.created_at,
+                ),
                 confidence_history: belief.confidence_history.clone(),
                 created_at: belief.created_at.clone(),
                 updated_at: belief.updated_at.clone(),

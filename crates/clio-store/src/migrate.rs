@@ -186,7 +186,7 @@ pub fn canonical_stamp(raw: &str) -> Option<String> {
 }
 
 /// The instant a stamp this build can place names, in UTC epoch millis.
-fn stamp_instant(raw: &str) -> Option<i64> {
+pub(crate) fn stamp_instant(raw: &str) -> Option<i64> {
     if is_epoch_stamp(raw) {
         return raw.parse::<i64>().ok();
     }

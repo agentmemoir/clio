@@ -148,6 +148,7 @@ fn a_restored_belief_context_keeps_the_time_of_its_correction() {
     for (sent, kept) in [
         (Some("2026-06-01T00:00:00Z"), "2026-06-01T00:00:00Z"),
         (Some("9998-01-01T00:00:00Z"), created_at),
+        (Some("2026-01-01T00:00:00.000Z"), "2026-01-01T00:00:00.000Z"),
         (Some("zzzz"), created_at),
         (None, created_at),
     ] {

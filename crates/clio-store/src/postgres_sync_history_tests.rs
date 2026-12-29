@@ -6,7 +6,7 @@
 //! This module tests the Postgres history sync surface behind the
 //! `SyncStore` impl: the `feed_tasks` / `feed_failures` change feed bodies and
 //! the `task_current` / `task_put` / `failure_by_attempt` / `failure_put` /
-//! `belief_correct_context` apply delegations, exercised on the shared Compose
+//! `belief_merge_context` apply delegations, exercised on the shared Compose
 //! `clio` database with real carrier/record rows.
 //!
 //! ## Owns
@@ -121,7 +121,7 @@ fn failure_draft(
 
 /// The history apply primitives: `task_put` / `task_current`, `failure_put`,
 /// `failure_by_attempt`, the empty-bank feed delegations, and the
-/// `belief_correct_context` correction path all round-trip through Postgres.
+/// `belief_merge_context` correction path all round-trip through Postgres.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn pg_sync_history_apply_primitives_roundtrip() {
@@ -207,16 +207,8 @@ fn pg_sync_history_apply_primitives_roundtrip() {
         updated_at: "2026-01-01T00:00:00Z".into(),
     };
     SyncStore::belief_create(&s, &belief, "seed").expect("belief create");
-    SyncStore::belief_correct_context(
-        &s,
-        &bank,
-        &belief.id,
-        "corrected",
-        "test",
-        "agent",
-        "2026-01-01T00:00:00Z",
-    )
-    .expect("correct");
+    SyncStore::belief_merge_context(&s, &bank, &belief.id, "corrected", Some(1_000), "agent")
+        .expect("merge");
     let got = SyncStore::belief_get(&s, &bank, &belief.id)
         .expect("get")
         .expect("row");

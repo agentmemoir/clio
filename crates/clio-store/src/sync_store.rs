@@ -421,19 +421,18 @@ pub trait SyncStore:
         context: Option<&str>,
     ) -> Result<(), AmError>;
 
-    /// Belief apply: replace a stored belief's context through the authorized,
-    /// audited correction path. An append may never change a
-    /// stored context, so a replicated mutation carrying a differing context
-    /// lands here instead of being dropped. `as_of` is when it took effect.
-    fn belief_correct_context(
+    /// Belief apply: merge a received context, last corrected at the instant
+    /// `corrected`, or never, into a stored belief. The greater of the two stays
+    /// (`belief_context_order`), and a replacement takes the audited correction
+    /// path, because an append may never change a stored context.
+    fn belief_merge_context(
         &self,
         bank_id: &str,
         belief_id: &str,
-        new_context: &str,
-        reason: &str,
+        context: &str,
+        corrected: Option<i64>,
         actor: &str,
-        as_of: &str,
-    ) -> Result<(), AmError>;
+    ) -> Result<crate::ContextMerge, AmError>;
 }
 
 #[cfg(test)]

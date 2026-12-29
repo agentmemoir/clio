@@ -27,6 +27,7 @@
 //!
 //! Keep this module focused on belief write transaction bodies.
 
+use crate::belief_store::belief_context_order::{context_corrected_at, context_stamp};
 use crate::belief_store::{
     belief_audit_detail, belief_context_stats, map_belief_insert, require_nonempty, unique_entry_id,
 };
@@ -70,12 +71,13 @@ pub(crate) fn validate_append(
 /// When the context of a new belief took effect, and the change stamp of its
 /// row. A restore or sync states the time of a correction, which moves the change
 /// stamp as the correction did; any other context has the creation time.
-fn create_stamps(belief: &BeliefObject) -> (&str, &str) {
-    let newest = newest_entry(belief).as_of.as_str();
-    match belief.context_as_of.as_deref() {
-        Some(at) if belief.context.is_some() && at != belief.created_at => (at, newest.max(at)),
-        _ => (&belief.created_at, newest),
-    }
+fn create_stamps(belief: &BeliefObject) -> (String, String) {
+    let newest = newest_entry(belief).as_of.clone();
+    let stated = belief.context.as_ref().and(belief.context_as_of.as_deref());
+    let corrected = context_corrected_at(stated, &belief.created_at);
+    let effective = context_stamp(corrected, &belief.created_at);
+    let changed = corrected.map_or(newest.clone(), |_| newest.max(effective.clone()));
+    (effective, changed)
 }
 
 /// Create a belief row + initial trajectory + audit on SQLite.
@@ -98,7 +100,7 @@ pub(crate) fn create_belief_sqlite_tx(
         .collect();
     let (context_time, updated_at) = create_stamps(belief);
     let last_entry = newest_entry(belief);
-    let context_as_of = context_cipher.map(|_| context_time);
+    let context_as_of = context_cipher.map(|_| context_time.as_str());
     let context_stats = belief_context_stats(belief.context.as_deref());
     let audit_detail = belief_audit_detail(
         "created",
@@ -261,7 +263,7 @@ pub(crate) fn create_belief_postgres_tx(
         .collect();
     let (context_time, updated_at) = create_stamps(belief);
     let last_entry = newest_entry(belief);
-    let context_as_of = context_cipher.map(|_| context_time);
+    let context_as_of = context_cipher.map(|_| context_time.as_str());
     let context_stats = belief_context_stats(belief.context.as_deref());
     let audit_detail = belief_audit_detail(
         "created",

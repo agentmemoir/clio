@@ -38,14 +38,14 @@ const BANKS: [&str; 5] = ["stale", "behind", "corrected", "again", "older"];
 const CORRECTED_AT: &str = "2026-06-01T00:00:00Z";
 
 /// The node under test and how a change of another node reaches it.
-struct Receiver<'a, S> {
-    store: &'a Arc<S>,
+pub(crate) struct Receiver<'a, S> {
+    pub(crate) store: &'a Arc<S>,
     addr: String,
     pulls: bool,
 }
 
 impl<S: Store + SyncStore + BeliefStore + 'static> Receiver<'_, S> {
-    fn receive(&self, device: &str, author: &Arc<SqliteStore>, bank: &str) {
+    pub(crate) fn receive(&self, device: &str, author: &Arc<SqliteStore>, bank: &str) {
         let banks = [bank.to_owned()];
         let mut cfg = paired_cfg(device, author, &self.addr);
         push(&cfg, &banks).expect("push");
@@ -76,10 +76,7 @@ impl<S: Store + SyncStore + BeliefStore + 'static> Receiver<'_, S> {
     }
 }
 
-/// Two corrections of one belief need two milliseconds, because the audit row is
-/// named after the time.
 fn correct(store: &impl BeliefCorrect, bank: &str, context: &str) {
-    std::thread::sleep(std::time::Duration::from_millis(2));
     store.correct(bank, &format!("bel-{bank}"), context);
 }
 
@@ -172,12 +169,17 @@ where
     at.assert_holds("again", "1 2", "third", 0);
 }
 
-fn on_server<S: Store + SyncStore + BeliefStore + 'static>(
+pub(crate) fn on_server<S: Store + SyncStore + BeliefStore + 'static>(
     store: &Arc<S>,
     kms: Arc<dyn DekProvider>,
+    banks: &[&str],
     cases: impl FnOnce(&Receiver<'_, S>),
 ) {
-    let server = merging_server(store, kms, &BANKS.map(str::to_owned));
+    let server = merging_server(
+        store,
+        kms,
+        &banks.iter().map(|b| (*b).to_owned()).collect::<Vec<_>>(),
+    );
     let addr = server.addr().to_owned();
     cases(&Receiver {
         store,
@@ -188,11 +190,12 @@ fn on_server<S: Store + SyncStore + BeliefStore + 'static>(
 }
 
 /// The relay holds no sync key, so only the pulling node merges.
-fn on_puller<S: Store + SyncStore + BeliefStore + 'static>(
+pub(crate) fn on_puller<S: Store + SyncStore + BeliefStore + 'static>(
     store: &Arc<S>,
+    banks: &[&str],
     cases: impl FnOnce(&Receiver<'_, S>),
 ) {
-    let (server, _relay, _kms) = serve(&BANKS);
+    let (server, _relay, _kms) = serve(banks);
     let addr = server.addr().to_owned();
     cases(&Receiver {
         store,
@@ -203,42 +206,42 @@ fn on_puller<S: Store + SyncStore + BeliefStore + 'static>(
 
 #[test]
 fn a_server_keeps_a_corrected_context_on_sqlite() {
-    on_sqlite(|store, kms| on_server(store, kms, stale_contexts_lose));
+    on_sqlite(|store, kms| on_server(store, kms, &BANKS, stale_contexts_lose));
 }
 
 #[test]
 fn a_server_keeps_a_corrected_context_on_postgres() {
-    on_postgres(|store, kms| on_server(store, kms, stale_contexts_lose));
+    on_postgres(|store, kms| on_server(store, kms, &BANKS, stale_contexts_lose));
 }
 
 #[test]
 fn a_pulling_node_keeps_a_corrected_context_on_sqlite() {
-    on_sqlite(|store, _| on_puller(store, stale_contexts_lose));
+    on_sqlite(|store, _| on_puller(store, &BANKS, stale_contexts_lose));
 }
 
 #[test]
 fn a_pulling_node_keeps_a_corrected_context_on_postgres() {
-    on_postgres(|store, _| on_puller(store, stale_contexts_lose));
+    on_postgres(|store, _| on_puller(store, &BANKS, stale_contexts_lose));
 }
 
 #[test]
 fn a_server_takes_a_context_correction_on_sqlite() {
-    on_sqlite(|store, kms| on_server(store, kms, corrections_arrive));
+    on_sqlite(|store, kms| on_server(store, kms, &BANKS, corrections_arrive));
 }
 
 #[test]
 fn a_server_takes_a_context_correction_on_postgres() {
-    on_postgres(|store, kms| on_server(store, kms, corrections_arrive));
+    on_postgres(|store, kms| on_server(store, kms, &BANKS, corrections_arrive));
 }
 
 #[test]
 fn a_pulling_node_takes_a_context_correction_on_sqlite() {
-    on_sqlite(|store, _| on_puller(store, corrections_arrive));
+    on_sqlite(|store, _| on_puller(store, &BANKS, corrections_arrive));
 }
 
 #[test]
 fn a_pulling_node_takes_a_context_correction_on_postgres() {
-    on_postgres(|store, _| on_puller(store, corrections_arrive));
+    on_postgres(|store, _| on_puller(store, &BANKS, corrections_arrive));
 }
 
 /// A node that pulls gets its own earlier push back.

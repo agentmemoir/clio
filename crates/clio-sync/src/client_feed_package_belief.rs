@@ -7,7 +7,8 @@
 //!
 //! ## Owns
 //! - The two identities of a belief mutation: its change stamp, or its content when
-//!   it changed without a new stamp
+//!   it has a context or changed without a new stamp
+//! - The change stamp it states, which is never before its context correction
 //!
 //! ## Does not own
 //! - The packaging the domain records share (`client_feed_package`)
@@ -21,17 +22,23 @@
 //! Keep this module focused on belief mutations.
 
 use super::{content_hash, record_mutation};
+use crate::apply::apply_freshness::writer_stamp_millis;
 use crate::client::SyncClientConfig;
 use crate::protocol::{ENTITY_KIND_BELIEF, SyncMutation};
+use clio_store::{context_corrected_at, millis_to_rfc3339};
 use clio_types::{AmError, BeliefObject};
 
-/// Package one belief object (full trajectory) as a `belief` upsert.
+/// Package one belief object (full trajectory) as a `belief` upsert. Two nodes can
+/// correct a context in one second, so the content names a version with a context.
 pub(crate) fn belief_mutation(
     cfg: &SyncClientConfig,
     bank: &str,
     stamp: &str,
     belief: &BeliefObject,
 ) -> Result<SyncMutation, AmError> {
+    if belief.context.is_some() {
+        return changed_belief_mutation(cfg, bank, stamp, belief);
+    }
     let plain = serde_json::to_value(belief).expect("serialize belief");
     record_mutation(cfg, bank, stamp, stamp, ENTITY_KIND_BELIEF, &plain, None)
 }
@@ -47,7 +54,19 @@ pub(crate) fn changed_belief_mutation(
 ) -> Result<SyncMutation, AmError> {
     let plain = serde_json::to_value(belief).expect("serialize belief");
     let version = format!("{stamp} {}", content_hash(cfg, &plain));
-    record_mutation(cfg, bank, stamp, &version, ENTITY_KIND_BELIEF, &plain, None)
+    let sent = sent_stamp(stamp, belief);
+    record_mutation(cfg, bank, &sent, &version, ENTITY_KIND_BELIEF, &plain, None)
+}
+
+/// The change stamp to state. A peer takes no correction that is later than its
+/// record, and a row's stamp, the greatest of its times as text, can name an
+/// earlier instant than the correction when an entry's time has a UTC offset.
+fn sent_stamp(stamp: &str, belief: &BeliefObject) -> String {
+    let corrected = context_corrected_at(belief.context_as_of.as_deref(), &belief.created_at);
+    match (corrected, writer_stamp_millis(stamp)) {
+        (Some(at), Some(changed)) if at > changed => millis_to_rfc3339(at),
+        _ => stamp.to_owned(),
+    }
 }
 
 #[cfg(test)]
