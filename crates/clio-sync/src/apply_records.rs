@@ -25,6 +25,7 @@
 //!
 //! ## Does not own
 //! - Item / assoc / triple apply effects (see `apply`)
+//! - The confidence history merge decision (`apply_belief_merge`)
 //! - Record persistence SQL (`clio-store` `SyncStore` record primitives)
 //! - Push-side packaging of the same records (see `client_feed`)
 //! - The `persona_erase_tombstones` writer (compliance erasure, `clio-store`)
@@ -37,6 +38,7 @@
 //! Keep this module focused on the domain-record apply effects.
 
 use crate::apply::{ApplyEngine, ApplyOutcome, dead_letter, lww_loser};
+use crate::apply_belief_merge::{Merge, merge_position};
 use crate::apply_belief_subject::admit_subject;
 use crate::apply_history::{journal_conflict, reject};
 use crate::protocol::{SyncContent, SyncMutation};
@@ -224,8 +226,8 @@ fn persona_pref_apply(
     Ok(ApplyOutcome::Applied)
 }
 
-/// Apply one `belief` upsert: create, or append the missing tail of the
-/// confidence trajectory. History rows are insert-only and admission
+/// Apply one `belief` upsert: create, or append the confidence entries the
+/// stored trajectory lacks. History rows are insert-only and admission
 /// is never re-run.
 ///
 /// Context rule: an omitted (or null) `context` preserves the stored
@@ -312,9 +314,9 @@ pub(crate) fn belief_apply(
             correct_context(engine, m, &stored, v)?;
             Ok(ApplyOutcome::Applied)
         }
-        Merge::Extends(len) => {
+        Merge::Extends(missing) => {
             correct_context(engine, m, &stored, v)?;
-            for entry in &belief.confidence_history[len..] {
+            for entry in missing {
                 engine
                     .sync
                     .belief_append(&m.bank, &stored.id, entry, "sync-apply", None)?;
@@ -349,32 +351,6 @@ fn correct_context(
         )?;
     }
     Ok(())
-}
-
-/// History merge outcome between the stored trajectory and the incoming one.
-enum Merge {
-    /// The stored trajectory contains the incoming one: no durable append, but
-    /// the mutation applies so the journal self-heals (and a differing wire
-    /// context can land as a replicated correction).
-    LocalAhead,
-    /// The stored trajectory is a prefix; append from this index.
-    Extends(usize),
-    /// Divergent trajectories or subjects: insert-only history cannot merge.
-    Diverged,
-}
-
-fn merge_position(stored: &BeliefObject, incoming: &BeliefObject) -> Merge {
-    let same_subject = stored.subject_id == incoming.subject_id;
-    let (stored, incoming) = (&stored.confidence_history, &incoming.confidence_history);
-    let shared = stored.len().min(incoming.len());
-    if !same_subject || stored[..shared] != incoming[..shared] {
-        return Merge::Diverged;
-    }
-    if incoming.len() > stored.len() {
-        Merge::Extends(shared)
-    } else {
-        Merge::LocalAhead
-    }
 }
 
 /// `true` when the payload entry carried a present `context` string.

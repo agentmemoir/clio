@@ -1,0 +1,1 @@
+Sync now merges a belief confidence history that adds entries older than the newest one: a server or a pulling device adds them in time order instead of recording a conflict, and takes a history it already holds in full. Histories where each side has an entry the other lacks are still recorded as a conflict.
