@@ -139,7 +139,7 @@ const REVIEW_OUT_REQUIRED: Flag = Flag {
 const REVIEW_LIMIT: Flag = Flag::text(
     "limit",
     "N",
-    "Bounds the review page to N rows; `cli_write_portability::run_review_export` passes it as `limit`, and the tool applies its own default when omitted.",
+    "Bounds the review page to N rows; `cli_write_portability::run_review_export` passes it as `limit`, and the tool applies its own default when omitted; a limit above 200 is lowered to 200, and `0` is refused.",
 );
 
 /// The optional review cursor.

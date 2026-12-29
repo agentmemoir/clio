@@ -33,8 +33,8 @@ use crate::cli_args::{self, FlagSpec, ParsedArgs};
 use crate::cli_error::{CliError, EXIT_OK};
 use crate::cli_output::{self, OutputMode};
 use crate::cli_read::{
-    CliIo, base_args, call_tool, emit, fail, flag, no_positionals, parse_u64, require_flags,
-    required_flags, validate_choice,
+    CliIo, MAX_PAGE_LIMIT, add_requested_limit, base_args, call_tool, emit, fail, flag,
+    lowered_note, no_positionals, page_bounds, require_flags, required_flags, validate_choice,
 };
 use crate::compliance_read_cli;
 use clio_mcp::runtime::{McpOpenOptions, McpState};
@@ -129,7 +129,8 @@ fn execute(
         Err(error) => return fail(io, mode, &error),
     };
     match call_tool(state, tool, &args) {
-        Ok(payload) => {
+        Ok(mut payload) => {
+            add_requested_limit(&mut payload, parsed);
             emit(io, mode, &payload, &render(sub, &payload));
             ExitCode::from(EXIT_OK)
         }
@@ -204,9 +205,7 @@ fn build_request_call(sub: &str, parsed: &ParsedArgs) -> Result<(&'static str, V
             Ok(("subject_request_exception", Value::Object(args)))
         }
         "request-events" => {
-            if let Some(limit) = parsed.value("limit") {
-                args.insert("limit".into(), Value::from(parse_u64("limit", limit)?));
-            }
+            page_bounds(parsed, &mut args)?;
             insert_opt(&mut args, parsed, "cursor", "cursor");
             Ok(("subject_request_events", Value::Object(args)))
         }
@@ -348,8 +347,9 @@ fn render_events(payload: &Value) -> String {
         .get("next_cursor")
         .and_then(Value::as_str)
         .unwrap_or("none");
+    let note = lowered_note(payload, MAX_PAGE_LIMIT);
     let mut lines = vec![format!(
-        "events: {count} row(s); has_more={has_more}; next_cursor={cursor}"
+        "events: {count} row(s){note}; has_more={has_more}; next_cursor={cursor}"
     )];
     for row in rows.into_iter().flatten() {
         let seq = row

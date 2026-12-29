@@ -18,7 +18,7 @@ writes the ordered local review events as content-free rows (sequence position, 
 | Option | Kind | Default | Description |
 | --- | --- | --- | --- |
 | `--out FILE` | text |  | Names the review file to write; `cli_write_portability::run_review_export` passes it to the `review_export` tool as `destination`, which refuses to overwrite an existing caller file; the destination must lie inside the deployment export root, a relative path is joined to that root, and a path outside it is refused: the root is `CLIO_EXPORT_ROOT` when it is set, else `<data directory>/exports`, else `<working directory>/clio-exports`. |
-| `--limit N` | text |  | Bounds the review page to N rows; `cli_write_portability::run_review_export` passes it as `limit`, and the tool applies its own default when omitted. |
+| `--limit N` | text |  | Bounds the review page to N rows; `cli_write_portability::run_review_export` passes it as `limit`, and the tool applies its own default when omitted; a limit above 200 is lowered to 200, and `0` is refused. |
 | `--cursor C` | text |  | Resumes the review after this decimal sequence position; `cli_write_portability::run_review_export` passes it as `cursor`. |
 | `--bank BANK` | text |  | Scopes the command to one bank; `cli_read_args::base_args` passes it to the tool and the write scope defaults to `default`. |
 | `--actor ACTOR` | text |  | Names the acting identity; `cli_read_args::base_args` passes it to the tool and `auth_cli` reads it for the actor commands. |

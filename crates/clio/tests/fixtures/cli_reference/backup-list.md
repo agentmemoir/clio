@@ -17,7 +17,7 @@ reads each archive's manifest only: no payload, no database, so it works with th
 
 | Option | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `--limit N` | uint |  | Caps the rows returned; `backup_list_cli::limit` refuses a value that is not a count. |
+| `--limit N` | uint |  | Caps the rows returned, and every snapshot is listed when omitted; a limit above 200 is lowered to 200, and `backup_list_cli::limit` refuses `0` or a value that is not a count. |
 | `--output json\|text` | enum: json, text |  | Selects the output mode that `cli_output::resolve_output` returns; the terminal decides it when absent. |
 
 ## Global options
