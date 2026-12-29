@@ -21,7 +21,8 @@
 
 use crate::bank_values_fixtures::{
     ValuesStore, an_erasure_finds_a_bank_that_holds_only_values,
-    an_erasure_takes_the_values_of_the_bank, the_values_leave_only_the_rows_of_observations,
+    an_erasure_takes_the_values_of_the_bank, an_erasure_takes_the_values_of_the_decided_banks,
+    the_values_leave_only_the_rows_of_observations,
 };
 use crate::embedding_space::embedding_space_pg_space_tests::base_url;
 use crate::migrate::IntoAmError;
@@ -58,6 +59,13 @@ fn postgres_erasure_takes_the_persona_and_continuous_values_of_its_bank() {
     let _guard = crate::lock_pg_test();
     let schema = ScopedSchema::new(&base_url());
     an_erasure_takes_the_values_of_the_bank(&schema.open());
+}
+
+#[test]
+fn postgres_erasure_takes_values_only_in_the_banks_it_was_given() {
+    let _guard = crate::lock_pg_test();
+    let schema = ScopedSchema::new(&base_url());
+    an_erasure_takes_the_values_of_the_decided_banks(&schema.open());
 }
 
 #[test]

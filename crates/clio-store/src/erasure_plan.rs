@@ -25,7 +25,6 @@
 
 use crate::compliance_store::{SubjectBankSlot, SubjectEraseSpec};
 use clio_types::{AmError, ErrorCode};
-use std::collections::BTreeSet;
 
 /// The key slots one erasure destroys.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,27 +185,15 @@ pub(crate) fn not_found(subject_id: &str) -> AmError {
     )
 }
 
-/// Whether the erasure of `spec` takes the persona rows and attribute values of its
-/// bank. They name no subject, so the caller decides it ([`DeniedSlot::value_banks`]).
-/// Without a denied slot the erasure takes them.
-pub(crate) fn takes_values(spec: &SubjectEraseSpec<'_>) -> bool {
-    spec.slot
-        .is_none_or(|denied| denied.value_banks.iter().any(|bank| bank == spec.bank_id))
-}
-
-/// The banks whose persona rows and attribute values the erasure of `spec`
-/// purges, sorted: those the caller decided, and every bank in `item_banks`, which
-/// hold an item under the slot. A bank with only a belief or a key row of the subject
-/// keeps its rows, because those belong to other subjects.
-pub(crate) fn persona_banks(spec: &SubjectEraseSpec<'_>, item_banks: Vec<String>) -> Vec<String> {
-    let named = [spec.bank_id.to_owned()];
-    let decided = spec.slot.map_or(&named[..], |denied| denied.value_banks);
-    item_banks
-        .into_iter()
-        .chain(decided.iter().cloned())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
+/// The banks whose persona rows and attribute values the erasure of `spec` purges,
+/// sorted. They name no subject, so the caller decides them once, before it records
+/// its denials ([`DeniedSlot::value_banks`]), and a bank that starts to hold the
+/// subject after that keeps its rows. Without a denied slot it is the bank of `spec`.
+pub(crate) fn value_banks(spec: &SubjectEraseSpec<'_>) -> Vec<String> {
+    spec.slot.map_or_else(
+        || vec![spec.bank_id.to_owned()],
+        |denied| denied.value_banks.to_vec(),
+    )
 }
 
 /// Refuse to erase `slot` when the denial was recorded for another one.

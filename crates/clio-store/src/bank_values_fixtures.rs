@@ -26,8 +26,8 @@
 
 use crate::compliance_store::ComplianceStore;
 use crate::continuous::ContinuousStore;
-use crate::erase_test_support::{memory_item, spec, unique};
-use crate::erasure_plan::FoundContent;
+use crate::erase_test_support::{memory_item, on_shared_slot, spec, unique};
+use crate::erasure_plan::{DeniedSlot, FoundContent};
 use crate::persona_store::PersonaStore;
 use crate::store::Store;
 use clio_types::{
@@ -204,6 +204,40 @@ pub(crate) fn an_erasure_finds_a_bank_that_holds_only_values(store: &impl Values
             assert_eq!(store.rows_in(table, &bank), 0, "seed {at}: {table}");
         }
     }
+}
+
+/// The banks that lose their values are the ones the caller decided: a bank that
+/// starts to hold the subject after the decision loses the item and keeps its values.
+pub(crate) fn an_erasure_takes_the_values_of_the_decided_banks(store: &impl ValuesStore) {
+    let [bank, late, subject] = ["decided", "late", "subject"].map(unique);
+    let hold = |bank: &str| {
+        for statement in on_shared_slot(&[bank], &subject).split_terminator(';') {
+            store.change(statement).expect("shared slot");
+        }
+        let item = memory_item(bank, &unique("item"), &subject);
+        store.create_memory_item(&item, "agent").expect("item");
+    };
+    for bank in [&bank, &late] {
+        seed_values(store, bank, 0.5, "source");
+    }
+    hold(&bank);
+    let found = store.check_found(&bank, &subject, &bank, false).unwrap();
+    assert_eq!(found.value_banks, [bank.as_str()]);
+    hold(&late);
+
+    let mut denied = spec(&bank, &subject, "request");
+    denied.slot = Some(DeniedSlot {
+        slot: &subject,
+        value_banks: &found.value_banks,
+    });
+    let outcome = store.erase_subject(&denied).expect("erase");
+
+    assert_eq!(outcome.item_ids.len(), 2, "the item of each bank goes");
+    for table in VALUE_TABLES {
+        assert_eq!(store.rows_in(table, &bank), 0, "{table}");
+        assert!(store.rows_in(table, &late) > 0, "{table} of the late bank");
+    }
+    put_stable(store, &late, "later").expect("the late bank stays writable");
 }
 
 /// The audit trigger accepts the rewrite of the values in the row of an observation

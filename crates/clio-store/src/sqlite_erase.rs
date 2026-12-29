@@ -71,9 +71,7 @@ impl SqliteStore {
     }
 }
 use crate::erase_key::destroy_slot;
-use crate::erasure_plan::{
-    ErasurePlan, FoundContent, not_found, persona_banks, require_denied_slot, takes_values,
-};
+use crate::erasure_plan::{ErasurePlan, FoundContent, not_found, require_denied_slot, value_banks};
 use crate::model::ItemIdentity;
 use crate::sealed_copies::{blank_sqlite, clear_other_keys_sqlite};
 use crate::sqlite_erase_fan_out::fan_out_banks;
@@ -209,16 +207,18 @@ fn erase_subject_tx(
     let key = ErasureSlot::resolve(&tx, spec.bank_id, spec.subject_id)?;
     require_denied_slot(spec.slot, &key.slot)?;
     key.require_erasable(&tx, store.kms.as_ref(), spec.subject_id, spec.banks)?;
+    let value_banks = value_banks(spec);
+    let takes_values = value_banks.iter().any(|bank| bank == spec.bank_id);
     // A caller that decided about the values of the bank has found content already,
     // and an earlier run of its request can have deleted that content.
-    let decided = spec.slot.is_some() && takes_values(spec);
+    let decided = spec.slot.is_some() && takes_values;
     if !decided
         && !key.finds(
             &tx,
             store.kms.as_ref(),
             spec.bank_id,
             spec.subject_id,
-            takes_values(spec),
+            takes_values,
         )?
     {
         return Err(not_found(spec.subject_id));
@@ -255,14 +255,14 @@ fn erase_subject_tx(
     }
 
     // Persona rows and continuous attribute values are bank-scoped (they carry
-    // no subject attribution): purge them in the banks `persona_banks` names. A
+    // no subject attribution): purge them in the banks `value_banks` names. A
     // bank whose purge destroyed persona content gets a bank-level
     // persona erase tombstone so later persona writes into it fail closed
     // instead of resurrecting the purged content (persona rows cannot
     // name the erased subject); a bank with nothing purged has no
     // purged content to resurrect, so it stays writable.
     let mut persona_rows = 0;
-    for bank in &persona_banks(spec, subject_banks) {
+    for bank in &value_banks {
         purge_continuous_values(&tx, bank)?;
         let bank_rows = purge_persona_content(&tx, bank)?;
         if bank_rows > 0 {

@@ -20,7 +20,8 @@
 
 use crate::bank_values_fixtures::{
     ValuesStore, an_erasure_finds_a_bank_that_holds_only_values,
-    an_erasure_takes_the_values_of_the_bank, the_values_leave_only_the_rows_of_observations,
+    an_erasure_takes_the_values_of_the_bank, an_erasure_takes_the_values_of_the_decided_banks,
+    the_values_leave_only_the_rows_of_observations,
 };
 use crate::erase_test_support::local_kms;
 use crate::migrate::IntoAmError;
@@ -59,6 +60,12 @@ impl ValuesStore for SqliteStore {
 fn an_erasure_takes_the_persona_and_continuous_values_of_its_bank() {
     let store = SqliteStore::open_in_memory(local_kms()).expect("sqlite");
     an_erasure_takes_the_values_of_the_bank(&store);
+}
+
+#[test]
+fn an_erasure_takes_values_only_in_the_banks_it_was_given() {
+    let store = SqliteStore::open_in_memory(local_kms()).expect("sqlite");
+    an_erasure_takes_the_values_of_the_decided_banks(&store);
 }
 
 #[test]
