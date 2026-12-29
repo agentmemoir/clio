@@ -318,8 +318,9 @@ fn malformed(target: &str, detail: &str) -> AmError {
 }
 
 /// The chain of `item_id`, cut to the versions that had started by `as_of` on
-/// the chosen axis, as a triple trajectory is. An id the bank does not hold is
-/// refused in the words `get` uses.
+/// the chosen axis. The cut keeps the chain order: a version that says it was
+/// true earlier still follows the one it corrects. An id the bank does not hold
+/// is refused in the words `get` uses.
 fn item_versions(
     args: &TemporalHistoryArgs<'_>,
     item_id: &str,
@@ -332,12 +333,13 @@ fn item_versions(
         ));
     }
     if let Some(as_of) = args.as_of {
-        let start = |version: &ItemVersion| match args.time_axis {
-            TimeAxis::Valid => version.valid_from.clone(),
-            TimeAxis::Transaction => version.recorded_at.clone(),
-        };
-        versions.retain(|version| start(version).as_str() <= as_of);
-        versions.sort_by_key(start);
+        versions.retain(|version| {
+            let start = match args.time_axis {
+                TimeAxis::Valid => &version.valid_from,
+                TimeAxis::Transaction => &version.recorded_at,
+            };
+            start.as_str() <= as_of
+        });
     }
     Ok(versions)
 }

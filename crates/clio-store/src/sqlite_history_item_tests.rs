@@ -55,6 +55,38 @@ fn chain(store: &impl HistoryStore, bank: &str, id: &str) -> Vec<(String, ItemEn
     versions.into_iter().map(|v| (v.item_id, v.ended)).collect()
 }
 
+/// Chain pointers order the versions, whatever the stamps and ids say.
+fn assert_pointer_order(store: &(impl Store + HistoryStore), bank: &str, subject: &str) {
+    // Two corrections in one second, under ids that sort against the chain.
+    let [oldest, middle, newest] = ["c-oldest", "b-middle", "a-newest"].map(unique);
+    let item = memory_item(bank, &oldest, subject);
+    store.create_memory_item(&item, "agent").expect("create");
+    correct(store, bank, &oldest, &middle, &item.tx_from);
+    correct(store, bank, &middle, &newest, &item.tx_from);
+    let expected = [
+        (oldest, ItemEnd::Corrected),
+        (middle.clone(), ItemEnd::Corrected),
+        (newest, ItemEnd::Current),
+    ];
+    assert_eq!(chain(store, bank, &middle), expected);
+
+    // A replacement recorded before the item it replaced still follows it.
+    let [replaced, replacement] = ["z-replaced", "a-replacement"].map(unique);
+    let mut earlier = memory_item(bank, &replacement, subject);
+    earlier.tx_from = "2026-05-01T00:00:00Z".into();
+    store.create_memory_item(&earlier, "agent").expect("create");
+    let item = memory_item(bank, &replaced, subject);
+    store.create_memory_item(&item, "agent").expect("create");
+    store
+        .invalidate_item(bank, &replaced, LATER, LATER, Some(&replacement), "agent")
+        .expect("invalidate");
+    let expected = [
+        (replaced, ItemEnd::Invalidated),
+        (replacement.clone(), ItemEnd::Current),
+    ];
+    assert_eq!(chain(store, bank, &replacement), expected);
+}
+
 pub(crate) fn assert_item_chains(store: &(impl Store + HistoryStore + ComplianceStore)) {
     let (bank, subject) = (unique("chain-bank"), unique("chain-subject"));
     let [first, second, third, replaced, replacement, discarded] = [
@@ -108,6 +140,7 @@ pub(crate) fn assert_item_chains(store: &(impl Store + HistoryStore + Compliance
     assert_eq!(versions[2].text.as_deref(), Some(r#"{"entity":"new"}"#));
     assert_eq!(versions[2].valid_until, None);
 
+    assert_pointer_order(store, &bank, &subject);
     assert_eq!(chain(store, &unique("chain-other"), &first), Vec::new());
     assert_eq!(chain(store, &bank, &unique("unknown")), Vec::new());
 

@@ -9,6 +9,7 @@
 //! ## Owns
 //! - The version shape both backends answer, and how a version ended
 //! - The walk over `corrects_item_id` and `superseded_by_id` in both directions
+//! - The order of a chain
 //! - The text a version reports
 //!
 //! ## Does not own
@@ -22,7 +23,7 @@
 //!
 //! Keep this module focused on the chain of one item.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::dek::DekProvider;
 use crate::item_persist::open_dual;
@@ -104,15 +105,10 @@ pub(crate) fn chain_ids(anchor: &str, links: &[ItemLink]) -> BTreeSet<String> {
     found
 }
 
-/// Open and order the members of one chain, oldest recorded first.
-///
-/// # Errors
-/// A sealed body that is not erased and cannot be opened.
-pub(crate) fn versions(
-    kms: &dyn DekProvider,
-    mut rows: Vec<VersionRow>,
-    links: &[ItemLink],
-) -> Result<Vec<ItemVersion>, AmError> {
+/// The members of one chain, oldest first: a version precedes the one that
+/// corrects or replaces it. Stamps are whole seconds and the caller may set
+/// them, so they order only versions that no pointer orders.
+fn chain_order(mut rows: Vec<VersionRow>, links: &[ItemLink]) -> Vec<VersionRow> {
     // An open row sorts after a closed one recorded in the same instant.
     rows.sort_by(|a, b| {
         (&a.tx_from, a.tx_until.is_none(), &a.tx_until, &a.id).cmp(&(
@@ -122,7 +118,60 @@ pub(crate) fn versions(
             &b.id,
         ))
     });
-    rows.into_iter()
+    // (older, newer), as positions in the stamp order.
+    let at: BTreeMap<&str, usize> = rows
+        .iter()
+        .enumerate()
+        .map(|(position, row)| (row.id.as_str(), position))
+        .collect();
+    let edges: BTreeSet<(usize, usize)> = links
+        .iter()
+        .flat_map(|link| {
+            let corrects = link.corrects.as_deref().map(|old| (old, link.id.as_str()));
+            let replaced_by = link.superseded_by.as_deref();
+            let replaced_by = replaced_by.map(|new| (link.id.as_str(), new));
+            corrects.into_iter().chain(replaced_by)
+        })
+        .filter_map(|(old, new)| Some((*at.get(old)?, *at.get(new)?)))
+        .collect();
+    let mut waiting = vec![0_usize; rows.len()];
+    for &(_, new) in &edges {
+        waiting[new] += 1;
+    }
+    let mut left: BTreeSet<usize> = (0..rows.len()).collect();
+    let mut order = Vec::with_capacity(rows.len());
+    // The earliest stamp with nothing before it; pointers that form a cycle
+    // fall back to the stamps.
+    while let Some(next) = left
+        .iter()
+        .copied()
+        .find(|&position| waiting[position] == 0)
+        .or_else(|| left.first().copied())
+    {
+        left.remove(&next);
+        order.push(next);
+        for &(_, new) in edges.range((next, 0)..=(next, usize::MAX)) {
+            waiting[new] = waiting[new].saturating_sub(1);
+        }
+    }
+    let mut slots: Vec<Option<VersionRow>> = rows.into_iter().map(Some).collect();
+    order
+        .into_iter()
+        .filter_map(|position| slots[position].take())
+        .collect()
+}
+
+/// Open the members of one chain, in chain order.
+///
+/// # Errors
+/// A sealed body that is not erased and cannot be opened.
+pub(crate) fn versions(
+    kms: &dyn DekProvider,
+    rows: Vec<VersionRow>,
+    links: &[ItemLink],
+) -> Result<Vec<ItemVersion>, AmError> {
+    chain_order(rows, links)
+        .into_iter()
         .map(|row| {
             let corrected = links
                 .iter()

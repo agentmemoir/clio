@@ -82,12 +82,69 @@ fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
+fn correct(state: &McpState, prior: &str, next: MemoryItem, at: &str) {
+    state
+        .store
+        .correct_item(&CorrectionSpec {
+            bank_id: next.bank_id.clone(),
+            prior_item_id: prior.into(),
+            new_item: next,
+            reason: "moved".into(),
+            actor: "agent".into(),
+            timestamp: at.into(),
+        })
+        .expect("correct");
+}
+
+/// Stamps that tie, or run against the chain, do not reorder it, with or
+/// without `as_of` on either axis.
+fn check_pointer_order(state: &McpState, run: &str) {
+    let bank = format!("history-order-{run}");
+    let subject = format!("order-subject-{run}");
+    let row = |id: &str, at: &str| item(id, &bank, &subject, "desk by the window", at);
+    let store_row = |id: &str| {
+        let first = row(id, START);
+        state
+            .store
+            .create_memory_item(&first, "agent")
+            .expect("row");
+    };
+
+    // Two corrections in one second, under ids that sort against the chain.
+    let [old, mid, new] = ["c", "b", "a"].map(|n| format!("{n}-same-{run}"));
+    store_row(&old);
+    correct(state, &old, row(&mid, START), START);
+    correct(state, &mid, row(&new, START), START);
+    let same_second = pairs(&[(&old, "corrected"), (&mid, "corrected"), (&new, "current")]);
+
+    // A correction that says it was true before the version it corrects.
+    let [stated, backdated] = ["stated", "backdated"].map(|n| format!("{n}-{run}"));
+    store_row(&stated);
+    let mut next = row(&backdated, SECOND);
+    next.valid_from = TRUE_FROM.into();
+    correct(state, &stated, next, SECOND);
+    let backwards = pairs(&[(&stated, "corrected"), (&backdated, "current")]);
+
+    for (named, expected) in [(&mid, &same_second), (&stated, &backwards)] {
+        for extra in [
+            json!({}),
+            json!({"as_of": THIRD}),
+            json!({"as_of": THIRD, "time_axis": "transaction"}),
+        ] {
+            let target = format!("item:{named}");
+            let read = history(state, &bank, &target, &extra).expect("chain");
+            assert_eq!(&ends(&read), expected, "{extra} {read}");
+        }
+    }
+}
+
 fn check(state: &McpState, backend: &str) {
     // Unique per run: the Postgres database and the erasure journal outlive it.
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let run = format!("{backend}-{nanos}");
+    check_pointer_order(state, &run);
     let bank = format!("history-item-{run}");
     let subject = format!("history-subject-{run}");
     let [a, b, c, lone, gone] = ["a", "b", "c", "lone", "gone"].map(|n| format!("{n}-{run}"));

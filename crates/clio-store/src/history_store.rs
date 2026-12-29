@@ -39,7 +39,7 @@ use clio_types::{
 /// carrier's dual content and surfaced again by the task/failure reads.
 pub trait HistoryStore: Send + Sync {
     /// Every version of the correction chain `item_id` belongs to, oldest
-    /// recorded first; empty when the bank holds no such item.
+    /// first along the chain; empty when the bank holds no such item.
     ///
     /// # Errors
     /// Crypto or storage failures.
