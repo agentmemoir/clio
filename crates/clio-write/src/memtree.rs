@@ -123,6 +123,8 @@ pub struct BankMemTree {
     /// The count of the bank this tree matched last: every stored change of the
     /// tree and every erasure raises it. `None` before the stored tree was read.
     pub(crate) seen_erasures: Option<i64>,
+    /// A pass that stored rows failed, so a row here can differ from its stored one.
+    pub(crate) unstored: bool,
     /// Items placed since that check: one of them can have been erased before it.
     pub(crate) unchecked: HashSet<String>,
     /// Nodes a read marked dirty. A read has no hold on the refresh queue, so
@@ -143,6 +145,7 @@ impl BankMemTree {
             reparented: Vec::new(),
             split: HashSet::new(),
             seen_erasures: None,
+            unstored: false,
             unchecked: HashSet::new(),
             unqueued: HashSet::new(),
         }

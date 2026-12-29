@@ -223,8 +223,8 @@ pub trait Store:
         item_id: &str,
     ) -> Result<Option<String>, AmError>;
 
-    /// Insert or replace a MemTree node (bank-scoped). Returns `false`, storing nothing,
-    /// when the bank's `memtree_erasures` count is no longer `seen`.
+    /// Insert or replace a MemTree node (bank-scoped). Returns `false`, storing nothing, when
+    /// the `memtree_erasures` count is not `seen`. For test rows: it never raises the count.
     ///
     /// # Errors
     /// Validation or storage failures.
