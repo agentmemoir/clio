@@ -189,7 +189,7 @@ impl PostgresStore {
                     self.kms().as_ref(),
                     &preference_row_id(bank_id, &key),
                     context_cipher.as_deref(),
-                ),
+                )?,
             })
         })
         .transpose()
@@ -232,7 +232,7 @@ impl PostgresStore {
                         self.kms().as_ref(),
                         &row_id,
                         context_cipher.as_deref(),
-                    ),
+                    )?,
                     admission_score: r.get(5),
                     as_of: valid_from,
                     valid_until: r.get(7),
@@ -291,7 +291,7 @@ impl PostgresStore {
                         self.kms().as_ref(),
                         &row_id,
                         context_cipher.as_deref(),
-                    ),
+                    )?,
                     admission_score: r.get(6),
                     as_of,
                     valid_until: None,
@@ -331,7 +331,7 @@ impl PostgresStore {
                         self.kms().as_ref(),
                         &preference_row_id(bank_id, &key),
                         context_cipher.as_deref(),
-                    ),
+                    )?,
                 })
             })
             .collect()

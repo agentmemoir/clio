@@ -27,6 +27,7 @@
 //!
 //! Keep this module focused on the belief repository contract and id/validation helpers.
 
+use crate::content_read_errors::open_optional_text;
 use crate::dek::{CiphertextEnvelope, DekProvider};
 use clio_types::{AmError, BeliefObject, ConfidenceEntry, ErrorCode};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -199,21 +200,16 @@ pub(crate) fn seal_belief_context(
     }
 }
 
-/// Open sealed belief context with read tolerance.
+/// Open sealed belief context, with the tolerance of [`open_optional_text`].
 ///
-/// `None` covers: never sealed (NULL/empty column) or an unreadable body (for
-/// example a crypto-shredded subject whose DEK was destroyed). Belief reads
-/// must keep working when only the context became unreadable; the erasure
-/// tombstone remains the attestation.
+/// # Errors
+/// The key store cannot be read.
 pub(crate) fn open_belief_context(
     kms: &dyn DekProvider,
     row_id: &str,
     cipher: Option<&str>,
-) -> Option<String> {
-    let cipher = cipher.filter(|s| !s.is_empty())?;
-    let envelope = CiphertextEnvelope::from_storage_string(cipher).ok()?;
-    let bytes = kms.decrypt("belief.context", row_id, &envelope).ok()?;
-    String::from_utf8(bytes).ok()
+) -> Result<Option<String>, AmError> {
+    open_optional_text(kms, "belief.context", row_id, cipher)
 }
 
 /// Fixed domain-separation salt for the belief context change-detection hash.

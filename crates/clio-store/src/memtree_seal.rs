@@ -61,8 +61,7 @@ pub(crate) fn seal_gist(
 ///
 /// `None` covers three states: no gist, an empty column, or an unreadable body
 /// (for example a crypto-shredded bank). MemTree reads must keep working after
-/// erasure, so decryption failures are not errors here — the same tolerance as
-/// [`crate::persona_store::open_persona_context`].
+/// erasure, so decryption failures are not errors here.
 pub(crate) fn open_gist(
     kms: &dyn DekProvider,
     bank_id: &str,

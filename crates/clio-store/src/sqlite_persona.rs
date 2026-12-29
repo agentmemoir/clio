@@ -199,7 +199,7 @@ impl PersonaStore for SqliteStore {
                                 self.kms().as_ref(),
                                 &row,
                                 context_cipher.as_deref(),
-                            )
+                            )?
                         },
                         admission_score,
                         as_of,
@@ -236,7 +236,7 @@ impl PersonaStore for SqliteStore {
             rows.collect::<Result<Vec<_>, _>>()
                 .map_err(|e| crate::migrate::map_db_err("persona preference rows", e))
         })?;
-        let preferences = pref_rows_to_preferences(self.kms().as_ref(), bank_id, pref_rows);
+        let preferences = pref_rows_to_preferences(self.kms().as_ref(), bank_id, pref_rows)?;
         Ok(PersonaDocument {
             stable,
             preferences,
@@ -274,9 +274,8 @@ impl PersonaStore for SqliteStore {
             .optional()
             .am("persona preference read one")
         })?;
-        Ok(row
-            .map(|r| pref_rows_to_preferences(self.kms().as_ref(), bank_id, vec![r]))
-            .and_then(|mut prefs| prefs.pop()))
+        let found = row.into_iter().collect();
+        Ok(pref_rows_to_preferences(self.kms().as_ref(), bank_id, found)?.pop())
     }
 
     fn stable_history(&self, bank_id: &str, key: &str) -> Result<Vec<PersonaStableEntry>, AmError> {
@@ -339,7 +338,7 @@ impl PersonaStore for SqliteStore {
                                 self.kms().as_ref(),
                                 &row,
                                 context_cipher.as_deref(),
-                            )
+                            )?
                         },
                         admission_score,
                         as_of: valid_from,
@@ -382,7 +381,7 @@ fn pref_rows_to_preferences(
         String,
         Option<String>,
     )>,
-) -> Vec<PersonaPreference> {
+) -> Result<Vec<PersonaPreference>, AmError> {
     rows.into_iter()
         .map(
             |(
@@ -396,7 +395,7 @@ fn pref_rows_to_preferences(
                 as_of,
                 context_cipher,
             )| {
-                PersonaPreference {
+                Ok(PersonaPreference {
                     bank_id: bank_id.to_owned(),
                     key: key.clone(),
                     value,
@@ -408,10 +407,10 @@ fn pref_rows_to_preferences(
                         kms,
                         &preference_row_id(bank_id, &key),
                         context_cipher.as_deref(),
-                    ),
+                    )?,
                     admission_score,
                     as_of,
-                }
+                })
             },
         )
         .collect()

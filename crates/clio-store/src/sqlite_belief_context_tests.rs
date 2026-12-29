@@ -211,12 +211,15 @@ fn context_seal_open_and_stats_are_pii_safe() {
             .is_none()
     );
     assert_eq!(
-        open_belief_context(&kms, "bel-1", sealed.as_deref()).as_deref(),
+        open_belief_context(&kms, "bel-1", sealed.as_deref())
+            .unwrap()
+            .as_deref(),
         Some("oat milk")
     );
-    assert!(open_belief_context(&kms, "bel-1", None).is_none());
-    assert!(open_belief_context(&kms, "bel-1", Some("")).is_none());
-    assert!(open_belief_context(&kms, "bel-1", Some("not-an-envelope")).is_none());
+    for stored in [None, Some(""), Some("not-an-envelope")] {
+        let opened = open_belief_context(&kms, "bel-1", stored).unwrap();
+        assert!(opened.is_none());
+    }
 
     let stats = belief_context_stats(Some("oat milk"));
     assert!(!stats.to_string().contains("oat milk"));

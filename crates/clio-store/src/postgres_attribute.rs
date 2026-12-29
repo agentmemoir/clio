@@ -383,7 +383,7 @@ fn stored_preference_context(
         kms,
         &preference_row_id(bank_id, attr_key),
         cipher.as_deref(),
-    ) {
+    )? {
         Some(text) => Ok(Some((text, context_as_of.unwrap_or(row_as_of)))),
         None => Ok(None),
     }

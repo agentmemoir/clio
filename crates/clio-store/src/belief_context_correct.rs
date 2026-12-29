@@ -71,7 +71,7 @@ impl SqliteStore {
             let (subject_id, prior_cipher) =
                 row.ok_or_else(|| crate::belief_tx::belief_not_found(belief_id))?;
             let prior_plain =
-                open_belief_context(self.kms().as_ref(), belief_id, prior_cipher.as_deref());
+                open_belief_context(self.kms().as_ref(), belief_id, prior_cipher.as_deref())?;
             // Hash-only prior/new stats: the prior sealed cipher never
             // enters the audit row, so the prior context is unrecoverable.
             let detail =
@@ -151,7 +151,7 @@ impl PostgresStore {
             let (subject_id, prior_cipher) =
                 row.ok_or_else(|| crate::belief_tx::belief_not_found(belief_id))?;
             let prior_plain =
-                open_belief_context(self.kms().as_ref(), belief_id, prior_cipher.as_deref());
+                open_belief_context(self.kms().as_ref(), belief_id, prior_cipher.as_deref())?;
             // Hash-only prior/new stats: the prior sealed cipher never
             // enters the audit row, so the prior context is unrecoverable.
             let detail =

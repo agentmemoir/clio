@@ -95,7 +95,8 @@ impl PostgresStore {
                     .am("belief context lookup")?
                     .map(|r| r.get(0));
                 let stored = stored.ok_or_else(|| crate::belief_tx::belief_not_found(belief_id))?;
-                if open_belief_context(self.kms().as_ref(), belief_id, stored.as_deref()).as_deref()
+                if open_belief_context(self.kms().as_ref(), belief_id, stored.as_deref())?
+                    .as_deref()
                     != Some(context)
                 {
                     return Err(crate::belief_store::context_change_requires_correction());
@@ -141,7 +142,7 @@ impl PostgresStore {
         let created_at: String = row.get(5);
         let context_as_of: Option<String> = row.get(6);
         let proposition = open_proposition(self.kms().as_ref(), &id, &cipher)?;
-        let context = open_belief_context(self.kms().as_ref(), &id, context_cipher.as_deref());
+        let context = open_belief_context(self.kms().as_ref(), &id, context_cipher.as_deref())?;
         let history = self.belief_history_impl(&bank_id, &id, None)?;
         let updated_at = history
             .last()
