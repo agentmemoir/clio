@@ -401,7 +401,7 @@ fn postgres_belief_change_stamp_never_regresses_past_older_appends() {
 /// on Postgres: `context_as_of` is store-derived — `created_at` at
 /// create, the correction stamp after a correction, NULL without a context.
 #[test]
-fn postgres_belief_context_as_of_is_store_derived() {
+fn postgres_belief_context_as_of_is_creation_or_correction() {
     let (_guard, store, _kms) = open_pg();
     let bank = unique("pg-bstamp-bank");
     let id = unique("pg-bstamp");
@@ -419,15 +419,15 @@ fn postgres_belief_context_as_of_is_store_derived() {
     assert!(stamp.as_str() >= b.created_at.as_str());
     assert_eq!(updated_at, stamp);
 
-    // A caller-supplied stamp is ignored: the store derives it.
-    let forged = unique("pg-bstamp-forged");
-    let mut f = mk_belief(&forged, &bank, &unique("pg-bstamp-subj"));
+    // A restore or sync states the time of the correction it carries.
+    let stated = unique("pg-bstamp-stated");
+    let mut f = mk_belief(&stated, &bank, &unique("pg-bstamp-subj"));
     f.proposition = "User Prefers Rooibos Tea".into();
-    f.context = Some("forged context".into());
-    f.context_as_of = Some("2020-01-01".into());
+    f.context = Some("corrected elsewhere".into());
+    f.context_as_of = Some("2026-06-01T00:00:00Z".into());
     store.create_belief(&f, "agent").unwrap();
-    let got = store.get_belief(&bank, &forged).unwrap().expect("belief");
-    assert_eq!(got.context_as_of.as_deref(), Some(f.created_at.as_str()));
+    let got = store.get_belief(&bank, &stated).unwrap().expect("belief");
+    assert_eq!(got.context_as_of.as_deref(), f.context_as_of.as_deref());
 
     // Create without a context leaves the stamp NULL.
     let bare = unique("pg-bstamp-bare");

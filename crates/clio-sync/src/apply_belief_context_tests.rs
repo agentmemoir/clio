@@ -25,11 +25,10 @@
 use super::apply_belief_merge_tests::{
     entry, history, hold, merging_server, on_postgres, on_sqlite,
 };
-use crate::apply::ApplyOutcome;
-use crate::apply_fixtures::{apply, env, fixture};
+use crate::apply_fixtures::{apply_at_epoch, env, fixture};
 use crate::client::client_tests::{paired_cfg, serve, sqlite};
 use crate::client::{pull, push};
-use crate::protocol::{ENTITY_KIND_BELIEF, OP_UPSERT};
+use crate::protocol::{ENTITY_KIND_BELIEF, OP_UPSERT, SyncMutation};
 use clio_store::{BeliefStore, DekProvider, SqliteStore, Store, SyncStore};
 use std::sync::Arc;
 
@@ -256,37 +255,117 @@ fn a_node_keeps_its_correction_when_its_own_push_comes_back() {
     assert_eq!(got.expect("belief").context.as_deref(), Some("corrected"));
 }
 
-/// A stamp far ahead of this clock would win over every later correction, and one
-/// that names no instant orders against nothing.
-#[test]
-fn a_received_context_time_is_bounded_by_the_clock() {
-    let sent = "2026-01-02T00:00:00Z";
-    let cases = [
-        ("2026-01-01T12:00:00Z", "2026-01-01T12:00:00Z"),
-        ("9999-01-01T00:00:00Z", "2026-01-02T01:00:00Z"),
-        ("zzzz", "2026-01-01T00:00:00Z"),
-    ];
-    for (n, (stamp, stored)) in cases.into_iter().enumerate() {
-        let (store, _kms) = fixture();
-        let source = author("stale", "1");
-        let mut belief = source
-            .get_belief("stale", "bel-stale")
-            .expect("read")
-            .expect("belief");
-        belief.context_as_of = Some(stamp.into());
-        let m = env(
-            &format!("m-{n}"),
-            "stale",
-            ENTITY_KIND_BELIEF,
-            "bel-stale",
-            OP_UPSERT,
-            sent,
-            "dev-a",
-            serde_json::to_value(&belief).expect("json"),
-        );
-        assert_eq!(apply(&store, None, &m), ApplyOutcome::Applied);
-        let got = store.get_belief("stale", "bel-stale").expect("read");
-        let got = got.expect("belief").context_as_of;
-        assert_eq!(got.as_deref(), Some(stored), "{stamp}");
+/// Seconds since the epoch at the start of day `n` of 2026.
+const fn day(n: i64) -> i64 {
+    1_767_225_600 + (n - 1) * 86_400
+}
+
+/// One record of the belief in bank `stale`, as its node sent it on `sent`.
+fn record(context: &str, created_at: &str, as_of: &str, sent: &str) -> SyncMutation {
+    let mut belief = author("stale", "1")
+        .get_belief("stale", "bel-stale")
+        .expect("read")
+        .expect("belief");
+    belief.context = Some(context.into());
+    belief.created_at = created_at.into();
+    belief.context_as_of = Some(as_of.into());
+    env(
+        &format!("m-{context}"),
+        "stale",
+        ENTITY_KIND_BELIEF,
+        "bel-stale",
+        OP_UPSERT,
+        sent,
+        "dev-a",
+        serde_json::to_value(&belief).expect("json"),
+    )
+}
+
+/// The context a node ends with, and the time it holds it under, when it
+/// receives `records` in this order on `day`.
+fn received(records: [&SyncMutation; 2], now: i64) -> (Option<String>, Option<String>) {
+    let (store, _kms) = fixture();
+    for m in records {
+        apply_at_epoch(&store, None, m, now);
     }
+    let got = store.get_belief("stale", "bel-stale").expect("read");
+    let got = got.expect("belief");
+    (got.context, got.context_as_of)
+}
+
+/// A first context whose times are in the future or name no instant gives way to
+/// a correction on every node, whenever and in whichever order it receives them.
+#[test]
+fn a_correction_replaces_a_context_without_a_usable_time_on_every_node() {
+    let (past, future, none) = ("2026-01-01T00:00:00Z", "2036-01-01T00:00:00Z", "zzzz");
+    let corrected_at = "2026-01-03T00:00:00Z";
+    for (created_at, as_of) in [
+        (future, future),
+        (past, future),
+        (future, none),
+        (none, future),
+        (none, none),
+        (past, none),
+    ] {
+        let first = record("first", created_at, as_of, "2026-01-02T00:00:00Z");
+        let fix = record("corrected", created_at, corrected_at, corrected_at);
+        let want = (Some("corrected".to_owned()), Some(corrected_at.to_owned()));
+        for (order, now) in [
+            ([&first, &fix], day(3)),
+            ([&first, &fix], day(200)),
+            ([&fix, &first], day(3)),
+            ([&fix, &first], day(200)),
+        ] {
+            assert_eq!(received(order, now), want, "{created_at} {as_of} {now}");
+        }
+    }
+}
+
+/// A node that gets a corrected belief as a new one sends the correction on: its
+/// record states a change stamp that is not before the correction.
+#[test]
+fn a_node_that_takes_over_a_corrected_belief_passes_the_correction_on() {
+    let banks = ["older".to_owned()];
+    let (first, _relay, _kms) = serve(&["older"]);
+    let holder = corrected_at("older", "1", "corrected");
+    push(&paired_cfg("dev-a", &holder, first.addr()), &banks).expect("push");
+    let between = sqlite();
+    pull(&paired_cfg("dev-b", &between, first.addr()), &banks).expect("pull");
+
+    let (second, _relay, _kms) = serve(&["older"]);
+    push(&paired_cfg("dev-b", &between, second.addr()), &banks).expect("push");
+    let peer = author("older", "1");
+    pull(&paired_cfg("dev-c", &peer, second.addr()), &banks).expect("pull");
+    let got = peer.get_belief("older", "bel-older").expect("read");
+    let got = got.expect("belief");
+    assert_eq!(got.context.as_deref(), Some("corrected"));
+    assert_eq!(got.context_as_of.as_deref(), Some(CORRECTED_AT));
+}
+
+/// A context created under a future time takes a correction made here.
+fn a_future_creation_takes_a_correction<S>(store: &Arc<S>)
+where
+    S: Store + SyncStore + BeliefStore + BeliefCorrect + 'static,
+{
+    let future = "2099-01-01T00:00:00Z";
+    let mut belief = author("stale", "1")
+        .get_belief("stale", "bel-stale")
+        .expect("read")
+        .expect("belief");
+    belief.created_at = future.into();
+    store.create_belief(&belief, "seed").expect("create");
+    correct(store.as_ref(), "stale", "corrected");
+    let got = store.get_belief("stale", "bel-stale").expect("read");
+    let at = got.expect("belief").context_as_of.expect("context time");
+    assert!(at.as_str() < future, "{at}");
+}
+
+#[test]
+fn a_local_correction_of_a_future_creation_is_stamped_now_on_sqlite() {
+    on_sqlite(|store, _| a_future_creation_takes_a_correction(store));
+}
+
+#[test]
+fn a_local_correction_of_a_future_creation_is_stamped_now_on_postgres() {
+    on_postgres(|store, _| a_future_creation_takes_a_correction(store));
 }

@@ -44,6 +44,19 @@ fn import_belief_id(bank: &str) -> String {
     format!("bel-imp-{bank}-{nanos}-{seq}")
 }
 
+/// The time of a restored context correction, which orders it on every node it is
+/// sent to. A bundle states what it likes, so a time that is unreadable, or more
+/// than an hour ahead, is dropped: a later correction could not replace it.
+fn restored_context_time(stated: Option<&str>) -> Option<String> {
+    let hour_ahead = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() + 3_600_000);
+    let latest = clio_store::millis_to_rfc3339(i64::try_from(hour_ahead).unwrap_or(i64::MAX));
+    stated
+        .and_then(clio_store::canonical_stamp)
+        .filter(|at| *at <= latest)
+}
+
 impl Planner<'_> {
     /// Resolve the bundle carrier for a new triple/task/failure row. Returns the
     /// admission-stamped clone planned by `gate_carrier` (the batch executor
@@ -365,15 +378,7 @@ impl Planner<'_> {
                 // path can persist an unscrubbed context; an empty result is
                 // absent, never `Some("")`.
                 context: scrub_context(belief.context.as_deref()),
-                // Store-derived at insert; never accepted from a caller, so the
-                // bundle's exported `context_as_of` is deliberately dropped
-                // here and the store re-derives it from `created_at`. For a
-                // belief whose context was later corrected, that makes the
-                // restored context visible from creation time rather than from
-                // the correction. Recorded as a Known Limitation in the phase
-                // file; carrying the exported stamp instead would reopen the
-                // path by which sync apply could forge the stamp.
-                context_as_of: None,
+                context_as_of: restored_context_time(belief.context_as_of.as_deref()),
                 confidence_history: belief.confidence_history.clone(),
                 created_at: belief.created_at.clone(),
                 updated_at: belief.updated_at.clone(),

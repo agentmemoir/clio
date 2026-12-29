@@ -29,7 +29,7 @@ use crate::belief_store::{
     validate_belief_context_correction,
 };
 use crate::item_persist::shredded_subject_err;
-use crate::migrate::{IntoAmError, close_stamp, now_iso, now_iso8601};
+use crate::migrate::{IntoAmError, canonical_ts, close_stamp, now_iso, now_iso8601};
 use crate::postgres::PostgresStore;
 use crate::postgres_subject_slot::{
     locked_row_tx, subject_is_shredded_postgres_tx, subject_slot_postgres,
@@ -37,6 +37,23 @@ use crate::postgres_subject_slot::{
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::{begin_subject_write, subject_is_shredded_sqlite, subject_slot_sqlite};
 use clio_types::AmError;
+
+/// The time of a correction made here at `now`. A peer takes a corrected context
+/// only under a later time than that of the correction it holds, and reads the
+/// creation time as no correction, so the result is after the one and is not the
+/// other.
+fn correction_time(prior: Option<&str>, created_at: &str, now: &str) -> String {
+    let created = canonical_ts(created_at);
+    let at = match prior.filter(|at| canonical_ts(at) != created) {
+        Some(corrected) => close_stamp(corrected, now),
+        None => now.to_owned(),
+    };
+    if canonical_ts(&at) == created {
+        close_stamp(created_at, &at)
+    } else {
+        at
+    }
+}
 
 impl SqliteStore {
     /// Authorized belief-context correction on SQLite: the only
@@ -73,16 +90,16 @@ impl SqliteStore {
         validate_belief_context_correction(bank_id, belief_id, new_context, reason, actor)?;
         self.with_conn(|conn| {
             let tx = begin_subject_write(conn, "belief correct begin")?;
-            let row: Option<(String, Option<String>, String)> = tx
+            let row: Option<(String, Option<String>, Option<String>, String)> = tx
                 .query_row(
-                    "SELECT subject_id, context_cipher, COALESCE(context_as_of, created_at)
+                    "SELECT subject_id, context_cipher, context_as_of, created_at
                      FROM beliefs WHERE id = ?1 AND bank_id = ?2",
                     params![belief_id, bank_id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .optional()
                 .am("belief correct lookup")?;
-            let (subject_id, prior_cipher, prior_as_of) =
+            let (subject_id, prior_cipher, prior_as_of, created_at) =
                 row.ok_or_else(|| crate::belief_tx::belief_not_found(belief_id))?;
             let prior_plain =
                 open_belief_context(self.kms().as_ref(), belief_id, prior_cipher.as_deref());
@@ -104,12 +121,13 @@ impl SqliteStore {
             // MAX keeps the bump monotonic — an appended entry with an older
             // `as_of` must never move the stamp (and the feed selection) back.
             let stamp = now_iso8601();
-            // A peer takes a context only under a later time than its own, so a
-            // correction made here is stamped after the one it replaces.
-            let effective = as_of.map_or_else(|| close_stamp(&prior_as_of, &stamp), str::to_owned);
+            let effective = as_of.map_or_else(
+                || correction_time(prior_as_of.as_deref(), &created_at, &stamp),
+                str::to_owned,
+            );
             tx.execute(
                 "UPDATE beliefs SET context_cipher = ?1,
-                        updated_at = MAX(COALESCE(updated_at, created_at), ?2),
+                        updated_at = MAX(COALESCE(updated_at, created_at), ?2, ?3),
                         context_as_of = ?3
                  WHERE id = ?4 AND bank_id = ?5",
                 params![new_cipher, stamp, effective, belief_id, bank_id],
@@ -169,16 +187,16 @@ impl PostgresStore {
             let mut tx = client.transaction().am("belief correct begin")?;
             // An erasure holds the subject lock while it rewrites belief rows,
             // so the subject lock is taken before the row lock.
-            let row: Option<(String, Option<String>, String)> = locked_row_tx(
+            let row: Option<(String, Option<String>, Option<String>, String)> = locked_row_tx(
                 &mut tx,
                 "beliefs",
                 bank_id,
                 belief_id,
-                "SELECT subject_id, context_cipher, COALESCE(context_as_of, created_at)
+                "SELECT subject_id, context_cipher, context_as_of, created_at
                  FROM beliefs WHERE id = $1 AND bank_id = $2 FOR UPDATE",
             )?
-            .map(|r| (r.get(0), r.get(1), r.get(2)));
-            let (subject_id, prior_cipher, prior_as_of) =
+            .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)));
+            let (subject_id, prior_cipher, prior_as_of, created_at) =
                 row.ok_or_else(|| crate::belief_tx::belief_not_found(belief_id))?;
             let prior_plain =
                 open_belief_context(self.kms().as_ref(), belief_id, prior_cipher.as_deref());
@@ -201,12 +219,13 @@ impl PostgresStore {
             // older `as_of` must never move the stamp (and the feed selection)
             // back.
             let stamp = now_iso8601();
-            // A peer takes a context only under a later time than its own, so a
-            // correction made here is stamped after the one it replaces.
-            let effective = as_of.map_or_else(|| close_stamp(&prior_as_of, &stamp), str::to_owned);
+            let effective = as_of.map_or_else(
+                || correction_time(prior_as_of.as_deref(), &created_at, &stamp),
+                str::to_owned,
+            );
             tx.execute(
                 "UPDATE beliefs SET context_cipher = $1,
-                        updated_at = GREATEST(COALESCE(updated_at, created_at), $2),
+                        updated_at = GREATEST(COALESCE(updated_at, created_at), $2, $3),
                         context_as_of = $3
                  WHERE id = $4 AND bank_id = $5",
                 &[&new_cipher, &stamp, &effective, &belief_id, &bank_id],

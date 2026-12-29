@@ -21,10 +21,7 @@
 //!
 //! Keep this module focused on the merge decision.
 
-use crate::apply::apply_freshness::{
-    ENVELOPE_FUTURE_ALLOWANCE_SECS, writer_stamp_epoch, writer_stamp_order,
-};
-use crate::clock::format_utc;
+use crate::apply::apply_freshness::writer_stamp_millis;
 use clio_types::{BeliefObject, ConfidenceEntry};
 
 /// Merge outcome between the stored trajectory and the incoming one.
@@ -88,7 +85,7 @@ pub(crate) enum ContextMerge<'a> {
 }
 
 /// A sender can append to a belief before it sees a correction of its context, so
-/// a context that differs is a correction only if it took effect later.
+/// a context that differs is a correction only if it was corrected later.
 pub(crate) fn merge_context<'a>(
     stored: &BeliefObject,
     incoming: &'a BeliefObject,
@@ -98,36 +95,32 @@ pub(crate) fn merge_context<'a>(
     };
     match stored.context.as_deref() {
         Some(held) if held == context => ContextMerge::Keep,
-        Some(_)
-            if writer_stamp_order(context_time_of(incoming), context_time_of(stored)).is_le() =>
-        {
-            ContextMerge::Stale
-        }
+        Some(_) if corrected_millis(incoming) <= corrected_millis(stored) => ContextMerge::Stale,
         _ => ContextMerge::Correct(context),
     }
 }
 
-/// When the context of `belief` took effect. A row without that stamp has the
-/// context it was created with.
-pub(crate) fn context_time_of(belief: &BeliefObject) -> &str {
-    belief
-        .context_as_of
-        .as_deref()
-        .unwrap_or(&belief.created_at)
+/// When the context of `belief` was corrected, or `None`, which orders before
+/// every correction, for the context it was created with. The creation time
+/// orders nothing, so a wrong one cannot win over a correction.
+fn corrected_millis(belief: &BeliefObject) -> Option<i64> {
+    let at = writer_stamp_millis(belief.context_as_of.as_deref()?)?;
+    (Some(at) != writer_stamp_millis(&belief.created_at)).then_some(at)
 }
 
-/// The time to store a received context under: the sender's own, so every node
-/// orders the same corrections alike. A stamp too far ahead of `now` is cut to
-/// the allowance, or it would win over every later correction, and one that
-/// names no instant gives way to the creation time.
-pub(crate) fn bounded_context_time(incoming: &BeliefObject, now: i64) -> String {
-    let latest = now.saturating_add_unsigned(ENVELOPE_FUTURE_ALLOWANCE_SECS);
-    let sent = context_time_of(incoming);
-    match writer_stamp_epoch(sent) {
-        Some(at) if at <= latest => sent.to_owned(),
-        Some(_) => format_utc(latest),
-        None => incoming.created_at.clone(),
-    }
+/// The time to store a received context under: that of its correction, or the
+/// creation time. A correction moves the change stamp of its record, `sent`, to
+/// its own time or later, so a time after `sent` is not one. The record alone
+/// decides, so every node orders it alike, whenever it arrives.
+pub(crate) fn received_context_time(incoming: &BeliefObject, sent: &str) -> String {
+    incoming
+        .context_as_of
+        .as_ref()
+        .filter(|_| {
+            corrected_millis(incoming).is_some_and(|at| Some(at) <= writer_stamp_millis(sent))
+        })
+        .unwrap_or(&incoming.created_at)
+        .clone()
 }
 
 /// What is left of `whole` after matching `part` against it in order, or `None`

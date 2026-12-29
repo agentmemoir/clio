@@ -67,13 +67,14 @@ pub(crate) fn validate_append(
     Ok(())
 }
 
-/// When the context of a new belief took effect: its creation. Sync alone may
-/// state another time, the one the context has on the node it came from, which
-/// the apply layer has bounded.
-fn context_time<'a>(belief: &'a BeliefObject, actor: &str) -> &'a str {
+/// When the context of a new belief took effect, and the change stamp of its
+/// row. A restore or sync states the time of a correction, which moves the change
+/// stamp as the correction did; any other context has the creation time.
+fn create_stamps(belief: &BeliefObject) -> (&str, &str) {
+    let newest = newest_entry(belief).as_of.as_str();
     match belief.context_as_of.as_deref() {
-        Some(at) if actor == crate::send_queue::SYNC_APPLY_ACTOR => at,
-        _ => &belief.created_at,
+        Some(at) if belief.context.is_some() && at != belief.created_at => (at, newest.max(at)),
+        _ => (&belief.created_at, newest),
     }
 }
 
@@ -95,9 +96,9 @@ pub(crate) fn create_belief_sqlite_tx(
         .iter()
         .map(|e| (unique_entry_id(&belief.id, &e.as_of), e.clone()))
         .collect();
-    let updated_at = newest_entry(belief).as_of.clone();
+    let (context_time, updated_at) = create_stamps(belief);
     let last_entry = newest_entry(belief);
-    let context_as_of = context_cipher.map(|_| context_time(belief, actor));
+    let context_as_of = context_cipher.map(|_| context_time);
     let context_stats = belief_context_stats(belief.context.as_deref());
     let audit_detail = belief_audit_detail(
         "created",
@@ -258,9 +259,9 @@ pub(crate) fn create_belief_postgres_tx(
         .iter()
         .map(|e| (unique_entry_id(&belief.id, &e.as_of), e.clone()))
         .collect();
-    let updated_at = newest_entry(belief).as_of.clone();
+    let (context_time, updated_at) = create_stamps(belief);
     let last_entry = newest_entry(belief);
-    let context_as_of = context_cipher.map(|_| context_time(belief, actor));
+    let context_as_of = context_cipher.map(|_| context_time);
     let context_stats = belief_context_stats(belief.context.as_deref());
     let audit_detail = belief_audit_detail(
         "created",

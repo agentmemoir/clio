@@ -39,7 +39,7 @@
 
 use crate::apply::{ApplyEngine, ApplyOutcome, dead_letter, lww_loser};
 use crate::apply_belief_merge::{
-    ContextMerge, Merge, bounded_context_time, context_time_of, merge_context, merge_position,
+    ContextMerge, Merge, merge_context, merge_position, received_context_time,
 };
 use crate::apply_belief_subject::admit_subject;
 use crate::apply_history::{journal_conflict, reject};
@@ -293,7 +293,7 @@ pub(crate) fn belief_apply(
     if let Err(err) = belief.validate() {
         return dead_letter(engine, m, envelope_json, &err);
     }
-    let context_time = bounded_context_time(&belief, (engine.clock)());
+    let context_time = received_context_time(&belief, &m.transaction_time);
     belief.context_as_of = Some(context_time.clone());
     let stored = engine
         .sync
@@ -334,7 +334,8 @@ pub(crate) fn belief_apply(
             &context_time,
         )?,
         ContextMerge::Stale => {
-            journal_conflict(engine, m, context_time_of(&stored))?;
+            let held_since = stored.context_as_of.as_deref();
+            journal_conflict(engine, m, held_since.unwrap_or(&stored.created_at))?;
             if missing.is_empty() {
                 return Ok(ApplyOutcome::ConflictLoser);
             }

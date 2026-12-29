@@ -137,9 +137,8 @@ pub struct BeliefObject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
     /// Effective time of `context`: the store stamps it at creation
-    /// (`created_at`) and at each authorized correction, and accepts no value
-    /// from a local caller. Sync keeps the time of the node that wrote the
-    /// context, bounded by the receiver's clock. `None` when the belief
+    /// (`created_at`) and at each authorized correction. Sync and a restore
+    /// state the time of the correction they carry. `None` when the belief
     /// carries no context (or on legacy rows written before the stamp existed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_as_of: Option<String>,
