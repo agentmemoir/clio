@@ -243,8 +243,8 @@ class Job(ThrowawayHome):
         codex, agents = self.home / ".codex", self.home / ".agents" / "skills" / "clio-recall"
         codex.mkdir()
         agents.mkdir(parents=True)
-        (codex / "config.toml").write_text("# the user's own\n")
-        (agents / "SKILL.md").write_text("the user's own\n")
+        (codex / "config.toml").write_text("# hand-written\n")
+        (agents / "SKILL.md").write_text("hand-written\n")
         cases = (
             ("another program wrote a session file", 0, lambda cwd: (codex / "other.jsonl").write_text("x\n")),
             ("a file names the job directory", 1, lambda cwd: (codex / "session.jsonl").write_text(f"{cwd}\n")),
