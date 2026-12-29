@@ -25,7 +25,7 @@ use super::*;
 use crate::mcp_tools::bound_tools;
 use std::collections::{BTreeMap, BTreeSet};
 
-const APPROVED_TOOL_GROUPS: [(&str, ToolGroup); 92] = [
+const APPROVED_TOOL_GROUPS: [(&str, ToolGroup); 93] = [
     ("admit_preview", ToolGroup::ItemWrite),
     ("admit_preview_batch", ToolGroup::ItemWrite),
     ("associations", ToolGroup::Retrieval),

@@ -194,17 +194,7 @@ pub fn coding_tool_inventory(omit_sync: bool) -> Vec<ToolInventoryEntry> {
     }
 
     if !omit_sync {
-        for name in [
-            "sync_serve",
-            "sync_push",
-            "sync_pull",
-            "sync_status",
-            "sync_key_status",
-            "sync_ack_skip",
-            "sync_dead_letter_list",
-        ] {
-            entries.push(tool_entry(name, "additive_sync"));
-        }
+        push_sync_inventory(&mut entries);
     }
 
     for name in [
@@ -223,6 +213,21 @@ pub fn coding_tool_inventory(omit_sync: bool) -> Vec<ToolInventoryEntry> {
     push_subject_request_inventory(&mut entries);
 
     entries
+}
+
+/// Append the `sync_*` inventory rows in their canonical order.
+fn push_sync_inventory(entries: &mut Vec<ToolInventoryEntry>) {
+    for name in [
+        "sync_serve",
+        "sync_push",
+        "sync_pull",
+        "sync_status",
+        "sync_key_status",
+        "sync_ack_skip",
+        "sync_dead_letter_list",
+    ] {
+        entries.push(tool_entry(name, "additive_sync"));
+    }
 }
 
 /// Append the `subject_request_*` inventory rows in their canonical order.

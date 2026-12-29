@@ -59,7 +59,7 @@ const READ_ONLY_TOOLS: [&str; 6] = [
 ];
 
 /// The `all` preset: every approved row, in catalog order.
-const ALL_TOOLS: [&str; 92] = [
+const ALL_TOOLS: [&str; 93] = [
     "intent_gate",
     "retrieve",
     "compose_context",
