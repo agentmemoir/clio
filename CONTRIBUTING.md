@@ -168,9 +168,22 @@ The release workflow builds the three platform binaries, `clio-aarch64-apple-dar
 
 Release notes are the hand-written section rather than a generated list of commit titles, for the reason that specification gives: a generated changelog is mostly noise, and a commit log is not a changelog.
 
+### When GitHub gives no macOS runner
+
+A release run asks GitHub for a macOS runner at most twice. When the first attempt ends without a macOS binary, use **Re-run failed jobs** once. When the second attempt also ends without one, build the binary on an Apple silicon Mac and attach it:
+
+```sh
+git fetch origin tag vX.Y.Z
+python3 scripts/release_macos.py --attach vX.Y.Z
+```
+
+The Mac needs `rustup` with the toolchain of `rust-toolchain.toml`, the Xcode command line tools, and `gh` signed in with write access. The script builds the tagged commit, checks the binary, puts the archive on a draft release of the tag, and re-runs the failed jobs. From the third attempt on the run builds no macOS binary. Approve the `release` deployment with the line that the script prints as the review comment. The release job refuses an archive whose hash the comment does not quote, signs it with the rest of the release, and states in the release notes that the macOS binary was built on a Mac.
+
+`python3 scripts/release_macos.py origin/master` builds and checks a commit and uploads nothing. A job that stays queued for a runner counts as an attempt once you cancel the run. A tag whose `release.yml` cannot take an attached archive cannot use this path, so release a new version.
+
 ### After a release fails to build
 
-A tag whose build failed stays where it is. Do not move it and do not delete it. Bump the version and release again.
+A tag whose build failed stays where it is. Do not move it and do not delete it. Bump the version and release again. A missing macOS runner is not a failed build; see the section above.
 
 Record the abandoned version with a normal heading and a plain sentence saying it published nothing, so the next reader knows there is nothing to install from that tag. Keep a Changelog uses `[YANKED]` for a version that was published and then had to be pulled for a serious bug or a security problem. That is a different situation, so use that word only for it.
 

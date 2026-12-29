@@ -1,1 +1,0 @@
-Hermes Agent can use Clio as its memory provider through the plugin in `integrations/hermes/clio`: Hermes recalls from Clio before each turn, and the model gets `clio_recall` and `clio_remember`, with every write going through the admission gate.

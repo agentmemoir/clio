@@ -122,10 +122,15 @@ def hermes_result(events: list[dict]) -> tuple[list[str], str, bool]:
 
 
 def antigravity_prepare(prompt: str, home: pathlib.Path, clio: pathlib.Path) -> tuple[list[str], dict[str, str]]:
-    # Print mode cannot ask, so the Clio tools are allowed and the other tool classes denied.
-    rules = {"permissions": {
-        "allow": ["mcp(clio/*)"],
-        "deny": ["command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)"],
+    # Print mode cannot ask, so the Clio tools are allowed and the other tool classes denied. agy keeps the
+    # Clio tool descriptions in files, so that one folder is readable. A deny rule beats an allow rule, so
+    # reads have no "*" rule: the default mode refuses the other paths. The auto mode reads them all.
+    agy_home = home.resolve() / ".gemini"
+    rules = {"agentMode": "", "permissions": {
+        "allow": ["mcp(clio/*)", f"read_file({agy_home}/antigravity-cli/mcp/clio)"],
+        # agy reads its skill folders without a rule.
+        "deny": ["command(*)", "write_file(*)", "read_url(*)", "execute_url(*)",
+                 f"read_file({agy_home}/config/skills)", f"read_file({agy_home}/antigravity-cli/builtin)"],
     }}
     env = {
         "AGY_CLI_DISABLE_AUTO_UPDATE": "true",

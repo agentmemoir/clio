@@ -275,7 +275,7 @@ git diff "$BASE" "$COMMIT" -- deny.toml clippy.toml .github/codeql .github/domai
 |---|---|---|---|
 | REL-01 | Guard | A release starts only from a commit on `master` whose CI runs succeeded, in a protected environment. | `python3 scripts/release_gate_check.py --self-test` and `python3 scripts/release_gate_check.py` exit 0; R2 job `scripts` |
 | REL-02 | Review | Is the signing key read only by the job that names `environment: release`, after the step that refuses an unprotected environment? | `.github/workflows/release.yml` |
-| REL-03 | Review | Does the build job of a release take nothing from a cache or an artifact that a pull request can write, and write no shared cache? | `.github/workflows/release.yml`, job `build` |
+| REL-03 | Review | Do the build jobs of a release take nothing from a cache or an artifact that a pull request can write, and write no shared cache? | `.github/workflows/release.yml`, jobs `build` and `build-macos` |
 | REL-04 | Guard | The public key in the installer, the pin in the release workflow and the value in the documentation agree. | `python3 scripts/test_install_key_pin.py` exits 0 |
 | REL-05 | Review | Does the installer check the key against its pin, then the signature, then the checksum, and stop at the first failure before it unpacks anything? | `scripts/install.sh` |
 | REL-06 | Guard | The newest published release has its published checksums and a valid signature. | The commands below this table: every line ends in `OK`, and the last line is `Verified OK` |

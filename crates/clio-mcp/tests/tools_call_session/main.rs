@@ -191,6 +191,9 @@ fn legacy_base_result_differs_only_in_the_text_block() {
         .unwrap_or_else(|err| panic!("base fixture is not JSON ({err}): {REGENERATE_BASE}"));
     let mut rebuilt = after["result"].clone();
     rebuilt["content"][0]["text"] = json!("ok");
+    // The base capture is from an earlier build, so it names that build's version.
+    rebuilt["_meta"]["io.modelcontextprotocol/serverInfo"]["version"] =
+        before["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["version"].clone();
     // The tool has reported this field since after the base capture.
     let added = rebuilt["structuredContent"]
         .as_object_mut()
