@@ -23,9 +23,9 @@
 //!
 //! # Failure policy
 //!
-//! Dense coverage may lag the write path: an embed failure or dense-search
-//! error degrades to lexical-only with a structured warning instead of failing
-//! the query (index-lag contract). Lexical errors (empty bank/query) still fail
+//! Dense coverage may lag the write path: an embed failure (a missed read
+//! deadline included) or dense-search error degrades to lexical-only with a
+//! structured warning instead of failing the query (index-lag contract). Lexical errors (empty bank/query) still fail
 //! closed. The temporal leg fails closed on storage errors, like lexical.
 
 use crate::fusion::StageHit;
@@ -50,7 +50,7 @@ pub(crate) fn dense_candidates(
     let Some(embedder) = embedder else {
         return Vec::new();
     };
-    let vectors = match embedder.embed_batch(std::slice::from_ref(&req.query)) {
+    let vectors = match embedder.embed_query(std::slice::from_ref(&req.query)) {
         Ok(vectors) => vectors,
         Err(e) => {
             warnings.push(format!(

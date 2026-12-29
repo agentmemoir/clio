@@ -276,6 +276,24 @@ fn hit(id: &str, score: f64) -> PageHit {
         score,
     }
 }
+// A degraded page ranks without one of its legs, so the report must say so.
+#[test]
+fn page_report_carries_the_retrieval_warnings() {
+    let s = state();
+    corrected_pair(&s, "bank-a");
+    let ctx = s.resolve_ctx(&json!({"bank": "bank-a"})).expect("ctx");
+    let args = json!({"bank": "bank-a"});
+    let (_, mut out) = retrieve_page(&s, &ctx, &args, "deploy cadence nightly").expect("page");
+    let pair = Pair {
+        replacement_id: "ss-new".into(),
+        superseded_id: "ss-old".into(),
+    };
+    out.warnings.clear();
+    absent_from(&page_report(&pair, "ss-new", 10, &out), &["warnings"]);
+    out.warnings.push("dense leg unavailable".into());
+    let r = page_report(&pair, "ss-new", 10, &out);
+    assert_eq!(r["warnings"], json!(["dense leg unavailable"]), "{r}");
+}
 // Pure ordering verdicts: score values are inputs only, asserts pin order never literals.
 #[test]
 fn supersession_ordering_replacement_first_names_both_members() {

@@ -206,3 +206,35 @@ fn a_snapshot_secret_field_is_masked_before_it_is_embedded() {
         assert!(text.contains("db"), "a field that is not secret must stay");
     }
 }
+
+/// A caller is waiting on a query embedding, so a failing peer is asked once.
+#[test]
+fn a_query_embedding_is_sent_once_and_never_retried() {
+    let server = FakeEmbedServer::spawn_status(503);
+    let tei = TeiEmbedder::new(server.url.clone(), "m", 8, None).expect("tei");
+    let openai =
+        crate::openai::OpenAiEmbedder::new(server.url.clone(), "m", 8, None).expect("openai");
+    let query = ["q".to_owned()];
+    for (sent, embedder) in (1..).zip([&tei as &dyn Embedder, &openai]) {
+        embedder.embed_query(&query).expect_err("503");
+        assert_eq!(server.served(), sent, "one request, no retry");
+    }
+}
+
+/// A health probe is a read (`status`, `diagnose`): a peer that never answers
+/// costs it the probe deadline, not the indexing one.
+#[test]
+fn health_gives_up_on_a_silent_peer_at_the_probe_deadline() {
+    // Never accepted from: the kernel completes the handshake and nothing replies.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind silent peer");
+    let url = format!("http://{}", listener.local_addr().expect("addr"));
+    let tei = TeiEmbedder::new(url.clone(), "m", 8, None).expect("tei");
+    let openai = crate::openai::OpenAiEmbedder::new(url, "m", 8, None).expect("openai");
+
+    for embedder in [&tei as &dyn Embedder, &openai] {
+        let started = std::time::Instant::now();
+        embedder.health().expect_err("silent peer");
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(10), "health took {took:?}");
+    }
+}
