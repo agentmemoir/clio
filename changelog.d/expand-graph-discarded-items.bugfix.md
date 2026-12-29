@@ -1,1 +1,0 @@
-- **Graph expansion leaves out discarded memories.** `retrieve` with `expand_graph` no longer returns a discarded memory that is linked to a result.
