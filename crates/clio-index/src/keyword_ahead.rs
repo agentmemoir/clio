@@ -35,7 +35,7 @@ const KEYWORD_INTERVAL: Duration = Duration::from_millis(500);
 /// What the keyword passes of one coordinator remember between provider calls.
 #[derive(Debug, Default)]
 pub(crate) struct KeywordAhead {
-    /// When the next pass is due; `None` is due at once.
+    /// When the next pass is due; `None` before the first provider call.
     due: Option<Instant>,
     /// Queued jobs already written, as `(bank, item, job version)`.
     written: HashSet<(String, String, String)>,
@@ -65,7 +65,9 @@ impl IndexCoordinator {
     fn write_keywords_if_due(&self) -> Duration {
         let mut ahead = self.keywords.lock().expect("keyword state poisoned");
         let now = Instant::now();
-        if let Some(left) = ahead.due.and_then(|due| due.checked_duration_since(now)) {
+        // Not at once: a provider that answers quickly needs no pass.
+        let due = *ahead.due.get_or_insert(now + KEYWORD_INTERVAL);
+        if let Some(left) = due.checked_duration_since(now) {
             return left;
         }
         self.write_queued_keywords(&mut ahead.written);

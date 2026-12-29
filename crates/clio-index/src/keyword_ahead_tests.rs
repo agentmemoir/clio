@@ -112,3 +112,57 @@ fn a_note_changed_during_an_open_call_is_searchable_by_its_new_words() {
     };
     assert!(found_during_an_open_call(write, "zebra", "itm-first"));
 }
+
+/// Answers after 100 ms, noting whether the second note had its keyword
+/// document by then.
+struct Brief {
+    store: Arc<SqliteStore>,
+    second_written: Mutex<Vec<bool>>,
+    then: FakeEmbedder,
+}
+
+impl Embedder for Brief {
+    fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, AmError> {
+        std::thread::sleep(Duration::from_millis(100));
+        let hits = IndexStore::lexical_search(&*self.store, BANK, "walnut", &[], 5).unwrap();
+        self.second_written
+            .lock()
+            .expect("seen")
+            .push(!hits.is_empty());
+        self.then.embed_batch(texts)
+    }
+
+    fn health(&self) -> Result<(), AmError> {
+        self.then.health()
+    }
+
+    fn model_id(&self) -> String {
+        self.then.model_id()
+    }
+
+    fn dims(&self) -> usize {
+        self.then.dims()
+    }
+}
+
+#[test]
+fn a_quick_answer_brings_no_keyword_write_ahead() {
+    let store = store();
+    for (id, text) in [
+        ("itm-first", "harbour crane"),
+        ("itm-later", "walnut orchard"),
+    ] {
+        store
+            .create_memory_item(&leaf(id, BANK, text), "actor")
+            .unwrap();
+    }
+    let brief = Arc::new(Brief {
+        store: Arc::clone(&store),
+        second_written: Mutex::new(Vec::new()),
+        then: FakeEmbedder::new(),
+    });
+    coordinator(&store, brief.clone())
+        .process_pending(10)
+        .unwrap();
+    assert_eq!(*brief.second_written.lock().expect("seen"), [false, true]);
+}
