@@ -1,0 +1,1 @@
+History reads now say whether a record's memory is discarded: `task_get`, `task_history`, `task_list`, `failure_list`, `failures_for_task`, `triple_query` and `temporal_history` (`triple:` and `item:` targets) keep returning the record and add `discarded` to it, and the matching `clio` commands show it in text output too.

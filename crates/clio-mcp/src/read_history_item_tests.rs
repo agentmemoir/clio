@@ -190,7 +190,8 @@ fn check(state: &McpState, backend: &str) {
             read["versions"][0],
             json!({
                 "item_id": a, "text": "office in Boston", "valid_from": TRUE_FROM,
-                "valid_until": SECOND, "recorded_at": START, "ended": "corrected"
+                "valid_until": SECOND, "recorded_at": START, "ended": "corrected",
+                "discarded": false
             })
         );
     }

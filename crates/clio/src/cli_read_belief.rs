@@ -142,13 +142,14 @@ fn render_triples(payload: &Value) -> String {
     if let Some(triples) = triples {
         for triple in triples {
             lines.push(format!(
-                "{} {} {}",
+                "{} {} {}{}",
                 triple.get("subject").and_then(Value::as_str).unwrap_or("?"),
                 triple
                     .get("predicate")
                     .and_then(Value::as_str)
                     .unwrap_or("?"),
-                triple.get("object").and_then(Value::as_str).unwrap_or("?")
+                triple.get("object").and_then(Value::as_str).unwrap_or("?"),
+                crate::cli_read_history_lists::discarded_mark(triple)
             ));
         }
     }

@@ -44,7 +44,7 @@ mod read_inspect_supersession;
 
 mod persona;
 
-mod read_item_lifecycle;
+pub(crate) mod read_item_lifecycle;
 
 /// Route one bound read tool through the advertised view for in-crate tests,
 /// which drive a tool body without naming the caller context they serve.
