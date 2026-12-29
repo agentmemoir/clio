@@ -100,6 +100,12 @@ pub(crate) fn converge_task_origin_sqlite(conn: &rusqlite::Connection) -> Result
     converge_column_sqlite(conn, "task_records", "source_memory_id", "text")
 }
 
+/// Add the task id column of an item to a database that predates it. An existing
+/// item reads NULL.
+pub(crate) fn converge_item_task_sqlite(conn: &rusqlite::Connection) -> Result<(), AmError> {
+    converge_column_sqlite(conn, "items", "task_id", "text")
+}
+
 /// Guarded single-column convergence: no-op when the table is absent (fresh
 /// database; portable DDL declares the column itself) or the column exists.
 /// `ddl` is the full added-column definition (type, default, constraints).

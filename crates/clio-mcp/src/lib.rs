@@ -62,6 +62,7 @@ mod http_read;
 pub mod hygiene_tools;
 mod import_source;
 pub mod index_drain;
+mod leaf_attach;
 pub mod maintenance_trigger;
 mod method_guard;
 pub mod mutator_record_tools;

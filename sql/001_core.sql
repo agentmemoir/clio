@@ -146,6 +146,8 @@ CREATE TABLE IF NOT EXISTS items
   superseded_by_id                                                                             text,
   -- hygiene
   hygiene_flag                                                                                 text,
+  -- the task the memory was written under, when the write named one
+  task_id                                                                                      text,
   created_at                                                                                   text NOT NULL,
   updated_at                                                                                   text NOT NULL,
   CHECK

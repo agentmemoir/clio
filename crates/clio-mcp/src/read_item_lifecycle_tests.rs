@@ -137,6 +137,8 @@ impl clio_store::DistilledUnitStore for FailingStore {
 
 impl clio_store::TripleAssertion for FailingStore {}
 
+impl clio_store::ItemTaskStore for FailingStore {}
+
 impl clio_store::MemTreeErasureStore for FailingStore {
     fail_every_call! {
         memtree_erasures(bank_id: &str, item_ids: &[String]) -> Result<clio_store::MemTreeErasures, AmError>;

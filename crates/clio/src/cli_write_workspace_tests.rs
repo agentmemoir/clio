@@ -412,6 +412,7 @@ fn write_group_specs_answer_from_the_registry_with_the_original_accepted_set() {
                 "source-text",
                 "evidence-ref",
                 "context",
+                "task-id",
             ],
             &["no-input", "yes", "dry-run"],
         ),

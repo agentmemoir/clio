@@ -30,7 +30,7 @@
 // catalog row, the usage line is the registered usage text, and the tool is the
 // binding row, so both rendered surfaces keep their exact output.
 
-use crate::cli_command_registry::{GLOBAL_ACTOR, GLOBAL_BANK, GLOBAL_OUTPUT};
+use crate::cli_command_registry::{GLOBAL_ACTOR, GLOBAL_BANK, GLOBAL_OUTPUT, TASK_ID};
 use crate::cli_command_spec::{CommandSpec, Example, Flag, Positional, Section};
 
 /// These records print `--bank`/`--actor`, so only these ride along.
@@ -225,6 +225,7 @@ pub(crate) const BATCH: CommandSpec = CommandSpec {
             "ACTOR",
             "Names the acting identity; `cli_read_args::base_args` passes it to the `batch` tool.",
         ),
+        TASK_ID,
         GLOBAL_OUTPUT,
     ],
     accepted_extra: IMPLICIT_GLOBALS_OUTSIDE_BANK_ACTOR,

@@ -263,6 +263,8 @@ fn failing_sources_render_the_exact_unavailable_reason() {
 impl clio_store::TripleAssertion for FailingStore {}
 impl clio_store::TripleAssertion for SecondScanFails {}
 
+impl clio_store::ItemTaskStore for FailingStore {}
+
 impl clio_store::MemTreeErasureStore for FailingStore {
     fail_every_call! {
         memtree_erasures(bank_id: &str, item_ids: &[String]) -> Result<clio_store::MemTreeErasures, AmError>;
@@ -271,6 +273,8 @@ impl clio_store::MemTreeErasureStore for FailingStore {
         commit_memtree_rows(bank_id: &str, nodes: &[MemTreeNodeRecord], seen: i64) -> Result<bool, AmError>;
     }
 }
+
+impl clio_store::ItemTaskStore for SecondScanFails {}
 
 impl clio_store::MemTreeErasureStore for SecondScanFails {
     fail_every_call! {

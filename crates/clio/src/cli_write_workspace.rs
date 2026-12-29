@@ -179,6 +179,9 @@ fn canonical_put_call(verb: &str, parsed: &ParsedArgs) -> Result<WriteCall, CliE
     if let Some(context) = context_arg(parsed)? {
         args.insert("context".into(), Value::from(context));
     }
+    if let Some(task_id) = parsed.value("task-id") {
+        args.insert("task_id".into(), Value::from(task_id));
+    }
     if parsed.has("dry-run") {
         args.insert("dry_run".into(), Value::Bool(true));
     }

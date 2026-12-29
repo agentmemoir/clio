@@ -97,10 +97,13 @@ impl WriteGroup for CoreWriteGroup {
 /// `remember TEXT --category C [--dry-run]`: `store`, or `admit_preview` on
 /// `--dry-run` (the same gated decision, zero writes).
 fn remember_call(parsed: &ParsedArgs) -> Result<WriteCall, CliError> {
-    let args = candidate_args(parsed, "remember")?;
+    let mut args = candidate_args(parsed, "remember")?;
     let tool = if parsed.has("dry-run") {
         "admit_preview"
     } else {
+        if let Some(task_id) = parsed.value("task-id") {
+            args.insert("task_id".into(), Value::from(task_id));
+        }
         "store"
     };
     Ok(WriteCall::Tool {

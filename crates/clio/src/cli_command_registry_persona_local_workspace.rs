@@ -29,7 +29,7 @@
 //! Keep this module focused on the scratchpad and canonical records.
 
 use super::{CONFIDENCE, DRY_RUN, EVIDENCE_REF};
-use crate::cli_command_registry::{GLOBAL_BANK, GLOBAL_OUTPUT};
+use crate::cli_command_registry::{GLOBAL_BANK, GLOBAL_OUTPUT, TASK_ID};
 use crate::cli_command_spec::{CommandSpec, Example, Flag, Positional, Section};
 use clio_types::{SemanticCategory, SourceType};
 
@@ -242,6 +242,7 @@ pub(crate) const CANONICAL_PUT: CommandSpec = CommandSpec {
         SOURCE_TEXT,
         EVIDENCE_REF,
         CANONICAL_CONTEXT,
+        TASK_ID,
         DRY_RUN,
         GLOBAL_BANK,
         GLOBAL_OUTPUT,

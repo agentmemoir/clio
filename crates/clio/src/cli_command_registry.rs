@@ -67,6 +67,12 @@ pub(crate) const GLOBAL_ACTOR: Flag = Flag::text(
     "ACTOR",
     "Names the acting identity; `cli_read_args::base_args` passes it to the tool and `auth_cli` reads it for the actor commands.",
 );
+/// The `--task-id` of `remember`, `canonical put`, and `batch`.
+pub(crate) const TASK_ID: Flag = Flag::text(
+    "task-id",
+    "ID",
+    "Records the written memory under this task; the write tool takes it as `task_id`.",
+);
 /// The `--output` global; `-o` is its short spelling.
 pub(crate) const GLOBAL_OUTPUT: Flag = Flag {
     short: Some('o'),

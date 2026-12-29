@@ -91,6 +91,10 @@ pub fn additive_defs() -> Vec<ToolDef> {
                     }),
                 ),
                 ("dry_run", b("Score and validate all operations without writing.")),
+                (
+                    "task_id",
+                    s("Task of the `store` and `canonical_put` operations that name none."),
+                ),
             ],
         },
         scratchpad_like(
@@ -135,6 +139,7 @@ pub fn additive_defs() -> Vec<ToolDef> {
                 ),
                 ("confidence", num("Optional confidence in 0.0..=1.0.")),
                 context_prop(),
+                ("task_id", s("Task this memory belongs to.")),
                 ("dry_run", b("Score and validate without writing.")),
                 (
                     "item",

@@ -344,6 +344,8 @@ pub fn derived_writer_names() -> Vec<String> {
 
 impl clio_store::TripleAssertion for CountingStore {}
 
+impl clio_store::ItemTaskStore for CountingStore {}
+
 impl clio_store::MemTreeErasureStore for CountingStore {
     fn memtree_erasures(
         &self,

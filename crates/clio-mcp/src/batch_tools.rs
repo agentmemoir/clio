@@ -28,8 +28,9 @@
 //! Keep this module focused on the atomic batch engine.
 
 use crate::batch_preflight::preflight;
+use crate::leaf_attach::attach_leaf;
 use crate::runtime::McpState;
-use crate::write_tools::{attach_leaf, opt_bool, req_str, tool_result};
+use crate::write_tools::{opt_bool, req_str, strict_opt_str, tool_result};
 use clio_store::{BatchWrite, MAX_BATCH_OPS};
 use clio_types::{AmError, ErrorCode, MemoryItem};
 use serde_json::{Map, Value};
@@ -89,6 +90,7 @@ fn run_batch(
         ));
     }
     let dry_run = opt_bool(args, "dry_run", false)?;
+    strict_opt_str(args, "task_id")?;
     // The catalogue this dispatch is bounded by decides which op tools may run:
     // an advertised view hides what it does not list, while the command line's
     // dispatch serves the whole bound catalogue. It is one scope for the whole
@@ -123,11 +125,11 @@ fn run_batch(
         let raw_params = op.get("params").unwrap_or(&empty);
         let in_batch_ids: Vec<String> = resolved.iter().flatten().cloned().collect();
         let params = substitute_refs(raw_params, &resolved)?;
-        // The command-level `bank`/`actor` are defaults for every operation; an
-        // operation that names its own keeps it. Without this the tool scored
+        // The command-level `bank`/`actor`, and `task_id` for the operations that
+        // take one, are defaults; an operation that names its own keeps it. Without this the tool scored
         // each operation against the session defaults and stored the record in
         // the wrong bank under the wrong actor.
-        let params = with_command_context(args, &params);
+        let params = with_command_context(args, tool, &params);
         // The same argument contract as a direct call. An undeclared or blank
         // argument aborts the batch, instead of being dropped and written without it.
         crate::arg_contract::check(tool, &params).map_err(|e| {
@@ -216,18 +218,20 @@ fn staged_bank(staged: &Staged) -> Option<&str> {
         .map(|item| item.bank_id.as_str())
 }
 
-/// Apply the batch call's `bank`/`actor` to one operation as defaults.
+/// Apply the batch call's `bank`/`actor`, and its `task_id` for a `store` or
+/// `canonical_put`, to one operation as defaults.
 ///
-/// An operation that names its own `bank` or `actor` keeps it; one that omits
-/// either inherits the command-level value, which is what the CLI advertises.
+/// An operation that names its own value keeps it; one that omits it inherits
+/// the command-level value, which is what the CLI advertises.
 /// A JSON `null` reads as omitted, matching every other argument reader in this
 /// crate, so it inherits the command-level value instead of silently resolving
 /// to the session default. Other arguments are untouched.
-fn with_command_context(batch_args: &Value, params: &Value) -> Value {
+fn with_command_context(batch_args: &Value, tool: &str, params: &Value) -> Value {
     let Value::Object(mut fields) = params.clone() else {
         return params.clone();
     };
-    for key in ["bank", "actor"] {
+    let task_id = matches!(tool, "store" | "canonical_put").then_some("task_id");
+    for key in ["bank", "actor"].into_iter().chain(task_id) {
         let named = fields.get(key).is_some_and(|value| !value.is_null());
         if !named && let Some(value) = batch_args.get(key).filter(|value| !value.is_null()) {
             fields.insert(key.to_owned(), value.clone());
@@ -240,7 +244,7 @@ fn with_command_context(batch_args: &Value, params: &Value) -> Value {
 #[allow(clippy::match_same_arms)]
 fn collect_carriers(tool: &str, writes: &[BatchWrite], out: &mut Vec<MemoryItem>) {
     for write in writes {
-        match (tool, write) {
+        match (tool, write.inner()) {
             ("store", BatchWrite::CreateItem { item, .. })
             | ("canonical_put", BatchWrite::CanonicalPut { item, .. }) => {
                 out.push(item.clone());

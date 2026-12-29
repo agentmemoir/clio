@@ -30,7 +30,7 @@ use crate::batch_tools::Staged;
 use crate::runtime::{BatchSignals, McpState, StderrSinks};
 use crate::write_tools::{
     admission_policy, build_candidate, build_item, opt_context, opt_num, opt_str, recorded_source,
-    req_str,
+    req_str, strict_opt_str,
 };
 use clio_admission::gated::SignalSource;
 use clio_store::{AssocEdgeRecord, AssocKind, BatchWrite};
@@ -131,11 +131,12 @@ fn store_preflight(
     let item = build_item(state, ctx, params, item_id)?;
     let (item, score) = score_item(state, ctx, ts, item, params, candidate, source)?;
     let id = item.id.clone();
+    let create = BatchWrite::CreateItem {
+        item,
+        actor: actor_of(ctx),
+    };
     Ok(Staged {
-        writes: vec![BatchWrite::CreateItem {
-            item,
-            actor: actor_of(ctx),
-        }],
+        writes: vec![create.in_task(strict_opt_str(params, "task_id")?)],
         id: Some(id),
         admission_score: Some(score),
     })
@@ -193,12 +194,13 @@ fn canonical_preflight(
     // The prior slot row is resolved at commit time inside the batch
     // transaction (`BatchWrite::CanonicalPut`), so two puts on one key in one
     // batch still leave exactly one active revision.
+    let put = BatchWrite::CanonicalPut {
+        item: item.clone(),
+        key: key.to_owned(),
+        actor: actor_of(ctx),
+    };
     Ok(Staged {
-        writes: vec![BatchWrite::CanonicalPut {
-            item: item.clone(),
-            key: key.to_owned(),
-            actor: actor_of(ctx),
-        }],
+        writes: vec![put.in_task(strict_opt_str(params, "task_id")?)],
         id: Some(item.id),
         admission_score: Some(score),
     })

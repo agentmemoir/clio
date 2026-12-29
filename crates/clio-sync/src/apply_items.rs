@@ -127,7 +127,16 @@ pub(crate) fn apply_item_upsert(
             Ok(()) => {}
         }
     } else {
-        engine.store.create_memory_item(&item, "sync-apply")?;
+        // The task id is given at creation; an update leaves the stored one.
+        let task_id = v.get("task_id").and_then(serde_json::Value::as_str);
+        match task_id.filter(|id| !id.trim().is_empty()) {
+            Some(task_id) => {
+                engine
+                    .store
+                    .create_memory_item_in_task(&item, "sync-apply", task_id)?;
+            }
+            None => engine.store.create_memory_item(&item, "sync-apply")?,
+        }
     }
     Ok(ApplyOutcome::Applied)
 }
@@ -234,3 +243,7 @@ mod apply_items_purged_tests;
 #[cfg(test)]
 #[path = "apply_items_tests.rs"]
 mod apply_items_tests;
+
+#[cfg(test)]
+#[path = "apply_items_task_tests.rs"]
+mod apply_items_task_tests;

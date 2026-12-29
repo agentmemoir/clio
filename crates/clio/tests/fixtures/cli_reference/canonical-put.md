@@ -6,7 +6,7 @@ gated single-slot upsert with bi-temporal supersession
 ## Usage
 
 ```
-clio canonical put KEY VALUE --category C --epistemic-kind K [--source-type T] [--confidence N] [--source-text TEXT] [--evidence-ref E] [--context C] [--dry-run] [--bank BANK] [--output json|text]
+clio canonical put KEY VALUE --category C --epistemic-kind K [--source-type T] [--confidence N] [--source-text TEXT] [--evidence-ref E] [--context C] [--task-id ID] [--dry-run] [--bank BANK] [--output json|text]
 ```
 
 ## Description
@@ -31,6 +31,7 @@ clio canonical put KEY VALUE --category C --epistemic-kind K [--source-type T] [
 | `--source-text TEXT` | text |  | `canonical_put_call` sets the `source_text`. At most 65536 UTF-8 bytes; a longer value is refused. |
 | `--evidence-ref E` | text |  | Sets the entry's `evidence_ref`. |
 | `--context C` | text |  | `context_arg` bounds the context to 4096 bytes. |
+| `--task-id ID` | text |  | Records the written memory under this task; the write tool takes it as `task_id`. |
 | `--dry-run` |  |  | Previews with no durable change. |
 | `--bank BANK` | text |  | Scopes the command to one bank; `cli_read_args::base_args` passes it to the tool and the write scope defaults to `default`. |
 | `--output json\|text` | enum: json, text |  | Selects the output mode that `cli_output::resolve_output` returns; the terminal decides it when absent. |

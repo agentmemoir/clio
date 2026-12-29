@@ -396,6 +396,8 @@ fn the_hub_wave_count_is_per_bank_and_nonzero_while_running() {
 
 impl clio_store::TripleAssertion for WaveStore {}
 
+impl clio_store::ItemTaskStore for WaveStore {}
+
 impl clio_store::MemTreeErasureStore for WaveStore {
     fn memtree_erasures(
         &self,

@@ -10,7 +10,6 @@
 //! ## Owns
 //! - Tool-name routing for the write set
 //! - JSON argument decoding into in-process arg structs (bank/actor precedence)
-//! - Store-path leaf attach + publish hand-off
 //!
 //! ## Does not own
 //! - Gate or admission math (lives in the in-process tools)
@@ -33,8 +32,6 @@ use clio_types::{
     AmError, EpisodicType, EpistemicKind, ErrorCode, ItemKind, MemoryItem, SemanticCategory,
     ToolResult,
 };
-use clio_write::MaintenanceSignal;
-use clio_write::memtree::AttachLeaf;
 use jiff::civil::Date;
 use serde_json::{Map, Value};
 
@@ -358,40 +355,6 @@ pub(crate) fn build_candidate(args: &Value) -> Result<Candidate, AmError> {
          (category: task_spec, schema, tool_config, output_constraint or persona; \
          episodic_type: triple, gist, task, failure or temporal)",
     ))
-}
-
-/// Attach the admitted leaf (queryable before ancestor refresh) and
-/// publish it for immediate reads.
-#[inline(never)]
-pub(crate) fn attach_leaf(
-    state: &McpState,
-    item: &MemoryItem,
-) -> Result<MaintenanceSignal, AmError> {
-    let bank = item.bank_id.clone();
-    let attach = AttachLeaf {
-        item_id: item.id.clone(),
-        bank_id: bank.clone(),
-        interval_start: item.created_at.clone(),
-        interval_end: item
-            .valid_until
-            .clone()
-            .unwrap_or_else(|| item.created_at.clone()),
-        gist: item.gist.clone(),
-        task_id: None,
-    };
-    {
-        let mut forest = state
-            .forest
-            .lock()
-            .map_err(|_| AmError::new(ErrorCode::Internal, "memtree forest poisoned"))?;
-        let tree = forest.tree_mut(&bank);
-        // A tree load can have given the stored item its leaf already.
-        if tree.leaf_node_id_for_item(&item.id).is_none() {
-            tree.attach_leaf(attach)?;
-        }
-    }
-    state.leaves.publish(item.clone());
-    Ok(MaintenanceSignal::leaf_attached(item.id.clone(), bank))
 }
 
 /// Render a `TripleEndOutcome` as plain JSON.

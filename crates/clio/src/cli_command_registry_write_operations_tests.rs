@@ -130,12 +130,12 @@ fn batch_renders_the_stdin_alternate_and_the_parser_sets() {
     let spec = record("batch");
     assert_eq!(
         spec.full_usage(),
-        "usage: clio batch --file ops.json [--dry-run] [--bank BANK] [--actor ACTOR] [--output json|text]\n       or: clio batch --file - (reads operations JSON from stdin)",
+        "usage: clio batch --file ops.json [--dry-run] [--bank BANK] [--actor ACTOR] [--task-id ID] [--output json|text]\n       or: clio batch --file - (reads operations JSON from stdin)",
         "batch full usage"
     );
     assert_eq!(
         spec.usage_line(),
-        "clio batch --file ops.json [--dry-run] [--bank BANK] [--actor ACTOR] [--output json|text]",
+        "clio batch --file ops.json [--dry-run] [--bank BANK] [--actor ACTOR] [--task-id ID] [--output json|text]",
         "batch usage line"
     );
     assert_eq!(
@@ -144,7 +144,7 @@ fn batch_renders_the_stdin_alternate_and_the_parser_sets() {
     );
     assert_eq!(
         spec.parser_spec().value_flags(),
-        ["db", "backend", "bank", "actor", "output", "file"]
+        ["db", "backend", "bank", "actor", "output", "file", "task-id"]
     );
     assert_eq!(
         spec.parser_spec().bool_flags(),
