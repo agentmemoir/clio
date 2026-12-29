@@ -1,1 +1,1 @@
-A sync push, a persona or belief read, an export and a new persona version now fail when the key store cannot be read, instead of going on without the stored context.
+A sync push, a persona or belief read, an export, a new persona version and a MemTree node read now fail when the key store cannot be read, including when the Clio encryption key file is refused (a link, not owner-only, or owned by someone else), instead of going on without the stored text.

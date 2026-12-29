@@ -60,19 +60,8 @@ pub(crate) fn seal_gist(
 /// (`bank_key_rekey`). A gist sealed under any other slot does not open.
 ///
 /// `None` covers three states: no gist, an empty column, or an unreadable body
-/// (for example a crypto-shredded bank). MemTree reads must keep working after
-/// erasure, so decryption failures are not errors here.
-pub(crate) fn open_gist(
-    kms: &dyn DekProvider,
-    bank_id: &str,
-    node_id: &str,
-    stored: Option<&str>,
-) -> Option<String> {
-    try_open_gist(kms, bank_id, node_id, stored).ok().flatten()
-}
-
-/// [`open_gist`] for a caller that stores what it read, and so must not take a
-/// key store it cannot read for a node without a gist.
+/// (for example a crypto-shredded bank), so MemTree reads keep working after
+/// erasure.
 ///
 /// # Errors
 /// The key store cannot be read.
