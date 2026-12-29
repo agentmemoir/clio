@@ -28,7 +28,7 @@ use super::{ApplyEngine, ApplyOutcome, dead_letter, lww_loser, malformed_payload
 use crate::apply::apply_freshness::writer_stamp_epoch;
 use crate::protocol::{SyncContent, SyncMutation};
 use clio_store::AssocEdgeRecord;
-use clio_types::{AmError, ErrorCode, TimeAxis, TripleQuery};
+use clio_types::{AmError, ErrorCode, PeerClose, TimeAxis, TripleQuery};
 
 pub(super) fn apply_assoc(
     engine: &ApplyEngine<'_>,
@@ -135,8 +135,8 @@ pub(super) fn apply_triple_invalidate(
             &AmError::new(ErrorCode::ErasedSubject, "the triple's subject is erased"),
         );
     }
-    // The close names the fact, not one edge. An edge that began after it is a later
-    // period of the same fact and stays open.
+    // The close ends the fact, whichever edge the peer named. An edge that began
+    // after it is a later period of the same fact and stays open.
     let fact = TripleQuery {
         bank_id: m.bank.clone(),
         subject: Some(subject.to_owned()),
@@ -145,7 +145,12 @@ pub(super) fn apply_triple_invalidate(
         as_of: None,
         time_axis: TimeAxis::default(),
     };
-    let ended = engine.sync.triple_end_peer(&fact, &m.transaction_time)?;
+    let ended = engine.sync.triple_end_peer(&PeerClose {
+        fact: &fact,
+        edge: &m.entity_id,
+        at: &m.transaction_time,
+        stated: v.get("closed_at").and_then(serde_json::Value::as_str),
+    })?;
     if ended.closed_ids.is_empty() && !ended.already_ended {
         return Ok(ApplyOutcome::Duplicate);
     }

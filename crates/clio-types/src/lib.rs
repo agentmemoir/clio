@@ -90,7 +90,7 @@ pub use subject::{
 };
 pub use tokens::estimate_tokens;
 pub use triple::{
-    TimeAxis, TripleAddOutcome, TripleEndOutcome, TripleQuery, TripleRecord, UpdateRule,
+    PeerClose, TimeAxis, TripleAddOutcome, TripleEndOutcome, TripleQuery, TripleRecord, UpdateRule,
     ensure_discrete_update_rule, interval_contains,
 };
 

@@ -26,8 +26,17 @@ use crate::sqlite::SqliteStore;
 use crate::sqlite_triple_invalidate::invalidate_item_tx;
 use crate::subject_slot::begin_subject_write;
 use crate::triple_map::{filter_triples, map_triple_row, query_where_clause};
-use clio_types::{AmError, ErrorCode, TripleEndOutcome, TripleQuery, TripleRecord};
+use clio_types::{AmError, ErrorCode, PeerClose, TripleEndOutcome, TripleQuery, TripleRecord};
 use rusqlite::{OptionalExtension, params, params_from_iter};
+
+/// The open edges of a fact, and for a peer's close those that may show it is
+/// held.
+const END_CANDIDATES: &str =
+    "SELECT id, object_ciphertext, tx_from, valid_from, valid_until, tx_until
+     FROM triples
+     WHERE bank_id = ?1 AND subject = ?2 AND predicate = ?3
+       AND (tx_until IS NULL OR id = ?4
+            OR tx_until IN (?5, ?6) OR valid_until IN (?5, ?6))";
 
 impl SqliteStore {
     pub(crate) fn get_triple_impl(
@@ -247,10 +256,9 @@ impl SqliteStore {
         })
     }
 
-    /// End the open edges of a fact. `skip_later` leaves out a row of a later period
-    /// ([`began_after_close`]); without it such a row refuses the call. It also
-    /// marks a peer's close: where an edge of the fact already ended at `tx_until`,
-    /// the close is held here, so it changes nothing when it comes back.
+    /// End the open edges of a fact. A `peer` close leaves out a row of a later
+    /// period ([`began_after_close`]), which refuses a local call, and changes
+    /// nothing where it is already held ([`PeerClose::is_held_by`]).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn triple_end_impl(
         &self,
@@ -260,7 +268,7 @@ impl SqliteStore {
         object: Option<&str>,
         valid_until: &str,
         tx_until: &str,
-        skip_later: bool,
+        peer: Option<&PeerClose<'_>>,
     ) -> Result<TripleEndOutcome, AmError> {
         if bank_id.is_empty() || subject.is_empty() || predicate.is_empty() {
             return Err(AmError::new(
@@ -277,27 +285,24 @@ impl SqliteStore {
         let ts = now_iso();
         self.with_conn(|conn| {
             let tx = begin_subject_write(conn, "triple_end begin")?;
-            let held_at = skip_later.then_some(tx_until);
-            let mut stmt = tx
-                .prepare(
-                    "SELECT id, object_ciphertext, tx_from, valid_from, valid_until, tx_until
-                     FROM triples
-                     WHERE bank_id = ?1 AND subject = ?2 AND predicate = ?3
-                       AND (tx_until IS NULL OR tx_until = ?4)
-                     ORDER BY tx_until IS NULL",
-                )
-                .am("triple_end select")?;
+            let (edge, at, stated) = peer.map_or((None, None, None), |close| {
+                (Some(close.edge), Some(close.at), close.stated)
+            });
+            let mut stmt = tx.prepare(END_CANDIDATES).am("triple_end select")?;
             let rows = stmt
-                .query_map(params![bank_id, subject, predicate, held_at], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, Option<String>>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, Option<String>>(4)?,
-                        r.get::<_, Option<String>>(5)?,
-                    ))
-                })
+                .query_map(
+                    params![bank_id, subject, predicate, edge, at, stated],
+                    |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, Option<String>>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, Option<String>>(4)?,
+                            r.get::<_, Option<String>>(5)?,
+                        ))
+                    },
+                )
                 .am("triple_end query")?;
             let mut closed = Vec::new();
             for row in rows {
@@ -315,12 +320,20 @@ impl SqliteStore {
                 {
                     continue;
                 }
-                // Held rows come first, so nothing is collected yet.
-                if ended_at.is_some() {
+                if peer.is_some_and(|close| {
+                    close.is_held_by(&id, open_until.as_deref(), ended_at.as_deref())
+                }) {
+                    closed.clear();
                     break;
                 }
-                if skip_later
-                    && began_after_close(&valid_from, open_until.as_deref(), &tx_from, valid_until)
+                if ended_at.is_some()
+                    || peer.is_some()
+                        && began_after_close(
+                            &valid_from,
+                            open_until.as_deref(),
+                            &tx_from,
+                            valid_until,
+                        )
                 {
                     continue;
                 }

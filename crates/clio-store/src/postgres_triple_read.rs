@@ -24,7 +24,7 @@ use crate::migrate::{
 };
 use crate::postgres::PostgresStore;
 use crate::triple_map::{filter_triples, map_triple_row, query_where_clause};
-use clio_types::{AmError, ErrorCode, TripleEndOutcome, TripleQuery, TripleRecord};
+use clio_types::{AmError, ErrorCode, PeerClose, TripleEndOutcome, TripleQuery, TripleRecord};
 use postgres::types::ToSql;
 
 impl PostgresStore {
@@ -185,10 +185,9 @@ impl PostgresStore {
         })
     }
 
-    /// End the open edges of a fact. `skip_later` leaves out a row of a later period
-    /// ([`began_after_close`]); without it such a row refuses the call. It also
-    /// marks a peer's close: where an edge of the fact already ended at `tx_until`,
-    /// the close is held here, so it changes nothing when it comes back.
+    /// End the open edges of a fact. A `peer` close leaves out a row of a later
+    /// period ([`began_after_close`]), which refuses a local call, and changes
+    /// nothing where it is already held ([`PeerClose::is_held_by`]).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn triple_end_impl(
         &self,
@@ -198,7 +197,7 @@ impl PostgresStore {
         object: Option<&str>,
         valid_until: &str,
         tx_until: &str,
-        skip_later: bool,
+        peer: Option<&PeerClose<'_>>,
     ) -> Result<TripleEndOutcome, AmError> {
         if bank_id.is_empty() || subject.is_empty() || predicate.is_empty() {
             return Err(AmError::new(
@@ -213,7 +212,10 @@ impl PostgresStore {
             ));
         }
         let ts = now_iso();
-        let held_at = skip_later.then_some(tx_until);
+        // The open edges, and for a peer's close those that may show it is held.
+        let (edge, at, stated) = peer.map_or((None, None, None), |close| {
+            (Some(close.edge), Some(close.at), close.stated)
+        });
         self.with_client(|client| {
             let mut tx = client.transaction().am("triple_end begin")?;
             let rows = tx
@@ -221,10 +223,10 @@ impl PostgresStore {
                     "SELECT id, object_ciphertext, tx_from, valid_from, valid_until, tx_until
                      FROM triples
                      WHERE bank_id = $1 AND subject = $2 AND predicate = $3
-                       AND (tx_until IS NULL OR tx_until = $4)
-                     ORDER BY tx_until IS NULL
+                       AND (tx_until IS NULL OR id = $4
+                            OR tx_until IN ($5, $6) OR valid_until IN ($5, $6))
                      FOR UPDATE",
-                    &[&bank_id, &subject, &predicate, &held_at],
+                    &[&bank_id, &subject, &predicate, &edge, &at, &stated],
                 )
                 .am("triple_end query")?;
             let mut closed = Vec::new();
@@ -244,13 +246,15 @@ impl PostgresStore {
                 {
                     continue;
                 }
-                // Held rows come first, so nothing is collected yet.
-                if r.get::<_, Option<String>>(5).is_some() {
+                let stored: Option<String> = r.get(4);
+                let ended: Option<String> = r.get(5);
+                if peer.is_some_and(|c| c.is_held_by(&id, stored.as_deref(), ended.as_deref())) {
+                    closed.clear();
                     break;
                 }
-                let stored: Option<String> = r.get(4);
-                if skip_later
-                    && began_after_close(r.get(3), stored.as_deref(), &tx_from, valid_until)
+                if ended.is_some()
+                    || peer.is_some()
+                        && began_after_close(r.get(3), stored.as_deref(), &tx_from, valid_until)
                 {
                     continue;
                 }
