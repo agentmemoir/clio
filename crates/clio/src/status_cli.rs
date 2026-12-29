@@ -146,7 +146,7 @@ fn build(raw: &[String], deps: &dyn StatusDeps) -> Result<(StatusReport, Output)
     };
     let database = DatabaseView {
         backend: resolved.backend.clone(),
-        url: redact_credentials(&resolved.url),
+        url: clio_config::address_display::shown_database_address(&resolved.url),
         encryption: connection_text::database_encryption_locality(&resolved.url),
         key_location,
         key_error,

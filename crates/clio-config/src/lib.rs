@@ -35,6 +35,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod address_display;
 pub mod admission_knobs;
 pub mod auth_tokens;
 pub mod auth_tokens_lock;

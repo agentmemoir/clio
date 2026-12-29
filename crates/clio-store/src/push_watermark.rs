@@ -9,7 +9,7 @@
 //! ## Owns
 //! - Encoding and decoding the token (body + checksum)
 //! - The same token without the entity id its body names
-//! - The token a cursor keeps in a store that records an erasure
+//! - The token a cursor keeps in a store that records an erasure, and its write
 //!
 //! ## Does not own
 //! - The body's `(stamp, entity_id)` split (`sync_store_rows`)
@@ -128,7 +128,7 @@ fn named_row(bank: &str, label: &str, token: &str) -> Option<NamedRow> {
 ///
 /// # Errors
 /// Storage failures.
-pub(crate) fn kept_token_sqlite(
+fn kept_token_sqlite(
     tx: &rusqlite::Transaction<'_>,
     bank: &str,
     label: &str,
@@ -149,7 +149,7 @@ pub(crate) fn kept_token_sqlite(
 ///
 /// # Errors
 /// Storage failures.
-pub(crate) fn kept_token_postgres(
+fn kept_token_postgres(
     tx: &mut postgres::Transaction<'_>,
     bank: &str,
     label: &str,
@@ -165,6 +165,51 @@ pub(crate) fn kept_token_postgres(
         }
     }
     Ok(token.to_owned())
+}
+
+/// Store the cursor `peer_label` inside the transaction of its caller.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn cursor_put_sqlite(
+    tx: &rusqlite::Transaction<'_>,
+    bank_id: &str,
+    peer_label: &str,
+    token: &str,
+) -> Result<(), AmError> {
+    let token = kept_token_sqlite(tx, bank_id, peer_label, token)?;
+    tx.execute(
+        "INSERT INTO sync_cursors (bank_id, peer_id, cursor_token, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, ?4, ?4) \
+         ON CONFLICT (bank_id, peer_id) DO UPDATE SET \
+         cursor_token = excluded.cursor_token, updated_at = excluded.updated_at",
+        rusqlite::params![bank_id, peer_label, token, crate::migrate::now_iso8601()],
+    )
+    .am("sync cursor set")?;
+    Ok(())
+}
+
+/// The Postgres twin of [`cursor_put_sqlite`].
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn cursor_put_postgres(
+    tx: &mut postgres::Transaction<'_>,
+    bank_id: &str,
+    peer_label: &str,
+    token: &str,
+) -> Result<(), AmError> {
+    let now = crate::migrate::now_iso8601();
+    let token = kept_token_postgres(tx, bank_id, peer_label, token)?;
+    tx.execute(
+        "INSERT INTO sync_cursors (bank_id, peer_id, cursor_token, created_at, \
+         updated_at) VALUES ($1, $2, $3, $4, $4) \
+         ON CONFLICT (bank_id, peer_id) DO UPDATE SET \
+         cursor_token = excluded.cursor_token, updated_at = excluded.updated_at",
+        &[&bank_id, &peer_label, &token, &now],
+    )
+    .am("sync cursor set")?;
+    Ok(())
 }
 
 #[cfg(test)]

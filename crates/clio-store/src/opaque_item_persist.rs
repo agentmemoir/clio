@@ -96,7 +96,7 @@ pub(crate) fn put_opaque_item_sqlite_tx(
         )
         .am("opaque item upsert")?;
     crate::item_persist::check_item_upsert_applied(rows as u64, &item.id)?;
-    Ok(())
+    crate::send_queue_sqlite::queue_if_passed(tx, &item.bank_id, "item", &item.id, "")
 }
 
 /// Upsert one opaque item row on Postgres, preserving metadata and raw ciphertext.
@@ -163,7 +163,7 @@ pub(crate) fn put_opaque_item_postgres_tx(
         )
         .am("opaque item upsert")?;
     crate::item_persist::check_item_upsert_applied(rows, &item.id)?;
-    Ok(())
+    crate::send_queue_postgres::queue_if_passed(tx, &item.bank_id, "item", &item.id, "")
 }
 
 #[cfg(test)]

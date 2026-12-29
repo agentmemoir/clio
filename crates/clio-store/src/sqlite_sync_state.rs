@@ -159,18 +159,9 @@ pub(crate) fn cursor_set_sqlite(
     peer_label: &str,
     token: &str,
 ) -> Result<(), AmError> {
-    let now = now_iso8601();
     store.with_conn(|conn| {
         let tx = crate::subject_slot::begin_subject_write(conn, "sync cursor begin")?;
-        let token = crate::push_watermark::kept_token_sqlite(&tx, bank_id, peer_label, token)?;
-        tx.execute(
-            "INSERT INTO sync_cursors (bank_id, peer_id, cursor_token, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?4) \
-             ON CONFLICT (bank_id, peer_id) DO UPDATE SET \
-             cursor_token = excluded.cursor_token, updated_at = excluded.updated_at",
-            params![bank_id, peer_label, token, now],
-        )
-        .am("sync cursor set")?;
+        crate::push_watermark::cursor_put_sqlite(&tx, bank_id, peer_label, token)?;
         tx.commit().am("sync cursor commit")
     })
 }

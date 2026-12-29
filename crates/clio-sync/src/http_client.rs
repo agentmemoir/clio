@@ -49,6 +49,17 @@ pub(crate) fn post_json<T: serde::de::DeserializeOwned>(
     body: &serde_json::Value,
 ) -> Result<T, AmError> {
     let (status, value) = post_json_status(remote, tls_ca, path, token, body)?;
+    accepted_answer(status, value)
+}
+
+/// Decode a peer's answer, or repeat its refusal when the status is not 200.
+///
+/// # Errors
+/// A non-200 status, or a body of another shape.
+pub(crate) fn accepted_answer<T: serde::de::DeserializeOwned>(
+    status: u16,
+    value: serde_json::Value,
+) -> Result<T, AmError> {
     if status != 200 {
         return Err(AmError::new(
             ErrorCode::Forbidden,

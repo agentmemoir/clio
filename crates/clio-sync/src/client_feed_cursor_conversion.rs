@@ -5,8 +5,7 @@
 //!
 //! This module is responsible for the per-kind push watermark cursors: their
 //! durable cursor keys, the read path that falls back to the one-shot
-//! conversion of the retired shared cursor, the guarded conversion write, and
-//! the durable write after a successful push ack.
+//! conversion of the retired shared cursor, and the guarded conversion write.
 //!
 //! ## Owns
 //! - The per-kind cursor keys (`push_wm:<kind>`) and the retired shared
@@ -15,14 +14,12 @@
 //!   cursor once, else the canonical empty-watermark sentinel
 //! - The guarded conversion write (`kind_watermark_convert_write`) that never
 //!   resets a concurrently advanced cursor
-//! - `kind_watermark_set`, the durable write of one kind's compound body
 //! - The page-complete position of one item row: the greatest store stamp it
 //!   was selected by, ordered by the instant it names (`fold_item_position`)
-//! - `KindBatch`, the per-kind record of the position to advance to and of the
-//!   reasons to hold (`skipped`, `has_rejection`), and `record_kind_batch`
 //!
 //! ## Does not own
-//! - The push run that decides when each cursor advances (`client_feed`)
+//! - The push run that decides when each cursor advances (`client_feed`), and the
+//!   write of that advance (`clio-store` `SendQueueStore`)
 //! - Watermark token encoding/decoding and the canonical body forms
 //!   (`protocol`)
 //! - The cursor storage itself (`clio-store` `SyncStore`)
@@ -37,7 +34,6 @@
 
 use crate::apply::apply_freshness::writer_stamp_order;
 use crate::client::SyncClientConfig;
-use crate::protocol::SyncMutation;
 use crate::protocol::{canonical_watermark_body, decode_watermark, encode_watermark};
 use clio_store::SyncFeedRow;
 use clio_types::{AmError, MemoryItem};
@@ -144,48 +140,6 @@ pub(crate) fn fold_item_position(
     }
 }
 
-/// One feed kind's packaging result for a push: the compound `(stamp, entity)`
-/// the kind advances to on ack, in the store's own stamp text, and the
-/// half-open `mutations` range this kind contributed.
-pub(crate) struct KindBatch {
-    pub(crate) kind: &'static str,
-    pub(crate) last: Option<(String, String)>,
-    pub(crate) skipped: bool,
-    pub(crate) base: usize,
-    pub(crate) end: usize,
-}
-
-impl KindBatch {
-    /// True when the server rejected one of this kind's own mutations, so its
-    /// watermark must hold: advancing would skip a row the peer never stored.
-    pub(crate) fn has_rejection(&self, mutations: &[SyncMutation], rejected: &[String]) -> bool {
-        mutations[self.base..self.end]
-            .iter()
-            .any(|m| rejected.contains(&m.sync_mutation_id))
-    }
-}
-
-/// Record one packaged feed page's bookkeeping (last row position, skipped
-/// rows) for the post-ack advance.
-pub(crate) fn record_kind_batch(
-    kind: &'static str,
-    rows: &[SyncFeedRow],
-    base: usize,
-    mutations: &[SyncMutation],
-    skipped: bool,
-    batches: &mut Vec<KindBatch>,
-) {
-    batches.push(KindBatch {
-        kind,
-        last: rows
-            .last()
-            .map(|r| (r.transaction_time.clone(), r.entity_id.clone())),
-        skipped,
-        base,
-        end: mutations.len(),
-    });
-}
-
 /// The eight push feed kinds in their stable packaging order.
 pub(crate) const PUSH_KINDS: [&str; 8] = [
     "item",
@@ -198,8 +152,8 @@ pub(crate) const PUSH_KINDS: [&str; 8] = [
     "failure",
 ];
 
-/// Persist one kind's compound watermark body after a successful push ack.
-pub(crate) fn kind_watermark_set(
+/// Persist one kind's converted watermark body.
+fn kind_watermark_set(
     cfg: &SyncClientConfig,
     bank: &str,
     kind: &str,

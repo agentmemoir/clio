@@ -1,0 +1,1 @@
+`clio status`, `clio help`, setup previews and address refusals now mask the `password` option of a database address, and show `***` for an address they cannot read for certain, including a `key=value` string with a password. Such a string is no longer opened as a SQLite file (use the Postgres backend), and an address that cannot be read gets a hash in the backup file name.

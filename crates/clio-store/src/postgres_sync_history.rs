@@ -64,6 +64,7 @@ fn tasks_page(
                 "SELECT t.id, t.item_id, t.task_id, t.subject_id, t.version, t.status, \
                  t.definition_cipher, t.steps_cipher, t.evidence_ref, t.admission_score::float8, \
                  t.created_at FROM task_records t WHERE t.bank_id = $1 \
+                 AND ($2 <> '' OR $3 IN ('', t.id)) \
                  AND ($2 = '1970-01-01T00:00:00Z' OR t.created_at > $2 \
                       OR (t.created_at = $2 AND t.id > $3)) \
                  ORDER BY t.created_at, t.id LIMIT $4",
@@ -138,6 +139,7 @@ fn failures_page(
                  f.what_failed_cipher, f.lesson_cipher, f.lesson_tokens, f.evidence_ref, \
                  f.admission_score::float8, f.epistemic_kind, f.created_at \
                  FROM failure_records f WHERE f.bank_id = $1 \
+                 AND ($2 <> '' OR $3 IN ('', f.id)) \
                  AND ($2 = '1970-01-01T00:00:00Z' OR f.created_at > $2 \
                       OR (f.created_at = $2 AND f.id > $3)) \
                  ORDER BY f.created_at, f.id LIMIT $4",

@@ -61,6 +61,7 @@
 #![allow(clippy::module_name_repetitions)]
 
 pub mod apply;
+mod apply_belief_merge;
 mod apply_belief_subject;
 mod apply_history;
 mod apply_records;
@@ -101,6 +102,8 @@ mod apply_fixtures;
 mod bank_marker_fixtures;
 #[cfg(test)]
 mod client_feed_package_fixtures;
+#[cfg(test)]
+mod client_feed_queue_fixtures;
 #[cfg(test)]
 mod client_wire_fixtures;
 #[cfg(test)]

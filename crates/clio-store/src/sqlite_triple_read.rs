@@ -19,7 +19,7 @@
 
 use crate::item_persist::open_context;
 use crate::migrate::{
-    IntoAmError, close_stamp, closed_valid_until, has_readable_end, now_iso,
+    IntoAmError, began_after_close, close_stamp, closed_valid_until, has_readable_end, now_iso,
     refuse_close_before_start,
 };
 use crate::sqlite::SqliteStore;
@@ -247,6 +247,9 @@ impl SqliteStore {
         })
     }
 
+    /// End the open edges of a fact. `skip_later` leaves out a row of a later period
+    /// ([`began_after_close`]); without it such a row refuses the call.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn triple_end_impl(
         &self,
         bank_id: &str,
@@ -255,6 +258,7 @@ impl SqliteStore {
         object: Option<&str>,
         valid_until: &str,
         tx_until: &str,
+        skip_later: bool,
     ) -> Result<TripleEndOutcome, AmError> {
         if bank_id.is_empty() || subject.is_empty() || predicate.is_empty() {
             return Err(AmError::new(
@@ -304,6 +308,11 @@ impl SqliteStore {
                 {
                     continue;
                 }
+                if skip_later
+                    && began_after_close(&valid_from, open_until.as_deref(), &tx_from, valid_until)
+                {
+                    continue;
+                }
                 if !has_readable_end(open_until.as_deref()) {
                     refuse_close_before_start(&id, &valid_from, valid_until)?;
                 }
@@ -327,6 +336,7 @@ impl SqliteStore {
                     params![end, close_stamp(tx_from, tx_until), ts, id, bank_id],
                 )
                 .am("triple_end close")?;
+                crate::send_queue_sqlite::queue_if_passed(&tx, bank_id, "triple", id, "")?;
             }
             tx.commit().am("triple_end commit")?;
             Ok(TripleEndOutcome {

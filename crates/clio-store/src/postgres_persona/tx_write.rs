@@ -355,6 +355,13 @@ pub(crate) fn put_stable_entry_tx_audited(
         &entry.key,
         actor,
         &detail,
+    )?;
+    crate::send_queue_postgres::queue_if_passed(
+        tx,
+        &entry.bank_id,
+        "persona_stable",
+        &entry.key,
+        actor,
     )
 }
 
@@ -399,6 +406,13 @@ pub(crate) fn put_preference_state_tx_audited(
         &pref.key,
         actor,
         &detail,
+    )?;
+    crate::send_queue_postgres::queue_if_passed(
+        tx,
+        &pref.bank_id,
+        "persona_preference",
+        &pref.key,
+        actor,
     )
 }
 

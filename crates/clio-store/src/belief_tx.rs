@@ -140,7 +140,7 @@ pub(crate) fn create_belief_sqlite_tx(
         ],
     )
     .am("belief audit insert")?;
-    Ok(())
+    crate::send_queue_sqlite::queue_if_passed(tx, &belief.bank_id, "belief", &belief.id, actor)
 }
 
 /// Append one confidence entry + `updated_at` sync + audit on SQLite.
@@ -160,15 +160,16 @@ pub(crate) fn append_confidence_sqlite_tx(
     let ts = now_iso();
     let entry_id = unique_entry_id(belief_id, &entry.as_of);
     let audit_id = format!("audit-{belief_id}-{entry_id}");
-    let subject: Option<String> = tx
+    let current: Option<(String, String)> = tx
         .query_row(
-            "SELECT subject_id FROM beliefs WHERE id = ?1 AND bank_id = ?2",
+            "SELECT subject_id, COALESCE(updated_at, created_at) FROM beliefs
+             WHERE id = ?1 AND bank_id = ?2",
             params![belief_id, bank_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .am("belief exists")?;
-    let Some(subject) = subject else {
+    let Some((subject, stamp)) = current else {
         return Err(belief_not_found(belief_id));
     };
     if subject_is_shredded_sqlite(tx, bank_id, &subject)? {
@@ -224,7 +225,12 @@ pub(crate) fn append_confidence_sqlite_tx(
         ],
     )
     .am("belief audit append")?;
-    Ok(())
+    let queue = if entry.as_of > stamp {
+        crate::send_queue_sqlite::queue_if_passed
+    } else {
+        crate::send_queue_sqlite::queue_unmoved
+    };
+    queue(tx, bank_id, "belief", belief_id, actor)
 }
 
 /// Create a belief row + initial trajectory + audit on Postgres.
@@ -299,7 +305,7 @@ pub(crate) fn create_belief_postgres_tx(
         ],
     )
     .am("belief audit insert")?;
-    Ok(())
+    crate::send_queue_postgres::queue_if_passed(tx, &belief.bank_id, "belief", &belief.id, actor)
 }
 
 /// Append one confidence entry + `updated_at` sync + audit on Postgres.
@@ -318,23 +324,29 @@ pub(crate) fn append_confidence_postgres_tx(
     let ts = now_iso();
     let entry_id = unique_entry_id(belief_id, &entry.as_of);
     let audit_id = format!("audit-{belief_id}-{entry_id}");
-    let subject_sql = "SELECT subject_id FROM beliefs WHERE id = $1 AND bank_id = $2";
+    let subject_sql = "SELECT subject_id, COALESCE(updated_at, created_at) FROM beliefs
+         WHERE id = $1 AND bank_id = $2";
     // Read before the subject lock: an erasure that commits during the wait
     // deletes the row, and only this subject then shows that it was erased.
     let named: Option<String> = tx
         .query_opt(subject_sql, &[&belief_id, &bank_id])
         .am("belief subject before its lock")?
         .map(|r| r.get(0));
-    let current: Option<String> =
-        locked_row_tx(tx, "beliefs", bank_id, belief_id, subject_sql)?.map(|r| r.get(0));
-    if let Some(subject) = current.as_deref().or(named.as_deref())
+    let current: Option<(String, String)> =
+        locked_row_tx(tx, "beliefs", bank_id, belief_id, subject_sql)?
+            .map(|r| (r.get(0), r.get(1)));
+    let subject = current
+        .as_ref()
+        .map(|(subject, _)| subject)
+        .or(named.as_ref());
+    if let Some(subject) = subject
         && subject_is_shredded_postgres_tx(tx, bank_id, subject)?
     {
         return Err(crate::item_persist::shredded_subject_err());
     }
-    if current.is_none() {
+    let Some((_, stamp)) = current else {
         return Err(belief_not_found(belief_id));
-    }
+    };
     if let Some(cipher) = context_cipher {
         tx.execute(
             "UPDATE beliefs SET context_cipher = $1 WHERE id = $2 AND bank_id = $3",
@@ -388,7 +400,12 @@ pub(crate) fn append_confidence_postgres_tx(
         ],
     )
     .am("belief audit append")?;
-    Ok(())
+    let queue = if entry.as_of > stamp {
+        crate::send_queue_postgres::queue_if_passed
+    } else {
+        crate::send_queue_postgres::queue_unmoved
+    };
+    queue(tx, bank_id, "belief", belief_id, actor)
 }
 
 pub(crate) fn belief_not_found(belief_id: &str) -> AmError {

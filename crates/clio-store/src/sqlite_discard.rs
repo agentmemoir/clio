@@ -157,6 +157,7 @@ impl SqliteStore {
                 discarded_at,
                 actor,
             )?;
+            crate::send_queue_sqlite::queue_if_passed(&tx, bank_id, "item", item_id, actor)?;
             tx.commit().am("discard commit")?;
             Ok(ItemIdentity {
                 item_id: item_id.to_owned(),

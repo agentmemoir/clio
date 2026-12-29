@@ -371,7 +371,7 @@ pub struct EncryptionSummary {
 }
 
 /// Per-bank sync status row.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct BankSyncStatus {
     /// Bank id.
     pub bank_id: String,
@@ -390,6 +390,19 @@ pub struct BankSyncStatus {
     pub stale_refused: i64,
     /// Sample of recent conflict summaries (ids only).
     pub conflict_sample: Vec<String>,
+    /// The local records the server refused in this push. Each stays queued, and the
+    /// next push sends it again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused_rows: Vec<RefusedRow>,
+}
+
+/// A local record the server refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefusedRow {
+    /// The push feed kind of the record.
+    pub entity_kind: String,
+    /// The local id of the record, or the attribute key of a persona record.
+    pub record_id: String,
 }
 
 /// Map a reject into a stable DLQ reason code.

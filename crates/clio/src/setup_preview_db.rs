@@ -124,11 +124,11 @@ pub(crate) fn block(
         // A SQLite install puts the file in the same field a Postgres address
         // occupies, because the store reads one address for both backends. The
         // driver's parser refuses a path by design — it only speaks Postgres — so
-        // the file is shown as the address it is. A refused Postgres address is
-        // shown with its userinfo redacted, keeping the host and path visible.
+        // the file is shown as the address it is. A refused Postgres address may
+        // not read one way, so it is shown as `***`.
         Err(_) => changes.push(Change {
             path: report::display_name("store.database_url"),
-            value: clio_ops::redact_credentials(&address),
+            value: clio_config::address_display::shown_database_address(&address),
             state,
             note: Some("a file on this machine".to_owned()),
         }),

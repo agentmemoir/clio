@@ -217,6 +217,15 @@ impl SqliteStore {
                 &spec.timestamp,
             )?;
             crate::sqlite_index_queue::enqueue(&tx, &spec.bank_id, &spec.new_item.id)?;
+            for id in [&spec.prior_item_id, &spec.new_item.id] {
+                crate::send_queue_sqlite::queue_if_passed(
+                    &tx,
+                    &spec.bank_id,
+                    "item",
+                    id,
+                    &spec.actor,
+                )?;
+            }
             tx.commit().am("correct commit")?;
             Ok(CorrectionOutcome {
                 prior_item_id: spec.prior_item_id.clone(),
