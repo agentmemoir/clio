@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - `SqliteStore::correct_belief_context` and its Postgres counterpart
+//! - The same write for a context a peer sent
 //!
 //! ## Does not own
 //! - Belief creation/append persistence (`sqlite_belief`, `postgres_belief`)
@@ -16,12 +17,13 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
+use crate::belief_store::{BeliefStore, ContextMerge, context_corrected_at};
 use crate::dek::LocalDevKms;
-use crate::migrate::IntoAmError;
+use crate::migrate::{IntoAmError, now_iso8601};
 use crate::postgres_belief::postgres_belief_context_tests::open_pg;
 use crate::sqlite::SqliteStore;
+use crate::sync_store::SyncStore;
 use crate::test_unique::unique;
 use clio_types::ErrorCode;
 use std::sync::Arc;
@@ -176,4 +178,65 @@ fn postgres_belief_context_correction() {
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidArgument);
     assert_eq!(err.message, format!("belief `{unknown}` not found in bank"));
+}
+
+/// A context held since the creation second gives way to corrections made here in
+/// that same second, each later than the last, and an earlier one from a peer
+/// does not replace them.
+fn corrections_in_one_second<S>(store: &S, correct: impl Fn(&str, &str, &str))
+where
+    S: BeliefStore + SyncStore,
+{
+    let (bank, id) = (unique("belief-second"), unique("belief-second-id"));
+    let mut belief = mk_belief(&id, &bank, &unique("belief-second-subject"));
+    belief.context = Some("first".into());
+    belief.created_at = now_iso8601();
+    BeliefStore::create_belief(store, &belief, "agent").unwrap();
+    let read = || store.get_belief(&bank, &id).unwrap().expect("belief");
+    let time = || context_corrected_at(read().context_as_of.as_deref(), &belief.created_at);
+    assert_eq!(time(), None);
+
+    correct(&bank, &id, "second");
+    let second = time().expect("corrected");
+    correct(&bank, &id, "third");
+    let third = time().expect("corrected");
+    assert!(third > second, "{third} {second}");
+
+    let merge = |context, at| {
+        let merged = store.belief_merge_context(&bank, &id, context, at, "sync-apply");
+        (merged.unwrap(), read().context.unwrap(), time())
+    };
+    let kept = |merge, context: &str, at| (merge, context.to_owned(), Some(at));
+    assert_eq!(
+        merge("zzz", Some(second)),
+        kept(ContextMerge::HeldStays, "third", third)
+    );
+    assert_eq!(
+        merge("third", Some(third + 1_000)),
+        kept(ContextMerge::Agreed, "third", third + 1_000)
+    );
+    assert_eq!(
+        merge("zzz", Some(third + 1_000)),
+        kept(ContextMerge::TieReplaced, "zzz", third + 1_000)
+    );
+}
+
+#[test]
+fn sqlite_context_corrections_in_one_second_keep_their_order() {
+    let store = SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).unwrap();
+    corrections_in_one_second(&store, |bank, id, context| {
+        store
+            .correct_belief_context(bank, id, context, "fix", "agent")
+            .unwrap();
+    });
+}
+
+#[test]
+fn postgres_context_corrections_in_one_second_keep_their_order() {
+    let (_guard, store, _kms) = open_pg();
+    corrections_in_one_second(&store, |bank, id, context| {
+        store
+            .correct_belief_context(bank, id, context, "fix", "agent")
+            .unwrap();
+    });
 }

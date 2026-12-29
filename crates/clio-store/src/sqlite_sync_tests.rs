@@ -104,7 +104,7 @@ fn reads_empty<S: SyncStore>(s: &S, bank: &str, mid: &str) {
     );
     assert!(s.belief_get(bank, "belief-x").expect("belief").is_none());
     assert!(
-        s.belief_correct_context(bank, "belief-x", "ctx", "fixture", "actor")
+        s.belief_merge_context(bank, "belief-x", "ctx", None, "actor")
             .is_err(),
         "a belief that does not exist has no context to correct"
     );

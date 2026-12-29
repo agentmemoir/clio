@@ -336,15 +336,15 @@ impl SyncStore for PostgresStore {
         )
     }
 
-    fn belief_correct_context(
+    fn belief_merge_context(
         &self,
         bank_id: &str,
         belief_id: &str,
-        new_context: &str,
-        reason: &str,
+        context: &str,
+        corrected: Option<i64>,
         actor: &str,
-    ) -> Result<(), AmError> {
-        self.correct_belief_context(bank_id, belief_id, new_context, reason, actor)
+    ) -> Result<crate::ContextMerge, AmError> {
+        self.merge_belief_context(bank_id, belief_id, context, corrected, actor)
     }
 }
 
