@@ -155,7 +155,7 @@ pub(crate) const FEED_KINDS: [(&str, FeedKind); 8] = [
             table: "triples",
             id: "id",
             stamp: "COALESCE(tx_until, valid_until, '')",
-            also: &["tx_until", "valid_until"],
+            also: &[],
             rows: "COALESCE(tx_until, valid_until, '') <> ''",
         },
     ),

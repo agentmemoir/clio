@@ -190,9 +190,7 @@ pub(crate) fn feed_triples_pg(
             .query(
                 "SELECT id, COALESCE(tx_until, valid_until, '') FROM triples \
                  WHERE bank_id = $1 AND COALESCE(tx_until, valid_until, '') <> '' AND ($2 <> '' OR $3 IN ('', id)) \
-                 AND ($2 = '1970-01-01T00:00:00Z' OR COALESCE(tx_until, '') > $2 \
-                      OR COALESCE(valid_until, '') > $2 \
-                      OR COALESCE(tx_until, valid_until, '') > $2 \
+                 AND ($2 = '1970-01-01T00:00:00Z' OR COALESCE(tx_until, valid_until, '') > $2 \
                       OR (COALESCE(tx_until, valid_until, '') = $2 AND id > $3)) \
                  ORDER BY COALESCE(tx_until, valid_until, ''), id LIMIT $4",
                 &[&bank_id, &since_stamp, &since_entity, &limit_i64(limit)],
