@@ -54,7 +54,8 @@ pub(crate) fn settle_text_names(
         let Some(last) = rows.last() else { break };
         after = (last.bank_id.clone(), last.sync_mutation_id.clone());
         for row in rows {
-            if let (Some(content), Some(owner)) = (journal_content(&row, keys, kms), row.copy_owner)
+            if let (Some(content), Some(owner)) =
+                (journal_content(&row, keys, kms)?, row.copy_owner)
             {
                 let copy = (CopyTable::Journal, &*row.bank_id, &*row.sync_mutation_id);
                 settle(sync, copy, &row.bank_id, &content, owner, erasing)?;
@@ -82,7 +83,10 @@ pub(crate) fn settle_text_names(
                     }) {
                         sync.settle_belief_copy(copy.0, copy.1, copy.2, None)?;
                     }
-                    let content = journaled.and_then(|row| journal_content(&row, keys, kms));
+                    let content = match journaled {
+                        Some(row) => journal_content(&row, keys, kms)?,
+                        None => None,
+                    };
                     (row.bank_id.clone(), content)
                 };
             if let (Some(content), Some(owner)) = (content, row.copy_owner) {
@@ -127,4 +131,4 @@ fn settle(
 
 #[cfg(test)]
 #[path = "copy_text_name_tests.rs"]
-mod copy_text_name_tests;
+pub(crate) mod copy_text_name_tests;
