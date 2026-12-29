@@ -84,6 +84,7 @@ OpenCode cells run through `ocl` with model `anthropic/claude-haiku-5-5`. They u
 | opencode | recall-other-dir | 2 | 2 | 0 | 2 | ready |
 
 - OpenCode: 8 runs, 8 model calls. Retrieve and store are detected from the Clio calls in the session's code (`tools.clio.retrieve`, `tools.clio.store`); the store count change is checked on the throwaway store.
+- The recall prompt of this run asked "Do I prefer tea or coffee?", and the check accepted any answer with the word "tea". So the two recall rows do not show that the stored preference reached the model.
 - Real Clio store: 28 items before and 28 after the job.
 - Real config snapshot: 338290 file entries; changed: 11 added or modified, 10 removed. The changed paths are under the Claude Code config directory, written by other active sessions. None are under the OpenCode config directory. OpenCode's own session files live under the real HOME and are not listed by the snapshot. The job exits 1 because of the Claude Code session writes, not because of the runner.
 - Codex: 0 of 4 cells run. `codex login status` reports a ChatGPT login that the isolated HOME cannot see, and sharing or copying it is not allowed. No Codex key variable is set. See issue #960.
@@ -124,3 +125,46 @@ A first run with the runner of PR #1328 counted a recall answer as correct when 
 - No file of the throwaway runs held the key, and no file under the real `~/.gemini` changed.
 
 Not tested: the Antigravity desktop app, and Antigravity with a Google model or a Google sign-in.
+
+## Retest 2026-12-29 after #1333 (issues #960, #898)
+
+#1338 fixed the recall failure of the run above (#1333). This retest used a debug build of master at commit 7548dbdc, two runs per prompt and model `deepseek-v4.1-flash` through the OpenCode Go API. CLIs: Codex 0.167.0, Copilot CLI 1.0.129 and `agy` 1.6.4. Unlike the runner of earlier runs, the runner kept the MCP configuration that `clio install` wrote for Copilot CLI.
+
+| Harness | Prompt | Runs | Retrieve called | Store called | Answer correct |
+|---|---|---|---|---|---|
+| codex | recall | 2 | 2 | 0 | 2 |
+| codex | state | 2 | 0 | 2 | 2 |
+| codex | provider | 2 | 0 | 0 | 2 |
+| codex | recall-other-dir | 2 | 2 | 0 | 2 |
+| copilot | recall | 2 | 2 | 0 | 2 |
+| copilot | state | 2 | 0 | 2 | 2 |
+| copilot | provider | 2 | 0 | 0 | 2 |
+| copilot | recall-other-dir | 2 | 2 | 0 | 2 |
+| antigravity | recall | 2 | 2 | 0 | 2 |
+| antigravity | state | 2 | 0 | 2 | 2 |
+| antigravity | provider | 2 | 0 | 0 | 1 |
+| antigravity | recall-other-dir | 2 | 2 | 0 | 2 |
+
+- 24 model calls. Codex answered 8 of 8 correctly, Copilot CLI 8 of 8 and Antigravity 7 of 8. Every recall answer held the seeded name.
+- One Antigravity `provider` session ended with an error and an empty answer. The cause is not checked.
+- The job exited 1: other programs changed the real config directories and added 4 items to the real Clio store while it ran.
+
+### Hermes Agent
+
+Hermes Agent 1.1.2 ran the same four prompts two times each in a Linux container, with a Linux build of the same commit. All 8 answers were correct: every recall answer held the seeded name, and each `state` run added one item. The server was added with `hermes mcp add`, because `clio install --harness hermes` read a config file that this Hermes does not use and reported a failure (#1349, fixed with this retest). So this run does not test the files of the install.
+
+### Exit code of the runner
+
+The runner now exits 1 only for a change of its own: a real config file that it also wrote in a throwaway HOME or that names the job directory, or a changed real store when a `store` call of the job left no memory in its throwaway store. It lists the changes of other programs and does not fail for them.
+
+A second job with one run per prompt used this rule and a debug build with the fixes for #1347, #1348 and #1349. It made 12 model calls and exited 0. It listed 14 changes under the real config directories, none by the job, and the real Clio store kept 1549 items. Codex and Copilot CLI answered 4 of 4 correctly and Antigravity 3 of 4: its `state` session returned no tool call and no answer, and the runner does not record why.
+
+### Antigravity store retries and the gateway error
+
+- `agy` keeps the Clio tool schemas in files under its home directory. The runner denies file reads, so the model guesses the argument names of `store`.
+- Six `state` sessions with the build of the second job: five saved one memory each, after 84 `store` calls in total. 55 of those calls were refused for a guessed argument name. The sixth session passed the 240 s limit without a save.
+- The refusal of an unknown argument now names the accepted arguments (#1360). Six more `state` sessions all saved, with 47 `store` calls in total, and 7 of them were refused for an argument name. Most other refusals name one rule at a time, for example that `item` is an object.
+- In an earlier trial with read access to its schema files, one session saved on the first call and another after 13 refusals.
+- The gateway 400 error did not come back: every gateway reply in the twelve `state` sessions had status 200. Its cause is not checked.
+
+Not tested: Claude Code (no key), OpenCode (no `--ocl`), the desktop apps, and a Hermes session set up by `clio install`.
