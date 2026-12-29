@@ -19,8 +19,8 @@
 
 use crate::item_persist::open_context;
 use crate::migrate::{
-    IntoAmError, canonical_stamp, close_stamp, closed_valid_until, has_readable_end, now_iso,
-    refuse_close_before_start,
+    IntoAmError, began_after_close, canonical_stamp, close_stamp, closed_valid_until,
+    has_readable_end, now_iso, refuse_close_before_start,
 };
 use crate::postgres::PostgresStore;
 use crate::triple_map::{filter_triples, map_triple_row, query_where_clause};
@@ -185,6 +185,9 @@ impl PostgresStore {
         })
     }
 
+    /// End the open edges of a fact. `skip_later` leaves out a row of a later period
+    /// ([`began_after_close`]); without it such a row refuses the call.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn triple_end_impl(
         &self,
         bank_id: &str,
@@ -193,6 +196,7 @@ impl PostgresStore {
         object: Option<&str>,
         valid_until: &str,
         tx_until: &str,
+        skip_later: bool,
     ) -> Result<TripleEndOutcome, AmError> {
         if bank_id.is_empty() || subject.is_empty() || predicate.is_empty() {
             return Err(AmError::new(
@@ -236,6 +240,11 @@ impl PostgresStore {
                     continue;
                 }
                 let stored: Option<String> = r.get(4);
+                if skip_later
+                    && began_after_close(r.get(3), stored.as_deref(), &tx_from, valid_until)
+                {
+                    continue;
+                }
                 if !has_readable_end(stored.as_deref()) {
                     refuse_close_before_start(&id, r.get(3), valid_until)?;
                 }

@@ -312,6 +312,20 @@ pub(crate) fn has_readable_end(stored: Option<&str>) -> bool {
     stored.and_then(valid_instant).is_some()
 }
 
+/// Whether a peer's triple close at `close` belongs to an earlier period of the
+/// fact than this row: the row began later, and either states no end or was
+/// recorded later too. A row recorded before the close and stated to begin after
+/// it was retracted, so that close still concerns it.
+pub(crate) fn began_after_close(
+    valid_from: &str,
+    stored: Option<&str>,
+    tx_from: &str,
+    close: &str,
+) -> bool {
+    let after = |start| matches!((valid_instant(start), valid_instant(close)), (Some(start), Some(close)) if close < start);
+    after(valid_from) && (!has_readable_end(stored) || after(tx_from))
+}
+
 /// [`stamp_instant`], or [`stamp_millis`] for what a released row may hold
 /// without a zone, read as UTC: a date-time or a bare date.
 fn valid_instant(raw: &str) -> Option<i64> {

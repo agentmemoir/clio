@@ -49,7 +49,7 @@ use crate::protocol::{
     OP_UPSERT, SyncMutation,
 };
 use clio_store::{DeadLetterStatus, DekProvider, ErasureDenial, Store, SyncConflictRow, SyncStore};
-use clio_types::AmError;
+use clio_types::{AmError, ErrorCode};
 
 #[path = "apply_dead_letter.rs"]
 mod apply_dead_letter;
@@ -231,6 +231,41 @@ fn skipped(engine: &ApplyEngine<'_>, m: &SyncMutation) -> Result<bool, AmError> 
     Ok(status == Some(DeadLetterStatus::AckedSkip))
 }
 
+/// Run the effect of one mutation on the store.
+///
+/// # Errors
+/// Storage failures (retryable), or the store's refusal of the payload.
+fn run_effect(
+    engine: &ApplyEngine<'_>,
+    m: &SyncMutation,
+    envelope_json: &str,
+) -> Result<ApplyOutcome, AmError> {
+    match (m.entity_kind.as_str(), m.op.as_str()) {
+        (ENTITY_KIND_ITEM, OP_UPSERT) => apply_item_upsert(engine, m, envelope_json),
+        (ENTITY_KIND_ITEM, OP_INVALIDATE) => apply_item_invalidate(engine, m, envelope_json),
+        (ENTITY_KIND_ITEM, OP_DISCARD) => apply_item_discard(engine, m, envelope_json),
+        (crate::protocol::ENTITY_KIND_ASSOC, OP_UPSERT | OP_REINFORCE) => {
+            apply_assoc(engine, m, envelope_json, false)
+        }
+        (crate::protocol::ENTITY_KIND_ASSOC, OP_PRUNE) => {
+            apply_assoc(engine, m, envelope_json, true)
+        }
+        (ENTITY_KIND_TRIPLE, OP_INVALIDATE) => apply_triple_invalidate(engine, m, envelope_json),
+        (ENTITY_KIND_PERSONA, OP_UPSERT) => apply_records::persona_apply(engine, m, envelope_json),
+        (ENTITY_KIND_BELIEF, OP_UPSERT) => apply_records::belief_apply(engine, m, envelope_json),
+        (ENTITY_KIND_TASK, OP_UPSERT) => crate::apply_history::task_apply(engine, m, envelope_json),
+        (ENTITY_KIND_FAILURE, OP_UPSERT) => {
+            crate::apply_history::failure_apply(engine, m, envelope_json)
+        }
+        _ => dead_letter(
+            engine,
+            m,
+            envelope_json,
+            &AmError::not_implemented(&format!("{} / {}", m.entity_kind, m.op)),
+        ),
+    }
+}
+
 fn guarded(
     engine: &ApplyEngine<'_>,
     denial: Option<&dyn ErasureDenial>,
@@ -322,34 +357,13 @@ fn guarded(
     if let Some(skipped) = crate::apply_history::skip_purged(engine, m)? {
         return Ok(ApplyResult::plain(skipped));
     }
-    let outcome = match (m.entity_kind.as_str(), m.op.as_str()) {
-        (ENTITY_KIND_ITEM, OP_UPSERT) => apply_item_upsert(engine, m, envelope_json)?,
-        (ENTITY_KIND_ITEM, OP_INVALIDATE) => apply_item_invalidate(engine, m, envelope_json)?,
-        (ENTITY_KIND_ITEM, OP_DISCARD) => apply_item_discard(engine, m, envelope_json)?,
-        (crate::protocol::ENTITY_KIND_ASSOC, OP_UPSERT | OP_REINFORCE) => {
-            apply_assoc(engine, m, envelope_json, false)?
+    let outcome = match run_effect(engine, m, envelope_json) {
+        // A payload the store refuses stays refused on every retry: an error here would
+        // stop the whole push or pull at this record.
+        Err(err) if matches!(err.code, ErrorCode::InvalidArgument | ErrorCode::OutOfRange) => {
+            dead_letter(engine, m, envelope_json, &err)?
         }
-        (crate::protocol::ENTITY_KIND_ASSOC, OP_PRUNE) => {
-            apply_assoc(engine, m, envelope_json, true)?
-        }
-        (ENTITY_KIND_TRIPLE, OP_INVALIDATE) => apply_triple_invalidate(engine, m, envelope_json)?,
-        (ENTITY_KIND_PERSONA, OP_UPSERT) => apply_records::persona_apply(engine, m, envelope_json)?,
-        (ENTITY_KIND_BELIEF, OP_UPSERT) => apply_records::belief_apply(engine, m, envelope_json)?,
-        (ENTITY_KIND_TASK, OP_UPSERT) => {
-            crate::apply_history::task_apply(engine, m, envelope_json)?
-        }
-        (ENTITY_KIND_FAILURE, OP_UPSERT) => {
-            crate::apply_history::failure_apply(engine, m, envelope_json)?
-        }
-        _ => {
-            return dead_letter(
-                engine,
-                m,
-                envelope_json,
-                &AmError::not_implemented(&format!("{} / {}", m.entity_kind, m.op)),
-            )
-            .map(ApplyResult::plain);
-        }
+        other => other?,
     };
     if outcome == ApplyOutcome::Applied {
         let appended = append_journal(engine, m, journal_as)?;

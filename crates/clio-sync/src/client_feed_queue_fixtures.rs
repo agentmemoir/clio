@@ -22,12 +22,14 @@
 //! Test-only. Never compiled into production builds.
 
 use crate::apply_fixtures::{edge, item};
-use crate::client::client_tests::{paired_cfg, sqlite};
+use crate::client::client_tests::{TOKEN, paired_cfg, paired_key, sqlite};
 use crate::client::{SyncClientConfig, push};
 use crate::client_feed_package_fixtures::{
     belief, failure_record, preference, stable_entry, task_record,
 };
+use crate::credential_fixtures::scoped_store;
 use crate::protocol::BankSyncStatus;
+use crate::server::{SyncServer, SyncServerOptions, sync_serve};
 use clio_store::{
     AssocEdgeRecord, BatchStore, BatchWrite, BeliefStore, ComplianceStore, DekProvider,
     HistoryStore, LocalDevKms, OpaqueItemRecord, PersonaStore, PostgresStore, ScopedSchema,
@@ -212,20 +214,26 @@ impl<S: Records> Device<S> {
     }
 
     fn write_closed_triple(&self, id: &str, stamp: &str) {
+        self.write_triple(id, id, FIRST, Some(stamp));
+    }
+
+    /// Write one edge of the fact `subject` that begins at `start` and ends at `end`.
+    pub(crate) fn write_triple(&self, id: &str, subject: &str, start: &str, end: Option<&str>) {
+        let stamp = end.unwrap_or(start);
         let item = carrier(&format!("{id}-carrier"), EpisodicType::Triple, stamp);
         let triple = TripleRecord {
             id: id.into(),
             bank_id: BANK.into(),
             item_id: item.id.clone(),
-            subject: id.into(),
+            subject: subject.into(),
             predicate: "uses".into(),
             object: "tool".into(),
             epistemic_kind: EpistemicKind::Fact,
             source_type: None,
             confidence: None,
-            valid_from: FIRST.into(),
+            valid_from: start.into(),
             valid_until: None,
-            tx_from: FIRST.into(),
+            tx_from: start.into(),
             tx_until: None,
             snapshot_ref: None,
             gist_ref: None,
@@ -236,9 +244,11 @@ impl<S: Records> Device<S> {
         self.writer
             .commit_triple_add(&item, &triple, false, "agent")
             .expect("triple");
-        self.writer
-            .triple_end(BANK, id, "uses", None, stamp, stamp)
-            .expect("triple close");
+        if let Some(end) = end {
+            self.writer
+                .triple_end(BANK, subject, "uses", None, end, end)
+                .expect("triple close");
+        }
     }
 
     fn write_task(&self, id: &str, stamp: &str) {
@@ -277,6 +287,30 @@ fn carrier(id: &str, episodic: EpisodicType, stamp: &str) -> MemoryItem {
         episodic_type: Some(episodic),
         ..item(BANK, id, "s1", stamp, id)
     }
+}
+
+/// Serve `store` as a node that holds the sync key, so it applies what it receives.
+pub(crate) fn serve_keyed<S: Records>(store: &Arc<S>) -> SyncServer {
+    let credentials = scoped_store("queue-serve", TOKEN, &[BANK]);
+    let mut server = sync_serve(SyncServerOptions {
+        bind: "127.0.0.1:0".into(),
+        store: store.clone(),
+        sync: store.clone(),
+        kms: Arc::new(LocalDevKms::new()),
+        banks: vec![BANK.to_owned()],
+        token_file: Some(credentials.path().to_path_buf()),
+        dev_mode: false,
+        allow_public_bind: false,
+        ttl_secs: None,
+        deadline_secs: None,
+        max_envelope_skew_secs: None,
+        device_id: "srv-1".into(),
+        sync_key: Some(Arc::new(paired_key())),
+        tls: None,
+    })
+    .expect("serve");
+    server.keep_token_store(credentials);
+    server
 }
 
 /// The rows the serving node holds.

@@ -26,7 +26,6 @@
 //! Keep this module focused on the sync persistence contract.
 //!
 //! Journal/conflict/dead-letter column lists are shared by both backends.
-//!
 
 pub(crate) use crate::sync_store_rows::{CONFLICT_COLS, DLQ_COLS, JOURNAL_COLS};
 pub use crate::sync_store_rows::{
@@ -36,7 +35,7 @@ pub use crate::sync_store_rows::{
 
 use clio_types::{
     AmError, BeliefObject, ConfidenceEntry, FailureRecord, MemoryItem, PersonaPreference,
-    PersonaStableEntry, TaskRecord,
+    PersonaStableEntry, TaskRecord, TripleEndOutcome, TripleQuery,
 };
 
 /// Sync persistence contract: journal, cursors, conflicts, dead letters, feed.
@@ -370,6 +369,9 @@ pub trait SyncStore:
         draft: &FailureRecord,
         actor: &str,
     ) -> Result<FailureRecord, AmError>;
+
+    /// Triple apply write: end the open edges of `fact` at `at`, except one of a later period.
+    fn triple_end_peer(&self, fact: &TripleQuery, at: &str) -> Result<TripleEndOutcome, AmError>;
 
     /// Persona apply read: the current open stable row for `(bank, attr_key)`.
     fn persona_stable_current(

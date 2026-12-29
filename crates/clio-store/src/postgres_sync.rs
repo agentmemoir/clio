@@ -37,7 +37,7 @@ use crate::sync_store::{
 use crate::{BeliefStore, HistoryStore, PersonaStore};
 use clio_types::{
     AmError, BeliefObject, ConfidenceEntry, FailureRecord, MemoryItem, PersonaPreference,
-    PersonaStableEntry, TaskRecord,
+    PersonaStableEntry, TaskRecord, TripleEndOutcome, TripleQuery,
 };
 
 #[path = "postgres_sync_history.rs"]
@@ -318,6 +318,13 @@ impl SyncStore for PostgresStore {
         actor: &str,
     ) -> Result<FailureRecord, AmError> {
         HistoryStore::commit_failure_record(self, item, draft, actor)
+    }
+
+    fn triple_end_peer(&self, fact: &TripleQuery, at: &str) -> Result<TripleEndOutcome, AmError> {
+        let subject = fact.subject.as_deref().unwrap_or_default();
+        let predicate = fact.predicate.as_deref().unwrap_or_default();
+        let object = fact.object.as_deref();
+        self.triple_end_impl(&fact.bank_id, subject, predicate, object, at, at, true)
     }
 
     fn belief_correct_context(

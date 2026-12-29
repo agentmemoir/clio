@@ -69,12 +69,12 @@
 //! held.
 
 use crate::client::SyncClientConfig;
-use crate::http::post_json;
+use crate::http::{accepted_answer, post_json_status};
 use crate::protocol::{
     BankSyncStatus, PushAck, RefusedRow, SyncMutation, SyncPayload, join_watermark_body,
 };
 use clio_store::{DeadLetterStatus, PushSettlement, QueuedSend, one_record_body};
-use clio_types::AmError;
+use clio_types::{AmError, ErrorCode};
 use kinds::{FeedRow, Packed, feed_page};
 
 #[path = "client_feed_kinds.rs"]
@@ -236,6 +236,64 @@ impl KindPush {
     }
 }
 
+/// The answers to the requests of one push.
+#[derive(Default)]
+struct Answer {
+    /// The cursor of the last accepted request.
+    cursor: Option<String>,
+    /// The mutations the server refused.
+    rejected: Vec<String>,
+}
+
+/// Send `mutations` in order and collect the answers.
+///
+/// A server up to v0.4.3 answers for the whole request when its store refuses one
+/// record, and does not name it. The request is then sent again in halves, until the
+/// refused record stands alone. The server knows what it already took by its id.
+///
+/// # Errors
+/// Transport, auth, or a failure that is not the refusal of a record.
+fn send(
+    cfg: &SyncClientConfig,
+    remote: &str,
+    bank: &str,
+    mutations: &[SyncMutation],
+    answer: &mut Answer,
+) -> Result<(), AmError> {
+    let payload = SyncPayload {
+        device_id: cfg.device_id.clone(),
+        bank: bank.to_owned(),
+        mutations: mutations.to_vec(),
+    };
+    let (status, value) = post_json_status(
+        remote,
+        cfg.tls_ca.as_deref(),
+        "/sync/push",
+        cfg.token.as_deref(),
+        &serde_json::to_value(&payload).expect("serialize payload"),
+    )?;
+    // The codes a store refuses one record with. Any other code is a failure to write.
+    let refusals = [ErrorCode::InvalidArgument, ErrorCode::OutOfRange];
+    if status == 500 && refusals.iter().any(|code| value["code"] == code.as_str()) {
+        match mutations {
+            [] => {}
+            [refused] => {
+                answer.rejected.push(refused.sync_mutation_id.clone());
+                return Ok(());
+            }
+            _ => {
+                let (first, second) = mutations.split_at(mutations.len() / 2);
+                send(cfg, remote, bank, first, answer)?;
+                return send(cfg, remote, bank, second, answer);
+            }
+        }
+    }
+    let ack: PushAck = accepted_answer(status, value)?;
+    answer.cursor = Some(ack.cursor);
+    answer.rejected.extend(ack.rejected);
+    Ok(())
+}
+
 /// Push one bank's outgoing feed and send queue, and settle each kind on ack.
 ///
 /// # Errors
@@ -264,24 +322,14 @@ pub(crate) fn push_bank(
         push.take_queued(cfg, bank, room, &mut mutations)?;
     }
 
-    let payload = SyncPayload {
-        device_id: cfg.device_id.clone(),
-        bank: bank.to_owned(),
-        mutations: mutations.clone(),
-    };
-    let response: PushAck = post_json(
-        remote,
-        cfg.tls_ca.as_deref(),
-        "/sync/push",
-        cfg.token.as_deref(),
-        &serde_json::to_value(&payload).expect("serialize payload"),
-    )?;
-    if response.rejected.is_empty() {
-        cfg.sync.cursor_set(bank, "push", &response.cursor)?;
+    let mut answer = Answer::default();
+    send(cfg, remote, bank, &mutations, &mut answer)?;
+    if let (true, Some(cursor)) = (answer.rejected.is_empty(), &answer.cursor) {
+        cfg.sync.cursor_set(bank, "push", cursor)?;
     }
     let mut refused_rows = Vec::new();
     for push in kinds {
-        let (settlement, refused) = push.settle(&mutations, &response.rejected);
+        let (settlement, refused) = push.settle(&mutations, &answer.rejected);
         cfg.sync.push_settle(bank, &settlement)?;
         refused_rows.extend(refused.into_iter().map(|record_id| RefusedRow {
             entity_kind: settlement.kind.to_owned(),
@@ -290,7 +338,10 @@ pub(crate) fn push_bank(
     }
     Ok(BankSyncStatus {
         bank_id: bank.to_owned(),
-        push_cursor: Some(response.cursor),
+        push_cursor: match answer.cursor {
+            None => cfg.sync.cursor_get(bank, "push")?,
+            cursor => cursor,
+        },
         pull_cursor: cfg.sync.cursor_get(bank, "pull")?,
         pending_push: pending_push(cfg, bank)?,
         dead_letter_open: cfg.sync.dead_letter_count(bank, DeadLetterStatus::Open)?,
@@ -348,6 +399,9 @@ mod client_feed_documentation_tests;
 #[cfg(test)]
 #[path = "client_feed_queue_tests.rs"]
 mod client_feed_queue_tests;
+#[cfg(test)]
+#[path = "client_feed_refusal_tests.rs"]
+mod client_feed_refusal_tests;
 #[cfg(test)]
 #[path = "client_feed_stamp_hold_tests.rs"]
 mod client_feed_stamp_hold_tests;

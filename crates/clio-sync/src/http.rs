@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 
 #[path = "http_client.rs"]
 mod http_client;
-pub(crate) use http_client::{post_json, post_json_status};
+pub(crate) use http_client::{accepted_answer, post_json, post_json_status};
 
 /// Largest request header block the transport will buffer: a client controls
 /// the header block independently of the declared body, so without this cap a

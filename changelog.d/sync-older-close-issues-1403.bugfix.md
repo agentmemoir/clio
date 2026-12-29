@@ -1,0 +1,1 @@
+`clio sync push` and `clio sync pull` no longer stop at one record the receiving side refuses. The end of a triple stopped every later sync of the bank when the other side held the same fact open since a later time. That end now leaves the later fact open. A push to a server of an earlier version names the record and sends the others.

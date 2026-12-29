@@ -161,7 +161,7 @@ pub(crate) fn refuse_erased_close(
 /// Apply one `item` invalidate: close both time axes of the stored row.
 ///
 /// # Errors
-/// Storage failures (retryable).
+/// Storage failures (retryable); a refused close, which the caller quarantines.
 pub(crate) fn apply_item_invalidate(
     engine: &ApplyEngine<'_>,
     m: &SyncMutation,
