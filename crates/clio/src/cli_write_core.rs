@@ -394,3 +394,7 @@ mod cli_write_core_context_tests;
 #[cfg(test)]
 #[path = "cli_write_core_context_parity_tests.rs"]
 mod cli_write_core_context_parity_tests;
+
+#[cfg(test)]
+#[path = "cli_write_task_id_tests.rs"]
+mod task_id_tests;
