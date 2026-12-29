@@ -3,12 +3,13 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for the end-to-end proof that a bundle import on a
-//! node that has pushed reaches the other nodes: three nodes run the real binary, and
-//! every node ends with the same number of records.
+//! This module is responsible for the end-to-end proof that an older record written
+//! on a node that has pushed reaches the other nodes: the nodes run the real binary,
+//! and end with the same records.
 //!
 //! ## Owns
 //! - The import of older records after a push, and the pull on a third node
+//! - A confidence entry older than the newest one, and the pull on a second node
 //!
 //! ## Does not own
 //! - The push rules of each record kind (`clio-sync`)
@@ -16,10 +17,10 @@
 //!
 //! ## Boundary
 //!
-//! Tests here break when an imported record stays on its node; they never change
-//! import or push.
+//! Tests here break when an older record stays on its node; they never change
+//! import, push or pull.
 //!
-//! Keep this module focused on the import, push and pull sequence.
+//! Keep this module focused on the write, push and pull sequence.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -201,6 +202,61 @@ fn an_import_after_a_push_reaches_a_third_node(a: &Node) {
         assert!(*count >= 2, "{table} holds a record of each node: {count}");
     }
     assert_eq!(d.counts(), expected, "after {pushed}");
+}
+
+/// Node a observes a belief and pushes, and node d pulls. Node a then adds an entry
+/// with an older time, pushes, and node d pulls again.
+fn an_older_confidence_entry_reaches_a_second_node(a: &Node, d: &Node) {
+    let relay_dir = NodeDir::new("older-relay");
+    let relay = Relay::start(&relay_dir, &relay_dir.db("relay.sqlite"));
+    let proposition = "the office prefers short replies";
+    let observe = |confidence: &str, evidence: &str, as_of: &[&str]| {
+        let entry = [
+            "belief",
+            "observe",
+            proposition,
+            "--confidence",
+            confidence,
+            "--evidence",
+            evidence,
+            "--source",
+            "user_stated",
+            "--subject-id",
+            "s-1",
+        ];
+        a.write(&[&entry[..], as_of].concat());
+        a.sync("push", &relay);
+        d.sync("pull", &relay);
+    };
+    observe("0.7", "ev-new", &[]);
+    observe("0.4", "ev-old", &["--as-of", "2026-01-01T00:00:00Z"]);
+
+    let entries = |node: &Node| node.write(&["belief", "history", proposition])["entries"].clone();
+    let expected = entries(a);
+    assert_eq!(expected.as_array().map(Vec::len), Some(2), "{expected}");
+    assert_eq!(entries(d), expected);
+}
+
+#[test]
+fn an_older_confidence_entry_reaches_a_second_node_from_sqlite() {
+    let keys = NodeDir::new("older-key");
+    let sync_key = shared_key_file(keys.path());
+    let a = Node::sqlite("older-a", &sync_key);
+    let d = Node::sqlite("older-d", &sync_key);
+    an_older_confidence_entry_reaches_a_second_node(&a, &d);
+}
+
+#[test]
+fn an_older_confidence_entry_reaches_a_second_node_from_postgres() {
+    let _guard = clio_store::lock_pg_test();
+    let url =
+        std::env::var("CLIO_DATABASE_URL").expect("CLIO_DATABASE_URL names the test database");
+    let schemas = [(); 2].map(|()| clio_store::ScopedSchema::new(&url));
+    let keys = NodeDir::new("older-key");
+    let sync_key = shared_key_file(keys.path());
+    let a = Node::postgres("older-a", schemas[0].url(), &sync_key);
+    let d = Node::postgres("older-d", schemas[1].url(), &sync_key);
+    an_older_confidence_entry_reaches_a_second_node(&a, &d);
 }
 
 #[test]

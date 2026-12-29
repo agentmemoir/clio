@@ -1,0 +1,1 @@
+`clio sync push` now sends the end of a triple also when the bank holds 200 or more open triples, and it no longer counts open triples as pending. A bank in that state sends the triple ends it held back at its next pushes.

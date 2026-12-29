@@ -9,6 +9,7 @@
 //! ## Owns
 //! - Records of every kind written with an older time after a push
 //! - The refused row: queued, named, and in the way of nothing
+//! - Open triples: not pending, and in the way of no close
 //! - Erasure, a repeated answer, and writes that run while a push runs
 //!
 //! ## Does not own
@@ -329,6 +330,40 @@ fn sqlite_an_accepted_record_that_is_still_queued_is_sent_once() {
 #[test]
 fn postgres_an_accepted_record_that_is_still_queued_is_sent_once() {
     on_postgres(an_accepted_record_that_is_still_queued_is_sent_once);
+}
+
+/// An open triple is not a change to send: it is not pending, and a close behind more
+/// open triples than one feed page holds goes out with the next push.
+fn open_triples_hold_back_no_close<S: Records>(device: &Device<S>) {
+    let (server, relay, _kms) = serve(&[BANK]);
+    for n in 0..=crate::PULL_PAGE_LIMIT {
+        let name = format!("open-{n}");
+        device.write_triple(&name, &name, OLD, None);
+    }
+    // Their carrier items are one more than a page.
+    device.push(server.addr());
+    let status = device.push(server.addr());
+    assert_eq!((status.pending_push, device.queued()), (0, 0));
+
+    device
+        .writer
+        .triple_end(BANK, "open-0", "uses", None, RECENT, RECENT)
+        .expect("close");
+    let status = device.push(server.addr());
+
+    assert_eq!(served_at(&relay, "triple", RECENT), 1);
+    assert_eq!((status.pending_push, device.queued()), (0, 0));
+    server.stop();
+}
+
+#[test]
+fn sqlite_open_triples_hold_back_no_close() {
+    on_sqlite(open_triples_hold_back_no_close);
+}
+
+#[test]
+fn postgres_open_triples_hold_back_no_close() {
+    on_postgres(open_triples_hold_back_no_close);
 }
 
 /// Older records are written through one handle while the other pushes newer ones, so
