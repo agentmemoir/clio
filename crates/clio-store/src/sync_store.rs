@@ -25,13 +25,14 @@
 //!
 //! Keep this module focused on the sync persistence contract.
 
+pub use crate::feed_page::FeedRecord;
 pub use crate::sync_store_rows::dead_letter_page::{DeadLetterPageStore, OpenDeadLetter};
 pub(crate) use crate::sync_store_rows::{CONFLICT_COLS, DLQ_COLS, JOURNAL_COLS};
 pub use crate::sync_store_rows::{
     DeadLetterStatus, JournalAppendOutcome, SyncConflictRow, SyncDeadLetterRow, SyncFeedRow,
     SyncJournalRow,
 };
-use crate::{CopyOwnerStore, FeedRecord, PairSlotStore, SendQueueStore};
+use crate::{CopyOwnerStore, PairSlotStore, SendQueueStore};
 
 use clio_types::{
     AmError, BeliefObject, ConfidenceEntry, FailureRecord, MemoryItem, PeerClose,
@@ -277,8 +278,7 @@ pub trait SyncStore:
     ) -> Result<Vec<SyncFeedRow>, AmError>;
 
     /// Change feed: persona stable-entry versions changed past `since` as
-    /// `(change stamp, opened plaintext entry, or the key of a row that cannot
-    /// be opened)` with compound
+    /// `(change stamp, opened entry or key of an unopenable row)` with compound
     /// `(change stamp, attr_key)` resume. Only the latest version per
     /// `(bank, attr_key)` is emitted; the open-row write feeds the closure of
     /// the prior version implicitly (same key, append semantics).
