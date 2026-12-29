@@ -11,6 +11,7 @@
 //! - [`SendQueueStore`] and its row models
 //! - The `triples.peer_close` column: the peer's close that ended an edge, which the
 //!   edge's own close names
+//! - The `sync_closes` table: the triple closes this node took or sent
 //! - What each feed kind selects past a position (`FeedKind`), written once for
 //!   both backends
 //!
@@ -109,6 +110,13 @@ pub trait SendQueueStore {
         triple_id: &str,
     ) -> Result<Option<CloseOrigin>, AmError>;
 
+    /// Record triple closes this node sends, by the ids of their mutations, so that a
+    /// peer's copy of one changes nothing here even when the ended edge is gone.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn hold_sent_closes(&self, bank_id: &str, mutations: &[&str]) -> Result<(), AmError>;
+
     /// Record the answer to one push of one kind, in one transaction: remove what is
     /// done, keep what is held, move the position, and queue every record the move
     /// passes that is not in the handled page.
@@ -137,6 +145,14 @@ pub(crate) fn read_peer_close(column: Option<String>) -> Result<Option<CloseOrig
         .transpose()
         .map_err(|error| AmError::new(ErrorCode::Internal, format!("stored peer close: {error}")))
 }
+
+/// Record the first close `?2` of bank `?1` as held. It writes no row for one that is
+/// held: `sync_closes` has it, or the journal took it, as it did before that table.
+pub(crate) const HOLD_CLOSE: &str = "INSERT INTO sync_closes (bank_id, mutation_id)
+     SELECT CAST(?1 AS text), CAST(?2 AS text)
+     WHERE NOT EXISTS (SELECT 1 FROM sync_mutations
+                       WHERE bank_id = ?1 AND sync_mutation_id = ?2)
+     ON CONFLICT (bank_id, mutation_id) DO NOTHING";
 
 /// A new ticket for a queued record.
 pub(crate) fn ticket() -> String {

@@ -197,13 +197,12 @@ fn a_target_with_an_extra_table_is_refused_naming_both_sets() {
 }
 
 #[test]
-fn an_archive_from_before_the_pair_key_table_restores_and_leaves_it_empty() {
-    an_archive_without_newer_tables_leaves_them_empty(&["subject_bank_keys", "sync_send_queue"]);
-}
-
-#[test]
-fn an_archive_from_before_the_send_queue_restores_and_leaves_it_empty() {
-    an_archive_without_newer_tables_leaves_them_empty(&["sync_send_queue"]);
+fn an_archive_from_before_a_later_table_restores_and_leaves_it_empty() {
+    // In the order the releases added them.
+    let added = ["subject_bank_keys", "sync_send_queue", "sync_closes"];
+    for first in 0..added.len() {
+        an_archive_without_newer_tables_leaves_them_empty(&added[first..]);
+    }
 }
 
 /// Restore an archive of a release without the `newer` tables over a store with a row
@@ -229,6 +228,8 @@ fn an_archive_without_newer_tables_leaves_them_empty(newer: &[&str]) {
          VALUES ('b', 'item', 'i', 'ticket', 't')",
     )
     .expect("fill the queue in B");
+    b.execute("INSERT INTO sync_closes (bank_id, mutation_id) VALUES ('b', 'm')")
+        .expect("fill the closes in B");
 
     let backup_dir = scratch.join("backups");
     std::fs::create_dir_all(&backup_dir).expect("create the backup directory");

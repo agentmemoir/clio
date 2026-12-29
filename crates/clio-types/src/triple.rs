@@ -317,7 +317,7 @@ pub struct PeerClose<'a> {
     pub edge: &'a str,
     /// The time the close travels with.
     pub at: &'a str,
-    /// The stated end, where the peer's edge could not record the close at it.
+    /// The end the peer gave the fact, where `at` is not only the time it was recorded.
     pub stated: Option<&'a str>,
     /// The close it is a copy of, where a peer's close ended the edge.
     pub copy_of: Option<&'a CloseOrigin>,
@@ -333,7 +333,7 @@ pub struct CloseOrigin {
     pub edge: String,
     /// The time the close travels with.
     pub at: String,
-    /// The stated end, where the peer's edge could not record the close at it.
+    /// The end the peer gave the fact, where `at` is not only the time it was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stated: Option<String>,
 }
@@ -355,48 +355,6 @@ impl PeerClose<'_> {
     pub fn first_mutation(&self) -> &str {
         self.copy_of
             .map_or(self.mutation, |first| first.mutation.as_str())
-    }
-
-    /// The edges it names: the one the peer ended, and the first close's.
-    #[must_use]
-    pub fn edges(&self) -> Vec<&str> {
-        let first = self.copy_of.map(|first| first.edge.as_str());
-        [Some(self.edge), first].into_iter().flatten().collect()
-    }
-
-    /// The times it names, its own and the first close's.
-    #[must_use]
-    pub fn ends(&self) -> Vec<&str> {
-        let first = self.copy_of;
-        [
-            Some(self.at),
-            self.stated,
-            first.map(|first| first.at.as_str()),
-            first.and_then(|first| first.stated.as_deref()),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
-    }
-
-    /// Whether an edge of the fact shows that this close, or the one it is a copy of,
-    /// is already held here, as a node's own close is when it comes back: it is an
-    /// edge named and it has ended, it already ends at a time named, or `ended_by`,
-    /// the id of the first close that ended it, is the same.
-    #[must_use]
-    pub fn is_held_by(
-        &self,
-        id: &str,
-        valid_until: Option<&str>,
-        tx_until: Option<&str>,
-        ended_by: Option<&str>,
-    ) -> bool {
-        ended_by == Some(self.first_mutation())
-            || tx_until.is_some() && self.edges().contains(&id)
-            || [valid_until, tx_until]
-                .into_iter()
-                .flatten()
-                .any(|end| self.ends().contains(&end))
     }
 }
 

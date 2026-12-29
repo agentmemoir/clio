@@ -371,7 +371,7 @@ pub trait SyncStore:
     ) -> Result<FailureRecord, AmError>;
 
     /// Triple apply write: end the open edges of the closed fact, except one of a later
-    /// period, unless the close is already held ([`PeerClose::is_held_by`]).
+    /// period, unless the close is already held ([`crate::triple_map::held_close`]).
     fn triple_end_peer(&self, close: &PeerClose<'_>) -> Result<TripleEndOutcome, AmError>;
 
     /// Persona apply read: the current open stable row for `(bank, attr_key)`.

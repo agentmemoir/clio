@@ -322,7 +322,8 @@ impl SyncStore for SqliteStore {
     }
 
     fn triple_end_peer(&self, close: &PeerClose<'_>) -> Result<TripleEndOutcome, AmError> {
-        let (fact, at) = (close.fact, close.at);
+        let fact = close.fact;
+        let (end, recorded) = crate::triple_map::held_close::peer_end(close);
         let subject = fact.subject.as_deref().unwrap_or_default();
         let predicate = fact.predicate.as_deref().unwrap_or_default();
         let object = fact.object.as_deref();
@@ -331,8 +332,8 @@ impl SyncStore for SqliteStore {
             subject,
             predicate,
             object,
-            at,
-            at,
+            &end,
+            &recorded,
             Some(close),
         )
     }

@@ -315,7 +315,7 @@ impl<S: Records> Device<S> {
 }
 
 /// An open edge of the fact `subject` with its carrier item.
-fn edge_of(
+pub(crate) fn edge_of(
     id: &str,
     subject: &str,
     start: &str,

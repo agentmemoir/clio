@@ -212,6 +212,7 @@ pub(crate) static ROW_PLAN: &[RowPlan] = &[
             "sync_conflicts",
             "sync_dead_letter",
             "sync_send_queue",
+            "sync_closes",
         ],
         source: RowSource::Tables,
         link: None,

@@ -50,7 +50,7 @@ fn send_a_copy(from: &str, to: &str, between: impl FnOnce()) {
     });
 }
 
-fn erase_the_first_subject<S: Records>(node: &Device<S>) {
+pub(super) fn erase_the_first_subject<S: Records>(node: &Device<S>) {
     node.store
         .erase_subject(&SubjectEraseSpec {
             bank_id: BANK,

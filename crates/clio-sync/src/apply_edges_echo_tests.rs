@@ -31,9 +31,9 @@ use clio_types::{PeerClose, TimeAxis, TripleQuery};
 /// The time the fact is stated again, after its close.
 pub(super) const AGAIN: &str = "2026-04-01T00:00:00Z";
 /// A time after `AGAIN`.
-const LATER: &str = "2026-05-01T00:00:00Z";
+pub(super) const LATER: &str = "2026-05-01T00:00:00Z";
 
-fn fact() -> TripleQuery {
+pub(super) fn fact() -> TripleQuery {
     TripleQuery {
         bank_id: BANK.into(),
         subject: Some("s1".into()),
