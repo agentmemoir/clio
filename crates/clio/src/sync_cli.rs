@@ -67,7 +67,7 @@ pub(crate) fn sync(args: Vec<String>) -> ExitCode {
         None
     };
     let env = |key: &str| std::env::var(key).ok();
-    let mut out = std::io::stdout();
+    let mut out = crate::cli_output::stdout();
     let mut err = std::io::stderr();
     let mut input = std::io::stdin();
     let mut io = CliIo {
