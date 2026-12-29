@@ -180,5 +180,9 @@ mod apply_edges_copy_tests;
 mod apply_edges_echo_tests;
 
 #[cfg(test)]
+#[path = "apply_edges_readd_tests.rs"]
+mod apply_edges_readd_tests;
+
+#[cfg(test)]
 #[path = "apply_edges_tests.rs"]
 mod apply_edges_tests;
