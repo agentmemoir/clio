@@ -29,7 +29,7 @@ use crate::belief_store::{
     validate_belief_context_correction,
 };
 use crate::item_persist::shredded_subject_err;
-use crate::migrate::{IntoAmError, now_iso, now_iso8601};
+use crate::migrate::{IntoAmError, close_stamp, now_iso, now_iso8601};
 use crate::postgres::PostgresStore;
 use crate::postgres_subject_slot::{
     locked_row_tx, subject_is_shredded_postgres_tx, subject_slot_postgres,
@@ -55,20 +55,34 @@ impl SqliteStore {
         reason: &str,
         actor: &str,
     ) -> Result<(), AmError> {
+        self.correct_belief_context_at(bank_id, belief_id, new_context, reason, actor, None)
+    }
+
+    /// [`Self::correct_belief_context`] for a correction made on another node,
+    /// which took effect there at `as_of`.
+    pub(crate) fn correct_belief_context_at(
+        &self,
+        bank_id: &str,
+        belief_id: &str,
+        new_context: &str,
+        reason: &str,
+        actor: &str,
+        as_of: Option<&str>,
+    ) -> Result<(), AmError> {
         use rusqlite::{OptionalExtension, params};
         validate_belief_context_correction(bank_id, belief_id, new_context, reason, actor)?;
         self.with_conn(|conn| {
             let tx = begin_subject_write(conn, "belief correct begin")?;
-            let row: Option<(String, Option<String>)> = tx
+            let row: Option<(String, Option<String>, String)> = tx
                 .query_row(
-                    "SELECT subject_id, context_cipher
+                    "SELECT subject_id, context_cipher, COALESCE(context_as_of, created_at)
                      FROM beliefs WHERE id = ?1 AND bank_id = ?2",
                     params![belief_id, bank_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()
                 .am("belief correct lookup")?;
-            let (subject_id, prior_cipher) =
+            let (subject_id, prior_cipher, prior_as_of) =
                 row.ok_or_else(|| crate::belief_tx::belief_not_found(belief_id))?;
             let prior_plain =
                 open_belief_context(self.kms().as_ref(), belief_id, prior_cipher.as_deref());
@@ -90,12 +104,15 @@ impl SqliteStore {
             // MAX keeps the bump monotonic — an appended entry with an older
             // `as_of` must never move the stamp (and the feed selection) back.
             let stamp = now_iso8601();
+            // A peer takes a context only under a later time than its own, so a
+            // correction made here is stamped after the one it replaces.
+            let effective = as_of.map_or_else(|| close_stamp(&prior_as_of, &stamp), str::to_owned);
             tx.execute(
                 "UPDATE beliefs SET context_cipher = ?1,
                         updated_at = MAX(COALESCE(updated_at, created_at), ?2),
-                        context_as_of = ?2
-                 WHERE id = ?3 AND bank_id = ?4",
-                params![new_cipher, stamp, belief_id, bank_id],
+                        context_as_of = ?3
+                 WHERE id = ?4 AND bank_id = ?5",
+                params![new_cipher, stamp, effective, belief_id, bank_id],
             )
             .am("belief context correction")?;
             let ts = now_iso();
@@ -134,21 +151,34 @@ impl PostgresStore {
         reason: &str,
         actor: &str,
     ) -> Result<(), AmError> {
+        self.correct_belief_context_at(bank_id, belief_id, new_context, reason, actor, None)
+    }
+
+    /// Postgres counterpart of [`SqliteStore::correct_belief_context_at`].
+    pub(crate) fn correct_belief_context_at(
+        &self,
+        bank_id: &str,
+        belief_id: &str,
+        new_context: &str,
+        reason: &str,
+        actor: &str,
+        as_of: Option<&str>,
+    ) -> Result<(), AmError> {
         validate_belief_context_correction(bank_id, belief_id, new_context, reason, actor)?;
         self.with_client(|client| {
             let mut tx = client.transaction().am("belief correct begin")?;
             // An erasure holds the subject lock while it rewrites belief rows,
             // so the subject lock is taken before the row lock.
-            let row: Option<(String, Option<String>)> = locked_row_tx(
+            let row: Option<(String, Option<String>, String)> = locked_row_tx(
                 &mut tx,
                 "beliefs",
                 bank_id,
                 belief_id,
-                "SELECT subject_id, context_cipher
+                "SELECT subject_id, context_cipher, COALESCE(context_as_of, created_at)
                  FROM beliefs WHERE id = $1 AND bank_id = $2 FOR UPDATE",
             )?
-            .map(|r| (r.get(0), r.get(1)));
-            let (subject_id, prior_cipher) =
+            .map(|r| (r.get(0), r.get(1), r.get(2)));
+            let (subject_id, prior_cipher, prior_as_of) =
                 row.ok_or_else(|| crate::belief_tx::belief_not_found(belief_id))?;
             let prior_plain =
                 open_belief_context(self.kms().as_ref(), belief_id, prior_cipher.as_deref());
@@ -171,12 +201,15 @@ impl PostgresStore {
             // older `as_of` must never move the stamp (and the feed selection)
             // back.
             let stamp = now_iso8601();
+            // A peer takes a context only under a later time than its own, so a
+            // correction made here is stamped after the one it replaces.
+            let effective = as_of.map_or_else(|| close_stamp(&prior_as_of, &stamp), str::to_owned);
             tx.execute(
                 "UPDATE beliefs SET context_cipher = $1,
                         updated_at = GREATEST(COALESCE(updated_at, created_at), $2),
-                        context_as_of = $2
-                 WHERE id = $3 AND bank_id = $4",
-                &[&new_cipher, &stamp, &belief_id, &bank_id],
+                        context_as_of = $3
+                 WHERE id = $4 AND bank_id = $5",
+                &[&new_cipher, &stamp, &effective, &belief_id, &bank_id],
             )
             .am("belief context correction")?;
             let ts = now_iso();

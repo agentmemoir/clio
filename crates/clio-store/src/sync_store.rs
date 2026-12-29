@@ -424,7 +424,7 @@ pub trait SyncStore:
     /// Belief apply: replace a stored belief's context through the authorized,
     /// audited correction path. An append may never change a
     /// stored context, so a replicated mutation carrying a differing context
-    /// lands here instead of being dropped.
+    /// lands here instead of being dropped. `as_of` is when it took effect.
     fn belief_correct_context(
         &self,
         bank_id: &str,
@@ -432,6 +432,7 @@ pub trait SyncStore:
         new_context: &str,
         reason: &str,
         actor: &str,
+        as_of: &str,
     ) -> Result<(), AmError>;
 }
 

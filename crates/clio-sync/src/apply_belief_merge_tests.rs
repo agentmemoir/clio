@@ -65,7 +65,7 @@ const CASES: [Case; 11] = [
     ("1 1b", "1b 1", NONE, "1 1b", 1),
 ];
 
-fn entry(name: &str) -> ConfidenceEntry {
+pub(crate) fn entry(name: &str) -> ConfidenceEntry {
     let day: u8 = name.trim_end_matches('b').parse().expect("day");
     let percent = 10 * day + if name.ends_with('b') { 5 } else { 0 };
     ConfidenceEntry::new(
@@ -77,7 +77,7 @@ fn entry(name: &str) -> ConfidenceEntry {
     .expect("entry")
 }
 
-fn history(names: &str) -> Vec<ConfidenceEntry> {
+pub(crate) fn history(names: &str) -> Vec<ConfidenceEntry> {
     names.split(' ').map(entry).collect()
 }
 
@@ -96,7 +96,7 @@ fn belief(bank: &str, names: &str, context: Option<&str>) -> BeliefObject {
 }
 
 /// Store a belief one entry at a time, so entries of one day keep their order.
-fn hold(store: &impl BeliefStore, bank: &str, names: &str, context: Option<&str>) {
+pub(crate) fn hold(store: &impl BeliefStore, bank: &str, names: &str, context: Option<&str>) {
     let mut belief = belief(bank, names, context);
     let later = belief.confidence_history.split_off(1);
     store.create_belief(&belief, "seed").expect("create");
@@ -134,11 +134,11 @@ fn mismatch(store: &(impl BeliefStore + SyncStore), bank: &str, case: Case) -> O
 }
 
 /// A server that holds the sync key, so it opens and merges what a node pushes.
-fn server_cases<S: Store + SyncStore + BeliefStore + 'static>(
+pub(crate) fn merging_server<S: Store + SyncStore + 'static>(
     store: &Arc<S>,
     kms: Arc<dyn DekProvider>,
-) {
-    let banks = banks();
+    banks: &[String],
+) -> SyncServer {
     let names: Vec<&str> = banks.iter().map(String::as_str).collect();
     let credentials = scoped_store("merge-serve", TOKEN, &names);
     let mut server: SyncServer = sync_serve(SyncServerOptions {
@@ -146,7 +146,7 @@ fn server_cases<S: Store + SyncStore + BeliefStore + 'static>(
         store: Arc::clone(store) as Arc<dyn Store>,
         sync: Arc::clone(store) as Arc<dyn SyncStore>,
         kms,
-        banks: banks.clone(),
+        banks: banks.to_vec(),
         token_file: Some(credentials.path().to_path_buf()),
         dev_mode: false,
         allow_public_bind: false,
@@ -159,6 +159,15 @@ fn server_cases<S: Store + SyncStore + BeliefStore + 'static>(
     })
     .expect("serve");
     server.keep_token_store(credentials);
+    server
+}
+
+fn server_cases<S: Store + SyncStore + BeliefStore + 'static>(
+    store: &Arc<S>,
+    kms: Arc<dyn DekProvider>,
+) {
+    let banks = banks();
+    let server = merging_server(store, kms, &banks);
     let addr = server.addr().to_owned();
     let mut wrong = Vec::new();
     for (bank, case) in banks.iter().zip(CASES) {
@@ -201,7 +210,7 @@ fn pull_cases<S: Store + SyncStore + BeliefStore + 'static>(peer: &Arc<S>) {
 }
 
 /// Run `cases` on a PostgreSQL store in a schema of its own.
-fn on_postgres(cases: impl FnOnce(&Arc<PostgresStore>, Arc<dyn DekProvider>)) {
+pub(crate) fn on_postgres(cases: impl FnOnce(&Arc<PostgresStore>, Arc<dyn DekProvider>)) {
     let _guard = clio_store::lock_pg_test();
     let url =
         std::env::var("CLIO_DATABASE_URL").expect("CLIO_DATABASE_URL names the test database");
@@ -211,7 +220,7 @@ fn on_postgres(cases: impl FnOnce(&Arc<PostgresStore>, Arc<dyn DekProvider>)) {
     cases(&Arc::new(store), kms);
 }
 
-fn on_sqlite(cases: impl FnOnce(&Arc<SqliteStore>, Arc<dyn DekProvider>)) {
+pub(crate) fn on_sqlite(cases: impl FnOnce(&Arc<SqliteStore>, Arc<dyn DekProvider>)) {
     let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
     let store = SqliteStore::open_in_memory(Arc::clone(&kms)).expect("sqlite");
     cases(&Arc::new(store), kms);

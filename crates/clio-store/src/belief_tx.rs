@@ -10,7 +10,7 @@
 //!
 //! ## Owns
 //! - `create_belief_*_tx` / `append_confidence_*_tx` SQL for SQLite and Postgres
-//! - Sealed-context persistence, the store-derived `context_as_of` stamp, the
+//! - Sealed-context persistence, the `context_as_of` stamp, the
 //!   monotonic `updated_at` sync, and context-telemetry merge inside those txs
 //! - The shared `validate_belief_create` / `validate_append` validators the
 //!   per-backend impls and batch executors call before their transactions
@@ -67,6 +67,16 @@ pub(crate) fn validate_append(
     Ok(())
 }
 
+/// When the context of a new belief took effect: its creation. Sync alone may
+/// state another time, the one the context has on the node it came from, which
+/// the apply layer has bounded.
+fn context_time<'a>(belief: &'a BeliefObject, actor: &str) -> &'a str {
+    match belief.context_as_of.as_deref() {
+        Some(at) if actor == crate::send_queue::SYNC_APPLY_ACTOR => at,
+        _ => &belief.created_at,
+    }
+}
+
 /// Create a belief row + initial trajectory + audit on SQLite.
 pub(crate) fn create_belief_sqlite_tx(
     tx: &rusqlite::Transaction<'_>,
@@ -87,10 +97,7 @@ pub(crate) fn create_belief_sqlite_tx(
         .collect();
     let updated_at = newest_entry(belief).as_of.clone();
     let last_entry = newest_entry(belief);
-    // The store derives the context effective time: a belief created with a
-    // context carries it from `created_at`. A caller-supplied `context_as_of`
-    // is ignored — sync apply must not be able to forge the stamp.
-    let context_as_of = context_cipher.map(|_| belief.created_at.as_str());
+    let context_as_of = context_cipher.map(|_| context_time(belief, actor));
     let context_stats = belief_context_stats(belief.context.as_deref());
     let audit_detail = belief_audit_detail(
         "created",
@@ -253,10 +260,7 @@ pub(crate) fn create_belief_postgres_tx(
         .collect();
     let updated_at = newest_entry(belief).as_of.clone();
     let last_entry = newest_entry(belief);
-    // The store derives the context effective time: a belief created with a
-    // context carries it from `created_at`. A caller-supplied `context_as_of`
-    // is ignored — sync apply must not be able to forge the stamp.
-    let context_as_of = context_cipher.map(|_| belief.created_at.as_str());
+    let context_as_of = context_cipher.map(|_| context_time(belief, actor));
     let context_stats = belief_context_stats(belief.context.as_deref());
     let audit_detail = belief_audit_detail(
         "created",

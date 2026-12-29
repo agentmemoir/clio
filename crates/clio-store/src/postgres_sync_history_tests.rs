@@ -207,8 +207,16 @@ fn pg_sync_history_apply_primitives_roundtrip() {
         updated_at: "2026-01-01T00:00:00Z".into(),
     };
     SyncStore::belief_create(&s, &belief, "seed").expect("belief create");
-    SyncStore::belief_correct_context(&s, &bank, &belief.id, "corrected", "test", "agent")
-        .expect("correct");
+    SyncStore::belief_correct_context(
+        &s,
+        &bank,
+        &belief.id,
+        "corrected",
+        "test",
+        "agent",
+        "2026-01-01T00:00:00Z",
+    )
+    .expect("correct");
     let got = SyncStore::belief_get(&s, &bank, &belief.id)
         .expect("get")
         .expect("row");

@@ -334,8 +334,9 @@ impl SyncStore for PostgresStore {
         new_context: &str,
         reason: &str,
         actor: &str,
+        as_of: &str,
     ) -> Result<(), AmError> {
-        self.correct_belief_context(bank_id, belief_id, new_context, reason, actor)
+        self.correct_belief_context_at(bank_id, belief_id, new_context, reason, actor, Some(as_of))
     }
 }
 
