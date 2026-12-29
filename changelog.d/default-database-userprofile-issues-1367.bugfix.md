@@ -1,0 +1,1 @@
+When `HOME` is unset, as on a default Windows session, the default database now lives under the directory `USERPROFILE` names. Before, it was `clio.db` in the current directory, so each working directory got its own memory store.

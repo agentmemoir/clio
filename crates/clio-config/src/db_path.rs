@@ -8,7 +8,7 @@
 //!
 //! ## Owns
 //! - The `--db` / `CLIO_DATABASE_URL` / `CLIO_DATA_DIR` / `XDG_DATA_HOME` /
-//!   `HOME` precedence order
+//!   `HOME` / `USERPROFILE` precedence order
 //! - Backend inference from the database URL scheme
 //! - The default SQLite data directory and file name
 //!
@@ -85,7 +85,8 @@ pub fn sqlite_file_path(url: &str) -> &str {
 /// The in-memory SQLite sentinel, which is an address rather than a file path.
 const MEMORY_DB: &str = "sqlite::memory:";
 
-/// Default SQLite file path from `CLIO_DATA_DIR`, `XDG_DATA_HOME`, or `HOME`.
+/// Default SQLite file path from `CLIO_DATA_DIR`, `XDG_DATA_HOME`, `HOME`, or
+/// `USERPROFILE`, which names the home directory on a default Windows session.
 ///
 /// Falls back to the relative `clio.db` when none of those is usable.
 /// Pure: no filesystem access. Path joining normalizes trailing separators.
@@ -100,7 +101,7 @@ where
     if let Some(dir) = env_value(get, "XDG_DATA_HOME") {
         return PathBuf::from(dir).join(APP_DIR_NAME).join(DB_FILE_NAME);
     }
-    if let Some(home) = env_value(get, "HOME") {
+    if let Some(home) = env_value(get, "HOME").or_else(|| env_value(get, "USERPROFILE")) {
         return PathBuf::from(home)
             .join(".local")
             .join("share")
@@ -111,7 +112,7 @@ where
 }
 
 /// Resolve the database target with `--db` > `CLIO_DATABASE_URL` >
-/// `CLIO_DATA_DIR` > `XDG_DATA_HOME` > `HOME` > relative.
+/// `CLIO_DATA_DIR` > `XDG_DATA_HOME` > `HOME` > `USERPROFILE` > relative.
 ///
 /// The URL tier is read through its owner (`db_url_env`), so this resolver and
 /// every other reader of the same variable cannot drift apart.
