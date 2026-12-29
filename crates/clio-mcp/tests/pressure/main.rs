@@ -64,9 +64,8 @@ use clio_store::{
     ComplianceTombstoneView, ContinuousStore, CorrectionSpec, DEFAULT_EMBEDDING_MODEL,
     DistilledUnitRecord, EMBEDDING_DIMS, EmbeddingSpace, HistoryStore, HygieneLogEntry,
     HygieneStore, IndexCoverage, IndexJob, IndexStore, IntegritySignals, ItemIdentity, ItemVersion,
-    KnnHit,
-    MemTreeNodeRecord, OpsStore, PersonaStore, STALE_SOURCE_CHANGED, SearchHit, Store, StoreCounts,
-    SubjectEraseOutcome, SubjectEraseSpec, VectorSlot,
+    KnnHit, MemTreeNodeRecord, OpsStore, PersonaStore, STALE_SOURCE_CHANGED, SearchHit, Store,
+    StoreCounts, SubjectEraseOutcome, SubjectEraseSpec, VectorSlot,
 };
 use clio_types::{
     AmError, AttributeSchema, BeliefObject, ConfidenceEntry, ContinuousPoint, ContinuousState,

@@ -44,7 +44,10 @@ fn every_member_of_a_chain_answers_the_whole_chain() {
 
 #[test]
 fn a_cycle_of_pointers_ends() {
-    let links = [link("a", Some("b"), Some("b")), link("b", Some("a"), Some("a"))];
+    let links = [
+        link("a", Some("b"), Some("b")),
+        link("b", Some("a"), Some("a")),
+    ];
     assert_eq!(chain_ids("a", &links).len(), 2);
 }
 

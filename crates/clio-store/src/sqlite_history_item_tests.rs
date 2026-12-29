@@ -57,8 +57,15 @@ fn chain(store: &impl HistoryStore, bank: &str, id: &str) -> Vec<(String, ItemEn
 
 pub(crate) fn assert_item_chains(store: &(impl Store + HistoryStore + ComplianceStore)) {
     let (bank, subject) = (unique("chain-bank"), unique("chain-subject"));
-    let [first, second, third, replaced, replacement, discarded] =
-        ["first", "second", "third", "replaced", "replacement", "discarded"].map(unique);
+    let [first, second, third, replaced, replacement, discarded] = [
+        "first",
+        "second",
+        "third",
+        "replaced",
+        "replacement",
+        "discarded",
+    ]
+    .map(unique);
     for id in [&first, &replaced, &replacement, &discarded] {
         let item = memory_item(&bank, id, &subject);
         store.create_memory_item(&item, "agent").expect("create");

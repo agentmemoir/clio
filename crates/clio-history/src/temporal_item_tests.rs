@@ -49,7 +49,10 @@ fn item_target_reads_one_version_and_cuts_at_as_of() {
         created_at: T2.into(),
         updated_at: T2.into(),
     };
-    setup.store.create_memory_item(&item, "agent").expect("create");
+    setup
+        .store
+        .create_memory_item(&item, "agent")
+        .expect("create");
     assert_eq!(
         parse_target("item:itm-history").expect("parse").0,
         TemporalTargetKind::Item
