@@ -6,7 +6,8 @@ directories outside the repository. The harness CLI starts with only the
 environment this script builds, so exported variables such as CLAUDE_CONFIG_DIR
 never reach it.
 
-Claude Code runs live only when an API key variable is already set in the shell.
+Claude Code has no run path: Decision (2026-12-29), no headless Claude run. Its
+cells are marked not run, whatever keys are set, and `claude` is never started.
 Codex, Copilot CLI, Hermes and Antigravity run live against the OpenCode Go API,
 with the key from a file (see go_gateway.py). A login is never copied, read or shared. A harness
 that cannot run is marked "not run: <reason>" and makes no model call. OpenCode is
@@ -44,7 +45,6 @@ HARNESSES = ("claude", "codex", "opencode", "copilot", "hermes", "antigravity")
 UNSET_NAMES = ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "COPILOT_HOME", "APPDATA")
 # Key variables passed to a harness only when they are already set in the shell.
 KEY_NAMES = {
-    "claude": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
     "opencode": ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENCODE_API_KEY", "DEEPSEEK_API_KEY"),
 }
 # (id, prompt, working directory name, what a correct answer shows). No prompt holds its own check word.
@@ -56,6 +56,7 @@ PROMPTS = (
 )
 NOT_RUN_NO_AUTH = "not run: no auth in isolation"
 NOT_RUN_NO_OCL = "not run: no --ocl launcher given"
+NOT_RUN_HEADLESS_CLAUDE = "not run: no headless Claude run"
 
 
 def real_roots() -> list[str]:
@@ -117,7 +118,6 @@ def isolated_env(home: pathlib.Path, tmp: pathlib.Path, harness: str) -> dict[st
 
 def config_paths(home: pathlib.Path, harness: str) -> list[pathlib.Path]:
     return {
-        "claude": [home / ".claude", home / ".claude.json"],
         "codex": [home / ".codex"],
         "copilot": [home / ".copilot"],
         "hermes": [home / ".hermes"],
@@ -157,7 +157,10 @@ def cli_name(harness: str) -> str:
 
 
 def unavailable(harness: str) -> str | None:
-    """Why this machine cannot start the harness, or None. Such a harness is not installed into."""
+    """Why the job cannot start the harness, or None. Such a harness is not installed into."""
+    # `clio install` starts the claude CLI too, so claude gets no install.
+    if harness == "claude":
+        return NOT_RUN_HEADLESS_CLAUDE
     if harness != "opencode" and shutil.which(cli_name(harness)) is None:
         return f"not run: {cli_name(harness)} is not installed"
     return None
@@ -169,8 +172,6 @@ def cell_status(harness: str, env: dict[str, str], ocl: pathlib.Path | None, go_
         if ocl is None:
             return NOT_RUN_NO_OCL
         return "ready" if OPENCODE_CONFIG.exists() else NOT_RUN_NO_AUTH
-    if harness == "claude":
-        return "ready" if any(env.get(name) for name in KEY_NAMES[harness]) else NOT_RUN_NO_AUTH
     return "ready" if go_key else go_gateway.NOT_RUN_NO_KEY
 
 
@@ -220,27 +221,6 @@ def run_opencode(name: str, prompt: str, cwd: pathlib.Path, clio_data: str, ocl:
     tools = sorted({"mcp__clio__" + m.lower() for m in re.findall(r"clio[\w.-]*?(retrieve|store)\b", log_text, re.I)})
     rc = int(code.group(1)) if code else "no exit line"
     return {"rc": rc, "tools": tools, "answer": body.replace(prompt, ""), "is_error": rc != 0, "log": log_path}
-
-
-def run_claude(prompt: str, cwd: pathlib.Path, env: dict[str, str]) -> dict:
-    argv = [
-        "claude", "-p", prompt, "--model", "haiku", "--output-format", "stream-json", "--verbose",
-        "--max-turns", "4", "--tools", "", "--no-session-persistence", "--allowedTools", "mcp__clio__*",
-    ]
-    try:
-        proc = run(argv, env, cwd, 240)
-    except subprocess.TimeoutExpired:
-        return {"rc": "timeout", "tools": [], "answer": "", "is_error": True}
-    events = go_gateway.json_lines(proc.stdout)
-    tools = [
-        block.get("name", "")
-        for event in events if event.get("type") == "assistant"
-        for block in event.get("message", {}).get("content", [])
-        if isinstance(block, dict) and block.get("type") == "tool_use"
-    ]
-    result = next((e for e in reversed(events) if e.get("type") == "result"), {})
-    return {"rc": proc.returncode, "tools": tools, "answer": result.get("result") or "",
-            "is_error": bool(result.get("is_error", True))}
 
 
 def new_home(job_root: pathlib.Path, harness: str, label: str) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
@@ -310,8 +290,6 @@ def live(args: argparse.Namespace) -> int:
                 if harness == "opencode":
                     session = f"live-oc-{prompt_id}-{run_no}"
                     result = run_opencode(session, prompt, cwd, renv[CLIO_DATA_KEY], args.ocl)
-                elif harness == "claude":
-                    result = run_claude(prompt, cwd, renv)
                 else:
                     result = go_gateway.session(harness, prompt, cwd, renv, clio, go_key, run)
                 calls += 1
@@ -364,9 +342,9 @@ def run_path(harness: str) -> str:
     """One line for the dry run: how a cell of this harness reaches a model."""
     if harness == "opencode":
         return "ocl launcher (--ocl), real HOME"
-    installed = "yes" if shutil.which(cli_name(harness)) else "no"
     if harness == "claude":
-        return f"claude -p, key {' or '.join(KEY_NAMES[harness])} from the shell; installed: {installed}"
+        return NOT_RUN_HEADLESS_CLAUDE
+    installed = "yes" if shutil.which(cli_name(harness)) else "no"
     go = go_gateway.HARNESSES[harness]
     return f"{go.summary}, model {go_gateway.MODEL}; installed: {installed}"
 
