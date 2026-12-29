@@ -161,10 +161,17 @@ A second job with one run per prompt used this rule and a debug build with the f
 
 ### Antigravity store retries and the gateway error
 
-- `agy` keeps the Clio tool schemas in files under its home directory. The runner denies file reads, so the model guesses the argument names of `store`.
+- `agy` keeps the Clio tool schemas in files under its home directory. The runner of these jobs denied file reads, so the model guessed the argument names of `store`.
 - Six `state` sessions with the build of the second job: five saved one memory each, after 84 `store` calls in total. 55 of those calls were refused for a guessed argument name. The sixth session passed the 240 s limit without a save.
 - The refusal of an unknown argument now names the accepted arguments (#1360). Six more `state` sessions all saved, with 47 `store` calls in total, and 7 of them were refused for an argument name. Most other refusals name one rule at a time, for example that `item` is an object.
 - In an earlier trial with read access to its schema files, one session saved on the first call and another after 13 refusals.
 - The gateway 400 error did not come back: every gateway reply in the twelve `state` sessions had status 200. Its cause is not checked.
 
-Not tested: Claude Code (no key), OpenCode (no `--ocl`), the desktop apps, and a Hermes session set up by `clio install`.
+Not tested: Claude Code, OpenCode (no `--ocl`), the desktop apps, and a Hermes session set up by `clio install`.
+
+## Status 2026-12-29 (issues #960, #898)
+
+- Claude Code: not run. Decision (2026-12-29): no headless Claude run. The Claude Code path of the runner starts `claude -p`, so no live result comes from the runner.
+- Hermes Agent: Decision (2026-12-29): the 8 of 8 result of the separate driver above is accepted as the Hermes result. The Hermes path of the runner has not run.
+- Antigravity: the runner now lets `agy` read the Clio tool descriptions. `agy` 1.6.4 ran with the new rule against a local stub of the Gemini API, with no model call. It read the files under `mcp/clio` of the throwaway home. It also read another file under that `mcp` folder, which `agy` allows without a rule; in a runner home the folder holds the Clio server only. It refused a file outside the throwaway home, a link from `mcp/clio` to such a file, the installed skills and instruction file, and `/etc/hosts`. No live model run used the new rule, so the `store` call counts above come from the old rule.
+- A read without a rule ends a headless `agy` session with an empty answer. A read that a deny rule or `agy` itself refuses returns an error, and the session goes on.

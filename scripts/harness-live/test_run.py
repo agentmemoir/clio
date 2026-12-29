@@ -167,9 +167,21 @@ class Session(ThrowawayHome):
         argv, env = self.session("antigravity", OUTPUT["antigravity"])[1:]
         self.assertEqual(env["AGY_LLM_GATEWAY_URL"], "https://opencode.ai/inference/go/google")
         self.assertTrue(env["AGY_LLM_GATEWAY_HEADERS"].startswith("x-opencode-session: ses_"))
-        rules = json.loads(argv[argv.index("--settings") + 1])["permissions"]
-        self.assertEqual(rules["allow"], ["mcp(clio/*)"])
-        self.assertIn("command(*)", rules["deny"])
+        settings = json.loads(argv[argv.index("--settings") + 1])
+        self.assertIn("command(*)", settings["permissions"]["deny"])
+
+    def test_antigravity_reads_only_the_clio_tool_descriptions(self) -> None:
+        argv = self.session("antigravity", OUTPUT["antigravity"])[1]
+        settings = json.loads(argv[argv.index("--settings") + 1])
+        agy_home = self.home / ".gemini"
+        allow, deny = settings["permissions"]["allow"], settings["permissions"]["deny"]
+        self.assertEqual(allow, ["mcp(clio/*)", f"read_file({agy_home}/antigravity-cli/mcp/clio)"])
+        # A deny rule beats an allow rule, so a rule for every path would block the folder too.
+        self.assertNotIn("read_file(*)", deny)
+        # Without a rule, only the default mode refuses a path; the auto mode reads it.
+        self.assertEqual(settings["agentMode"], "")
+        for skills in ("config/skills", "antigravity-cli/builtin"):
+            self.assertIn(f"read_file({agy_home}/{skills})", deny)
 
 
 class Judge(unittest.TestCase):
