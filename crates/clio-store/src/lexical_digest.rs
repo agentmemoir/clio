@@ -5,11 +5,13 @@
 //!
 //! This module is responsible for turning assembled item text and query text
 //! into the keyed digests the lexical index stores and matches, so the stored
-//! column carries no readable word.
+//! column carries no readable word, and for naming the query words a text holds
+//! under that same transformation.
 //!
 //! ## Owns
 //! - Token normalization (case folding, accent folding, alphanumeric runs)
 //! - The stored and query encodings (space-joined `k`-prefixed hex digests)
+//! - The query words one text holds (`matched_words`)
 //!
 //! ## Does not own
 //! - The keyed-digest construction itself, which this index shares with every
@@ -32,6 +34,7 @@
 
 use crate::keyed_digest::keyed_digest_hex;
 use crate::lexical_porter::stem;
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 /// Bytes of the HMAC output kept per term: 128 bits, far beyond the collision
@@ -74,6 +77,22 @@ pub(crate) fn keyed_terms(key: &[u8; 32], text: &str) -> String {
         let _ = write!(encoded, "{}", keyed_digest_term(key, &stem(&token)));
     }
     encoded
+}
+
+/// The words of `query` that the word search finds in `text`, in query order and
+/// each once.
+///
+/// A word is found when its stem is the stem of a word of `text`, which is the
+/// equality the stored digests test, so no key is needed. Each word is returned
+/// as the search reads it: lowercased and accent-folded, not stemmed.
+#[must_use]
+pub fn matched_words(query: &str, text: &str) -> Vec<String> {
+    let held: BTreeSet<String> = tokens(text).iter().map(|token| stem(token)).collect();
+    let mut seen = BTreeSet::new();
+    tokens(query)
+        .into_iter()
+        .filter(|word| held.contains(&stem(word)) && seen.insert(word.clone()))
+        .collect()
 }
 
 /// Split `text` into normalized tokens, preserving multiplicity and order.

@@ -305,6 +305,10 @@ mod read_retrieve_entity_controls_tests;
 mod read_retrieve_floors_tests;
 
 #[cfg(test)]
+#[path = "read_retrieve_matched_words_tests.rs"]
+mod read_retrieve_matched_words_tests;
+
+#[cfg(test)]
 #[path = "read_retrieve_provenance_tests.rs"]
 mod read_retrieve_provenance_tests;
 

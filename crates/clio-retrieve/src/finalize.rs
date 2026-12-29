@@ -20,6 +20,8 @@
 //! - Reporting the floors that emptied an empty page, by wire name
 //! - Attaching each hit's optional bounded `exact_render` rendering from the
 //!   item's own snapshot, only when the request asked for it
+//! - Attaching each hit's `matched_words`, read from the text the word search
+//!   indexes for that item
 //!
 //! ## Does not own
 //! - Candidate generation, fusion, or rerank (owned by `hybrid`)
@@ -57,6 +59,7 @@ use crate::render::render_exact;
 use crate::stage_score::{HitScores, semantic_from_distance};
 use crate::token::estimate_tokens;
 use crate::types::{RetrieveMetrics, RetrieveOutcome, RetrieveRequest, ScoredHit};
+use clio_store::matched_words;
 use clio_types::{MemoryItem, RetrieveHit};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -242,6 +245,7 @@ fn scored_hit(hit: &FusedHit, item: &MemoryItem, args: &FinalizeArgs<'_>) -> Sco
         // The temporal rank is the hit's own rank in the temporal arm's fusion
         // list, so it cannot drift from the list that produced it.
         temporal_rank: hit.arms.get(ARM_TEMPORAL).and_then(|arm| arm.rank),
+        matched_words: matched_words(&args.req.query, &doc_text(Some(item))),
         snapshot_ref: item.snapshot.as_ref().map(|_| item.id.clone()),
         entities,
         entity_match,
@@ -257,3 +261,7 @@ fn scored_hit(hit: &FusedHit, item: &MemoryItem, args: &FinalizeArgs<'_>) -> Sco
 #[cfg(test)]
 #[path = "finalize_tests.rs"]
 mod finalize_tests;
+
+#[cfg(test)]
+#[path = "finalize_matched_words_tests.rs"]
+mod finalize_matched_words_tests;

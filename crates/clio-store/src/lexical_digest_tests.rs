@@ -20,7 +20,7 @@
 //!
 //! Keep this module focused on the encoding's contract.
 
-use super::{DIGEST_HEX_LEN, DIGEST_TERM_LEN, keyed_terms};
+use super::{DIGEST_HEX_LEN, DIGEST_TERM_LEN, keyed_terms, matched_words};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 
@@ -155,4 +155,30 @@ fn longer_text_is_a_space_joined_expansion() {
         keyed_terms(&KEY, "compaction")
     );
     assert_eq!(encoded, expected);
+}
+
+/// A word is listed exactly when its keyed term is among the stored ones.
+#[test]
+fn matched_words_follow_the_stored_term_rules() {
+    let text = "The CAFÉ was running releases; plan-B";
+    let document = keyed_terms(&KEY, text);
+    let stored = terms(&document);
+    for word in ["cafe", "run", "Release", "plan", "b", "runner", "deploy"] {
+        let query = keyed_terms(&KEY, word);
+        assert_eq!(
+            !matched_words(word, text).is_empty(),
+            stored.contains(&terms(&query)[0]),
+            "{word}"
+        );
+    }
+}
+
+#[test]
+fn matched_words_are_listed_once_in_query_order() {
+    assert_eq!(
+        matched_words("Release café release absent CAFE", "releases at the Café"),
+        ["release", "cafe"]
+    );
+    assert_eq!(matched_words("", "text"), Vec::<String>::new());
+    assert_eq!(matched_words("text", ""), Vec::<String>::new());
 }

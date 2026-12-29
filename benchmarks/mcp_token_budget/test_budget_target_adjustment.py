@@ -49,17 +49,17 @@ class AdjustmentTests(unittest.TestCase):
         self.assertEqual(len(all_rows), 2)
         self.assertEqual(
             {item["unit"]: item["target"] for item in all_rows},
-            {"tokens": 32376, "bytes": 150679},
+            {"tokens": 32392, "bytes": 150747},
         )
         self.assertEqual({item["label"] for item in all_rows}, {"Decision"})
 
     def test_final_ceiling_and_row_must_agree(self):
         value = document()
         adjustment(value)["final_target"]["tokens"] = 30003
-        self.assert_refused(value, "expected the measured candidate value 32376")
+        self.assert_refused(value, "expected the measured candidate value 32392")
         value = document()
         value["targets"][-2]["target"] = 30003
-        self.assert_refused(value, "expected the recorded final ceiling 32376")
+        self.assert_refused(value, "expected the recorded final ceiling 32392")
 
     def test_initial_arithmetic_must_be_preserved(self):
         value = document()

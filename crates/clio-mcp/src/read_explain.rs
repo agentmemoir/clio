@@ -85,7 +85,13 @@ pub const TRACE_HIT_KEYS: [&str; 6] = [
 /// bounds the cost, never the sensitivity. It stays here rather than in
 /// `TRACE_HIT_KEYS` whatever cap it carries, and the caller who wants the
 /// exact stored value reads `get_snapshot` instead.
-pub const CONTENT_EXCLUDED_HIT_KEYS: [&str; 4] = ["gist", "context", "entities", "exact_render"];
+pub const CONTENT_EXCLUDED_HIT_KEYS: [&str; 5] = [
+    "gist",
+    "context",
+    "entities",
+    "exact_render",
+    "matched_words",
+];
 
 /// PII-safe hit keys deliberately not in the trace today.
 ///
@@ -147,6 +153,7 @@ pub(crate) fn explain_hit(hit: &ScoredHit) -> ExplainHit<'_> {
         dense_rank,
         lexical_rank,
         temporal_rank: _,
+        matched_words: _,
         snapshot_ref: _,
         entities: _,
         entity_match: _,

@@ -120,6 +120,7 @@ pub(crate) fn read_defs() -> Vec<ToolDef> {
              a derived display-only inference that the query text mentions one of the hit's \
              `entities[]` names under the documented containment rule; it is not a verification \
              result, not a span-verified fact, and not a ranking signal. Each hit's \
+             `matched_words` lists the query words found in its text. Each hit's \
              `scores.age_factor` is the retention factor applied to `scores.final`: a pure number \
              derived from timestamps and constants, in the bank's `[retention_floor, 1]` range \
              (exactly `1` when the curve is off), and never null for a returned hit. Each hit's \

@@ -253,10 +253,10 @@ class CompareTests(unittest.TestCase):
             for item in result["comparisons"]
             if item["preset"] == "all"
         }
-        self.assertEqual(adjusted["tokens"]["target"], 32376)
-        self.assertEqual(adjusted["bytes"]["target"], 150679)
-        self.assertEqual(adjusted["tokens"]["headroom"], 32376 - 21691)
-        self.assertEqual(adjusted["bytes"]["headroom"], 150679 - 105632)
+        self.assertEqual(adjusted["tokens"]["target"], 32392)
+        self.assertEqual(adjusted["bytes"]["target"], 150747)
+        self.assertEqual(adjusted["tokens"]["headroom"], 32392 - 21691)
+        self.assertEqual(adjusted["bytes"]["headroom"], 150747 - 105632)
 
     def test_the_final_ceiling_is_not_recomputed(self):
         targets = self.targets()
@@ -264,7 +264,7 @@ class CompareTests(unittest.TestCase):
             item for item in targets
             if item["preset"] == "all" and item["unit"] == "tokens"
         )
-        self.assertEqual(all_tokens["target"], 32376)
+        self.assertEqual(all_tokens["target"], 32392)
         self.assertNotEqual(all_tokens["target"], 15183)
         self.assertEqual(all_tokens["label"], "Decision")
 
@@ -285,7 +285,7 @@ class CompareTests(unittest.TestCase):
         for preset in budget_targets.TARGET_PRESETS:
             if preset == "all":
                 measured[preset] = {
-                    "sha256": "ab" * 32, "bytes": 150679, "tokens": 32376
+                    "sha256": "ab" * 32, "bytes": 150747, "tokens": 32392
                 }
             else:
                 measured[preset] = {
@@ -322,13 +322,13 @@ class CompareTests(unittest.TestCase):
             preset: {"sha256": "ab" * 32, "bytes": 84505, "tokens": 15183}
             for preset in budget_targets.TARGET_PRESETS
         }
-        measured["all"] = {"sha256": "ab" * 32, "bytes": 150680, "tokens": 32377}
+        measured["all"] = {"sha256": "ab" * 32, "bytes": 150748, "tokens": 32393}
         with mock.patch.object(budget_targets, "PRESET_TARGETS_ENFORCED", True):
             result = budget_targets.compare(self.targets(), FROZEN_ROWS, measured)
         self.assertEqual(len(result["failures"]), 2)
         for failure in result["failures"]:
             self.assertIn("'all'", failure)
-            self.assertIn("32377" if "tokens" in failure else "150680", failure)
+            self.assertIn("32393" if "tokens" in failure else "150748", failure)
 
     def test_a_missing_preset_measurement_raises(self):
         measured = candidates()

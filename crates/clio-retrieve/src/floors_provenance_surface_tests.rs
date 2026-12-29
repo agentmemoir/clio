@@ -112,6 +112,7 @@ fn hit(id: &str, rank: usize, score: f64, keyword: f64, source: Option<&str>) ->
         "item_id": id,
         "kind": "semantic",
         "lexical_rank": rank,
+        "matched_words": ["alpha"],
         "requires_confidence_check": belief,
         "score": score,
         "scores": {
