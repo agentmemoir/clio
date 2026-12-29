@@ -198,6 +198,17 @@ fn a_target_with_an_extra_table_is_refused_naming_both_sets() {
 
 #[test]
 fn an_archive_from_before_the_pair_key_table_restores_and_leaves_it_empty() {
+    an_archive_without_newer_tables_leaves_them_empty(&["subject_bank_keys", "sync_send_queue"]);
+}
+
+#[test]
+fn an_archive_from_before_the_send_queue_restores_and_leaves_it_empty() {
+    an_archive_without_newer_tables_leaves_them_empty(&["sync_send_queue"]);
+}
+
+/// Restore an archive of a release without the `newer` tables over a store with a row
+/// in each.
+fn an_archive_without_newer_tables_leaves_them_empty(newer: &[&str]) {
     let _guard = lock_pg_test();
     let base = base_url();
     let a = ScopedSchema::new(&base);
@@ -205,14 +216,19 @@ fn an_archive_from_before_the_pair_key_table_restores_and_leaves_it_empty() {
     let scratch = Scratch::new("restore-pg-released");
     seed(&a, &scratch.join("kms-a.json"), 2);
     seed(&b, &scratch.join("kms-b.json"), 1);
-    // A becomes a store of a release without the table; B holds a row in it.
-    a.execute("DROP TABLE subject_bank_keys")
-        .expect("drop the table from A");
+    // A becomes a store of a release without the tables; B holds a row in each.
+    a.execute(&format!("DROP TABLE {}", newer.join(", ")))
+        .expect("drop the tables from A");
     b.execute(
         "INSERT INTO subject_bank_keys (bank_id, subject_id, slot, dek_ref, status, created_at)
          VALUES ('b', 's', 'slot', 'ref', 'active', 't')",
     )
-    .expect("fill the table in B");
+    .expect("fill the key table in B");
+    b.execute(
+        "INSERT INTO sync_send_queue (bank_id, entity_kind, entity_id, ticket, queued_at)
+         VALUES ('b', 'item', 'i', 'ticket', 't')",
+    )
+    .expect("fill the queue in B");
 
     let backup_dir = scratch.join("backups");
     std::fs::create_dir_all(&backup_dir).expect("create the backup directory");
@@ -225,7 +241,12 @@ fn an_archive_from_before_the_pair_key_table_restores_and_leaves_it_empty() {
         Ok((path, file))
     };
     let facts = clio_store::snapshot_postgres_into(a.url(), &mut stage).expect("dump A");
-    assert!(facts.tables.iter().all(|t| t.table != "subject_bank_keys"));
+    assert!(
+        facts
+            .tables
+            .iter()
+            .all(|t| !newer.contains(&t.table.as_str()))
+    );
     let id = assemble_pg_archive(&backup_dir, &facts, &staged_paths, None, false);
 
     let (code, payload, err) = run_json_in_with(
@@ -237,7 +258,9 @@ fn an_archive_from_before_the_pair_key_table_restores_and_leaves_it_empty() {
     assert_eq!(payload["result"], "restored", "{payload}");
     let after = clio_store::postgres_target_state(b.url()).expect("measure B");
     assert_eq!(after.count_of("items"), Some(2), "{after:?}");
-    assert_eq!(after.count_of("subject_bank_keys"), Some(0), "{after:?}");
+    for table in newer {
+        assert_eq!(after.count_of(table), Some(0), "{table}: {after:?}");
+    }
 }
 
 /// The tables of a v0.1.0 store, from `sql/` at that tag, sorted.

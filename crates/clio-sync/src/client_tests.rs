@@ -44,6 +44,14 @@ pub(crate) fn sqlite() -> Arc<SqliteStore> {
 }
 
 pub(crate) fn serve(banks: &[&str]) -> (SyncServer, Arc<SqliteStore>, Arc<dyn DekProvider>) {
+    serve_within(banks, None)
+}
+
+/// [`serve`] with an age limit on the records it accepts.
+pub(crate) fn serve_within(
+    banks: &[&str],
+    max_envelope_skew_secs: Option<u64>,
+) -> (SyncServer, Arc<SqliteStore>, Arc<dyn DekProvider>) {
     let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
     let store = Arc::new(SqliteStore::open_in_memory(Arc::clone(&kms)).expect("sqlite open"));
     // The bearer secret every client config presents (`TOKEN`) is a scoped
@@ -61,7 +69,7 @@ pub(crate) fn serve(banks: &[&str]) -> (SyncServer, Arc<SqliteStore>, Arc<dyn De
         allow_public_bind: false,
         ttl_secs: None,
         deadline_secs: None,
-        max_envelope_skew_secs: None,
+        max_envelope_skew_secs,
         device_id: "srv-1".into(),
         sync_key: None,
         tls: None,

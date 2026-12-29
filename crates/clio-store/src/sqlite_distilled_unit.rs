@@ -355,6 +355,7 @@ impl SqliteStore {
             )
             .am("distilled revision lineage link")?;
             update_record_tx(&tx, record)?;
+            crate::send_queue_sqlite::queue_if_passed(&tx, &record.bank_id, "item", &prior_id, actor)?;
             tx.commit().am("distilled revision commit")?;
             Ok(())
         })

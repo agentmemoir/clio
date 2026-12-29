@@ -72,6 +72,22 @@ fn the_transfer_view_renders_one_line_per_bank() {
 }
 
 #[test]
+fn the_transfer_view_names_each_refused_row() {
+    let transfer = render_transfer(&json!({"mode": "push", "banks": [{
+        "bank_id": "demo",
+        "refused_rows": [{"entity_kind": "item", "record_id": "i-1"}, {}]
+    }]}));
+
+    assert!(
+        transfer.ends_with(
+            "  demo: the server refused item i-1; it stays queued for the next push\n  \
+             demo: the server refused ? ?; it stays queued for the next push"
+        ),
+        "{transfer}"
+    );
+}
+
+#[test]
 fn the_serve_view_names_the_address_the_banks_and_the_ttl() {
     let serve = render_serve(&json!({"addr": "a:1", "banks": ["demo", "other"]}));
 

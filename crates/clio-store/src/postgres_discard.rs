@@ -156,6 +156,7 @@ impl PostgresStore {
                 discarded_at,
                 actor,
             )?;
+            crate::send_queue_postgres::queue_if_passed(&mut tx, bank_id, "item", item_id, actor)?;
             tx.commit().am("discard commit")?;
             Ok(ItemIdentity {
                 item_id: item_id.to_owned(),

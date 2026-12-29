@@ -110,6 +110,7 @@ pub(crate) fn invalidate_item_tx(
         ],
     )
     .am("invalidate audit insert")?;
+    crate::send_queue_sqlite::queue_if_passed(tx, bank_id, "item", item_id, actor)?;
     Ok(TripleEndOutcome {
         closed_ids: vec![item_id.to_owned()],
         already_ended: false,

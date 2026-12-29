@@ -102,6 +102,8 @@ mod bank_marker_fixtures;
 #[cfg(test)]
 mod client_feed_package_fixtures;
 #[cfg(test)]
+mod client_feed_queue_fixtures;
+#[cfg(test)]
 mod client_wire_fixtures;
 #[cfg(test)]
 mod copy_owner_fixtures;

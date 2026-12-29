@@ -24,7 +24,7 @@ use crate::distilled_unit::distilled_unit_reconcile_tests::record;
 use crate::distilled_unit::distilled_unit_tests::hub_item;
 use crate::distilled_unit_store::DistilledUnitStore;
 use crate::erase_test_support::local_kms;
-use crate::migrate::closed_valid_until;
+use crate::migrate::{began_after_close, closed_valid_until};
 use crate::postgres::PostgresStore;
 use crate::store::Store;
 use crate::test_unique::unique;
@@ -202,6 +202,24 @@ fn closed_valid_until_compares_instants() {
         "2026-07-12"
     );
     assert_eq!(closed_valid_until(START, Some(LATER), UNREADABLE), LATER);
+}
+
+/// Which rows a peer's close at `CLOSE` leaves alone: (row start, stored end, record time).
+#[test]
+fn a_peer_close_leaves_a_later_period_alone() {
+    let later = |from, stored, recorded| began_after_close(from, stored, recorded, CLOSE);
+    assert!(later(LATE_START, None, LATE_START));
+    assert!(
+        later(LATE_START, None, START),
+        "no end the close could keep"
+    );
+    assert!(later(LATE_START, Some(LATER), LATE_START));
+    assert!(
+        !later(LATE_START, Some(LATER), START),
+        "retracted before it began"
+    );
+    assert!(!later(START, None, LATE_START), "it began before the close");
+    assert!(!later(CLOSE, None, CLOSE), "the same instant");
 }
 
 fn on_postgres(case: fn(&PostgresStore)) {

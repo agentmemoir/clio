@@ -114,6 +114,19 @@ fn render_transfer(payload: &Value) -> String {
             let push = cursor(bank, "push_cursor");
             let pull = cursor(bank, "pull_cursor");
             lines.push(format!("  {bank_id}: push={push} pull={pull}"));
+            for row in bank
+                .get("refused_rows")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let field = |key| row.get(key).and_then(Value::as_str).unwrap_or("?");
+                lines.push(format!(
+                    "  {bank_id}: the server refused {} {}; it stays queued for the next push",
+                    field("entity_kind"),
+                    field("record_id")
+                ));
+            }
         }
     }
     lines.join("\n")

@@ -48,6 +48,7 @@ pub(crate) const BANK_SCOPED_TABLES: &[&str] = &[
     "sync_mutations",
     "sync_conflicts",
     "sync_dead_letter",
+    "sync_send_queue",
     "persona_erase_tombstones",
     "distilled_units",
     "distill_intents",

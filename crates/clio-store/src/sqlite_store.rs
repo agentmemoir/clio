@@ -324,7 +324,15 @@ impl Store for SqliteStore {
         valid_until: &str,
         tx_until: &str,
     ) -> Result<clio_types::TripleEndOutcome, AmError> {
-        self.triple_end_impl(bank_id, subject, predicate, object, valid_until, tx_until)
+        self.triple_end_impl(
+            bank_id,
+            subject,
+            predicate,
+            object,
+            valid_until,
+            tx_until,
+            false,
+        )
     }
 
     fn invalidate_item(

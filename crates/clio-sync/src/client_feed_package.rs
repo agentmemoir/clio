@@ -32,16 +32,20 @@
 //!
 //! Keep this module focused on push-side mutation packaging.
 
+#[path = "client_feed_package_belief.rs"]
+mod belief;
+
+pub(crate) use belief::{belief_mutation, changed_belief_mutation};
+
 use crate::protocol::{
-    ENTITY_KIND_ASSOC, ENTITY_KIND_BELIEF, ENTITY_KIND_FAILURE, ENTITY_KIND_ITEM,
-    ENTITY_KIND_PERSONA, ENTITY_KIND_TASK, ENTITY_KIND_TRIPLE, OP_INVALIDATE, OP_UPSERT,
-    SyncContent, SyncMutation,
+    ENTITY_KIND_ASSOC, ENTITY_KIND_FAILURE, ENTITY_KIND_ITEM, ENTITY_KIND_PERSONA,
+    ENTITY_KIND_TASK, ENTITY_KIND_TRIPLE, OP_INVALIDATE, OP_UPSERT, SyncContent, SyncMutation,
 };
 use crate::{apply::apply_freshness::canonical_writer_stamp, client::SyncClientConfig};
 use clio_store::AssocEdgeRecord;
 use clio_types::{
-    AmError, BeliefObject, ErrorCode, FailureRecord, MemoryItem, PersonaPreference,
-    PersonaStableEntry, TaskRecord,
+    AmError, ErrorCode, FailureRecord, MemoryItem, PersonaPreference, PersonaStableEntry,
+    TaskRecord,
 };
 use serde_json::Value;
 
@@ -226,6 +230,7 @@ pub(crate) fn persona_stable_mutation(
         cfg,
         bank,
         stamp,
+        stamp,
         ENTITY_KIND_PERSONA,
         &plain,
         Some(entry.admission_score),
@@ -247,25 +252,16 @@ pub(crate) fn persona_pref_mutation(
         cfg,
         bank,
         stamp,
+        stamp,
         ENTITY_KIND_PERSONA,
         &plain,
         Some(pref.admission_score),
     )
 }
 
-/// Package one belief object (full trajectory) as a `belief` upsert.
-pub(crate) fn belief_mutation(
-    cfg: &SyncClientConfig,
-    bank: &str,
-    stamp: &str,
-    belief: &BeliefObject,
-) -> Result<SyncMutation, AmError> {
-    let plain = serde_json::to_value(belief).expect("serialize belief");
-    record_mutation(cfg, bank, stamp, ENTITY_KIND_BELIEF, &plain, None)
-}
-
 /// Shared packaging for domain-record mutations: plaintext logical content,
-/// stable idempotency key on `(entity, change stamp, op)`, bank-scoped. The real
+/// stable idempotency key on `(entity, version, op)`, bank-scoped. The version is
+/// the change stamp, unless the record changed without a new one. The real
 /// identifier is the persona attr key (payload `entry.key`) or the belief id
 /// (payload `id`); the wire `entity_id` is a handle of it for the persona kinds
 /// and itself for `belief`, whose ids are machine generated.
@@ -273,6 +269,7 @@ fn record_mutation(
     cfg: &SyncClientConfig,
     bank: &str,
     stamp: &str,
+    version: &str,
     kind: &str,
     plain: &Value,
     admission_score: Option<f64>,
@@ -298,7 +295,7 @@ fn record_mutation(
     let m = SyncMutation {
         // The idempotency key always names the real identifier, including for
         // the persona kinds whose wire identifier is a handle.
-        sync_mutation_id: mutation_id(cfg, &real_id, stamp, OP_UPSERT),
+        sync_mutation_id: mutation_id(cfg, &real_id, version, OP_UPSERT),
         bank: bank.to_owned(),
         entity_kind: kind.to_owned(),
         entity_id: wire_entity_id(cfg, kind, bank, &real_id),

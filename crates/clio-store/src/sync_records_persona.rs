@@ -48,7 +48,7 @@ const MAX_BELIEF_TRAJECTORY: i64 = 1000;
 const FEED_PERSONA_STABLE_SQL: &str = "SELECT p.attr_key, p.value_cipher, p.context_cipher, \
   p.confidence, p.source, p.source_ref, p.admission_score, p.valid_from, p.id, \
   COALESCE(p.updated_at, p.created_at) FROM persona_stable_entries p \
-  WHERE p.bank_id = ?1 AND p.valid_until IS NULL \
+  WHERE p.bank_id = ?1 AND p.valid_until IS NULL AND (?2 <> '' OR ?3 IN ('', p.attr_key)) \
   AND (?2 = '1970-01-01T00:00:00Z' OR COALESCE(p.updated_at, p.created_at) > ?2 \
   OR (COALESCE(p.updated_at, p.created_at) = ?2 AND p.attr_key > ?3)) \
   AND NOT EXISTS ( \
@@ -62,7 +62,7 @@ const FEED_PERSONA_STABLE_SQL: &str = "SELECT p.attr_key, p.value_cipher, p.cont
 /// `(stamp, attr_key)` resume).
 const FEED_PERSONA_PREFS_SQL: &str = "SELECT attr_key, value, trend, context_cipher, confidence, \
   source, source_ref, admission_score, as_of, COALESCE(updated_at, created_at) \
-  FROM persona_preferences WHERE bank_id = ?1 \
+  FROM persona_preferences WHERE bank_id = ?1 AND (?2 <> '' OR ?3 IN ('', attr_key)) \
   AND (?2 = '1970-01-01T00:00:00Z' OR COALESCE(updated_at, created_at) > ?2 \
   OR (COALESCE(updated_at, created_at) = ?2 AND attr_key > ?3)) \
   ORDER BY 10, attr_key LIMIT ?4";
@@ -72,7 +72,7 @@ const FEED_PERSONA_PREFS_SQL: &str = "SELECT attr_key, value, trend, context_cip
 /// context so peers keep the store-derived effective-from stamp.
 const FEED_BELIEFS_SQL: &str = "SELECT id, bank_id, subject_id, proposition_ciphertext, \
   context_cipher, context_as_of, created_at, COALESCE(updated_at, created_at) FROM beliefs \
-  WHERE bank_id = ?1 \
+  WHERE bank_id = ?1 AND (?2 <> '' OR ?3 IN ('', id)) \
   AND (?2 = '1970-01-01T00:00:00Z' OR COALESCE(updated_at, created_at) > ?2 \
   OR (COALESCE(updated_at, created_at) = ?2 AND id > ?3)) \
   ORDER BY 8, id LIMIT ?4";

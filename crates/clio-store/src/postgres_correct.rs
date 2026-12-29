@@ -195,6 +195,15 @@ impl PostgresStore {
                 &spec.bank_id,
                 &spec.new_item.id,
             )?;
+            for id in [&spec.prior_item_id, &spec.new_item.id] {
+                crate::send_queue_postgres::queue_if_passed(
+                    &mut tx,
+                    &spec.bank_id,
+                    "item",
+                    id,
+                    &spec.actor,
+                )?;
+            }
             tx.commit().am("correct commit")?;
             Ok(CorrectionOutcome {
                 prior_item_id: spec.prior_item_id.clone(),

@@ -218,7 +218,7 @@ pub(crate) fn create_memory_item_tx(
     )
     .am("audit insert")?;
     crate::postgres_index::enqueue_index_pending_tx(tx, &item.bank_id, &item.id)?;
-    Ok(())
+    crate::send_queue_postgres::queue_if_passed(tx, &item.bank_id, "item", &item.id, actor)
 }
 
 /// Transaction-scoped active item id for a subject: the single-slot prior a
