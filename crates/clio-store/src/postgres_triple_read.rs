@@ -23,6 +23,7 @@ use crate::migrate::{
     has_readable_end, now_iso, refuse_close_before_start,
 };
 use crate::postgres::PostgresStore;
+use crate::send_queue_postgres::hold_close;
 use crate::triple_map::{already_ended, filter_triples, map_triple_row, query_where_clause};
 use clio_types::{AmError, ErrorCode, PeerClose, TripleEndOutcome, TripleQuery, TripleRecord};
 use postgres::types::ToSql;
@@ -221,11 +222,7 @@ impl PostgresStore {
         self.with_client(|client| {
             let mut tx = client.transaction().am("triple_end begin")?;
             if let Some(close) = peer
-                && !crate::send_queue_postgres::hold_close(
-                    &mut tx,
-                    bank_id,
-                    close.first_mutation(),
-                )?
+                && !hold_close(&mut tx, bank_id, close.first_mutation())?
             {
                 return Ok(already_ended());
             }

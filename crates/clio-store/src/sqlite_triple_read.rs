@@ -22,6 +22,7 @@ use crate::migrate::{
     IntoAmError, began_after_close, close_stamp, closed_valid_until, has_readable_end, now_iso,
     refuse_close_before_start,
 };
+use crate::send_queue_sqlite::hold_close;
 use crate::sqlite::SqliteStore;
 use crate::sqlite_triple_invalidate::invalidate_item_tx;
 use crate::subject_slot::begin_subject_write;
@@ -301,7 +302,7 @@ impl SqliteStore {
         self.with_conn(|conn| {
             let tx = begin_subject_write(conn, "triple_end begin")?;
             if let Some(close) = peer
-                && !crate::send_queue_sqlite::hold_close(&tx, bank_id, close.first_mutation())?
+                && !hold_close(&tx, bank_id, close.first_mutation())?
             {
                 return Ok(already_ended());
             }
