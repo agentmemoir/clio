@@ -224,7 +224,7 @@ fn ranking_env_get_and_borrow_read_the_live_value() {
     let ToolResult::Ok { data, .. } = rt.ranking_env_get() else {
         panic!("get");
     };
-    assert_eq!(&data, rt.ranking_env());
+    assert_eq!(&data.ranking, rt.ranking_env());
     let patch = RankingEnvPatch {
         admission: Some(AdmissionWeights {
             w1: 2.0,
@@ -243,7 +243,8 @@ fn ranking_env_get_and_borrow_read_the_live_value() {
     let ToolResult::Ok { data, .. } = rt.ranking_env_get() else {
         panic!("get after set");
     };
-    assert_eq!(&data, rt.ranking_env());
+    assert_eq!(&data.ranking, rt.ranking_env());
+    assert!((data.default_retention_half_life_days - 30.0).abs() < 1e-9);
 }
 
 #[test]

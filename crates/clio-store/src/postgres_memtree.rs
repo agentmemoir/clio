@@ -6,7 +6,7 @@
 //! This module is responsible for Postgres MemTree node CRUD.
 //!
 //! ## Owns
-//! - Upsert / get / query of `memtree_nodes` on Postgres
+//! - Upsert / get / query of `memtree_nodes` on Postgres, and every node of a bank
 //!
 //! ## Does not own
 //! - Tree split / dirty-path algorithms
@@ -128,6 +128,23 @@ pub(crate) fn get(
         )
         .am("memtree get pg")?;
     rows.first().map(map_row).transpose()
+}
+
+/// Every node of the bank.
+pub(crate) fn of_bank(
+    client: &mut Client,
+    bank_id: &str,
+) -> Result<Vec<MemTreeNodeRecord>, AmError> {
+    let rows = client
+        .query(
+            "SELECT id, bank_id, parent_id, item_id, depth, interval_start, interval_end,
+                    child_ids_json, summary_gist, dirty, generation, refreshing, task_id,
+                    last_error, created_at, updated_at
+             FROM memtree_nodes WHERE bank_id = $1",
+            &[&bank_id],
+        )
+        .am("memtree bank pg")?;
+    rows.iter().map(map_row).collect()
 }
 
 /// Query nodes with optional filters (bank required).

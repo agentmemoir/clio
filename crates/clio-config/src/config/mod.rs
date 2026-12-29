@@ -45,7 +45,8 @@ pub use persist::{
 };
 pub use types::{
     ConfigGetData, ConfigProfileApplyData, ConfigProfilesData, ConfigSetData, ProfileSummary,
-    RankingEnvSetData, RetentionMissionSummary, RetentionProfileGetData, RetentionProfileSetData,
+    RankingEnvGetData, RankingEnvSetData, RetentionMissionSummary, RetentionProfileGetData,
+    RetentionProfileSetData,
 };
 pub use validate::{CONFIG_SCHEMA_VERSION, ConfigScope};
 

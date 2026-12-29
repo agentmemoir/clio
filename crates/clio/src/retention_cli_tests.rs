@@ -27,6 +27,9 @@
 //! Keep this module focused on the retention subcommands' behaviour.
 
 use super::*;
+use clio_mcp::runtime::{McpOpenOptions, McpState};
+use serde_json::{Value, json};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn flags(pairs: &[(&str, &str)]) -> HashMap<String, String> {
@@ -346,4 +349,95 @@ fn a_profile_given_as_neither_is_refused_with_both_ways_to_give_one() {
     );
     assert!(reason.contains("--profile "), "{reason}");
     assert!(reason.contains("--profile-file"), "{reason}");
+}
+
+/// Every field a stored profile holds, each away from its default. `version`
+/// has one accepted value.
+const EVERY_FIELD: &str = r#"{
+    "verbosity": "selective",
+    "theta_offsets": {"task_spec": 0.05},
+    "duplicate_tolerance_write": "strict",
+    "duplicate_tolerance_read": "lenient",
+    "recall_scope_default": "consolidated_only",
+    "mission": {
+        "mission_statement": "keep decisions",
+        "keep_examples": [{"text": "decision"}, {"text": "ruling"}],
+        "drop_examples": [{"text": "heartbeat"}]
+    },
+    "retention_curve": false,
+    "retention_floor": 0.4,
+    "pack_fidelity_default": "exact",
+    "provenance_floor_default": "stated",
+    "maintenance_trigger": false
+}"#;
+
+#[test]
+fn get_reports_every_stored_field_and_agrees_with_the_mcp_tool() {
+    let path = tmp_store("every-field");
+    let path_str = path.to_string_lossy().into_owned();
+    run(
+        "set",
+        &flags(&[
+            ("profiles", &path_str),
+            ("bank", "bank-a"),
+            ("profile", EVERY_FIELD),
+        ]),
+    )
+    .expect("set");
+    let get = run(
+        "get",
+        &flags(&[("profiles", &path_str), ("bank", "bank-a")]),
+    )
+    .expect("get");
+    let cli: Value = serde_json::from_str(&get).expect("json");
+
+    let mut state = McpState::open_with_effective(
+        &McpOpenOptions::default(),
+        &json!({"mcp": {"tool_profile": "all"}}),
+    )
+    .expect("state");
+    Arc::get_mut(&mut state)
+        .expect("uniquely owned")
+        .set_retention_path(&path);
+    let mcp =
+        crate::cli_read::call_tool(&state, "retention_profile_get", &json!({"bank": "bank-a"}))
+            .expect("retention_profile_get");
+    let _ = std::fs::remove_file(path);
+
+    for (key, value) in [
+        ("retention_curve", json!(false)),
+        ("retention_floor", json!(0.4)),
+        ("pack_fidelity_default", json!("exact")),
+        ("provenance_floor_default", json!("stated")),
+        ("maintenance_trigger", json!(false)),
+        ("duplicate_tolerance_read", json!("lenient")),
+        ("recall_scope_default", json!("consolidated_only")),
+    ] {
+        assert_eq!(cli[key], value, "{key}: {cli}");
+    }
+    for (key, value) in mcp.as_object().expect("object") {
+        match key.as_str() {
+            "ok" => {}
+            "mission" => {
+                for (part, value) in value.as_object().expect("mission") {
+                    assert_eq!(&cli[key][part], value, "mission.{part}: {cli}");
+                }
+            }
+            _ => assert_eq!(&cli[key], value, "{key}: {cli}"),
+        }
+    }
+}
+
+#[test]
+fn get_prints_null_for_an_unset_floor_and_mission() {
+    let path = tmp_store("unset");
+    let path_str = path.to_string_lossy().into_owned();
+    run("set", &flags(&[("profiles", &path_str), ("profile", "{}")])).expect("set");
+    let get = run("get", &flags(&[("profiles", &path_str)])).expect("get");
+    let _ = std::fs::remove_file(path);
+
+    let cli: Value = serde_json::from_str(&get).expect("json");
+    for key in ["provenance_floor_default", "mission"] {
+        assert_eq!(cli.get(key), Some(&Value::Null), "{key}: {cli}");
+    }
 }

@@ -191,12 +191,14 @@ fn mask_volatile(value: Value) -> Value {
     match value {
         Value::Object(map) => Value::Object(
             map.into_iter()
-                .map(|(k, v)| {
-                    if VOLATILE.contains(&k.as_str()) {
-                        (k, Value::from("<volatile>"))
-                    } else {
-                        (k, mask_volatile(v))
+                .map(|(k, v)| match (k.as_str(), v) {
+                    (key, _) if VOLATILE.contains(&key) => (k, Value::from("<volatile>")),
+                    // Node ids are unique to a process: only how many there are must agree.
+                    ("child_ids" | "dirty_ancestors" | "refreshing", Value::Array(ids)) => {
+                        (k, ids.len().into())
                     }
+                    ("parent_id", Value::String(_)) => (k, Value::from("<volatile>")),
+                    (_, v) => (k, mask_volatile(v)),
                 })
                 .collect(),
         ),

@@ -86,7 +86,7 @@ pub(crate) fn ranking_of(rt: &Runtime) -> RankingEnv {
     let ToolResult::Ok { data, .. } = rt.ranking_env_get() else {
         panic!("ranking_env_get must succeed");
     };
-    data
+    data.ranking
 }
 
 /// Set `theta_admit` on a runtime, both in memory and on disk.

@@ -301,3 +301,30 @@ fn ranking_entrypoint_covers_the_process_wrapper() {
         ExitCode::SUCCESS
     );
 }
+
+#[test]
+fn ranking_get_reports_the_default_half_life_beside_the_effective_one() {
+    let (mut rt, _path, _dir) = runtime_with_state_file();
+    let get = |rt: &mut Runtime| {
+        let (code, out, err) = run(&["get"], rt, false);
+        assert_eq!(code, ExitCode::SUCCESS, "{err}");
+        json_of(&out)
+    };
+    let before = get(&mut rt);
+    assert_eq!(
+        before["default_retention_half_life_days"],
+        json!(30.0),
+        "{before}"
+    );
+
+    let patch = r#"{"retention":{"half_life_days":45}}"#;
+    let (code, _out, err) = run(&["set", "--patch", patch], &mut rt, false);
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let after = get(&mut rt);
+    assert_eq!(after["retention"]["half_life_days"], json!(45.0), "{after}");
+    assert_eq!(
+        after["default_retention_half_life_days"],
+        json!(30.0),
+        "{after}"
+    );
+}

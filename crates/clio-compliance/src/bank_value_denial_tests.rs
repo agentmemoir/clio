@@ -27,12 +27,16 @@ use crate::test_unique::unique;
 use clio_store::SqliteStore;
 use clio_types::{Actor, Bank, OpContext};
 
+// A fresh salt per process: no assertion fixes a hash.
+static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
+
 #[test]
 fn the_marker_of_a_bank_differs_by_bank_and_by_salt() {
-    let marker = erased_bank_values_hash(b"salt", "bank-a");
-    assert_eq!(marker, erased_bank_values_hash(b"salt", "bank-a"));
-    assert_ne!(marker, erased_bank_values_hash(b"salt", "bank-b"));
-    assert_ne!(marker, erased_bank_values_hash(b"other", "bank-a"));
+    let other = SALT.map(|byte| byte ^ 1);
+    let marker = erased_bank_values_hash(&SALT[..], "bank-a");
+    assert_eq!(marker, erased_bank_values_hash(&SALT[..], "bank-a"));
+    assert_ne!(marker, erased_bank_values_hash(&SALT[..], "bank-b"));
+    assert_ne!(marker, erased_bank_values_hash(&other, "bank-a"));
     assert!(!marker.contains("bank-a"));
 }
 
@@ -54,7 +58,7 @@ fn the_first_choice_of_a_request_is_the_one_a_later_run_reads() {
         reason_code: None,
         confirm: true,
         allow_unknown_subject,
-        salt: b"salt",
+        salt: &SALT[..],
         timestamp: "2026-01-01T00:00:00Z",
         sink: &sink,
     };

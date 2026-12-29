@@ -27,12 +27,15 @@
 
 use super::merge::json_diff;
 use super::{
-    ConfigProfileApplyData, ConfigProfilesData, ProfileSummary, RankingEnvSetData, Runtime,
+    ConfigProfileApplyData, ConfigProfilesData, ProfileSummary, RankingEnvGetData,
+    RankingEnvSetData, Runtime,
 };
 use crate::error::{AmError, ErrorCode, ToolResult};
 use crate::log;
 use crate::profile::{Profile, builtin_profiles, coding_tool_inventory, lookup_profile};
-use crate::ranking::{RankingEnv, RankingEnvPatch, preview_patch};
+use crate::ranking::{
+    DEFAULT_RETENTION_HALF_LIFE_DAYS, RankingEnv, RankingEnvPatch, preview_patch,
+};
 use clio_types::{DEFAULT_PRESET, ToolGroup, ToolPreset, bound_names, closure};
 use serde_json::{Value, json};
 
@@ -112,8 +115,11 @@ impl Runtime {
     }
 
     #[must_use]
-    pub fn ranking_env_get(&self) -> ToolResult<RankingEnv> {
-        ToolResult::success(self.ranking.clone())
+    pub fn ranking_env_get(&self) -> ToolResult<RankingEnvGetData> {
+        ToolResult::success(RankingEnvGetData {
+            ranking: self.ranking.clone(),
+            default_retention_half_life_days: DEFAULT_RETENTION_HALF_LIFE_DAYS,
+        })
     }
 
     /// The live ranking environment, borrowed.

@@ -73,6 +73,15 @@ pub struct RankingEnvSetData {
     pub ranking: RankingEnv,
 }
 
+/// The ranking environment as `ranking_env_get` reports it: the effective values
+/// plus the built-in retention half-life to compare them with.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct RankingEnvGetData {
+    #[serde(flatten)]
+    pub ranking: RankingEnv,
+    pub default_retention_half_life_days: f64,
+}
+
 #[derive(Debug, Serialize)]
 pub struct RetentionProfileGetData {
     pub bank: String,
@@ -80,8 +89,14 @@ pub struct RetentionProfileGetData {
     pub verbosity: &'static str,
     pub theta_offsets: std::collections::BTreeMap<String, f64>,
     pub duplicate_tolerance_write: &'static str,
+    pub duplicate_tolerance_read: &'static str,
+    pub recall_scope_default: &'static str,
+    pub retention_curve: bool,
+    pub retention_floor: f64,
+    pub pack_fidelity_default: &'static str,
+    pub provenance_floor_default: Option<&'static str>,
+    pub maintenance_trigger: bool,
     pub version: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub mission: Option<RetentionMissionSummary>,
     pub accepted_but_inert: Value,
 }
@@ -92,6 +107,9 @@ pub struct RetentionMissionSummary {
     pub statement: String,
     pub keep_examples: usize,
     pub drop_examples: usize,
+    /// The key `retention_profile_get` uses.
+    pub version: u32,
+    /// The same number, under the key `clio retention get` has released.
     pub schema_version: u32,
 }
 
@@ -104,6 +122,7 @@ impl RetentionMissionSummary {
             statement: mission.mission_statement.clone(),
             keep_examples: mission.keep_examples.len(),
             drop_examples: mission.drop_examples.len(),
+            version: crate::retention::RETENTION_PROFILE_VERSION,
             schema_version: crate::retention::RETENTION_PROFILE_VERSION,
         })
     }
@@ -125,3 +144,7 @@ mod types_embed_knob_tests;
 #[cfg(test)]
 #[path = "types_extract_knob_tests.rs"]
 mod types_extract_knob_tests;
+
+#[cfg(test)]
+#[path = "types_retention_mission_tests.rs"]
+mod types_retention_mission_tests;

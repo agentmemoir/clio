@@ -383,3 +383,17 @@ fn announce_without_a_subscriber_is_quiet() {
         "the first announce only seeds the baseline"
     );
 }
+
+#[test]
+fn ranking_env_get_reports_the_default_half_life_beside_the_effective_one() {
+    let state = state();
+    let set = call(
+        &state,
+        "ranking_env_set",
+        serde_json::json!({"patch": {"retention": {"half_life_days": 45}}}),
+    );
+    assert!(ok(&set), "{set}");
+    let get = call(&state, "ranking_env_get", serde_json::json!({}));
+    assert_eq!(get["retention"]["half_life_days"], 45.0, "{get}");
+    assert_eq!(get["default_retention_half_life_days"], 30.0, "{get}");
+}
