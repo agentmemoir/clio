@@ -10,6 +10,7 @@
 //! ## Owns
 //! - `ScopedSchema`: schema creation, the search_path-scoped store URL,
 //!   drop-on-exit
+//! - Emptying a schema that a whole test run shares
 //!
 //! ## Does not own
 //! - Serializing shared-database tests inside one process (`pg_lock`)
@@ -38,6 +39,7 @@
 //! sandboxing the whole store. `Drop` removes the schema; a process killed before
 //! it runs leaves an `am_scoped_` schema behind.
 
+use crate::db_url::with_search_path;
 use crate::dek::{DekProvider, LocalDevKms};
 use crate::postgres::PostgresStore;
 use clio_types::AmError;
@@ -85,9 +87,8 @@ impl ScopedSchema {
                 "CREATE SCHEMA {name}; CREATE EXTENSION IF NOT EXISTS vector;"
             ))
             .expect("create scoped schema");
-        let separator = if base_url.contains('?') { '&' } else { '?' };
         Self {
-            url: format!("{base_url}{separator}options=-csearch_path%3D{name}%2Cpublic"),
+            url: with_search_path(base_url, &name),
             base_url: base_url.to_owned(),
             name,
         }
@@ -150,6 +151,32 @@ impl Drop for ScopedSchema {
             let _ = client.batch_execute(&format!("DROP SCHEMA IF EXISTS {} CASCADE", self.name));
         }
     }
+}
+
+/// Empty `schema` the first time `run` asks; later calls of the same run keep it.
+///
+/// The caller holds the shared-database test lock.
+#[cfg(test)]
+pub(crate) fn empty_for_run(
+    client: &mut Client,
+    schema: &str,
+    run: &str,
+) -> Result<(), postgres::Error> {
+    let owner = client
+        .query_opt(
+            "SELECT obj_description(oid, 'pg_namespace') FROM pg_namespace WHERE nspname = $1",
+            &[&schema],
+        )?
+        .and_then(|row| row.get::<_, Option<String>>(0));
+    if owner.as_deref() == Some(run) {
+        return Ok(());
+    }
+    // The extension is made here, outside `schema`: a store opened on a scoped
+    // URL would make it inside, where the next run drops it.
+    client.batch_execute(&format!(
+        "CREATE EXTENSION IF NOT EXISTS vector; DROP SCHEMA IF EXISTS {schema} CASCADE; \
+         CREATE SCHEMA {schema}; COMMENT ON SCHEMA {schema} IS '{run}'"
+    ))
 }
 
 #[cfg(test)]
