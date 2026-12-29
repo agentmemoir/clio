@@ -238,6 +238,27 @@ fn a_stopped_erasure_prints_its_reason() {
     );
 }
 
+/// `--allow-unknown-subject` reaches the retry tool only when it is set, and the
+/// answer says that the rows of the bank stayed.
+#[test]
+fn compliance_request_retry_passes_the_unknown_subject_flag() {
+    let base = "--request-id r1 --subject-id s1 --legal-basis B --confirm";
+    for (more, passed) in [
+        ("", serde_json::Value::Null),
+        (" --allow-unknown-subject", serde_json::json!(true)),
+    ] {
+        let line = format!("{base}{more}");
+        let args: Vec<&str> = line.split(' ').collect();
+        let (parsed, _) =
+            super::parse_request("request-retry", tokens(&args), false).expect("parse");
+        let (tool, args) = super::build_request_call("request-retry", &parsed).expect("build");
+        assert_eq!(tool, "subject_request_retry");
+        assert_eq!(args["allow_unknown_subject"], passed, "{args}");
+    }
+    let text = super::render_request(&serde_json::json!({"bank_values_kept": "the rows stay"}));
+    assert!(text.ends_with("; bank_values_kept=the rows stay"), "{text}");
+}
+
 /// `request-start` round-trips the operator verification decision and the
 /// optional deadline, and the stored terms are reported by start and status.
 #[test]

@@ -4,9 +4,8 @@
 //! # Responsibility
 //!
 //! This module is responsible for the test-only fixtures of the scope-ledger
-//! tests: a file-backed SQLite store holding one row class per subject-link
-//! class, the resolved ledger paths, and the live facts measured from that
-//! store file.
+//! tests: a file-backed SQLite store with one row class per subject-link class,
+//! the resolved ledger paths, and the live facts measured from that store file.
 //!
 //! ## Owns
 //! - `LedgerFixture`, one store with the selected, other, shared, and unknown
@@ -15,8 +14,8 @@
 //! - `FixtureDir`, the test-owned directory every fixture path lives under
 //!
 //! ## Does not own
-//! - The ledger itself (`inventory.rs`) and its assertions (`inventory_tests.rs`)
-//! - The import harness (`import_fixture.rs`), reused only for its entry builder
+//! - The ledger (`inventory.rs`), its assertions (`inventory_tests.rs`), and the
+//!   import harness (`import_fixture.rs`), reused only for its entry builder
 //!
 //! ## Boundary
 //!
@@ -428,6 +427,7 @@ pub(crate) fn write_hashed_link_class(store: &SqliteStore, bank: &str) {
         request_id: &request_id,
         reason_code: None,
         confirm: true,
+        allow_unknown_subject: false,
         salt: &salt,
         timestamp: TS,
         sink: &sink,

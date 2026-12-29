@@ -363,5 +363,10 @@ fn erase_tools_publish_the_banks_they_erased() {
             serde_json::json!({"type": "array", "items": {"type": "string"}}),
             "{tool}"
         );
+        assert_eq!(
+            schema["properties"]["bank_values_kept"],
+            serde_json::json!({"type": "string"}),
+            "{tool}"
+        );
     }
 }

@@ -181,6 +181,7 @@ fn erased_subject_context_never_reappears_in_plaintext_export() {
         request_id: &request,
         reason_code: None,
         confirm: true,
+        allow_unknown_subject: false,
         salt: &salt,
         timestamp: T,
         sink: &sink,

@@ -194,6 +194,15 @@
       "candidate_sha256": "700257129ff50178fd2c45ff27103c624a61833cac3c927506854d2cabcae607",
       "max_bytes": 141847,
       "max_tokens": 30425
+    },
+    {
+      "decision_id": "mcp-erase-unknown-subject-2026-12-29",
+      "date": "2026-12-29",
+      "reason": "Decision: erase_request and subject_request_retry take an optional allow_unknown_subject argument, say that they remove the persona and attribute rows of the bank, and publish bank_values_kept where they return it, and the schema token allowance is raised for it. The canonical tools array measures 142397 bytes and 30536 cl100k_base tokens: 550 bytes and 111 tokens above the 141847 bytes and 30425 tokens before it. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "9e9829be13c78591d6278e232bc9b815be30f560",
+      "candidate_sha256": "3181bfcf5d25055d7774e88aab453d5b55a8445d1d36415f727f60171af55b55",
+      "max_bytes": 142397,
+      "max_tokens": 30536
     }
   ]
 }

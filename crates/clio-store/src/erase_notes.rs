@@ -13,6 +13,8 @@
 //! - The operations that are about a bank and not about a record
 //! - The detail keys that hold free text, as the rewrite SQL also lists them
 //! - Which items count as erased, and the statement that blanks their columns
+//! - Which rows of a bank hold persona content or attribute values, which name no
+//!   subject
 //! - The remedy an operator reads when the audit trigger refuses the rewrite
 //!
 //! ## Does not own
@@ -26,6 +28,7 @@
 //! Changes to the rewrite SQL should not.
 
 use crate::assoc::cut_explicit_id;
+use crate::copy_owner::PERSONA_JOURNAL;
 use crate::erase_sync_copies::{ERASED_SYNC_PAYLOAD, KIND_ITEM, SyncErasure};
 use crate::memtree_erasures::erased_items;
 use clio_types::AmError;
@@ -66,6 +69,33 @@ pub(crate) const BLANK_LOST_CONFLICTS: &str = "UPDATE sync_conflicts
 pub(crate) const BLANK_PERSONA_CONFLICTS: &str = "UPDATE sync_conflicts
     SET entity_id = '[erased]', winner_mutation_id = 'local:[erased]'
     WHERE bank_id = $1 AND entity_kind = 'persona'";
+
+/// The tables that hold the values of a bank's continuous attributes, in the order an
+/// erasure deletes from them: an observation holds its state row to its commit, so the
+/// rows it stores beside are among the ones the next statements find.
+pub(crate) const CONTINUOUS_TABLES: [&str; 2] = ["continuous_state", "continuous_observations"];
+
+/// The audit rows of a bank (`$1`) that can hold an observed value.
+pub(crate) const OBSERVATION_ROWS: &str = "SELECT id, detail_json FROM audit_events
+    WHERE bank_id = $1 AND item_id IS NULL AND operation IN ('continuous_observe', 'correct')";
+
+/// Whether the detail of one of [`OBSERVATION_ROWS`] still holds its value.
+pub(crate) fn holds_value(detail: &str) -> bool {
+    serde_json::from_str(detail).is_ok_and(|detail: Value| detail["observed_value"].is_number())
+}
+
+/// Whether a bank (`$1`) holds persona rows, the sealed journal copy of one, or values
+/// of its continuous attributes. None of them names a subject.
+pub(crate) fn holds_bank_values() -> String {
+    let [state, observations] = CONTINUOUS_TABLES;
+    format!(
+        "SELECT EXISTS (SELECT 1 FROM persona_stable_entries WHERE bank_id = $1)
+           OR EXISTS (SELECT 1 FROM persona_preferences WHERE bank_id = $1)
+           OR EXISTS (SELECT 1 FROM {state} WHERE bank_id = $1)
+           OR EXISTS (SELECT 1 FROM {observations} WHERE bank_id = $1)
+           OR EXISTS (SELECT 1 FROM sync_mutations WHERE bank_id = $1 AND {PERSONA_JOURNAL})"
+    )
+}
 
 /// The audit rows about a belief its bank no longer stores. Only an erasure
 /// deletes a belief, so each is about an erased subject. An erasure by an earlier

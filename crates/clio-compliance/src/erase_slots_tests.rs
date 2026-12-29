@@ -46,6 +46,9 @@ mod erase_slots_reach_tests;
 #[path = "erase_slots_check_tests.rs"]
 mod erase_slots_check_tests;
 
+#[path = "erase_slots_values_tests.rs"]
+mod erase_slots_values_tests;
+
 const REQUEST: &str = "request";
 static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
 
@@ -136,6 +139,7 @@ impl<S: Backend> Case<S> {
             request_id: REQUEST,
             reason_code: None,
             confirm: true,
+            allow_unknown_subject: false,
             salt: &SALT[..],
             timestamp: "2026-01-01T00:00:00Z",
             sink,
@@ -156,10 +160,15 @@ impl<S: Backend> Case<S> {
         )
     }
 
-    /// The bank of each denial in the journal, in the order they were recorded.
+    /// The bank of each denial in the journal, in the order they were recorded. A
+    /// marker is no denial: it names no bank at all.
     fn denied(&self) -> Vec<Option<String>> {
         match load_journal(&self.journal()) {
-            JournalState::Current(journal) => journal.denials.into_iter().map(|d| d.bank).collect(),
+            JournalState::Current(journal) => {
+                let mut denials = journal.denials;
+                denials.retain(|d| d.bank.is_some() || !d.banks.is_empty());
+                denials.into_iter().map(|d| d.bank).collect()
+            }
             JournalState::Missing => Vec::new(),
             JournalState::Damaged => panic!("the journal is damaged"),
             JournalState::Unreadable(kind) => panic!("the journal cannot be read: {kind}"),

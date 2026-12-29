@@ -126,7 +126,7 @@ enum Holds {
     KeyRow,
 }
 
-fn persona(bank: &str, key: &str) -> PersonaStableEntry {
+pub(super) fn persona(bank: &str, key: &str) -> PersonaStableEntry {
     PersonaStableEntry {
         bank_id: bank.into(),
         key: key.into(),

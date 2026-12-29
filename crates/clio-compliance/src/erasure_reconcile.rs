@@ -15,12 +15,10 @@
 //! - `ErasureResume` and `ErasureRetryEnv`, the facts a restart supplies
 //! - The refusal-class split: an unresolved peer, a hard effect error, or a
 //!   record the caller cannot resume stays pending with no outcome, because
-//!   the resume facts carry the subject every probe needs; a missing,
-//!   undecodable, or column-drifted record settles denied with a no-effect
-//!   reason, a resume whose subject has no matching committed tombstone stays
-//!   pending when the request's purge evidence exists, while a resume whose
-//!   subject disagrees with a subject-scoped record refuses with an error
-//!   before any probe
+//!   the resume facts carry the subject every probe needs; a missing, undecodable,
+//!   or column-drifted record settles denied with a no-effect reason, a resume whose subject has no matching committed tombstone stays pending
+//!   when the request's purge evidence exists, while a resume whose subject
+//!   disagrees with a subject-scoped record refuses with an error before any probe
 //! - The peer-denial arm: a pending per-peer event is settled from its
 //!   durable row by action id with no effect — an acknowledged row, a refusal,
 //!   or the disposition that resolved a refusal — so a retry resumes the same
@@ -326,6 +324,7 @@ fn resume_erasure_action(
         request_id,
         reason_code: None,
         confirm: true,
+        allow_unknown_subject: false,
         salt: env.salt,
         timestamp: env.timestamp,
         sink: env.sink,

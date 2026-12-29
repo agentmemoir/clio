@@ -96,6 +96,13 @@ pub enum MemberFacts {
         /// carries no key member to tell.
         subjects: Option<BTreeSet<String>>,
     },
+    /// The member carries a persona row or an attribute value of a bank. Such a row
+    /// names no subject. A marker recorded after the archive was taken refuses it,
+    /// because every erasure that takes the rows of a bank records one.
+    BankValues {
+        /// The marker of the bank, from [`crate::erased_bank_values_hash`].
+        marker: String,
+    },
     /// The member cannot be classified.
     Unknown,
 }
@@ -133,6 +140,9 @@ pub enum AuthorityRefusal {
     /// A member references a subject the live authority denies, and the archive
     /// carries no key member to prove the reference content-free.
     UnprovenReference,
+    /// A member carries persona rows or attribute values of a bank whose rows an
+    /// erasure took after the archive was made.
+    ErasedBankValues,
 }
 
 impl AuthorityRefusal {
@@ -152,7 +162,8 @@ impl AuthorityRefusal {
             | Self::ClaimNewerGeneration
             | Self::SaltFingerprintMismatch
             | Self::DeniedSubject
-            | Self::UnprovenReference => ErrorCode::Forbidden,
+            | Self::UnprovenReference
+            | Self::ErasedBankValues => ErrorCode::Forbidden,
         }
     }
 }
@@ -184,6 +195,10 @@ impl std::fmt::Display for AuthorityRefusal {
             Self::UnprovenReference => {
                 "an archive member references a currently denied subject and the archive carries \
                  no key store to prove it unreadable"
+            }
+            Self::ErasedBankValues => {
+                "an archive member carries persona or attribute rows of a bank whose rows an \
+                 erasure took after the archive was made"
             }
         })
     }
@@ -268,6 +283,12 @@ pub fn check_archive_authority(
                     return Err(AuthorityRefusal::UnprovenReference);
                 }
             }
+            MemberFacts::BankValues { marker } => {
+                let newer = current.denials_after(claim.generation);
+                if newer.iter().any(|record| record.subject_hash == *marker) {
+                    return Err(AuthorityRefusal::ErasedBankValues);
+                }
+            }
             MemberFacts::UnownedCopy { bank, subjects } => {
                 let mut newer = current
                     .denials_after(claim.generation)
@@ -298,6 +319,10 @@ pub fn check_archive_authority(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "archive_authority_bank_values_tests.rs"]
+mod archive_authority_bank_values_tests;
 
 #[cfg(test)]
 #[path = "archive_authority_tests.rs"]

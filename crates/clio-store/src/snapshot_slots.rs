@@ -95,7 +95,7 @@ pub(crate) fn copied_slots_postgres(
 pub(crate) fn keep_recorded_slots(staged: &Path, recorded: &RecordedSlots) -> Result<u64, AmError> {
     let conn = crate::sqlite_path::open_sqlite(staged, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     // The journal stays in memory, so no key bytes reach a second file.
-    conn.execute_batch("PRAGMA journal_mode = MEMORY; PRAGMA secure_delete = ON;")
+    conn.execute_batch("PRAGMA journal_mode = MEMORY;")
         .am("prepare the key store copy")?;
     let tag: Option<String> = conn
         .query_row(crate::local_kms_db::BANK_TAG_READ, [], |row| row.get(0))

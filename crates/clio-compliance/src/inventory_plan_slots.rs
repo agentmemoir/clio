@@ -61,12 +61,16 @@ pub(crate) const DURABLE_REQUESTS: RowPlan = RowPlan {
     tables: &["durable_requests"],
     source: RowSource::Tables,
     link: None,
-    gap: Some("no subject column: the durable request slot carries an id only"),
+    gap: Some(
+        "no subject column: the scope of a request holds its bank and, for one \
+         subject, the subject id; a closed request keeps it, because a reused \
+         request id is checked against it",
+    ),
     owner: Owner::Clio,
     custody: Custody::Clio,
     readability: Readability::Plaintext,
     key_path: None,
-    action: RetentionAction::Erase,
+    action: RetentionAction::Retain,
     proof: "sql/003_local_compliance_slots.sql",
 };
 

@@ -40,8 +40,7 @@ use clio_types::{AmError, ErrorCode};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// The Postgres COPY text reader, split out so this file stays focused on
-/// classifying the archive.
+/// The Postgres COPY text reader.
 #[path = "restore_authority_copy.rs"]
 mod restore_authority_copy;
 
@@ -57,6 +56,11 @@ mod restore_authority_dump;
 #[path = "restore_authority_slots.rs"]
 mod restore_authority_slots;
 
+/// The banks whose persona and attribute rows the archive holds.
+#[path = "restore_authority_bank_values.rs"]
+mod restore_authority_bank_values;
+
+use restore_authority_bank_values::dump_bank_values;
 use restore_authority_dump::{
     classify_dump_sealed, classify_dump_table, dump_slot_rows, read_dump_meta, table_named,
 };
@@ -75,8 +79,7 @@ pub(super) const SUBJECT_KEYS_TABLE: &str = "subject_keys";
 /// archive of a release without such slots has no such table.
 pub(super) const SUBJECT_BANK_KEYS_TABLE: &str = "subject_bank_keys";
 
-/// The payload table holding one row per item, each row keeping its subject
-/// link after the subject's key was destroyed.
+/// The payload table of the items. A row names its subject also without its key.
 pub(super) const ITEMS_TABLE: &str = "items";
 
 /// The key-store table holding one row per subject key slot.
@@ -221,6 +224,7 @@ impl From<AmError> for ClassifyRefusal {
 ///   hashed `subject_keys` and `items` subject id;
 /// - a Postgres payload is the dump meta, and its `dump/tables` members name
 ///   the subject columns of the three subject tables;
+/// - a payload names each bank whose persona rows or attribute values it holds;
 /// - the key member names the hashed id of every slot, and the bank and subject
 ///   that the name of a slot made for a pair holds;
 /// - a `subject_bank_keys` row that names neither the subject's shared slot nor
@@ -327,6 +331,7 @@ pub fn classify_archive(
         } else if let Some(table) = meta.as_ref().and_then(|meta| table_named(meta, &name)) {
             members.extend(classify_dump_table(salt, table, &extracted, &slots)?);
             members.extend(classify_dump_sealed(salt, table, &extracted, &slots)?);
+            members.extend(dump_bank_values(salt, table, &extracted)?);
         } else {
             members.push(MemberFacts::Unknown);
         }

@@ -384,6 +384,7 @@ pub(crate) fn write_hashed_link_class(store: &PostgresStore, bank: &str) {
         request_id: &request_id,
         reason_code: None,
         confirm: true,
+        allow_unknown_subject: false,
         salt: &salt,
         timestamp: TS,
         sink: &sink,

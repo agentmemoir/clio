@@ -271,12 +271,12 @@ fn erase_pins_the_line_and_hides_the_dry_run_flag() {
     let spec = record("erase");
     assert_eq!(
         spec.full_usage(),
-        "usage: clio erase --subject S --basis B --request R [--reason-code C] --confirm [--actor harness|system] [--bank BANK] [--output json|text]\n       compliance erasure is IRREVERSIBLE (DEK destruction) and is distinct from `discard` and hygiene cleanup",
+        "usage: clio erase --subject S --basis B --request R [--reason-code C] [--allow-unknown-subject] --confirm [--actor harness|system] [--bank BANK] [--output json|text]\n       compliance erasure is IRREVERSIBLE (DEK destruction) and is distinct from `discard` and hygiene cleanup; it also removes every persona and attribute row of the bank, whoever they describe",
         "erase full usage"
     );
     assert_eq!(
         spec.usage_line(),
-        "clio erase --subject S --basis B --request R [--reason-code C] --confirm [--actor harness|system] [--bank BANK] [--output json|text]",
+        "clio erase --subject S --basis B --request R [--reason-code C] [--allow-unknown-subject] --confirm [--actor harness|system] [--bank BANK] [--output json|text]",
         "erase usage line"
     );
     assert!(
@@ -300,7 +300,13 @@ fn erase_pins_the_line_and_hides_the_dry_run_flag() {
     );
     assert_eq!(
         spec.parser_spec().bool_flags(),
-        ["no-input", "yes", "confirm", "dry-run"]
+        [
+            "no-input",
+            "yes",
+            "confirm",
+            "allow-unknown-subject",
+            "dry-run"
+        ]
     );
     assert_eq!(
         spec.required_flags(),

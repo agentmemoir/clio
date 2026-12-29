@@ -26,6 +26,7 @@
 //!
 //! Keep this module focused on the SQLite side of one archive.
 
+use super::restore_authority_bank_values::sqlite_bank_values;
 use super::restore_authority_slots::{KeySlots, Rows, sealed_slot, unowned_bank};
 use super::{
     BANK_COLUMN, ClassifyRefusal, KEY_COLUMN, KEY_SLOTS_TABLE, SLOT_COLUMN,
@@ -98,6 +99,7 @@ pub(super) fn classify_sqlite_payload(
         })?;
     }
     facts.extend(slots.sealed_facts(salt, sealed));
+    facts.extend(sqlite_bank_values(salt, payload)?);
     Ok(facts)
 }
 
@@ -242,7 +244,7 @@ fn sqlite_rows<const N: usize>(
 
 /// Hand each row [`sqlite_rows`] would return to `each`, one at a time, for a
 /// caller that needs a column too large to keep.
-fn each_sqlite_row<const N: usize>(
+pub(super) fn each_sqlite_row<const N: usize>(
     path: &Path,
     table: &str,
     columns: [&str; N],

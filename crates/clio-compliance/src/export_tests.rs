@@ -259,13 +259,6 @@ pub(crate) fn seed(store: &SqliteStore, bank: &str) {
             last_updated_at: T.into(),
         })
         .unwrap();
-    store
-        .put_stable_entry(&stable(bank, "terse", "2026-01-01T00:00:00Z"), "tester")
-        .unwrap();
-    store
-        .put_stable_entry(&stable(bank, "brief", "2026-02-01T00:00:00Z"), "tester")
-        .unwrap();
-    store.put_preference_state(&pref(bank), "tester").unwrap();
     let (task_carrier, task_record) = task(bank);
     store
         .commit_task_upsert(&task_carrier, &task_record, "tester")
@@ -302,6 +295,13 @@ pub(crate) fn seed(store: &SqliteStore, bank: &str) {
             banks: None,
         })
         .unwrap();
+    store
+        .put_stable_entry(&stable(bank, "terse", "2026-01-01T00:00:00Z"), "tester")
+        .unwrap();
+    store
+        .put_stable_entry(&stable(bank, "brief", "2026-02-01T00:00:00Z"), "tester")
+        .unwrap();
+    store.put_preference_state(&pref(bank), "tester").unwrap();
 }
 
 pub(crate) struct Fixture {

@@ -209,11 +209,6 @@ impl SqliteStore {
         // table half rewritten.
         // Immediate: a concurrent open waits here instead of failing when it
         // upgrades a read lock to write.
-        // The pass rewrites text out of rows; `secure_delete` overwrites the
-        // bytes it frees, as an erasure does.
-        let prior_secure_delete = crate::sqlite_erase::read_secure_delete(&conn)?;
-        conn.execute_batch("PRAGMA secure_delete = ON")
-            .am("open enable secure_delete")?;
         let tx = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .am("timestamp backfill begin")?;
@@ -246,7 +241,6 @@ impl SqliteStore {
         // Once the move is committed, the old generated subjects' key rows and
         // key-store slots, which name the proposition, are removed.
         crate::belief_subject_sweep::sweep_sqlite(&mut conn, kms.as_ref())?;
-        crate::sqlite_erase::write_secure_delete(&conn, prior_secure_delete)?;
         Ok(Self {
             conn: Mutex::new(conn),
             kms,
@@ -411,6 +405,10 @@ mod sqlite_open_lock_tests;
 #[cfg(test)]
 #[path = "sqlite_pragma_tests.rs"]
 mod sqlite_pragma_tests;
+
+#[cfg(test)]
+#[path = "sqlite_freed_space_tests.rs"]
+mod sqlite_freed_space_tests;
 
 #[cfg(test)]
 #[path = "sqlite_permissions_tests.rs"]

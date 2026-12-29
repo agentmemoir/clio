@@ -61,7 +61,7 @@ pub(crate) fn carry_destroyed(
     if !destroyed.is_empty() {
         // The journal stays in memory, so no key bytes reach a second file.
         archive
-            .execute_batch("PRAGMA journal_mode = MEMORY; PRAGMA secure_delete = ON;")
+            .execute_batch("PRAGMA journal_mode = MEMORY;")
             .am("prepare the staged key store")?;
         let tx = archive
             .transaction_with_behavior(TransactionBehavior::Immediate)

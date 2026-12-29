@@ -93,9 +93,7 @@ impl PairSlotStore for SqliteStore {
     fn move_off_shared_slot(&self, bank_id: &str, subject_id: &str) -> Result<(), AmError> {
         use crate::subject_slot::{holds_shared_sqlite, own_row, shared_row};
         let kms = self.kms().as_ref();
-        // The old values stay openable under the shared key, so their bytes are
-        // overwritten, as an erasure does it.
-        self.with_secure_delete(|conn| {
+        self.with_conn(|conn| {
             let tx = begin_subject_write(conn, "slot move begin")?;
             let slot = new_slot(
                 kms,

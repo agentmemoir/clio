@@ -276,6 +276,7 @@ fn report_unread(
 ) -> Result<RetryReport, AmError> {
     let store = store();
     let before = RetryReport {
+        bank_values_kept: None,
         report: report_of(
             &env(&store),
             &record("req-unread", RequestState::InProgress),
@@ -288,6 +289,7 @@ fn report_unread(
         unfinished_code: None,
     };
     let outcome = EraseOutcome {
+        bank_values_kept: None,
         status: status.to_owned(),
         request_id: "req-unread".to_owned(),
         subject_hash: "hash".to_owned(),

@@ -44,6 +44,7 @@
 
 mod action_event_log;
 mod audit;
+mod bank_value_denial;
 mod bundle;
 mod canonical;
 mod copy_disposition;
@@ -93,6 +94,7 @@ mod validate;
 
 pub use action_event_log::{ActionEventLog, RecordOutcome};
 pub use audit::{AuditTrailView, audit_trail};
+pub use bank_value_denial::erased_bank_values_hash;
 pub use bundle::{
     BUNDLE_FORMAT, BUNDLE_FORMAT_VERSION, BundleEnvelope, CompletenessManifest, ExportContentMode,
     ExportEntities, OpaqueItem, ParsedBundle, canonical_entities_bytes, canonical_value_bytes,

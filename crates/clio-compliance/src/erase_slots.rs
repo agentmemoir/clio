@@ -23,10 +23,11 @@
 //!
 //! Keep this module focused on the sequence of slots.
 
+use crate::bank_value_denial::{record_choice, recorded_choice};
 use crate::erase::{EraseArgs, EraseOutcome, authorize, deny, erase_slot, propagate, validate};
 use crate::erasure_retry::STATUS_COMPLETED;
 use crate::erasure_step_probe::{ErasureStepStatus, probe_slot};
-use clio_store::{DeniedSlot, ErasurePlan, SubjectBankSlot, sha256_hex};
+use clio_store::{DeniedSlot, ErasurePlan, FoundContent, SubjectBankSlot, VALUES_KEPT, sha256_hex};
 use clio_types::{AmError, Bank, ErrorCode, OpContext};
 
 /// Erase the subject for a request that covers `banks`.
@@ -92,26 +93,55 @@ pub(crate) fn erase_covered(
         .slots
         .iter()
         .map(|held| (held.slot.as_str(), confirmed));
-    let request_bank = args.ctx.bank.as_str();
+    let earlier = recorded_choice(args);
     let checked = shared
         .into_iter()
         .chain(slots)
         .try_for_each(|(slot, banks)| args.store.check_erasure(args.subject_id, slot, banks))
         .and_then(|()| {
             // An erasure of every slot marks the shared one, so it always has one
-            // to erase.
+            // to erase. A request that took the rows of its bank before has
+            // something to finish.
+            let decided = plan.close_shared || earlier == Some(true);
+            let allow = earlier.unwrap_or(args.allow_unknown_subject);
             let found = |held: &SubjectBankSlot| {
-                args.store
-                    .check_found(&held.bank_id, args.subject_id, request_bank)
+                let bank = held.bank_id.as_str();
+                let found =
+                    args.store
+                        .check_found(bank, args.subject_id, args.ctx.bank.as_str(), allow)?;
+                if decided {
+                    return Ok(found);
+                }
+                found.require(args.subject_id)
             };
-            plan.slots
-                .iter()
-                .filter(|_| !plan.close_shared)
-                .try_for_each(found)
+            plan.slots.iter().map(found).collect::<Result<Vec<_>, _>>()
+        })
+        .and_then(|found| {
+            let kept = found.iter().any(|slot| slot.values_kept);
+            record_choice(args, earlier, kept)?;
+            Ok((found, kept))
         });
-    if let Err(err) = checked {
-        return unfinished(args, None, key_lost(args, &plan), err);
-    }
+    let (found, values_kept) = match checked {
+        Ok(checked) => checked,
+        Err(err) => return unfinished(args, None, key_lost(args, &plan), err),
+    };
+    let mut outcome = erase_plan(args, banks, confirmed, &plan, &found)?;
+    outcome.bank_values_kept = values_kept.then(|| VALUES_KEPT.to_owned());
+    Ok(outcome)
+}
+
+/// Erase every slot of `plan` that is not finished, in order. `found` holds what the
+/// store found for each of them.
+///
+/// # Errors
+/// As [`erase_banks`].
+fn erase_plan(
+    args: &EraseArgs<'_>,
+    banks: &[String],
+    confirmed: Option<&[String]>,
+    plan: &ErasurePlan,
+    found: &[FoundContent],
+) -> Result<EraseOutcome, AmError> {
     let text_mark = plan.text_mark.as_deref();
     let mut lost = plan.shared_destroyed;
     if plan.close_shared {
@@ -124,7 +154,7 @@ pub(crate) fn erase_covered(
         }
     }
     let mut total: Option<EraseOutcome> = None;
-    for held in &plan.slots {
+    for (held, content) in plan.slots.iter().zip(found) {
         let ctx = bank_ctx(args, held);
         let args = EraseArgs { ctx: &ctx, ..*args };
         let on_slot = banks_on(args.subject_id, held, &plan.slots, banks);
@@ -141,7 +171,7 @@ pub(crate) fn erase_covered(
             Ok(false) => {
                 let denied = DeniedSlot {
                     slot: &held.slot,
-                    request_bank,
+                    value_banks: &content.value_banks,
                 };
                 erase_slot(&args, denied, text_mark, &on_slot, confirmed)
             }
@@ -274,6 +304,7 @@ pub(crate) fn completed_outcome(
         unfinished_reason: None,
         unfinished_code: None,
         erased_banks: Vec::new(),
+        bank_values_kept: None,
     }
 }
 

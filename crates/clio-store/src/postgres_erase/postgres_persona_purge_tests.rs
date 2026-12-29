@@ -6,7 +6,7 @@
 //! This module is responsible for the Postgres persona purge of the sync copies: what it blanks, what a blanked copy keeps, and which rows still count as persona content.
 //!
 //! ## Owns
-//! - Postgres coverage for `bank_has_persona_context` and `purge_sync_persona_copies` over journal rows and dead letters
+//! - Postgres coverage for `bank_has_unnamed_content` and `purge_sync_persona_copies` over journal rows and dead letters
 //!
 //! ## Does not own
 //! - The SQLite twin (`sqlite_erase_purge`)
@@ -15,7 +15,7 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::{bank_has_persona_context, purge_sync_persona_copies};
+use super::{bank_has_unnamed_content, purge_sync_persona_copies};
 use crate::copy_owner_fixtures::{dead_letter, journal, owned_by};
 use crate::embedding_space::embedding_space_pg_space_tests::base_url;
 use crate::erase_test_support::unique;
@@ -29,9 +29,9 @@ fn purge(store: &PostgresStore, bank: &str) -> (bool, usize, bool) {
     store
         .with_client(|client| {
             let mut tx = client.transaction().am("tx")?;
-            let before = bank_has_persona_context(&mut tx, bank)?;
+            let before = bank_has_unnamed_content(&mut tx, bank)?;
             let purged = purge_sync_persona_copies(&mut tx, bank)?;
-            let after = bank_has_persona_context(&mut tx, bank)?;
+            let after = bank_has_unnamed_content(&mut tx, bank)?;
             tx.commit().am("commit")?;
             Ok((before, purged, after))
         })

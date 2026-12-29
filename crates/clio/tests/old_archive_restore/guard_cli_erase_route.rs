@@ -249,6 +249,8 @@ fn sqlite_real_erase_refuses_every_pre_erasure_restore_route() {
     let denied_slots: Vec<_> = live
         .denials
         .iter()
+        // The marker of the rows the bank lost names no bank and denies no slot.
+        .filter(|denial| !denial.banks.is_empty())
         .map(|denial| (denial.subject_hash.clone(), denial.bank.clone()))
         .collect();
     let hash = subject_hash(&denied);

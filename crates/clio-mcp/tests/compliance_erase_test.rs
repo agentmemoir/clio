@@ -132,6 +132,7 @@ fn erase_directly(st: &McpState, journal: &Path, subject: &str, request: &str) {
         request_id: request,
         reason_code: None,
         confirm: true,
+        allow_unknown_subject: false,
         salt: &salt,
         timestamp: "2024-01-01T00:00:00Z",
         sink: &sink,

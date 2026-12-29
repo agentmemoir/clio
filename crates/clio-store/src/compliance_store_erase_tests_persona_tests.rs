@@ -191,8 +191,8 @@ fn seed_persona_and_sync<S: Store + PersonaStore + SyncStore>(
     sealed
 }
 
-/// Post-erase assertions shared by both backends: persona reads lose the
-/// context, the persona write handle resolves through `audit_trail` with
+/// Post-erase assertions shared by both backends: persona reads find no row,
+/// the persona write handle resolves through `audit_trail` with
 /// cipher-free telemetry, no audit detail carries the raw text, and neither
 /// sync-derived copy survives.
 fn assert_erasure_clean<S: Store + PersonaStore + SyncStore>(
@@ -202,8 +202,8 @@ fn assert_erasure_clean<S: Store + PersonaStore + SyncStore>(
     dlq_envelopes: &[String],
 ) {
     let doc = PersonaStore::get_persona_document(store, bank).unwrap();
-    assert!(doc.stable[0].context.is_none());
-    assert!(doc.preferences[0].context.is_none());
+    assert_eq!(doc.stable.len(), 0);
+    assert_eq!(doc.preferences.len(), 0);
     // The persona write handle is not a ledger item; `audit_trail` must still
     // resolve it, with cipher- and context-free telemetry.
     let trail = store
@@ -320,10 +320,8 @@ fn postgres_erase_destroys_persona_derived_sync_copies() {
     assert_erasure_clean(&store, &bank, &audits, &dlq);
 }
 
-/// End to end: erasure renders the bank's persona context unreadable
-/// Persona context is sealed under the bank DEK, so the verified
-/// erasure purges the sealed `context_cipher` columns; reads keep working
-/// with `context: None`.
+/// End to end: a verified erasure deletes the bank's persona rows, every
+/// version of them; reads keep working and find none.
 #[test]
 fn sqlite_erase_purges_persona_context() {
     let store = SqliteStore::open_in_memory(local_kms()).unwrap();
@@ -349,13 +347,13 @@ fn sqlite_erase_purges_persona_context() {
         .unwrap();
     assert!(outcome.persona_context_rows_purged >= 2);
     let doc = PersonaStore::get_persona_document(&store, &bank).unwrap();
-    assert!(doc.stable[0].context.is_none());
-    assert!(doc.preferences[0].context.is_none());
-    assert!(
+    assert_eq!(doc.stable.len(), 0);
+    assert_eq!(doc.preferences.len(), 0);
+    assert_eq!(
         PersonaStore::stable_history(&store, &bank, "communication_style")
             .unwrap()
-            .iter()
-            .all(|e| e.context.is_none())
+            .len(),
+        0
     );
 }
 
@@ -386,13 +384,13 @@ fn postgres_erase_purges_persona_context() {
         .unwrap();
     assert!(outcome.persona_context_rows_purged >= 2);
     let doc = PersonaStore::get_persona_document(&store, &bank).unwrap();
-    assert!(doc.stable[0].context.is_none());
-    assert!(doc.preferences[0].context.is_none());
-    assert!(
+    assert_eq!(doc.stable.len(), 0);
+    assert_eq!(doc.preferences.len(), 0);
+    assert_eq!(
         PersonaStore::stable_history(&store, &bank, "communication_style")
             .unwrap()
-            .iter()
-            .all(|e| e.context.is_none())
+            .len(),
+        0
     );
 }
 

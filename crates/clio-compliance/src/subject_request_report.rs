@@ -131,6 +131,9 @@ pub struct RetryReport {
     /// The banks of the request whose key for the subject is destroyed.
     #[serde(default)]
     pub erased_banks: Vec<String>,
+    /// Why the persona and attribute rows of the bank stay, when they do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bank_values_kept: Option<String>,
     /// The error that stopped the retry after a key was destroyed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unfinished_reason: Option<String>,
@@ -241,6 +244,7 @@ pub(crate) fn read_retry(
         effects_before: effects,
         effects_after: effects,
         erased_banks: erased_banks(args.store, banks, args.subject_id)?,
+        bank_values_kept: None,
         unfinished_reason: None,
         unfinished_code: None,
     })
@@ -265,6 +269,7 @@ pub(crate) fn report_retry(
             return Ok(RetryReport {
                 action_id: before.action_id,
                 effects_before: before.effects_before,
+                bank_values_kept: outcome.bank_values_kept,
                 unfinished_reason: outcome.unfinished_reason,
                 unfinished_code: outcome.unfinished_code,
                 ..after
@@ -298,6 +303,7 @@ pub(crate) fn report_retry(
         effects_before: before.effects_before,
         effects_after: before.effects_before + outcome.tombstones_written,
         erased_banks: erased.into_iter().collect(),
+        bank_values_kept: outcome.bank_values_kept,
         unfinished_reason: outcome.unfinished_reason,
         unfinished_code: outcome.unfinished_code,
     })

@@ -135,6 +135,7 @@ pub(crate) fn retry_args<'a>(
         request_id,
         reason_code: None,
         confirm: true,
+        allow_unknown_subject: false,
         salt,
         timestamp: NOW,
         sink,
