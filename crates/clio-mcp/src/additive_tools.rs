@@ -27,9 +27,11 @@
 //! Keep this module focused on additive tool dispatch.
 
 use crate::additive_shared_tools::{shared_discard, shared_store};
+use crate::leaf_attach::attach_leaf;
 use crate::runtime::{McpState, StderrSinks, StoreSignals};
 use crate::write_tools::{
     admission_policy, opt_bool, opt_context, opt_num, opt_str, recorded_source, req_str,
+    strict_opt_str,
 };
 use clio_compliance::{ValidateAction, canonical_get, canonical_subject};
 use clio_types::{AmError, ErrorCode, ItemKind, MemoryItem};
@@ -191,6 +193,7 @@ fn canonical_put(state: &McpState, args: &Value) -> Result<Value, AmError> {
         context: opt_context(args, "context")?,
     };
     let dry_run = opt_bool(args, "dry_run", false)?;
+    let task_id = strict_opt_str(args, "task_id")?;
     let fields = clio_write::default_event_fields();
     let mut req = clio_write::VerifiedStoreRequest {
         item,
@@ -217,14 +220,13 @@ fn canonical_put(state: &McpState, args: &Value) -> Result<Value, AmError> {
             // One transaction resolves the prior slot row and commits the
             // close+create+audit sequence, so a failed step never empties the
             // slot.
-            state
-                .batch
-                .apply_batch(&[clio_store::BatchWrite::CanonicalPut {
-                    item: written.clone(),
-                    key: key.to_owned(),
-                    actor: ctx.actor.as_str().to_owned(),
-                }])?;
-            let signal = crate::write_tools::attach_leaf(state, written)?;
+            let put = clio_store::BatchWrite::CanonicalPut {
+                item: written.clone(),
+                key: key.to_owned(),
+                actor: ctx.actor.as_str().to_owned(),
+            };
+            state.batch.apply_batch(&[put.in_task(task_id)])?;
+            let signal = attach_leaf(state, written)?;
             state.dispatch_maintenance(vec![signal]);
             stored_id = Some(written.id.clone());
             Ok(())

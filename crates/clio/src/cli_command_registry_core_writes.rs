@@ -30,7 +30,7 @@
 // catalog row, the usage line is the registered usage text, and the tool is the
 // binding row, so both rendered surfaces keep their exact output.
 
-use crate::cli_command_registry::{GLOBAL_ACTOR, GLOBAL_BANK, GLOBAL_OUTPUT};
+use crate::cli_command_registry::{GLOBAL_ACTOR, GLOBAL_BANK, GLOBAL_OUTPUT, TASK_ID};
 use crate::cli_command_spec::{CommandSpec, Example, Flag, Positional, Section};
 use clio_types::{SemanticCategory, SourceType};
 
@@ -177,6 +177,7 @@ pub(crate) const REMEMBER: CommandSpec = CommandSpec {
         SOURCE_TYPE,
         EVIDENCE_REF,
         CONTEXT,
+        TASK_ID,
         CORE_DRY_RUN,
         GLOBAL_OUTPUT,
     ],

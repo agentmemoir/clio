@@ -145,6 +145,9 @@ fn batch_call(
     }
     let mut args = base_args(parsed);
     args.insert("operations".into(), Value::Array(operations));
+    if let Some(task_id) = parsed.value("task-id") {
+        args.insert("task_id".into(), Value::from(task_id));
+    }
     if parsed.has("dry-run") {
         args.insert("dry_run".into(), Value::Bool(true));
     }

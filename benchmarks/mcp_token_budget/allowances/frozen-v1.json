@@ -248,6 +248,15 @@
       "candidate_sha256": "547c4f382c13c0ec7cdf1da2ea229f2a042b8d4da880d5ecb046c6193832c87e",
       "max_bytes": 150855,
       "max_tokens": 32413
+    },
+    {
+      "decision_id": "mcp-write-task-id-2026-12-30",
+      "date": "2026-12-30",
+      "reason": "Decision: store and canonical_put, alone and in a batch, take an optional task id, and the schema token allowance is raised for it. The canonical tools array measures 151112 bytes and 32468 cl100k_base tokens: 257 bytes and 55 tokens above the 150855 bytes and 32413 tokens before it. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "b7db40a21acee424788debd4825669f5885bb47d",
+      "candidate_sha256": "fe9e5a3b8550d52431b0d74f039c2d9312573d391da9405c04d9273e00cc6cde",
+      "max_bytes": 151112,
+      "max_tokens": 32468
     }
   ]
 }

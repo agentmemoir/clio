@@ -51,10 +51,11 @@ impl MemTreeMaint {
             return Ok(HashSet::new());
         };
         let item_ids = store.memtree_unplaced(bank_id, &after, BACKFILL_BATCH)?;
+        let mut task_ids = store.item_task_ids(bank_id, &item_ids)?;
         let mut leaves = Vec::with_capacity(item_ids.len());
         for item_id in &item_ids {
             match store.get_memory_item(bank_id, item_id) {
-                Ok(item) => leaves.extend(item.map(leaf_of)),
+                Ok(item) => leaves.extend(item.map(|item| leaf_of(item, task_ids.remove(item_id)))),
                 // Content that does not open has no text for a leaf, and an
                 // erasure can have taken it since the search.
                 Err(error) if is_unreadable_content(&error) => {}
@@ -122,14 +123,14 @@ impl MemTreeMaint {
 }
 
 /// The leaf of a stored item, with the fields a write gives it.
-fn leaf_of(item: MemoryItem) -> AttachLeaf {
+fn leaf_of(item: MemoryItem, task_id: Option<String>) -> AttachLeaf {
     AttachLeaf {
         interval_end: item.valid_until.unwrap_or_else(|| item.created_at.clone()),
         interval_start: item.created_at,
         item_id: item.id,
         bank_id: item.bank_id,
         gist: item.gist,
-        task_id: None,
+        task_id,
     }
 }
 

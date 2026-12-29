@@ -30,6 +30,7 @@ use crate::belief_tx::{
 use crate::history_store::{seal_history_text, seal_steps};
 use crate::item_persist::{require_actor, seal_dual};
 use crate::item_update::update_memory_item_postgres_tx;
+use crate::memtree_erasures::item_task;
 use crate::migrate::IntoAmError;
 use crate::opaque_item_persist::put_opaque_item_postgres_tx;
 use crate::persona_store::{preference_row_id, seal_persona_context};
@@ -90,7 +91,7 @@ impl BatchStore for PostgresStore {
 fn batch_subject_ids(writes: &[BatchWrite]) -> Vec<&str> {
     let mut subject_ids = writes
         .iter()
-        .filter_map(|write| match write {
+        .filter_map(|write| match write.inner() {
             BatchWrite::PutOpaqueItem { item, .. } => Some(item.subject_id.as_str()),
             BatchWrite::CreateBelief { belief, .. } => Some(belief.subject_id.as_str()),
             _ => write.created_item().map(|item| item.subject_id.as_str()),
@@ -113,7 +114,7 @@ fn stored_subjects(
     let mut noted = Vec::new();
     let mut beliefs = Vec::new();
     for write in writes {
-        match write {
+        match write.inner() {
             BatchWrite::PutAssocEdge { edge, .. } => {
                 items.extend([edge.source_id.as_str(), edge.target_id.as_str()]);
             }
@@ -145,6 +146,10 @@ fn apply_one(
     write: &BatchWrite,
 ) -> Result<(), AmError> {
     match write {
+        BatchWrite::InTask { task_id, write } => {
+            apply_one(store, tx, write)?;
+            item_task::set_postgres(tx, item_task::target(write)?, task_id)
+        }
         BatchWrite::CreateItem { item, actor } => {
             let (cipher, subject_key) = store.seal_item(tx, item)?;
             create_memory_item_tx(tx, item, &cipher, &subject_key.dek_ref, actor)

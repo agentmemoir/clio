@@ -29,8 +29,8 @@
 use std::collections::BTreeSet;
 
 use super::{
-    aliases, all, find, global_bool_names, global_flag, global_value_names, names, resolve,
-    resolve_in, validate,
+    aliases, all, find, global_bool_names, global_flag, global_value_names, names,
+    requires_a_value, resolve, resolve_in, validate,
 };
 use crate::cli_command_spec::{CommandSpec, Flag, Section};
 
@@ -411,4 +411,14 @@ fn the_failure_list_limit_help_names_both_defaults() {
         flag.description
     );
     assert!(flag.description.contains("lowered to 200"));
+}
+
+/// The parser refuses a bare flag that names a value. `--task-id` names one, as a
+/// global value flag does, and a flag that some record declares valueless does not.
+#[test]
+fn the_task_id_flag_must_be_given_a_value() {
+    assert!(requires_a_value("task-id"));
+    assert!(requires_a_value("bank"));
+    assert!(!requires_a_value("dry-run"));
+    assert!(!requires_a_value("no-such-flag"));
 }

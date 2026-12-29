@@ -68,7 +68,8 @@ pub(crate) fn purge_notes(
                 "UPDATE items SET
                    source_ref = CASE WHEN source_ref IS NOT NULL THEN ?3 END,
                    discard_reason = CASE WHEN discard_reason IS NOT NULL THEN ?3 END,
-                   hygiene_flag = CASE WHEN hygiene_flag IS NOT NULL THEN ?3 END
+                   hygiene_flag = CASE WHEN hygiene_flag IS NOT NULL THEN ?3 END,
+                   task_id = NULL
                  WHERE bank_id = ?1 AND id = ?2",
                 params![bank, item_id, ERASED_NOTE],
             )

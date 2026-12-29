@@ -39,6 +39,9 @@ use clio_types::AmError;
 use rusqlite::{OptionalExtension, params};
 use std::collections::BTreeSet;
 
+#[path = "item_task.rs"]
+pub(crate) mod item_task;
+pub use item_task::ItemTaskStore;
 #[path = "memtree_discarded.rs"]
 pub(crate) mod memtree_discarded;
 use memtree_discarded::{
@@ -60,7 +63,7 @@ pub struct MemTreeErasures {
 
 /// The erasures and the stored tree of a bank, for a tree that holds text of its
 /// items in memory.
-pub trait MemTreeErasureStore {
+pub trait MemTreeErasureStore: ItemTaskStore {
     /// The count of `bank_id`, and which of `item_ids` a tree must not hold.
     /// An item without a row is not named. The count is never newer than the items.
     ///

@@ -58,6 +58,7 @@ fn insert_carrier(
     cipher: &str,
     dek_ref: &str,
     ts: &str,
+    task_id: &str,
 ) -> Result<(), AmError> {
     record_subject_key_sqlite(tx, &item.bank_id, &item.subject_id, dek_ref, ts)?;
     let (category, episodic_type) = kind_columns(item);
@@ -67,11 +68,11 @@ fn insert_carrier(
             "INSERT INTO items (
                 id, bank_id, kind, category, episodic_type, epistemic_kind, source_type,
                 confidence, admission_score, source_ref, content_ciphertext, subject_id,
-                valid_from, valid_until, tx_from, tx_until, created_at, updated_at
+                valid_from, valid_until, tx_from, tx_until, created_at, updated_at, task_id
              ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7,
                 ?8, ?9, ?10, ?11, ?12,
-                ?13, ?14, ?15, ?16, ?17, ?18
+                ?13, ?14, ?15, ?16, ?17, ?18, ?19
              )",
             params![
                 item.id,
@@ -92,6 +93,7 @@ fn insert_carrier(
                 item.tx_until,
                 item.created_at,
                 item.updated_at,
+                task_id,
             ],
         )
         .map(|n| n as u64)
@@ -126,7 +128,7 @@ pub(crate) fn commit_task_upsert_tx(
             |r| r.get(0),
         )
         .am("task next version")?;
-    insert_carrier(tx, item, cipher, dek_ref, &ts)?;
+    insert_carrier(tx, item, cipher, dek_ref, &ts, &draft.task_id)?;
     map_history_insert(
         tx.execute(
             "INSERT INTO task_records (
@@ -196,7 +198,7 @@ pub(crate) fn commit_failure_record_tx(
     draft.validate()?;
     validate_failure_carrier(item, draft)?;
     let ts = now_iso();
-    insert_carrier(tx, item, cipher, dek_ref, &ts)?;
+    insert_carrier(tx, item, cipher, dek_ref, &ts, &draft.task_id)?;
     map_history_insert(
         tx.execute(
             "INSERT INTO failure_records (

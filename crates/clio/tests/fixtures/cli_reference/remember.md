@@ -6,7 +6,7 @@
 ## Usage
 
 ```
-clio remember TEXT --category C [--bank BANK] [--actor ACTOR] [--epistemic-kind fact|belief] [--confidence N] [--source-type T] [--evidence-ref E] [--context TEXT] [--dry-run] [--output json|text]
+clio remember TEXT --category C [--bank BANK] [--actor ACTOR] [--epistemic-kind fact|belief] [--confidence N] [--source-type T] [--evidence-ref E] [--context TEXT] [--task-id ID] [--dry-run] [--output json|text]
 ```
 
 ## Description
@@ -33,6 +33,7 @@ clio remember TEXT --category C [--bank BANK] [--actor ACTOR] [--epistemic-kind 
 | `--source-type T` | enum: user_stated, agent_inferred, third_party |  | Names belief provenance (`user_stated`, `agent_inferred`, `third_party`); belief only, set from the actor when absent. |
 | `--evidence-ref E` | text |  | `cli_write_core` forwards evidence. |
 | `--context TEXT` | text |  | `context_arg` bounds and rejects it. |
+| `--task-id ID` | text |  | Records the written memory under this task; the write tool takes it as `task_id`. |
 | `--dry-run` |  |  | `cli_write_core` previews instead. |
 | `--output json\|text` | enum: json, text |  | Selects the output mode that `cli_output::resolve_output` returns; the terminal decides it when absent. |
 

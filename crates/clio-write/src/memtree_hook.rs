@@ -293,16 +293,40 @@ impl MemTreeMaint {
 
     /// Place the leaf of `signal`, or find it where a write path placed it before.
     /// Returns its node id and the ids of its dirty ancestors, or `None` when the
-    /// item is not published or its leaf is gone.
+    /// item is not published, its leaf is gone, or its task id could not be read.
     fn place_leaf(&self, signal: &MaintenanceSignal) -> Option<(String, Vec<String>)> {
         let item = self.leaves.get(&signal.bank_id, &signal.item_id)?;
+        let placed = self
+            .forest
+            .lock()
+            .expect("forest")
+            .tree(&signal.bank_id)
+            .is_some_and(|tree| tree.leaf_node_id_for_item(&signal.item_id).is_some());
+        // Read outside the forest lock, and only for a leaf still to place.
+        let task_id = match self.store.as_deref().filter(|_| !placed) {
+            Some(store) => {
+                let ids = std::slice::from_ref(&signal.item_id);
+                match store.item_task_ids(&signal.bank_id, ids) {
+                    Ok(mut ids) => ids.remove(&signal.item_id),
+                    // A leaf placed without its id would keep none. The search for
+                    // items without a leaf places it later.
+                    Err(error) => {
+                        self.record_persist_failure(&error);
+                        let mut forest = self.forest.lock().expect("forest");
+                        forest.tree_mut(&signal.bank_id).unplaced_after = Some(String::new());
+                        return None;
+                    }
+                }
+            }
+            None => None,
+        };
         let attach = AttachLeaf {
             item_id: signal.item_id.clone(),
             bank_id: signal.bank_id.clone(),
             interval_start: item.created_at.clone(),
             interval_end: item.created_at,
             gist: item.gist,
-            task_id: None,
+            task_id,
         };
         let mut forest = self.forest.lock().expect("forest");
         let tree = forest.tree_mut(&signal.bank_id);

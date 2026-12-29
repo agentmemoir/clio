@@ -325,7 +325,7 @@ pub use index_store::{IndexStore, matched_words};
 pub use journal_seal::{generated_text_subject, journal_seal_slot, journal_subject};
 pub use keyed_digest::{keyed_digest, keyed_digest_hex};
 pub use local_events::{LocalEventIntent, LocalEventState, LocalEventStore, LocalEventView};
-pub use memtree_erasures::{MemTreeErasureStore, MemTreeErasures};
+pub use memtree_erasures::{ItemTaskStore, MemTreeErasureStore, MemTreeErasures};
 pub use memtree_model::{MemTreeNodeRecord, MemTreeQuery};
 pub use migrate::{
     SCHEMA_VERSION, canonical_optional_stamp, canonical_stamp, canonical_ts, canonical_write_stamp,

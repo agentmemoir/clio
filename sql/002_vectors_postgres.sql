@@ -71,6 +71,10 @@ ALTER TABLE triples ADD COLUMN IF NOT EXISTS peer_close text;
 ALTER TABLE task_records ADD COLUMN IF NOT EXISTS assistant text;
 ALTER TABLE task_records ADD COLUMN IF NOT EXISTS source_memory_id text;
 
+-- The task a memory was written under. 001_core.sql declares the column for fresh databases;
+-- pre-existing Postgres databases converge here.
+ALTER TABLE items ADD COLUMN IF NOT EXISTS task_id text;
+
 -- Persona-context erasure tombstone. 001_core.sql declares it
 -- for fresh databases; the IF NOT EXISTS form converges pre-existing ones.
 CREATE TABLE IF NOT EXISTS persona_erase_tombstones

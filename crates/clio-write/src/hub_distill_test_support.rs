@@ -406,6 +406,8 @@ impl clio_store::DistilledUnitStore for CrashSeam {
 
 impl clio_store::TripleAssertion for CrashSeam {}
 
+impl clio_store::ItemTaskStore for CrashSeam {}
+
 impl clio_store::MemTreeErasureStore for CrashSeam {
     fn memtree_erasures(
         &self,

@@ -40,6 +40,13 @@ pub const MAX_BATCH_OPS: usize = 50;
 /// mirror the single-op store internals so a batch commits in one transaction.
 #[derive(Debug, Clone)]
 pub enum BatchWrite {
+    /// An item write whose item takes a task id, in the same transaction.
+    InTask {
+        /// The task id of the item.
+        task_id: String,
+        /// The item write.
+        write: Box<BatchWrite>,
+    },
     /// Admitted item create (`store` new revision).
     CreateItem {
         /// Admitted item (score stamped).
@@ -185,6 +192,7 @@ impl BatchWrite {
     #[must_use]
     pub fn bank_id(&self) -> &str {
         match self {
+            Self::InTask { write, .. } => write.bank_id(),
             Self::CreateItem { item, .. } | Self::CommitTriple { item, .. } => &item.bank_id,
             Self::CanonicalPut { item, .. } => &item.bank_id,
             Self::CloseItem { bank_id, .. } | Self::AuditEvent { bank_id, .. } => bank_id,
@@ -201,6 +209,37 @@ impl BatchWrite {
         }
     }
 
+    /// This write under `task_id`, or as it is without one.
+    #[must_use]
+    pub fn in_task(self, task_id: Option<&str>) -> Self {
+        match task_id {
+            Some(task_id) => Self::InTask {
+                task_id: task_id.to_owned(),
+                write: Box::new(self),
+            },
+            None => self,
+        }
+    }
+
+    /// The write itself, without the task id around it.
+    #[must_use]
+    pub fn inner(&self) -> &Self {
+        match self {
+            Self::InTask { write, .. } => write.inner(),
+            write => write,
+        }
+    }
+
+    /// The id of the item row this write puts, when it puts one.
+    #[must_use]
+    pub fn put_item_id(&self) -> Option<&str> {
+        match self.inner() {
+            Self::CreateItem { item, .. } | Self::UpsertMemoryItem { item, .. } => Some(&item.id),
+            Self::PutOpaqueItem { item, .. } => Some(&item.id),
+            _ => None,
+        }
+    }
+
     /// The item this write creates, when it creates one.
     ///
     /// `None` for a write that only closes a row, attaches an edge, or records
@@ -208,7 +247,7 @@ impl BatchWrite {
     /// no dual content, so there is nothing to index.
     #[must_use]
     pub fn created_item(&self) -> Option<&MemoryItem> {
-        match self {
+        match self.inner() {
             Self::CreateItem { item, .. }
             | Self::CanonicalPut { item, .. }
             | Self::CommitTriple { item, .. }

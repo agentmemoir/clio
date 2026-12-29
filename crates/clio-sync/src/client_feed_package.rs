@@ -52,6 +52,18 @@ use clio_types::{
 };
 use serde_json::Value;
 
+/// The wire form of an item, with the task id it is stored under, when it has one.
+fn upsert_payload(cfg: &SyncClientConfig, item: &MemoryItem) -> Result<Value, AmError> {
+    let mut payload = serde_json::to_value(item).expect("serialize item");
+    let ids = cfg
+        .store
+        .item_task_ids(&item.bank_id, std::slice::from_ref(&item.id))?;
+    if let Some(task_id) = ids.get(&item.id) {
+        payload["task_id"] = Value::from(task_id.as_str());
+    }
+    Ok(payload)
+}
+
 /// Package one memory item as an item mutation (`upsert` or the feed row's
 /// non-upsert op such as `discard`).
 pub(crate) fn item_mutation(
@@ -60,7 +72,7 @@ pub(crate) fn item_mutation(
     op: &str,
 ) -> Result<SyncMutation, AmError> {
     let plain: Value = match op {
-        OP_UPSERT => serde_json::to_value(item).expect("serialize item"),
+        OP_UPSERT => upsert_payload(cfg, item)?,
         _ => serde_json::json!({}),
     };
     let content_hash = content_hash(cfg, &plain);

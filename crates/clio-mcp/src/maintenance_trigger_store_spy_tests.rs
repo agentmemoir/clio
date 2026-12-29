@@ -127,6 +127,8 @@ impl clio_store::DistilledUnitStore for CountingStore {
 
 impl clio_store::TripleAssertion for CountingStore {}
 
+impl clio_store::ItemTaskStore for CountingStore {}
+
 impl clio_store::MemTreeErasureStore for CountingStore {
     fn memtree_erasures(
         &self,

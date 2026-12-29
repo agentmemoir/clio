@@ -88,7 +88,7 @@ impl BankMemTree {
                 dirty: true,
                 generation: 1,
                 refreshing: false,
-                task_id: leaf.task_id.clone(),
+                task_id: None,
                 last_error: None,
             };
             let mut leaf = leaf;

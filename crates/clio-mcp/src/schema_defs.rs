@@ -259,6 +259,7 @@ pub(crate) fn store_like(name: &'static str, desc: &'static str) -> ToolDef {
     let mut props = admission_candidate_props();
     if name == "store" {
         props.push(("dry_run", b("Validate and score without durable write.")));
+        props.push(("task_id", s("Task this memory belongs to.")));
     }
     props.extend(bank_actor());
     ToolDef {
