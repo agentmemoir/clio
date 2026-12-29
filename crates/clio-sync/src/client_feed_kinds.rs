@@ -24,8 +24,8 @@
 //! Keep this module focused on reading and packaging feed rows.
 
 use super::package::{
-    assoc_mutation, belief_mutation, changed_belief_mutation, failure_mutation, item_mutation,
-    persona_pref_mutation, persona_stable_mutation, task_mutation, triple_mutation,
+    assoc_mutation, belief_mutation, changed_belief_mutation, fact_outlives_edge, failure_mutation,
+    item_mutation, persona_pref_mutation, persona_stable_mutation, task_mutation, triple_mutation,
 };
 use crate::apply::{apply_freshness::unplaceable_stamp_value, record_refusal};
 use crate::client::SyncClientConfig;
@@ -38,7 +38,7 @@ use clio_types::{AmError, ErrorCode, MemoryItem};
 pub(crate) enum Packed {
     /// It goes out.
     Send(Box<SyncMutation>),
-    /// An erasure left nothing to send.
+    /// An erasure left nothing to send, or the change concerns this node alone.
     Nothing,
     /// It cannot be sent yet.
     Hold,
@@ -101,7 +101,15 @@ pub(crate) fn feed_page(
             let rows = feed.feed_triples(bank, since, limit)?;
             let pack = |r: &SyncFeedRow| triple_mutation(cfg, bank, &r.entity_id);
             rows.iter()
-                .map(|r| row(&r.entity_id, &r.transaction_time, pack(r)))
+                .map(|r| {
+                    let mut entry = row(&r.entity_id, &r.transaction_time, pack(r))?;
+                    if matches!(entry.packed, Packed::Send(_))
+                        && fact_outlives_edge(cfg, bank, &r.entity_id)?
+                    {
+                        entry.packed = Packed::Nothing;
+                    }
+                    Ok(entry)
+                })
                 .collect()
         }
         "persona_stable" => {

@@ -23,7 +23,7 @@ use crate::migrate::{
     has_readable_end, now_iso, refuse_close_before_start,
 };
 use crate::postgres::PostgresStore;
-use crate::triple_map::{filter_triples, map_triple_row, query_where_clause};
+use crate::triple_map::{already_ended, filter_triples, map_triple_row, query_where_clause};
 use clio_types::{AmError, ErrorCode, PeerClose, TripleEndOutcome, TripleQuery, TripleRecord};
 use postgres::types::ToSql;
 
@@ -187,8 +187,8 @@ impl PostgresStore {
 
     /// End the open edges of a fact. A `peer` close leaves out a row of a later
     /// period ([`began_after_close`]), which refuses a local call, and changes
-    /// nothing where it is already held ([`PeerClose::is_held_by`]).
-    #[allow(clippy::too_many_arguments)]
+    /// nothing where it is already held (`sync_closes`, [`PeerClose::is_held_by`]).
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(crate) fn triple_end_impl(
         &self,
         bank_id: &str,
@@ -220,6 +220,15 @@ impl PostgresStore {
         let origin = peer.map(crate::send_queue::peer_close_column);
         self.with_client(|client| {
             let mut tx = client.transaction().am("triple_end begin")?;
+            if let Some(close) = peer
+                && !crate::send_queue_postgres::hold_close(
+                    &mut tx,
+                    bank_id,
+                    close.first_mutation(),
+                )?
+            {
+                return Ok(already_ended());
+            }
             let rows = tx
                 .query(
                     "SELECT id, object_ciphertext, tx_from, valid_from, valid_until, tx_until,
@@ -266,7 +275,13 @@ impl PostgresStore {
                 }
                 if ended.is_some()
                     || peer.is_some()
-                        && began_after_close(r.get(3), stored.as_deref(), &tx_from, valid_until)
+                        && began_after_close(
+                            r.get(3),
+                            stored.as_deref(),
+                            &tx_from,
+                            valid_until,
+                            tx_until,
+                        )
                 {
                     continue;
                 }
@@ -278,11 +293,7 @@ impl PostgresStore {
             }
             if closed.is_empty() {
                 tx.commit().am("triple_end noop commit")?;
-                return Ok(TripleEndOutcome {
-                    closed_ids: Vec::new(),
-                    already_ended: true,
-                    replacement_id: None,
-                });
+                return Ok(already_ended());
             }
             for (id, tx_from, end) in &closed {
                 let tx_until = close_stamp(tx_from, tx_until);

@@ -136,19 +136,13 @@ pub(super) fn apply_triple_invalidate(
             &AmError::new(ErrorCode::ErasedSubject, "the triple's subject is erased"),
         );
     }
-    // The journal also has a close that found no edge to end here. A copy of a close
-    // held here ends nothing, but it is journaled: the close itself can be erased, and
-    // then the copy is what a later puller gets.
     let copy_of = v
         .get("copy_of")
         .and_then(|first| CloseOrigin::deserialize(first).ok());
-    if let Some(first) = &copy_of
-        && engine.sync.journal_get(&m.bank, &first.mutation)?.is_some()
-    {
-        return Ok(ApplyOutcome::Applied);
-    }
     // The close ends the fact, whichever edge the peer named. An edge that began
-    // after it is a later period of the same fact and stays open.
+    // after the end is a later period of the same fact and stays open. A close held
+    // here, or a copy of one, ends nothing, but it is journaled: the close itself can be
+    // erased, and then the copy is what a later puller gets.
     let fact = TripleQuery {
         bank_id: m.bank.clone(),
         subject: Some(subject.to_owned()),
@@ -178,6 +172,14 @@ mod apply_edges_copy_tests;
 #[cfg(test)]
 #[path = "apply_edges_echo_tests.rs"]
 mod apply_edges_echo_tests;
+
+#[cfg(test)]
+#[path = "apply_edges_end_tests.rs"]
+mod apply_edges_end_tests;
+
+#[cfg(test)]
+#[path = "apply_edges_held_tests.rs"]
+mod apply_edges_held_tests;
 
 #[cfg(test)]
 #[path = "apply_edges_readd_tests.rs"]

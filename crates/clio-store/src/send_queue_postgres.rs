@@ -26,8 +26,8 @@
 use crate::migrate::{IntoAmError, now_iso8601};
 use crate::postgres::PostgresStore;
 use crate::send_queue::{
-    PushSettlement, QueuedSend, SYNC_APPLY_ACTOR, SendQueueStore, drop_lost_records, feed_kind,
-    position_labels, read_peer_close, stored_position, ticket, unsent,
+    HOLD_CLOSE, PushSettlement, QueuedSend, SYNC_APPLY_ACTOR, SendQueueStore, drop_lost_records,
+    feed_kind, position_labels, read_peer_close, stored_position, ticket, unsent,
 };
 use crate::sync_store_rows::split_push_watermark;
 use clio_types::{AmError, CloseOrigin};
@@ -139,6 +139,19 @@ pub(crate) fn drop_lost(tx: &mut Transaction<'_>) -> Result<(), AmError> {
     Ok(())
 }
 
+/// The Postgres twin of `send_queue_sqlite::hold_close`.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn hold_close(
+    tx: &mut Transaction<'_>,
+    bank_id: &str,
+    mutation: &str,
+) -> Result<bool, AmError> {
+    let rows = tx.execute(&pg(HOLD_CLOSE), &[&bank_id, &mutation]);
+    Ok(rows.am("hold close")? > 0)
+}
+
 impl SendQueueStore for PostgresStore {
     fn send_queue_page(&self, bank_id: &str, limit: usize) -> Result<Vec<QueuedSend>, AmError> {
         self.with_client(|client| {
@@ -188,6 +201,16 @@ impl SendQueueStore for PostgresStore {
             Ok(row.and_then(|row| row.get::<_, Option<String>>(0)))
         })?;
         read_peer_close(column)
+    }
+
+    fn hold_sent_closes(&self, bank_id: &str, mutations: &[&str]) -> Result<(), AmError> {
+        self.with_client(|client| {
+            let mut tx = client.transaction().am("sent closes begin")?;
+            for mutation in mutations {
+                hold_close(&mut tx, bank_id, mutation)?;
+            }
+            tx.commit().am("sent closes commit")
+        })
     }
 
     fn push_settle(&self, bank_id: &str, push: &PushSettlement<'_>) -> Result<(), AmError> {

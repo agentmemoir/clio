@@ -38,7 +38,7 @@ mod belief;
 mod triple;
 
 pub(crate) use belief::{belief_mutation, changed_belief_mutation};
-pub(crate) use triple::triple_mutation;
+pub(crate) use triple::{fact_outlives_edge, triple_mutation};
 
 use crate::protocol::{
     ENTITY_KIND_ASSOC, ENTITY_KIND_FAILURE, ENTITY_KIND_ITEM, ENTITY_KIND_PERSONA,

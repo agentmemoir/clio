@@ -8,6 +8,7 @@
 //!
 //! ## Owns
 //! - The close an edge sends, and the peer's close it names as the one it copies
+//! - Which closed edge did not end its fact, so that nothing is sent for it
 //!
 //! ## Does not own
 //! - The packaging the kinds share (`client_feed_package`)
@@ -23,13 +24,15 @@
 use super::{content_hash, finish_mutation, mutation_id, wire_receipt};
 use crate::client::SyncClientConfig;
 use crate::protocol::{ENTITY_KIND_TRIPLE, OP_INVALIDATE, SyncContent, SyncMutation};
-use clio_types::AmError;
+use clio_store::is_unreadable_content;
+use clio_types::{AmError, TimeAxis, TripleQuery};
 use serde_json::Value;
 
 /// Package one closed triple as an `invalidate` mutation that names its carrier
 /// item's data subject. An open triple is not an outbound change. An edge that
 /// a peer's close ended names that close in `copy_of`, so whoever holds it does not end
-/// a later statement of the fact. The copy keeps an identity and a subject of its own,
+/// a later statement of the fact. An end other than the time of the close travels in
+/// `closed_at`. The copy keeps an identity and a subject of its own,
 /// so an erasure of the peer's close leaves it.
 pub(crate) fn triple_mutation(
     cfg: &SyncClientConfig,
@@ -52,7 +55,7 @@ pub(crate) fn triple_mutation(
         "object": triple.object,
         "subject_id": cfg.sync.item_subjects(bank, std::slice::from_ref(&triple.item_id))?.first(),
     });
-    if let Some(end) = clio_store::moved_end(&triple) {
+    if let Some(end) = triple.valid_until.filter(|end| *end != close) {
         plain["closed_at"] = end.into();
     }
     if let Some(first) = cfg.sync.peer_close_origin(bank, &triple.id)? {
@@ -73,6 +76,36 @@ pub(crate) fn triple_mutation(
         admission_receipt: wire_receipt(cfg, None),
     };
     finish_mutation(cfg, m, &plain, None).map(Some)
+}
+
+/// Whether the node still held the fact on another edge when it closed this one, as when
+/// the fact is added again. Such a close ends an edge and not the fact, so no peer needs
+/// it. A peer's close did end the fact, for that peer.
+pub(crate) fn fact_outlives_edge(
+    cfg: &SyncClientConfig,
+    bank: &str,
+    entity_id: &str,
+) -> Result<bool, AmError> {
+    let Some(triple) = cfg.store.get_triple(bank, entity_id)? else {
+        return Ok(false);
+    };
+    if triple.tx_until.is_none() || cfg.sync.peer_close_origin(bank, entity_id)?.is_some() {
+        return Ok(false);
+    }
+    let held = cfg.store.query_triples(&TripleQuery {
+        bank_id: triple.bank_id,
+        subject: Some(triple.subject),
+        predicate: Some(triple.predicate),
+        object: Some(triple.object),
+        as_of: triple.tx_until,
+        time_axis: TimeAxis::Transaction,
+    });
+    match held {
+        Ok(edges) => Ok(!edges.is_empty()),
+        // Another edge this device cannot open does not show that the fact is held.
+        Err(err) if is_unreadable_content(&err) => Ok(false),
+        Err(err) => Err(err),
+    }
 }
 
 #[cfg(test)]

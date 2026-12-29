@@ -763,6 +763,15 @@ CREATE TABLE IF NOT EXISTS sync_send_queue
   PRIMARY KEY (bank_id, entity_kind, entity_id)
 );
 
+-- The triple closes this node took from a peer or sent to one, each by the id of the
+-- change that carried the first close of its copies. A close takes effect once.
+CREATE TABLE IF NOT EXISTS sync_closes
+(
+  bank_id                                                                                      text NOT NULL,
+  mutation_id                                                                                  text NOT NULL,
+  PRIMARY KEY (bank_id, mutation_id)
+);
+
 -- The rows the per-bank limit on refused pushes counts. The predicate is
 -- repeated word for word in that count (`refused_push.rs`), so counting never
 -- reads a row that holds a full envelope.
@@ -874,6 +883,7 @@ FROM (
   UNION SELECT bank_id FROM sync_conflicts
   UNION SELECT bank_id FROM sync_dead_letter
   UNION SELECT bank_id FROM sync_send_queue
+  UNION SELECT bank_id FROM sync_closes
   UNION SELECT bank_id FROM persona_erase_tombstones
   UNION SELECT bank_id FROM distilled_units
   UNION SELECT bank_id FROM distill_intents

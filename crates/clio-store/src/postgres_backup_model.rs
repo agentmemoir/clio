@@ -137,6 +137,8 @@ const TABLES_ADDED_SINCE_A_RELEASE: &[&[&str]] = &[
     &["subject_bank_keys"],
     // After v0.4.3: the records a push sends again.
     &["sync_send_queue"],
+    // After v0.4.4: the triple closes a node took or sent.
+    &["sync_closes"],
 ];
 
 /// Whether `table` is newer than the archive: the archive carries no table

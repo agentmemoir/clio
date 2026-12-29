@@ -25,7 +25,7 @@ use crate::migrate::{
 use crate::sqlite::SqliteStore;
 use crate::sqlite_triple_invalidate::invalidate_item_tx;
 use crate::subject_slot::begin_subject_write;
-use crate::triple_map::{filter_triples, map_triple_row, query_where_clause};
+use crate::triple_map::{already_ended, filter_triples, map_triple_row, query_where_clause};
 use clio_types::{AmError, ErrorCode, PeerClose, TripleEndOutcome, TripleQuery, TripleRecord};
 use rusqlite::{OptionalExtension, params, params_from_iter};
 
@@ -271,8 +271,8 @@ impl SqliteStore {
 
     /// End the open edges of a fact. A `peer` close leaves out a row of a later
     /// period ([`began_after_close`]), which refuses a local call, and changes
-    /// nothing where it is already held ([`PeerClose::is_held_by`]).
-    #[allow(clippy::too_many_arguments)]
+    /// nothing where it is already held (`sync_closes`, [`PeerClose::is_held_by`]).
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(crate) fn triple_end_impl(
         &self,
         bank_id: &str,
@@ -300,6 +300,11 @@ impl SqliteStore {
         let origin = peer.map(crate::send_queue::peer_close_column);
         self.with_conn(|conn| {
             let tx = begin_subject_write(conn, "triple_end begin")?;
+            if let Some(close) = peer
+                && !crate::send_queue_sqlite::hold_close(&tx, bank_id, close.first_mutation())?
+            {
+                return Ok(already_ended());
+            }
             let list = |names: Vec<&str>| serde_json::json!(names).to_string();
             let edges = peer.map(|close| list(close.edges()));
             let ends = peer.map(|close| list(close.ends()));
@@ -345,6 +350,7 @@ impl SqliteStore {
                             open_until.as_deref(),
                             &tx_from,
                             valid_until,
+                            tx_until,
                         )
                 {
                     continue;
@@ -358,11 +364,7 @@ impl SqliteStore {
             drop(stmt);
             if closed.is_empty() {
                 tx.commit().am("triple_end noop commit")?;
-                return Ok(TripleEndOutcome {
-                    closed_ids: Vec::new(),
-                    already_ended: true,
-                    replacement_id: None,
-                });
+                return Ok(already_ended());
             }
             for (id, tx_from, end) in &closed {
                 tx.execute(

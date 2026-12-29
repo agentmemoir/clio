@@ -94,7 +94,7 @@ triples none: postgres_triple_read sqlite_triple_read
 
 /// The tables that hold keys, settings, counts, and records of requests, and no content of
 /// a data subject.
-const NO_CONTENT: [&str; 16] = [
+const NO_CONTENT: [&str; 17] = [
     "attribute_schemas",
     "banks",
     "compliance_tombstones",
@@ -111,6 +111,7 @@ const NO_CONTENT: [&str; 16] = [
     "slots",
     "subject_bank_keys",
     "subject_keys",
+    "sync_closes",
 ];
 
 /// The product source files below `dir`.

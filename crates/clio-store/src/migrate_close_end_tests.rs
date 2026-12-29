@@ -207,7 +207,7 @@ fn closed_valid_until_compares_instants() {
 /// Which rows a peer's close at `CLOSE` leaves alone: (row start, stored end, record time).
 #[test]
 fn a_peer_close_leaves_a_later_period_alone() {
-    let later = |from, stored, recorded| began_after_close(from, stored, recorded, CLOSE);
+    let later = |from, stored, recorded| began_after_close(from, stored, recorded, CLOSE, CLOSE);
     assert!(later(LATE_START, None, LATE_START));
     assert!(
         later(LATE_START, None, START),

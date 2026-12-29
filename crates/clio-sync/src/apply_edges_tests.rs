@@ -280,7 +280,7 @@ fn triple_invalidate_closes_open_row_and_blank_identity_dead_letters() {
     assert_eq!(apply(&store, None, &close), ApplyOutcome::Applied);
     let got = store.get_triple(bank, "t-1").unwrap().expect("triple");
     assert_eq!(got.tx_until.as_deref(), Some("2026-02-05T00:00:00Z"));
-    assert!(got.valid_until.is_some());
+    assert_eq!(got.valid_until, got.tx_until, "a close that states no end");
 
     let no_identity = env(
         "m-t2",
@@ -298,6 +298,34 @@ fn triple_invalidate_closes_open_row_and_blank_identity_dead_letters() {
             reason_code: "malformed".into()
         }
     );
+}
+
+/// `closed_at` is a peer's text: one that names no instant is not stored as an end.
+#[test]
+fn a_stated_end_that_names_no_instant_ends_the_triple_at_the_close() {
+    let (store, _kms) = fixture();
+    let bank = "b-edge-stated";
+    let mut carrier = item(bank, "c-1", "s1", "2026-02-01T00:00:00Z", "carrier");
+    carrier.kind = ItemKind::Episodic;
+    carrier.category = None;
+    carrier.episodic_type = Some(clio_types::EpisodicType::Triple);
+    let rec = triple_record(bank, "t-1", &carrier.id);
+    store
+        .commit_triple_add(&carrier, &rec, true, "actor")
+        .expect("triple add");
+    let close = env(
+        "m-t1",
+        bank,
+        ENTITY_KIND_TRIPLE,
+        "t-1",
+        OP_INVALIDATE,
+        "2026-02-05T00:00:00Z",
+        "dev-a",
+        json!({ "subject": "Bob", "predicate": "works_at", "closed_at": "soon" }),
+    );
+    assert_eq!(apply(&store, None, &close), ApplyOutcome::Applied);
+    let got = store.get_triple(bank, "t-1").unwrap().expect("triple");
+    assert_eq!(got.valid_until.as_deref(), Some("2026-02-05T00:00:00Z"));
 }
 
 #[test]

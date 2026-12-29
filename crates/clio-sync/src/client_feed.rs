@@ -71,7 +71,8 @@
 use crate::client::SyncClientConfig;
 use crate::http::{accepted_answer, post_json_status};
 use crate::protocol::{
-    BankSyncStatus, PushAck, RefusedRow, SyncMutation, SyncPayload, join_watermark_body,
+    BankSyncStatus, ENTITY_KIND_TRIPLE, PushAck, RefusedRow, SyncMutation, SyncPayload,
+    join_watermark_body,
 };
 use clio_store::{DeadLetterStatus, PushSettlement, QueuedSend, one_record_body};
 use clio_types::{AmError, ErrorCode};
@@ -309,6 +310,15 @@ pub(crate) fn push_bank(
     for push in &mut kinds {
         push.take_queued(cfg, bank, room, &mut mutations)?;
     }
+
+    // Before the send, so that no peer has a close this node does not know as its own.
+    let mut closes: Vec<&str> = mutations
+        .iter()
+        .filter(|m| m.entity_kind == ENTITY_KIND_TRIPLE)
+        .map(|m| m.sync_mutation_id.as_str())
+        .collect();
+    closes.sort_unstable();
+    cfg.sync.hold_sent_closes(bank, &closes)?;
 
     let mut answer = Answer::default();
     send(cfg, remote, bank, &mutations, &mut answer)?;

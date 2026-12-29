@@ -21,7 +21,7 @@
 //! Keep this module focused on shared schema and driver primitives.
 
 use crate::distilled_freshness::stamp_millis;
-use clio_types::{AmError, ErrorCode, TripleRecord, civil_from_days};
+use clio_types::{AmError, ErrorCode, PeerClose, civil_from_days};
 
 /// Schema version this build expects (kept in lockstep with `SQL_CORE`).
 pub const SCHEMA_VERSION: &str = "1";
@@ -253,12 +253,13 @@ pub(crate) fn close_stamp(tx_from: &str, tx_until: &str) -> String {
     millis_to_rfc3339(from.saturating_add(1_000))
 }
 
-/// The stated end of a closed triple whose transaction end [`close_stamp`] moved off
-/// it, so that the close sent for the triple can carry both.
-#[must_use]
-pub fn moved_end(triple: &TripleRecord) -> Option<&str> {
-    let end = triple.valid_until.as_deref()?;
-    (triple.tx_until.is_some() && close_stamp(&triple.tx_from, end) != end).then_some(end)
+/// The end a peer's close gives the fact: the one it states, or the time it travels
+/// with when it states none this build can place.
+pub(crate) fn peer_end(close: &PeerClose<'_>) -> String {
+    close
+        .stated
+        .and_then(valid_instant)
+        .map_or_else(|| close.at.to_owned(), millis_to_rfc3339)
 }
 
 /// Refuse a valid-time close that would end a row before it began.
@@ -320,18 +321,20 @@ pub(crate) fn has_readable_end(stored: Option<&str>) -> bool {
     stored.and_then(valid_instant).is_some()
 }
 
-/// Whether a peer's triple close at `close` belongs to an earlier period of the
-/// fact than this row: the row began later, and either states no end or was
-/// recorded later too. A row recorded before the close and stated to begin after
-/// it was retracted, so that close still concerns it.
+/// Whether a peer's triple close, which ends the fact at `end` and was recorded at
+/// `recorded`, belongs to an earlier period of the fact than this row: the row began
+/// after the end, and either states no end or was recorded after the close too. A row
+/// recorded before the close and stated to begin after it was retracted, so that close
+/// still concerns it.
 pub(crate) fn began_after_close(
     valid_from: &str,
     stored: Option<&str>,
     tx_from: &str,
-    close: &str,
+    end: &str,
+    recorded: &str,
 ) -> bool {
-    let after = |start| matches!((valid_instant(start), valid_instant(close)), (Some(start), Some(close)) if close < start);
-    after(valid_from) && (!has_readable_end(stored) || after(tx_from))
+    let after = |start, close| matches!((valid_instant(start), valid_instant(close)), (Some(start), Some(close)) if close < start);
+    after(valid_from, end) && (!has_readable_end(stored) || after(tx_from, recorded))
 }
 
 /// The first whole second after `stamp`, written as `stamp` is, or `stamp` itself

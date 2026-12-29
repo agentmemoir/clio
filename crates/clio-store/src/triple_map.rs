@@ -19,7 +19,8 @@
 
 use crate::migrate::now_iso8601;
 use clio_types::{
-    AmError, EpistemicKind, ErrorCode, SourceType, TimeAxis, TripleQuery, TripleRecord,
+    AmError, EpistemicKind, ErrorCode, SourceType, TimeAxis, TripleEndOutcome, TripleQuery,
+    TripleRecord,
 };
 use std::fmt::Write;
 
@@ -75,6 +76,15 @@ pub(crate) fn map_triple_row(
         created_at,
         updated_at,
     })
+}
+
+/// The outcome of a close that ends no edge.
+pub(crate) fn already_ended() -> TripleEndOutcome {
+    TripleEndOutcome {
+        closed_ids: Vec::new(),
+        already_ended: true,
+        replacement_id: None,
+    }
 }
 
 /// Apply pattern + as_of filter; sort by id for stable tests.

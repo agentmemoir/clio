@@ -24,8 +24,8 @@
 
 use crate::migrate::{IntoAmError, now_iso8601};
 use crate::send_queue::{
-    PushSettlement, QueuedSend, SYNC_APPLY_ACTOR, SendQueueStore, drop_lost_records, feed_kind,
-    position_labels, read_peer_close, stored_position, ticket, unsent,
+    HOLD_CLOSE, PushSettlement, QueuedSend, SYNC_APPLY_ACTOR, SendQueueStore, drop_lost_records,
+    feed_kind, position_labels, read_peer_close, stored_position, ticket, unsent,
 };
 use crate::sqlite::SqliteStore;
 use crate::sync_store_rows::split_push_watermark;
@@ -126,6 +126,19 @@ pub(crate) fn drop_lost(tx: &Transaction<'_>) -> Result<(), AmError> {
     Ok(())
 }
 
+/// Record a close as held, and tell whether it was not held before.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn hold_close(
+    tx: &Transaction<'_>,
+    bank_id: &str,
+    mutation: &str,
+) -> Result<bool, AmError> {
+    let rows = tx.execute(HOLD_CLOSE, [bank_id, mutation]);
+    Ok(rows.am("hold close")? > 0)
+}
+
 impl SendQueueStore for SqliteStore {
     fn send_queue_page(&self, bank_id: &str, limit: usize) -> Result<Vec<QueuedSend>, AmError> {
         self.with_conn(|conn| {
@@ -176,6 +189,16 @@ impl SendQueueStore for SqliteStore {
             .am("peer close read")
         })?;
         read_peer_close(column.flatten())
+    }
+
+    fn hold_sent_closes(&self, bank_id: &str, mutations: &[&str]) -> Result<(), AmError> {
+        self.with_conn(|conn| {
+            let tx = crate::subject_slot::begin_subject_write(conn, "sent closes begin")?;
+            for mutation in mutations {
+                hold_close(&tx, bank_id, mutation)?;
+            }
+            tx.commit().am("sent closes commit")
+        })
     }
 
     fn push_settle(&self, bank_id: &str, push: &PushSettlement<'_>) -> Result<(), AmError> {

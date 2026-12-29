@@ -317,7 +317,7 @@ pub struct PeerClose<'a> {
     pub edge: &'a str,
     /// The time the close travels with.
     pub at: &'a str,
-    /// The stated end, where the peer's edge could not record the close at it.
+    /// The end the peer gave the fact, where that is not the time in `at`.
     pub stated: Option<&'a str>,
     /// The close it is a copy of, where a peer's close ended the edge.
     pub copy_of: Option<&'a CloseOrigin>,
@@ -333,7 +333,7 @@ pub struct CloseOrigin {
     pub edge: String,
     /// The time the close travels with.
     pub at: String,
-    /// The stated end, where the peer's edge could not record the close at it.
+    /// The end the peer gave the fact, where that is not the time in `at`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stated: Option<String>,
 }
