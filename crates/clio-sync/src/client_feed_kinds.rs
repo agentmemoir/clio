@@ -27,7 +27,6 @@ use super::package::{
     assoc_mutation, belief_mutation, changed_belief_mutation, failure_mutation, item_mutation,
     persona_pref_mutation, persona_stable_mutation, task_mutation, triple_mutation,
 };
-use super::{fold_item_position, item_row_stamps};
 use crate::apply::{apply_freshness::unplaceable_stamp_value, record_refusal};
 use crate::client::SyncClientConfig;
 use crate::clock::now_utc;
@@ -55,8 +54,8 @@ pub(crate) struct FeedRow {
     pub(crate) id: String,
     /// The stamp the feed orders by, in the text of the store.
     pub(crate) stamp: String,
-    /// The greatest stamp the feed compares for the row.
-    pub(crate) reach: String,
+    /// What the settlement compares (`SyncFeedRow::change_mark`).
+    pub(crate) mark: String,
     pub(crate) packed: Packed,
 }
 
@@ -77,7 +76,7 @@ pub(crate) fn feed_page(
         Ok(FeedRow {
             id: id.to_owned(),
             stamp: stamp.to_owned(),
-            reach: stamp.to_owned(),
+            mark: stamp.to_owned(),
             packed: outcome(cfg, bank, kind, packed)?,
         })
     };
@@ -164,16 +163,13 @@ pub(crate) fn feed_page(
 
 /// Package one item row. A missing local item is held, never jumped over.
 fn item_row(cfg: &SyncClientConfig, bank: &str, row: &SyncFeedRow) -> Result<FeedRow, AmError> {
-    let mut reach = None;
-    let read = cfg.store.get_memory_item(bank, &row.entity_id);
-    let packed = match &read {
-        Ok(Some(item)) => {
-            fold_item_position(&mut reach, &row.entity_id, &item_row_stamps(row, item));
-            item_mutation(cfg, item, row.op.as_str()).map(Some)
-        }
-        Ok(None) => Ok(None),
-        Err(err) => Err(err.clone()),
-    };
+    let packed = cfg
+        .store
+        .get_memory_item(bank, &row.entity_id)
+        .and_then(|item| {
+            item.map(|item| item_mutation(cfg, &item, row.op.as_str()))
+                .transpose()
+        });
     let packed = match packed {
         Err(err) if err.code != ErrorCode::ErasedSubject && is_unreadable_content(&err) => {
             Packed::Unopened
@@ -183,7 +179,7 @@ fn item_row(cfg: &SyncClientConfig, bank: &str, row: &SyncFeedRow) -> Result<Fee
     Ok(FeedRow {
         id: row.entity_id.clone(),
         stamp: row.transaction_time.clone(),
-        reach: reach.map_or_else(|| row.transaction_time.clone(), |(stamp, _)| stamp),
+        mark: row.change_mark.clone(),
         packed,
     })
 }

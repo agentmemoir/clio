@@ -86,9 +86,7 @@ pub(crate) mod package;
 #[path = "client_feed_cursor_conversion.rs"]
 pub(crate) mod cursor_conversion;
 
-pub(crate) use cursor_conversion::{
-    PUSH_KINDS, fold_item_position, item_row_stamps, kind_watermark,
-};
+pub(crate) use cursor_conversion::{PUSH_KINDS, kind_watermark};
 
 /// What one push does for one feed kind.
 struct KindPush {
@@ -99,7 +97,7 @@ struct KindPush {
     last: Option<(String, String)>,
     /// A row of the page cannot be sent yet, so the position holds.
     skipped: bool,
-    /// The id and stamp of each row of the page.
+    /// The id and mark of each row of the page.
     page: Vec<(String, String)>,
     /// The place in the payload and the record id of each row that goes out.
     sent: Vec<(usize, String)>,
@@ -131,17 +129,8 @@ impl KindPush {
     }
 
     /// Take the feed page that starts at `from`.
-    fn take_page(&mut self, rows: Vec<FeedRow>, full: bool, mutations: &mut Vec<SyncMutation>) {
+    fn take_page(&mut self, rows: Vec<FeedRow>, mutations: &mut Vec<SyncMutation>) {
         self.last = rows.last().map(|row| (row.stamp.clone(), row.id.clone()));
-        // An item page that is not full has seen every row the predicate selects,
-        // so the kind advances past every stamp it compared, not just the last
-        // row's ordering stamp: a post-dated close would otherwise re-send forever.
-        if self.kind == "item" && !full {
-            self.last = None;
-            for row in &rows {
-                fold_item_position(&mut self.last, &row.id, &[&row.reach]);
-            }
-        }
         for row in rows {
             match row.packed {
                 Packed::Send(mutation) => {
@@ -155,7 +144,7 @@ impl KindPush {
                     self.held.push((row.id.clone(), ticket));
                 }
             }
-            self.page.push((row.id, row.stamp));
+            self.page.push((row.id, row.mark));
         }
     }
 
@@ -312,8 +301,7 @@ pub(crate) fn push_bank(
         let mut push = KindPush::new(kind, kind_watermark(cfg, bank, kind)?, &queue);
         let changed = |id: &str| push.ticket(id).is_some();
         let rows = feed_page(cfg, bank, kind, &push.from, page, changed)?;
-        let full = rows.len() >= page;
-        push.take_page(rows, full, &mut mutations);
+        push.take_page(rows, &mut mutations);
         kinds.push(push);
     }
     // The server takes one full page of each kind in one push.

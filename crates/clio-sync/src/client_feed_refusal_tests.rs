@@ -229,7 +229,7 @@ fn released(refused: &'static str, code: &'static str) -> Released {
     server
 }
 
-fn read_payload(stream: &mut impl Read) -> SyncPayload {
+pub(super) fn read_payload(stream: &mut impl Read) -> SyncPayload {
     let mut request = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {

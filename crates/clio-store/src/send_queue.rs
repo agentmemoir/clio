@@ -31,7 +31,8 @@
 //! record the move passes without having sent it. The two are ordered: SQLite has
 //! one writer, and Postgres takes the `push-position` advisory lock, shared by
 //! writes and exclusive for the move. So a write either sees the new position or is
-//! seen by the move.
+//! seen by the move. The move counts a record as sent only while its mark is the one
+//! the push read with it.
 
 use crate::push_watermark::{PUSH_WATERMARK_LABEL, decode_watermark};
 use crate::sync_store_rows::split_push_watermark;
@@ -71,7 +72,7 @@ pub struct PushSettlement<'a> {
     pub kind: &'a str,
     /// The watermark bodies the kind moves from and to. `None` keeps the position.
     pub advance: Option<(String, String)>,
-    /// The id and the stamp of each feed row this push handled.
+    /// The id and the mark of each feed row this push handled.
     pub page: Vec<(String, String)>,
     /// Queued records the server accepted, or that have nothing left to send.
     pub done: Vec<QueuedSend>,
@@ -120,10 +121,10 @@ pub(crate) fn ticket() -> String {
 pub(crate) struct FeedKind {
     table: &'static str,
     id: &'static str,
-    /// The stamp the feed orders by.
+    /// The stamp the feed selects, orders and resumes by.
     stamp: &'static str,
-    /// Further stamps the feed compares with the position.
-    also: &'static [&'static str],
+    /// What tells a changed row from a sent one when the position passes it.
+    mark: &'static str,
     /// The rows the feed can return at all.
     rows: &'static str,
 }
@@ -135,8 +136,8 @@ pub(crate) const FEED_KINDS: [(&str, FeedKind); 8] = [
         FeedKind {
             table: "items",
             id: "id",
-            stamp: "COALESCE(updated_at, created_at)",
-            also: &["tx_from", "tx_until", "discarded_at"],
+            stamp: crate::sync_records::item_stamp!(),
+            mark: crate::sync_records::item_mark!(),
             rows: "COALESCE(episodic_type, '') NOT IN ('task', 'failure') \
                    AND content_ciphertext IS NOT NULL AND NOT COALESCE(
                      (SELECT k.shredded_at IS NOT NULL FROM subject_bank_keys k
@@ -155,7 +156,7 @@ pub(crate) const FEED_KINDS: [(&str, FeedKind); 8] = [
             table: "triples",
             id: "id",
             stamp: "COALESCE(tx_until, valid_until, '')",
-            also: &[],
+            mark: "COALESCE(tx_until, valid_until, '')",
             rows: "COALESCE(tx_until, valid_until, '') <> ''",
         },
     ),
@@ -182,7 +183,7 @@ const fn stamped(table: &'static str, id: &'static str, stamp: &'static str) -> 
         table,
         id,
         stamp,
-        also: &[],
+        mark: stamp,
         rows: "1 = 1",
     }
 }
@@ -198,14 +199,9 @@ impl FeedKind {
     /// Whether the feed selects a row past the position bound to `stamp` and `id`.
     fn selects(&self, stamp: &str, id: &str) -> String {
         let (own, key) = (self.stamp, self.id);
-        let mut any = vec![
-            format!("{stamp} = '{FEED_START}'"),
-            format!("{own} > {stamp}"),
-            format!("({own} = {stamp} AND {key} > {id})"),
-        ];
-        let later = |column: &&str| format!("COALESCE({column}, '') > {stamp}");
-        any.extend(self.also.iter().map(later));
-        format!("({})", any.join(" OR "))
+        format!(
+            "({stamp} = '{FEED_START}' OR {own} > {stamp} OR ({own} = {stamp} AND {key} > {id}))"
+        )
     }
 
     /// Queue record `?3` of bank `?1` when the feed does not select it past the
@@ -227,15 +223,15 @@ impl FeedKind {
         )
     }
 
-    /// The id and stamp of each row of bank `?1` the feed selects past `?2`, `?3` and
+    /// The id and mark of each row of bank `?1` the feed selects past `?2`, `?3` and
     /// not past `?4`, `?5`.
     pub(crate) fn passed_by_move(&self) -> String {
         format!(
-            "SELECT {id}, {stamp} FROM {table}
+            "SELECT {id}, {mark} FROM {table}
              WHERE bank_id = ?1 AND {rows} AND {before} AND NOT {after}",
             table = self.table,
             id = self.id,
-            stamp = self.stamp,
+            mark = self.mark,
             rows = self.rows,
             before = self.selects("?2", "?3"),
             after = self.selects("?4", "?5"),

@@ -144,3 +144,40 @@ fn the_edge_and_triple_feeds_resume_after_the_watermark() {
         }
     }
 }
+
+/// The item feed places a row at the latest of its stamps, whichever column holds it.
+#[test]
+fn the_item_stamp_is_the_latest_stamp_of_the_row() {
+    let conn = rusqlite::Connection::open_in_memory().expect("sqlite");
+    let sql = concat!(
+        "SELECT ",
+        item_stamp!(),
+        " FROM (SELECT ?1 AS updated_at, NULL AS created_at, ?2 AS tx_from, \
+         ?3 AS tx_until, ?4 AS discarded_at)"
+    );
+    let stamps = [
+        "1798557000000",
+        "2026-01-01T00:00:00Z",
+        "2026-01-02T00:00:00Z",
+        "2026-01-03T00:00:00Z",
+    ];
+    let ends: Vec<Option<&str>> = std::iter::once(None).chain(stamps.map(Some)).collect();
+    for (changed, from) in stamps.iter().flat_map(|c| stamps.map(|f| (*c, f))) {
+        for (until, gone) in ends.iter().flat_map(|u| ends.iter().map(|g| (*u, *g))) {
+            let got: String = conn
+                .query_row(sql, rusqlite::params![changed, from, until, gone], |row| {
+                    row.get(0)
+                })
+                .expect("stamp");
+            let latest = [Some(changed), Some(from), until, gone]
+                .into_iter()
+                .flatten()
+                .max();
+            assert_eq!(
+                Some(got.as_str()),
+                latest,
+                "{changed} {from} {until:?} {gone:?}"
+            );
+        }
+    }
+}

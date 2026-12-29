@@ -115,20 +115,7 @@ pub(crate) fn feed_items_pg(
     store.with_client(|client| {
         let rows = client
             .query(
-                "SELECT id, tx_from, tx_until, discarded_at, \
-                 COALESCE(updated_at, created_at) AS stamp FROM items WHERE bank_id = $1 \
-                 AND COALESCE(episodic_type, '') NOT IN ('task', 'failure') \
-                 AND content_ciphertext IS NOT NULL AND NOT COALESCE(\
-                 (SELECT k.shredded_at IS NOT NULL FROM subject_bank_keys k \
-                 WHERE k.bank_id = items.bank_id AND k.subject_id = items.subject_id), \
-                 (SELECT k.shredded_at IS NOT NULL FROM subject_keys k \
-                 WHERE k.subject_id = items.subject_id), FALSE) AND ($2 <> '' OR $3 IN ('', id)) \
-                 AND ($2 = '1970-01-01T00:00:00Z' OR tx_from > $2 \
-                      OR COALESCE(tx_until, '') > $2 \
-                      OR COALESCE(discarded_at, '') > $2 \
-                      OR COALESCE(updated_at, created_at) > $2 \
-                      OR (COALESCE(updated_at, created_at) = $2 AND id > $3)) \
-                 ORDER BY stamp, id LIMIT $4",
+                &crate::sync_records::FEED_ITEMS_SQL.replace('?', "$"),
                 &[&bank_id, &since_stamp, &since_entity, &limit_i64(limit)],
             )
             .am("sync feed items")?;
@@ -141,6 +128,7 @@ pub(crate) fn feed_items_pg(
                     r.get::<_, Option<String>>(2).as_deref(),
                     r.get::<_, Option<String>>(3).as_deref(),
                     r.get::<_, String>(4).as_str(),
+                    r.get(5),
                 )
             })
             .collect())
@@ -172,6 +160,7 @@ pub(crate) fn feed_assoc_pg(
                 entity_id: r.get(0),
                 op: "upsert".into(),
                 transaction_time: r.get(1),
+                change_mark: r.get(1),
             })
             .collect())
     })
@@ -203,6 +192,7 @@ pub(crate) fn feed_triples_pg(
                 entity_id: r.get(0),
                 op: "invalidate".into(),
                 transaction_time: r.get(1),
+                change_mark: r.get(1),
             })
             .collect())
     })

@@ -184,6 +184,9 @@ pub struct SyncFeedRow {
     pub op: String,
     /// Change watermark (transaction/last-update time).
     pub transaction_time: String,
+    /// What the push settlement compares to tell a changed row from a sent one. The
+    /// item feed reads it from the whole row; the others give the stamp.
+    pub change_mark: String,
 }
 
 /// Appended journal outcome (idempotent append).
