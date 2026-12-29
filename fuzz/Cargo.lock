@@ -100,6 +100,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "43e7eabd7bc4da18c621ff9b7b3c6709f373bc4894616cdc37a72d4cf98b5e88"
 dependencies = [
  "hybrid-array",
+ "zeroize",
 ]
 
 [[package]]
@@ -205,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "clio-backup"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "clio-config",
  "clio-types",
@@ -218,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "clio-config"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "apple-native-keyring-store",
  "base64",
@@ -251,7 +252,7 @@ dependencies = [
 
 [[package]]
 name = "clio-types"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -404,6 +405,7 @@ dependencies = [
  "const-oid",
  "crypto-common 0.2.2",
  "ctutils",
+ "zeroize",
 ]
 
 [[package]]
