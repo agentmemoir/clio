@@ -47,6 +47,8 @@ clio-store = { workspace = true, features = ["test-support"] }
 # The frontmatter of every shipped skill is read with a YAML parser, so a value a
 # strict client rejects fails the drift suite instead of a client install.
 yaml_serde = "0.10.7"
+# An erasure test draws its salt at run time, so no literal reaches a salt.
+rand = { workspace = true }
 
 [lints]
 workspace = true
