@@ -135,7 +135,7 @@ const TABLES_ADDED_SINCE_A_RELEASE: &[&[&str]] = &[
     ],
     // After v0.3.2: a bank's own key of a subject.
     &["subject_bank_keys"],
-    // After v0.4.2: the records a push sends again.
+    // After v0.4.3: the records a push sends again.
     &["sync_send_queue"],
 ];
 
