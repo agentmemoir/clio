@@ -116,3 +116,16 @@ fn compile_fact_source_type_is_an_unbound_null_clause() {
     );
     assert_eq!(compiled.params, ["b"]);
 }
+
+#[test]
+fn compile_binds_the_episodic_type_and_the_subject() {
+    let mut filter = ItemInspectFilter::new("bank-a");
+    filter.episodic_type = Some(clio_types::EpisodicType::Failure);
+    filter.subject_id = Some("subject-1".into());
+    let compiled = compile_inspect(&filter, '?').expect("compile");
+    assert_eq!(
+        compiled.where_sql,
+        "bank_id = ?1 AND episodic_type = ?2 AND subject_id = ?3 AND discarded_at IS NULL"
+    );
+    assert_eq!(compiled.params, ["bank-a", "failure", "subject-1"]);
+}

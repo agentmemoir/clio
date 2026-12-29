@@ -250,7 +250,6 @@ fn usage_errors_exit_two() {
         ("task get", &["a", "b"]),
         ("task history", &[]),
         ("task history", &["t1", "--limit", "x"]),
-        ("failure list", &[]),
         ("failure list", &["t1", "--limit", "x"]),
         ("memtree query", &["extra"]),
         ("memtree query", &["--depth", "x"]),
@@ -283,8 +282,17 @@ fn spec_answers_from_the_registry_with_the_original_accepted_set() {
             &["no-input", "yes"],
         ),
         (
+            "task list",
+            &[
+                "db", "backend", "bank", "actor", "output", "limit", "offset",
+            ],
+            &["no-input", "yes"],
+        ),
+        (
             "failure list",
-            &["db", "backend", "bank", "actor", "output", "limit"],
+            &[
+                "db", "backend", "bank", "actor", "output", "limit", "offset",
+            ],
             &["no-input", "yes"],
         ),
         (

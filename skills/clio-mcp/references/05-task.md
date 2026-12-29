@@ -6,7 +6,7 @@ Record task state and failure history.
 
 ## Tools
 
-`task_upsert`, `task_get`, `task_history`, `failure_record`, `failures_for_task`
+`task_upsert`, `task_get`, `task_history`, `task_list`, `failure_record`, `failures_for_task`, `failure_list`
 
 ## Examples
 

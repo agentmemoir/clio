@@ -4,8 +4,8 @@
 //! # Responsibility
 //!
 //! This module is responsible for the `clio` history and task read commands:
-//! `task get`, `task history`, `failure list`, `memtree query`, `memtree get`,
-//! and `history temporal`.
+//! `task get`, `task history`, `task list`, `failure list`, `memtree query`,
+//! `memtree get`, and `history temporal`.
 //!
 //! ## Owns
 //! - Flag decoding for the task/failure/MemTree/temporal verbs into MCP tool
@@ -16,6 +16,7 @@
 //! - Secret masking and inline prose scrubbing over history view payloads
 //!
 //! ## Does not own
+//! - The bank-wide lists (see `cli_read_history_lists`)
 //! - History/MemTree semantics (see `clio-history` / `clio-write`)
 //! - The read engine and in-process call bridge (see `cli_read`)
 //!
@@ -29,10 +30,11 @@
 use crate::cli_args::{FlagSpec, ParsedArgs};
 use crate::cli_error::CliError;
 use crate::cli_read::{
-    MAX_PAGE_LIMIT, add_requested_limit, mark_truncated, no_positionals, one_positional,
-    page_limit, parse_u64, read_args, validate_time_axis,
+    MAX_PAGE_LIMIT, add_requested_limit, add_truncated, mark_truncated, no_positionals,
+    one_positional, page_limit, parse_u64, read_args, validate_time_axis,
 };
 use crate::cli_read_group::ReadGroup;
+use crate::cli_read_history_lists::{page_args, render_page};
 use clio_config::secret::{mask_string_secrets, scrub_inline_secrets};
 use serde_json::{Map, Value};
 
@@ -44,6 +46,7 @@ impl ReadGroup for HistoryGroup {
         &[
             "task get",
             "task history",
+            "task list",
             "failure list",
             "memtree query",
             "memtree get",
@@ -64,6 +67,13 @@ impl ReadGroup for HistoryGroup {
         match verb {
             "task get" => task_get_call(parsed),
             "task history" => task_history_call(parsed),
+            "task list" => {
+                no_positionals(parsed)?;
+                Ok(("task_list", page_args(parsed)?))
+            }
+            "failure list" if parsed.positionals().is_empty() => {
+                Ok(("failure_list", page_args(parsed)?))
+            }
             "failure list" => failure_list_call(parsed),
             "memtree query" => memtree_query_call(parsed),
             "memtree get" => memtree_get_call(parsed),
@@ -75,6 +85,9 @@ impl ReadGroup for HistoryGroup {
         match verb {
             "task get" => render_task_get(payload),
             "task history" => render_task_history(payload),
+            "task list" => render_page(payload, "tasks"),
+            // Only the bank-wide page counts its rows.
+            "failure list" if payload.get("total").is_some() => render_page(payload, "failures"),
             "failure list" => render_failure_list(payload),
             "memtree query" => render_node_list("nodes", payload),
             "memtree get" => render_node(payload),
@@ -98,6 +111,10 @@ impl ReadGroup for HistoryGroup {
         add_requested_limit(payload, parsed);
         match verb {
             "task history" => mark_truncated(payload, "records"),
+            "task list" => add_truncated(payload, "tasks"),
+            "failure list" if parsed.positionals().is_empty() => {
+                add_truncated(payload, "failures");
+            }
             "failure list" => mark_truncated(payload, "failures"),
             "memtree query" => {
                 let returned = payload
@@ -162,6 +179,12 @@ fn task_history_call(parsed: &ParsedArgs) -> Result<(&'static str, Value), CliEr
 
 fn failure_list_call(parsed: &ParsedArgs) -> Result<(&'static str, Value), CliError> {
     let task_id = one_positional(parsed, "failure list", "TASK_ID")?;
+    if parsed.value("offset").is_some() {
+        return Err(CliError::usage_hint(
+            "`--offset` pages the bank-wide list and does not apply with a TASK_ID",
+            "try `clio failure list --offset 50`",
+        ));
+    }
     let mut args = read_args(parsed);
     // `task_id_or_query` stays the tool argument's name in the MCP schema.
     args.insert("task_id_or_query".into(), Value::from(task_id));

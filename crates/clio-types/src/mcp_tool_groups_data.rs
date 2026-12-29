@@ -92,8 +92,10 @@ pub const GROUP_TABLE: &[GroupSpec] = &[
             "task_upsert",
             "task_get",
             "task_history",
+            "task_list",
             "failure_record",
             "failures_for_task",
+            "failure_list",
         ],
     },
     GroupSpec {

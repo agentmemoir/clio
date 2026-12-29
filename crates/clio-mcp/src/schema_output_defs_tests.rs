@@ -135,7 +135,7 @@ fn declared_tool_names() -> BTreeSet<&'static str> {
 
 /// The pinned total of declared output schemas. A tool leaves the inventory
 /// only when a removal record keeps this total whole.
-const PINNED_SCHEMA_COUNT: usize = 90;
+const PINNED_SCHEMA_COUNT: usize = 92;
 
 /// Check that the inventory, declared schemas, pinned names, and removal
 /// records agree.

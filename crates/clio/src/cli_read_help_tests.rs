@@ -58,6 +58,7 @@ fn subcommand_help_renders_usage_and_exits_zero() {
         "stats",
         "task get",
         "task history",
+        "task list",
         "failure list",
         "memtree query",
         "memtree get",

@@ -6,16 +6,18 @@ metadata-only listing, no decrypted body
 ## Usage
 
 ```
-clio inspect [--filter JSON] [--category C] [--epistemic-kind K] [--validity V] [--time-start TS] [--time-end TS] [--limit N] [--offset N] [--include-discarded] [--bank BANK] [--output json|text]
+clio inspect [--filter JSON] [--category C] [--epistemic-kind K] [--episodic-type T] [--subject-id ID] [--validity V] [--time-start TS] [--time-end TS] [--limit N] [--offset N] [--include-discarded] [--bank BANK] [--output json|text]
 ```
 
 ## Options
 
 | Option | Kind | Default | Description |
 | --- | --- | --- | --- |
-| `--filter JSON` | text |  | Supplies the inspect filter as a JSON object; `cli_read_core::parse_filter` accepts the keys category, epistemic_kind, validity, time_start, time_end, and include_discarded. |
+| `--filter JSON` | text |  | Supplies the inspect filter as a JSON object; `cli_read_core::parse_filter` accepts the keys category, episodic_type, epistemic_kind, subject_id, validity, time_start, time_end, and include_discarded. |
 | `--category C` | text |  | Filters by semantic category; `cli_read_core::inspect_call` adds it to the `inspect` filter. |
 | `--epistemic-kind K` | text |  | Filters by epistemic kind; `cli_read_core::inspect_call` adds it to the `inspect` filter as `epistemic_kind`. |
+| `--episodic-type T` | enum: triple, gist, task, failure, temporal |  | Filters by episodic type; `cli_read_core::inspect_call` adds it to the `inspect` filter as `episodic_type`; task and failure rows name their `task_id`. |
+| `--subject-id ID` | text |  | Lists only the items of this data subject; `cli_read_core::inspect_call` adds it to the `inspect` filter as `subject_id`. |
 | `--validity V` | enum: all, active, invalidated, discarded |  | Filters by validity; `cli_read_core::inspect_call` accepts `all`, `active`, `invalidated`, or `discarded`. |
 | `--time-start TS` | text |  | Sets the lower time bound; `cli_read_core::inspect_call` adds it to the `inspect` filter as `time_start`. |
 | `--time-end TS` | text |  | Sets the upper time bound; `cli_read_core::inspect_call` adds it to the `inspect` filter as `time_end`. |

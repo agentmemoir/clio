@@ -14,6 +14,8 @@
 //!   and their documented defaults
 //! - `include_exact_prop` and `fidelity_prop`: the bounded-rendering request
 //!   control and the pack channel that selects it
+//! - `inspect_filter_prop` and `list_page_props`: the item filter and the page
+//!   controls of the bank-wide lists
 //!
 //! ## Does not own
 //! - The read tool rows that reference these properties (`schema_read_defs`)
@@ -34,10 +36,40 @@
 #[path = "schema_read_props_tests.rs"]
 mod schema_read_props_tests;
 
-use crate::schema_defs::{b, en, num};
+use crate::schema_defs::{b, en, num, s};
 use clio_config::retention_levels::PackFidelityDefault;
 use clio_retrieve::{EXACT_RENDER_MAX_BYTES, MAX_FLOOR};
 use serde_json::{Value, json};
+
+/// The `inspect` `filter` object: every selector is optional.
+pub(crate) fn inspect_filter_prop() -> Value {
+    json!({
+        "type": "object",
+        "description": "Optional structured item filter (all fields optional).",
+        "properties": {
+            "category": s("Semantic category filter."),
+            "episodic_type": en("Episodic type filter.", &["triple", "gist", "task", "failure", "temporal"]),
+            "epistemic_kind": en("Fact or belief.", &["fact", "belief"]),
+            "subject_id": s("Only the items of this data subject."),
+            "validity": en(
+                "Validity-state filter.",
+                &["all", "active", "invalidated", "discarded"],
+            ),
+            "time_start": s("Inclusive lower bound on created_at."),
+            "time_end": s("Inclusive upper bound on created_at."),
+            "include_discarded": b("Include operationally discarded items.")
+        },
+        "additionalProperties": false
+    })
+}
+
+/// The page controls of a bank-wide list.
+pub(crate) fn list_page_props() -> Vec<(&'static str, Value)> {
+    vec![
+        ("limit", num("Optional page size (default 50, max 200).")),
+        ("offset", num("Optional page offset.")),
+    ]
+}
 
 /// The `retrieve` `min_scores` object: four optional, inclusive score floors.
 ///

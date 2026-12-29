@@ -215,7 +215,7 @@ pub(crate) const INSPECT: CommandSpec = CommandSpec {
         Flag::text(
             "filter",
             "JSON",
-            "Supplies the inspect filter as a JSON object; `cli_read_core::parse_filter` accepts the keys category, epistemic_kind, validity, time_start, time_end, and include_discarded.",
+            "Supplies the inspect filter as a JSON object; `cli_read_core::parse_filter` accepts the keys category, episodic_type, epistemic_kind, subject_id, validity, time_start, time_end, and include_discarded.",
         ),
         Flag::text(
             "category",
@@ -226,6 +226,17 @@ pub(crate) const INSPECT: CommandSpec = CommandSpec {
             "epistemic-kind",
             "K",
             "Filters by epistemic kind; `cli_read_core::inspect_call` adds it to the `inspect` filter as `epistemic_kind`.",
+        ),
+        Flag::choice(
+            "episodic-type",
+            "T",
+            "Filters by episodic type; `cli_read_core::inspect_call` adds it to the `inspect` filter as `episodic_type`; task and failure rows name their `task_id`.",
+            &["triple", "gist", "task", "failure", "temporal"],
+        ),
+        Flag::text(
+            "subject-id",
+            "ID",
+            "Lists only the items of this data subject; `cli_read_core::inspect_call` adds it to the `inspect` filter as `subject_id`.",
         ),
         Flag::choice(
             "validity",

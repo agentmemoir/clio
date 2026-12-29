@@ -20,7 +20,7 @@
 //!
 //! Keep this module focused on SQLite item inspection.
 
-use crate::inspect_query::compile_inspect;
+use crate::inspect_query::{TASK_ID_COLUMN, compile_inspect};
 use crate::migrate::IntoAmError;
 use crate::model::{ItemInspectFilter, ItemInspectRow};
 use crate::sqlite::SqliteStore;
@@ -39,9 +39,11 @@ impl SqliteStore {
         let sql = format!(
             "SELECT id, kind, category, episodic_type, epistemic_kind, source_type,
                     confidence, admission_score, source_ref, valid_from, valid_until,
-                    tx_from, tx_until, discarded_at, archived_at, created_at, updated_at
-             FROM items WHERE {} ORDER BY created_at, id
-             LIMIT ?{limit_slot} OFFSET ?{offset_slot}",
+                    tx_from, tx_until, discarded_at, archived_at, created_at, updated_at,
+                    {TASK_ID_COLUMN}
+             FROM (SELECT * FROM items WHERE {} ORDER BY created_at, id
+                   LIMIT ?{limit_slot} OFFSET ?{offset_slot}) AS items
+             ORDER BY created_at, id",
             compiled.where_sql
         );
         let mut binds: Vec<Value> = compiled
@@ -77,6 +79,7 @@ impl SqliteStore {
                         archived: r.get::<_, Option<String>>(14)?.is_some(),
                         created_at: r.get(15)?,
                         updated_at: r.get(16)?,
+                        task_id: r.get(17)?,
                     })
                 })
                 .am("inspect rows")?;
@@ -105,3 +108,7 @@ impl SqliteStore {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "sqlite_inspect_tests.rs"]
+pub(crate) mod sqlite_inspect_tests;

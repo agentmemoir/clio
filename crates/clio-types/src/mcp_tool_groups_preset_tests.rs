@@ -59,7 +59,7 @@ const READ_ONLY_TOOLS: [&str; 6] = [
 ];
 
 /// The `all` preset: every approved row, in catalog order.
-const ALL_TOOLS: [&str; 90] = [
+const ALL_TOOLS: [&str; 92] = [
     "intent_gate",
     "retrieve",
     "compose_context",
@@ -95,8 +95,10 @@ const ALL_TOOLS: [&str; 90] = [
     "task_upsert",
     "task_get",
     "task_history",
+    "task_list",
     "failure_record",
     "failures_for_task",
+    "failure_list",
     "memtree_query",
     "memtree_get",
     "temporal_history",

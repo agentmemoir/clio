@@ -20,15 +20,16 @@
 //!
 //! Test-only. Never compiled into production builds.
 //!
-//! Keep this module focused on these eight records' data.
+//! Keep this module focused on these nine records' data.
 
 use crate::cli_command_registry_test_support::{assert_example_count, positionals, record};
 use crate::cli_command_spec::{CommandSpec, Section};
 
 /// The tranche's record names, in head-group order.
-const NAMES: [&str; 8] = [
+const NAMES: [&str; 9] = [
     "task get",
     "task history",
+    "task list",
     "task upsert",
     "failure list",
     "failure record",
@@ -133,33 +134,42 @@ fn task_upsert_matches_the_registered_usage_and_parser() {
     assert_eq!(spec.required_flags(), ["definition", "status"]);
 }
 
-/// `failure list` renders today's usage text and builds today's parser sets.
+/// `task list` and `failure list` render their usage text and parser sets: the
+/// one takes no argument, the other an optional task.
 #[test]
-fn failure_list_matches_the_registered_usage_and_parser() {
-    let spec = record("failure list");
-    assert_eq!(
-        spec.full_usage(),
-        "usage: clio failure list TASK_ID [--limit N] [--bank BANK] [--output json|text]",
-        "failure list full usage"
-    );
-    assert_eq!(
-        spec.usage_line(),
-        "clio failure list TASK_ID [--limit N] [--bank BANK] [--output json|text]",
-        "failure list usage line"
-    );
-    assert_eq!(
-        spec.parser_spec().value_flags(),
-        ["db", "backend", "bank", "actor", "output", "limit"]
-    );
-    assert_eq!(spec.parser_spec().bool_flags(), ["no-input", "yes"]);
-    assert_eq!(spec.summary, "failures recorded against one task");
-    assert_eq!(spec.tool, Some("failures_for_task"));
-    assert_eq!(spec.section, Section::Read);
-    assert_eq!(positionals(spec), [("TASK_ID", true)]);
-    assert!(
-        spec.required_flags().is_empty(),
-        "failure list required flags"
-    );
+fn the_list_records_match_their_usage_and_parser() {
+    for (name, usage, summary, tool, takes) in [
+        (
+            "task list",
+            "clio task list [--limit N] [--offset N] [--bank BANK] [--output json|text]",
+            "the latest version of every task, newest first",
+            "task_list",
+            &[][..],
+        ),
+        (
+            "failure list",
+            "clio failure list [TASK_ID] [--limit N] [--offset N] [--bank BANK] [--output json|text]",
+            "recorded failures, of one task or of the whole bank",
+            "failures_for_task",
+            &[("TASK_ID", false)][..],
+        ),
+    ] {
+        let spec = record(name);
+        assert_eq!(spec.full_usage(), format!("usage: {usage}"), "{name}");
+        assert_eq!(spec.usage_line(), usage, "{name}");
+        assert_eq!(
+            spec.parser_spec().value_flags(),
+            [
+                "db", "backend", "bank", "actor", "output", "limit", "offset"
+            ]
+        );
+        assert_eq!(spec.parser_spec().bool_flags(), ["no-input", "yes"]);
+        assert_eq!(spec.summary, summary, "{name}");
+        assert_eq!(spec.tool, Some(tool), "{name}");
+        assert_eq!(spec.section, Section::Read, "{name}");
+        assert_eq!(positionals(spec), takes, "{name}");
+        assert!(spec.required_flags().is_empty(), "{name} required flags");
+    }
 }
 
 /// `failure record` renders today's usage text and builds today's parser sets,
@@ -319,9 +329,9 @@ fn history_temporal_matches_the_registered_usage_and_parser() {
     );
 }
 
-/// The tranche lists these eight records once each, in head-group order.
+/// The tranche lists these nine records once each, in head-group order.
 #[test]
-fn the_task_history_tranche_lists_its_eight_records() {
+fn the_task_history_tranche_lists_its_nine_records() {
     let listed: Vec<&str> = super::TASK_HISTORY.iter().map(|spec| spec.name).collect();
     assert_eq!(listed, NAMES);
 }
@@ -355,7 +365,7 @@ fn the_write_subcommands_carry_their_required_bits() {
 /// prose; each carries two to four examples. This pins that none of them grew
 /// quietly.
 #[test]
-fn the_eight_records_carry_no_extra_surfaces() {
+fn the_nine_records_carry_no_extra_surfaces() {
     for name in NAMES {
         let spec = record(name);
         assert!(spec.aliases.is_empty(), "{name} aliases");

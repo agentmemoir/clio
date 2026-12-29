@@ -214,6 +214,10 @@ pub struct ItemInspectFilter {
     pub epistemic_kind: Option<String>,
     /// Optional provenance-class filter (`None` = any provenance).
     pub source_type: Option<InspectSource>,
+    /// Optional episodic-type filter.
+    pub episodic_type: Option<clio_types::EpisodicType>,
+    /// Optional data-subject filter.
+    pub subject_id: Option<String>,
     /// Validity-state filter.
     pub validity: InspectValidity,
     /// Optional lower bound on `created_at` (inclusive).
@@ -237,6 +241,8 @@ impl ItemInspectFilter {
             category: None,
             epistemic_kind: None,
             source_type: None,
+            episodic_type: None,
+            subject_id: None,
             validity: InspectValidity::All,
             time_start: None,
             time_end: None,
@@ -261,6 +267,9 @@ pub struct ItemInspectRow {
     pub category: Option<String>,
     /// Episodic type tag, when episodic.
     pub episodic_type: Option<String>,
+    /// The task a task or failure item records.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
     /// `fact` | `belief`.
     pub epistemic_kind: String,
     /// Provenance source type (beliefs).

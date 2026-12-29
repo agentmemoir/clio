@@ -54,3 +54,4 @@ clio task upsert t-1 --definition "Import" --status done --dry-run
 - [task](index.md)
 - [task get](task-get.md)
 - [task history](task-history.md)
+- [task list](task-list.md)
