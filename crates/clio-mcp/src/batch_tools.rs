@@ -71,7 +71,8 @@ pub(crate) fn batch_tool_in_scope(
     args: &Value,
     scope: crate::tools_page::ToolScope,
 ) -> Value {
-    tool_result(run_batch(state, args, scope))
+    let task_id = strict_opt_str(args, "task_id");
+    tool_result(task_id.and_then(|_| run_batch(state, args, scope)))
 }
 
 fn run_batch(
@@ -90,7 +91,6 @@ fn run_batch(
         ));
     }
     let dry_run = opt_bool(args, "dry_run", false)?;
-    strict_opt_str(args, "task_id")?;
     // The catalogue this dispatch is bounded by decides which op tools may run:
     // an advertised view hides what it does not list, while the command line's
     // dispatch serves the whole bound catalogue. It is one scope for the whole

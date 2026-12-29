@@ -4,7 +4,7 @@
 //! # Responsibility
 //!
 //! This module is responsible for giving an item an MCP write stored its
-//! MemTree leaf, under the task id stored with the item, and publishing it.
+//! `MemTree` leaf, under the task id stored with the item, and publishing it.
 //!
 //! ## Owns
 //! - The leaf attach and publish hand-off of a stored item

@@ -33,7 +33,7 @@ pub(crate) fn with_item_tasks(
 ) -> Vec<BatchWrite> {
     let recorded = |id: &str| {
         let task_id = entities.item_tasks.get(id)?;
-        (!task_id.trim().is_empty()).then(|| task_id.as_str())
+        (!task_id.trim().is_empty()).then_some(task_id.as_str())
     };
     // A restore into another bank derives an item id; an opaque row keeps its own.
     let mut tasks: BTreeMap<String, &str> = entities

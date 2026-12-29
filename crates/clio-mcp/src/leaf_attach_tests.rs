@@ -3,7 +3,7 @@
 //
 //! # Responsibility
 //!
-//! This module tests the task id of a MemTree leaf as the write tools give it,
+//! This module tests the task id of a `MemTree` leaf as the write tools give it,
 //! on both backends.
 //!
 //! ## Owns
@@ -240,12 +240,12 @@ fn a_discarded_record_leaves_the_tree(options: &McpOpenOptions) {
     assert!(summaries(&holder).contains("target directory"));
     let discard = json!({"item_id": discarded, "reason": "recorded by mistake", "confirm": true});
     ok(&open(options), "discard", discard);
-    assert_eq!(leaves_of(&holder, "t-5"), [kept.clone()]);
+    assert_eq!(leaves_of(&holder, "t-5"), std::slice::from_ref(&kept));
     let later = memory("itm-after", "Payroll closes on the last weekday", None);
     ok(&holder, "store", later);
     // A process that reads the tree afresh gives the discarded record no leaf.
     for process in [&holder, &open(options)] {
-        assert_eq!(leaves_of(process, "t-5"), [kept.clone()]);
+        assert_eq!(leaves_of(process, "t-5"), std::slice::from_ref(&kept));
         let text = summaries(process);
         assert!(!text.contains("target directory"), "{text}");
     }
