@@ -94,15 +94,31 @@ pub(crate) fn on_sqlite(scenario: impl FnOnce(&Device<SqliteStore>)) {
 
 pub(crate) fn on_postgres(scenario: impl FnOnce(&Device<PostgresStore>)) {
     let _guard = clio_store::lock_pg_test();
+    scenario(&postgres_device(&scoped_schema()));
+}
+
+/// Two devices, each in its own schema, under one hold of the test database.
+pub(crate) fn on_postgres_pair(
+    scenario: impl FnOnce(&Device<PostgresStore>, &Device<PostgresStore>),
+) {
+    let _guard = clio_store::lock_pg_test();
+    let (first, second) = (scoped_schema(), scoped_schema());
+    scenario(&postgres_device(&first), &postgres_device(&second));
+}
+
+fn scoped_schema() -> ScopedSchema {
     let url =
         std::env::var("CLIO_DATABASE_URL").expect("CLIO_DATABASE_URL names the test database");
-    let schema = ScopedSchema::new(&url);
+    ScopedSchema::new(&url)
+}
+
+fn postgres_device(schema: &ScopedSchema) -> Device<PostgresStore> {
     let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
     let open = || Arc::new(PostgresStore::open(schema.url(), Arc::clone(&kms)).expect("postgres"));
-    scenario(&Device {
+    Device {
         store: open(),
         writer: open(),
-    });
+    }
 }
 
 impl<S: Records> Device<S> {

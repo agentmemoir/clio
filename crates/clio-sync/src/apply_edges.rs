@@ -147,6 +147,7 @@ pub(super) fn apply_triple_invalidate(
     };
     let ended = engine.sync.triple_end_peer(&PeerClose {
         fact: &fact,
+        mutation: &m.sync_mutation_id,
         edge: &m.entity_id,
         at: &m.transaction_time,
         stated: v.get("closed_at").and_then(serde_json::Value::as_str),

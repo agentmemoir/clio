@@ -62,6 +62,10 @@ ALTER TABLE distilled_units ADD COLUMN IF NOT EXISTS evidence_json text NOT NULL
 ALTER TABLE sync_mutations ADD COLUMN IF NOT EXISTS copy_owner text;
 ALTER TABLE sync_dead_letter ADD COLUMN IF NOT EXISTS copy_owner text;
 
+-- The close a peer sent that ended an edge. 001_core.sql declares the column
+-- for fresh databases; pre-existing Postgres databases converge here.
+ALTER TABLE triples ADD COLUMN IF NOT EXISTS peer_close text;
+
 -- Persona-context erasure tombstone. 001_core.sql declares it
 -- for fresh databases; the IF NOT EXISTS form converges pre-existing ones.
 CREATE TABLE IF NOT EXISTS persona_erase_tombstones

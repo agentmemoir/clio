@@ -283,6 +283,8 @@ impl SqliteStore {
             ));
         }
         let ts = now_iso();
+        // Kept on each edge the close ends, so that edge's copy travels as this close.
+        let origin = peer.map(crate::send_queue::peer_close_column);
         self.with_conn(|conn| {
             let tx = begin_subject_write(conn, "triple_end begin")?;
             let (edge, at, stated) = peer.map_or((None, None, None), |close| {
@@ -355,9 +357,9 @@ impl SqliteStore {
             for (id, tx_from, end) in &closed {
                 tx.execute(
                     "UPDATE triples
-                     SET valid_until = ?1, tx_until = ?2, updated_at = ?3
-                     WHERE id = ?4 AND bank_id = ?5",
-                    params![end, close_stamp(tx_from, tx_until), ts, id, bank_id],
+                     SET valid_until = ?1, tx_until = ?2, updated_at = ?3, peer_close = ?4
+                     WHERE id = ?5 AND bank_id = ?6",
+                    params![end, close_stamp(tx_from, tx_until), ts, origin, id, bank_id],
                 )
                 .am("triple_end close")?;
                 crate::send_queue_sqlite::queue_if_passed(&tx, bank_id, "triple", id, "")?;

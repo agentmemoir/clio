@@ -27,10 +27,10 @@ use crate::migrate::{IntoAmError, now_iso8601};
 use crate::postgres::PostgresStore;
 use crate::send_queue::{
     PushSettlement, QueuedSend, SYNC_APPLY_ACTOR, SendQueueStore, drop_lost_records, feed_kind,
-    position_labels, stored_position, ticket, unsent,
+    position_labels, read_peer_close, stored_position, ticket, unsent,
 };
 use crate::sync_store_rows::split_push_watermark;
-use clio_types::AmError;
+use clio_types::{AmError, CloseOrigin};
 use postgres::Transaction;
 
 /// Taken shared by a write that reads the push position, and exclusive by the push that
@@ -171,6 +171,23 @@ impl SendQueueStore for PostgresStore {
                 .am("send queue count")
                 .map(|row| row.get(0))
         })
+    }
+
+    fn peer_close_origin(
+        &self,
+        bank_id: &str,
+        triple_id: &str,
+    ) -> Result<Option<CloseOrigin>, AmError> {
+        let column = self.with_client(|client| {
+            let row = client
+                .query_opt(
+                    "SELECT peer_close FROM triples WHERE bank_id = $1 AND id = $2",
+                    &[&bank_id, &triple_id],
+                )
+                .am("peer close read")?;
+            Ok(row.and_then(|row| row.get::<_, Option<String>>(0)))
+        })?;
+        read_peer_close(column)
     }
 
     fn push_settle(&self, bank_id: &str, push: &PushSettlement<'_>) -> Result<(), AmError> {

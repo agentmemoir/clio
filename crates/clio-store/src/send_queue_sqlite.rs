@@ -25,12 +25,12 @@
 use crate::migrate::{IntoAmError, now_iso8601};
 use crate::send_queue::{
     PushSettlement, QueuedSend, SYNC_APPLY_ACTOR, SendQueueStore, drop_lost_records, feed_kind,
-    position_labels, stored_position, ticket, unsent,
+    position_labels, read_peer_close, stored_position, ticket, unsent,
 };
 use crate::sqlite::SqliteStore;
 use crate::sync_store_rows::split_push_watermark;
-use clio_types::AmError;
-use rusqlite::{Transaction, params};
+use clio_types::{AmError, CloseOrigin};
+use rusqlite::{OptionalExtension, Transaction, params};
 
 /// Queue a written record when the feed of its kind no longer selects it. Call it in
 /// the transaction of the write, after the row has its final stamps.
@@ -159,6 +159,23 @@ impl SendQueueStore for SqliteStore {
             )
             .am("send queue count")
         })
+    }
+
+    fn peer_close_origin(
+        &self,
+        bank_id: &str,
+        triple_id: &str,
+    ) -> Result<Option<CloseOrigin>, AmError> {
+        let column = self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT peer_close FROM triples WHERE bank_id = ?1 AND id = ?2",
+                [bank_id, triple_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .am("peer close read")
+        })?;
+        read_peer_close(column.flatten())
     }
 
     fn push_settle(&self, bank_id: &str, push: &PushSettlement<'_>) -> Result<(), AmError> {

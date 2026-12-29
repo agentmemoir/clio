@@ -34,12 +34,15 @@
 
 #[path = "client_feed_package_belief.rs"]
 mod belief;
+#[path = "client_feed_package_triple.rs"]
+mod triple;
 
 pub(crate) use belief::{belief_mutation, changed_belief_mutation};
+pub(crate) use triple::triple_mutation;
 
 use crate::protocol::{
     ENTITY_KIND_ASSOC, ENTITY_KIND_FAILURE, ENTITY_KIND_ITEM, ENTITY_KIND_PERSONA,
-    ENTITY_KIND_TASK, ENTITY_KIND_TRIPLE, OP_INVALIDATE, OP_UPSERT, SyncContent, SyncMutation,
+    ENTITY_KIND_TASK, OP_UPSERT, SyncContent, SyncMutation,
 };
 use crate::{apply::apply_freshness::canonical_writer_stamp, client::SyncClientConfig};
 use clio_store::AssocEdgeRecord;
@@ -107,49 +110,6 @@ pub(crate) fn assoc_mutation(
         admission_receipt: wire_receipt(cfg, None),
     };
     finish_mutation(cfg, m, &plain, None)
-}
-
-/// Package one closed triple as an `invalidate` mutation that names its carrier
-/// item's data subject. An open triple is not an outbound change.
-pub(crate) fn triple_mutation(
-    cfg: &SyncClientConfig,
-    bank: &str,
-    entity_id: &str,
-) -> Result<Option<SyncMutation>, AmError> {
-    let Some(triple) = cfg.store.get_triple(bank, entity_id)? else {
-        return Ok(None);
-    };
-    let Some(close) = triple
-        .tx_until
-        .clone()
-        .or_else(|| triple.valid_until.clone())
-    else {
-        return Ok(None);
-    };
-    let mut plain = serde_json::json!({
-        "subject": triple.subject,
-        "predicate": triple.predicate,
-        "object": triple.object,
-        "subject_id": cfg.sync.item_subjects(bank, std::slice::from_ref(&triple.item_id))?.first(),
-    });
-    if let Some(end) = clio_store::moved_end(&triple) {
-        plain["closed_at"] = end.into();
-    }
-    let content_hash = content_hash(cfg, &plain);
-    let m = SyncMutation {
-        sync_mutation_id: mutation_id(cfg, &triple.id, &close, OP_INVALIDATE),
-        bank: bank.to_owned(),
-        entity_kind: ENTITY_KIND_TRIPLE.into(),
-        // A triple id is machine-generated, so it travels as it is.
-        entity_id: triple.id.clone(),
-        op: OP_INVALIDATE.into(),
-        transaction_time: close,
-        device_id: cfg.device_id.clone(),
-        content: SyncContent::Plain(Value::Null),
-        content_hash,
-        admission_receipt: wire_receipt(cfg, None),
-    };
-    finish_mutation(cfg, m, &plain, None).map(Some)
 }
 
 /// Package one task version as a `task` upsert: the carrier item plus the

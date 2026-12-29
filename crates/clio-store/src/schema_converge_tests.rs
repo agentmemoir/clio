@@ -20,7 +20,7 @@
 
 use super::{
     converge_context_columns_sqlite, converge_copy_owner_sqlite, converge_distilled_state_sqlite,
-    converge_lineage_columns_sqlite,
+    converge_lineage_columns_sqlite, converge_peer_close_sqlite,
 };
 
 fn columns(conn: &rusqlite::Connection, table: &str) -> Vec<String> {
@@ -282,4 +282,22 @@ fn adds_the_copy_owner_to_both_sync_tables_and_is_idempotent() {
         .query_row("SELECT copy_owner FROM sync_mutations", [], |r| r.get(0))
         .expect("the pre-existing row");
     assert_eq!(owner, None, "an existing row is of unknown owner");
+}
+
+#[test]
+fn adds_the_peer_close_to_triples_and_is_idempotent() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE triples (id text PRIMARY KEY);
+         INSERT INTO triples VALUES ('t-1');",
+    )
+    .unwrap();
+    for _ in 0..2 {
+        converge_peer_close_sqlite(&conn).unwrap();
+        assert_eq!(columns(&conn, "triples"), ["id", "peer_close"]);
+    }
+    let close: Option<String> = conn
+        .query_row("SELECT peer_close FROM triples", [], |r| r.get(0))
+        .expect("the pre-existing row");
+    assert_eq!(close, None, "no peer close is known for an existing row");
 }

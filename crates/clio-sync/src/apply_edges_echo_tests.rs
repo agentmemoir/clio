@@ -24,7 +24,7 @@
 use crate::client::client_tests::serve;
 use crate::client::pull;
 use crate::client_feed_queue_fixtures::{
-    BANK, Device, OLD, RECENT, Records, on_postgres, on_sqlite,
+    BANK, Device, OLD, RECENT, Records, on_postgres, on_postgres_pair, on_sqlite, serve_keyed,
 };
 use clio_types::{PeerClose, TimeAxis, TripleQuery};
 
@@ -58,6 +58,7 @@ fn take_copy<S: Records>(device: &Device<S>, at: &str) {
     let fact = fact();
     let close = PeerClose {
         fact: &fact,
+        mutation: "peer-close",
         edge: "peer",
         at,
         stated: None,
@@ -148,6 +149,64 @@ fn a_new_close_from_a_peer<S: Records>(device: &Device<S>) {
     pull_from(device, server.addr());
     assert!(open_edges(device).is_empty(), "a later close ends the edge");
     server.stop();
+}
+
+/// The peer's copy reaches the node after it replaced the stated end the close was
+/// sent at.
+fn a_copy_after_a_replaced_stated_end<S: Records>(device: &Device<S>, peer: &Device<S>) {
+    let (server, _relay, _kms) = serve(&[BANK]);
+    device.state_triple("first", "s1", OLD, RECENT, AGAIN);
+    device.push(server.addr());
+    device.record_triple("again", "s1", OLD, LATER);
+    peer.record_triple("theirs", "s1", OLD, AGAIN);
+    pull_from(peer, server.addr());
+    assert!(open_edges(peer).is_empty(), "the peer takes the close");
+    let node = serve_keyed(&device.store);
+    let pushed = peer.push(node.addr());
+    assert!(pushed.refused_rows.is_empty(), "the node takes the copy");
+    assert_eq!(open_edges(device), ["again"]);
+    node.stop();
+    server.stop();
+}
+
+/// The node took the close while it had no edge of the fact, so no edge of it shows
+/// that the close is held.
+fn a_copy_of_a_close_taken_with_no_edge<S: Records>(device: &Device<S>, peer: &Device<S>) {
+    let (server, _relay, _kms) = serve(&[BANK]);
+    on_sqlite(|first| {
+        first.write_triple("first", "s1", OLD, Some(RECENT));
+        first.push(server.addr());
+    });
+    pull_from(device, server.addr());
+    device.record_triple("again", "s1", OLD, AGAIN);
+    peer.record_triple("theirs", "s1", OLD, AGAIN);
+    pull_from(peer, server.addr());
+    assert!(open_edges(peer).is_empty(), "the peer takes the close");
+    let pushed = peer.push(server.addr());
+    assert!(pushed.refused_rows.is_empty(), "the server takes the copy");
+    pull_from(device, server.addr());
+    assert_eq!(open_edges(device), ["again"]);
+    server.stop();
+}
+
+#[test]
+fn sqlite_a_copy_after_a_replaced_stated_end_leaves_a_restated_fact_open() {
+    on_sqlite(|device| on_sqlite(|peer| a_copy_after_a_replaced_stated_end(device, peer)));
+}
+
+#[test]
+fn postgres_a_copy_after_a_replaced_stated_end_leaves_a_restated_fact_open() {
+    on_postgres_pair(a_copy_after_a_replaced_stated_end);
+}
+
+#[test]
+fn sqlite_a_copy_of_a_close_taken_with_no_edge_leaves_a_later_statement_open() {
+    on_sqlite(|device| on_sqlite(|peer| a_copy_of_a_close_taken_with_no_edge(device, peer)));
+}
+
+#[test]
+fn postgres_a_copy_of_a_close_taken_with_no_edge_leaves_a_later_statement_open() {
+    on_postgres_pair(a_copy_of_a_close_taken_with_no_edge);
 }
 
 #[test]

@@ -216,6 +216,8 @@ impl PostgresStore {
         let (edge, at, stated) = peer.map_or((None, None, None), |close| {
             (Some(close.edge), Some(close.at), close.stated)
         });
+        // Kept on each edge the close ends, so that edge's copy travels as this close.
+        let origin = peer.map(crate::send_queue::peer_close_column);
         self.with_client(|client| {
             let mut tx = client.transaction().am("triple_end begin")?;
             let rows = tx
@@ -276,9 +278,9 @@ impl PostgresStore {
                 let tx_until = close_stamp(tx_from, tx_until);
                 tx.execute(
                     "UPDATE triples
-                     SET valid_until = $1, tx_until = $2, updated_at = $3
-                     WHERE id = $4 AND bank_id = $5",
-                    &[end, &tx_until, &ts, id, &bank_id],
+                     SET valid_until = $1, tx_until = $2, updated_at = $3, peer_close = $4
+                     WHERE id = $5 AND bank_id = $6",
+                    &[end, &tx_until, &ts, &origin, id, &bank_id],
                 )
                 .am("triple_end close")?;
                 crate::send_queue_postgres::queue_if_passed(&mut tx, bank_id, "triple", id, "")?;

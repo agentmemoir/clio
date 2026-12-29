@@ -1,0 +1,1 @@
+Another node's copy of a triple close no longer ends a fact you stated again after that close. A node now sends the copy under the identity of the close it received, so a node or server that holds the close drops it. A copy from a node on an earlier version, or of a close taken before the upgrade, can still end the new statement.

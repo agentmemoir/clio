@@ -311,6 +311,8 @@ pub struct TripleEndOutcome {
 pub struct PeerClose<'a> {
     /// The fact it ends.
     pub fact: &'a TripleQuery,
+    /// The id of the change that carries it.
+    pub mutation: &'a str,
     /// The edge the peer ended.
     pub edge: &'a str,
     /// The time the close travels with.
@@ -319,7 +321,33 @@ pub struct PeerClose<'a> {
     pub stated: Option<&'a str>,
 }
 
+/// What a peer's close leaves on an edge it ends here, so that the edge's own copy
+/// travels as that close and whoever holds it drops the copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloseOrigin {
+    /// The id of the change that carried the close.
+    pub mutation: String,
+    /// The edge the peer ended.
+    pub edge: String,
+    /// The time the close travels with.
+    pub at: String,
+    /// The stated end, where the peer's edge could not record the close at it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stated: Option<String>,
+}
+
 impl PeerClose<'_> {
+    /// What an edge this close ends keeps of it.
+    #[must_use]
+    pub fn origin(&self) -> CloseOrigin {
+        CloseOrigin {
+            mutation: self.mutation.to_owned(),
+            edge: self.edge.to_owned(),
+            at: self.at.to_owned(),
+            stated: self.stated.map(str::to_owned),
+        }
+    }
+
     /// Whether an edge of the fact shows that the close is already held here, as a
     /// node's own close is when it comes back: it is the edge named and it has
     /// ended, or it already ends at a time of the close.
