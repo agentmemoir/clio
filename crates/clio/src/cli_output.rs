@@ -10,6 +10,7 @@
 //! - `OutputMode` selection (explicit `--output` beats TTY detection)
 //! - JSON (one line, stdout data) and human-text emission
 //! - TTY and `NO_COLOR` detection and the colored error line
+//! - The checked stdout, and the failure exit for output that was lost
 //! - The `{ok:false, code, message, hint?}` envelope for non-TTY/JSON errors
 //!
 //! ## Does not own
@@ -28,6 +29,7 @@ use crate::cli_error::CliError;
 use serde_json::Value;
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
+use std::sync::OnceLock;
 
 /// How a command renders its data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,6 +135,63 @@ pub(crate) fn supports_color(is_tty: bool, no_color: bool) -> bool {
         return false;
     }
     is_tty || color_forced()
+}
+
+/// The first write to stdout that failed, for [`finish`].
+static STDOUT_FAILURE: OnceLock<String> = OnceLock::new();
+
+/// The process stdout for a command's output. It remembers a failed write, so
+/// [`finish`] can fail the command even where the write's result was dropped.
+pub(crate) struct Stdout(io::Stdout);
+
+/// The stdout every command writes its output to.
+pub(crate) fn stdout() -> Stdout {
+    Stdout(io::stdout())
+}
+
+impl Write for Stdout {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(buf).inspect_err(remember)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush().inspect_err(remember)
+    }
+}
+
+// A reader that went away is not lost output: it is how a pipeline ends, and a
+// serving process outlives it (see `sigpipe`).
+fn remember(error: &io::Error) {
+    if !matches!(
+        error.kind(),
+        io::ErrorKind::Interrupted | io::ErrorKind::BrokenPipe
+    ) {
+        // Only the first failure is named; a later one has the same cause.
+        let _ = STDOUT_FAILURE.set(error.to_string());
+    }
+}
+
+/// End the process: `code` stands when every write to stdout succeeded, and a
+/// lost write becomes an operational failure with its reason on stderr.
+pub(crate) fn finish(code: ExitCode, args: &[String]) -> ExitCode {
+    // What is still buffered is written here; a failure is remembered like any other.
+    let _ = stdout().flush();
+    let Some(reason) = STDOUT_FAILURE.get() else {
+        return code;
+    };
+    let error = CliError::operational(
+        "output_write_failed",
+        format!(
+            "cannot write the output: {reason}; the command ran, so check what it changed before running it again"
+        ),
+    );
+    let is_tty = stdout_is_tty();
+    report_error(
+        &error,
+        mode_from_raw(args, is_tty),
+        is_tty,
+        no_color_requested(),
+    )
 }
 
 /// Write one compact JSON value followed by a newline.

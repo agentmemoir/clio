@@ -78,7 +78,7 @@ pub(crate) fn ops_with<F>(args: impl IntoIterator<Item = String>, get: &F) -> Ex
 where
     F: Fn(&str) -> Option<String>,
 {
-    let mut stdout = std::io::stdout();
+    let mut stdout = crate::cli_output::stdout();
     ops_with_out(args, get, &mut stdout)
 }
 

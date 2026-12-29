@@ -46,7 +46,7 @@ use std::sync::Arc;
 /// `summarize`, `consolidate`); group write verbs arrive via [`run_resolved`]
 /// through the read engine's group resolution.
 pub(crate) fn dispatch(cmd: &str, args: Vec<String>) -> ExitCode {
-    let mut out = std::io::stdout();
+    let mut out = crate::cli_output::stdout();
     let mut err = std::io::stderr();
     let mut input = std::io::stdin();
     let mut io = crate::cli_read::CliIo {

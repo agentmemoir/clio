@@ -264,7 +264,9 @@ use std::process::ExitCode;
 /// transports re-install the ignore it replaces; see that module for why.
 fn main() -> ExitCode {
     sigpipe::restore_default();
-    run(env::args().skip(1))
+    let args: Vec<String> = env::args().skip(1).collect();
+    let code = run(args.iter().cloned());
+    cli_output::finish(code, &args)
 }
 
 fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
@@ -314,7 +316,8 @@ fn dispatch(cmd: &str, trailing: Vec<String>) -> ExitCode {
             },
             Ok(None) => {
                 if wants_json_catalog(&trailing) {
-                    cli_help::write_catalog(&mut std::io::stdout()).expect("write help catalog");
+                    // `finish` reports a failed write.
+                    let _ = cli_help::write_catalog(&mut cli_output::stdout());
                     return ExitCode::SUCCESS;
                 }
                 match help_topic(&trailing) {

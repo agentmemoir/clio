@@ -283,7 +283,12 @@ fn read_prompt_line() -> Option<String> {
 /// the process stdin. The mechanics live in [`prompt_line`], the one place a
 /// question is asked.
 fn prompt_tty<R: std::io::BufRead>(is_tty: bool, input: &mut R) -> Option<String> {
-    prompt_line(is_tty, SERVICE_MENU, &mut std::io::stdout(), input)
+    prompt_line(
+        is_tty,
+        SERVICE_MENU,
+        &mut crate::cli_output::stdout(),
+        input,
+    )
 }
 
 /// Ask one question on an interactive terminal: print `prompt` to `out`, then

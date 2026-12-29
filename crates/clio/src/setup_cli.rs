@@ -90,7 +90,7 @@ impl CliError {
 /// `clio setup` entrypoint: wire the real stdin/stdout/stderr and Docker.
 pub(crate) fn setup(args: impl IntoIterator<Item = String>) -> ExitCode {
     let mut stdin = std::io::stdin().lock();
-    let mut stdout = std::io::stdout();
+    let mut stdout = crate::cli_output::stdout();
     let mut stderr = std::io::stderr();
     let is_tty = std::io::stdin().is_terminal();
     let probes = crate::setup_probes::real_probes();
