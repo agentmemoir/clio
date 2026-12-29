@@ -47,4 +47,5 @@ clio task history t-1 -o json
 
 - [task](index.md)
 - [task get](task-get.md)
+- [task list](task-list.md)
 - [task upsert](task-upsert.md)

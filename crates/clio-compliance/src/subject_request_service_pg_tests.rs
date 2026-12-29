@@ -34,7 +34,8 @@ use crate::inventory_pg_support_tests::pg_checked_url;
 use crate::subject_peer::{begin_denial, mark_acknowledged};
 use crate::subject_request::{PeerState, RequestState};
 use crate::subject_request_events::record_peer_denial_intent;
-use crate::subject_request_service::{SubjectRequestEnv, peer_retry, report, retry_erasure};
+use crate::subject_request_reads::report;
+use crate::subject_request_service::{SubjectRequestEnv, peer_retry, retry_erasure};
 use crate::subject_request_service_fixtures::{NOW, ctx, item, persist, record, retry_args};
 use crate::test_unique::unique;
 use clio_store::{
@@ -124,9 +125,10 @@ fn postgres_retry_names_the_pending_action_and_repeats_no_protected_effect() {
         .expect("tombstones")
         .len();
     assert!(before > 0, "the first attempt committed the effect");
-    let status = report(&env(&store), &ctx, &request_id).expect("the status reads");
+    let status = report(&env(&store), &*store, &ctx, &request_id).expect("the status reads");
     assert!(
         status
+            .report
             .pending_operator_actions
             .iter()
             .any(|action| action.action_id == erasure_action_id(&request_id)),

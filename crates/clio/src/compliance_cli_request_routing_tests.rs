@@ -26,7 +26,8 @@ use super::*;
 use crate::cli_error::EXIT_USAGE;
 
 /// The request and peer-request verbs the `compliance` dispatcher routes to
-/// `compliance_request_cli`: the registry's `request-*` and `peer-*` subset.
+/// `compliance_request_cli`: the registry's `request-*` and `peer-*` subset,
+/// without `request-list`, which names no request.
 /// The parity test pins this list against that subset, so the routed set cannot
 /// drift from the registry.
 const REQUEST_SUBCOMMANDS: &[&str] = &[
@@ -51,6 +52,7 @@ fn request_subcommands_match_the_registry_request_and_peer_subset() {
     let mut derived: Vec<&str> = compliance_subcommands()
         .into_iter()
         .filter(|sub| sub.starts_with("request-") || sub.starts_with("peer-"))
+        .filter(|sub| *sub != "request-list")
         .collect();
     derived.sort_unstable();
     let mut guard = REQUEST_SUBCOMMANDS.to_vec();

@@ -128,6 +128,9 @@ pub(crate) fn run(
         "peer-status" => compliance_request_cli::run_request(io, fallback, &sub, collected),
         "peer-retry" => compliance_request_cli::run_request(io, fallback, &sub, collected),
         "peer-disposition" => compliance_request_cli::run_request(io, fallback, &sub, collected),
+        "request-list" | "erasure-list" | "subject-list" | "subject-banks" => {
+            compliance_request_cli::run_request(io, fallback, &sub, collected)
+        }
         // The derived list above already refused every other spelling; the
         // fallback keeps the arm-free case a refusal rather than a silent run.
         other => fail(io, fallback, &unknown_subcommand(other)),

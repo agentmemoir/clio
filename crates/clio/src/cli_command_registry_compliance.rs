@@ -55,6 +55,15 @@ pub(crate) use requests::{
     COMPLIANCE_REQUEST_STATUS,
 };
 
+/// The records of the list verbs.
+#[path = "cli_command_registry_compliance_reads.rs"]
+mod reads;
+
+use reads::{
+    COMPLIANCE_ERASURE_LIST, COMPLIANCE_REQUEST_LIST, COMPLIANCE_SUBJECT_BANKS,
+    COMPLIANCE_SUBJECT_LIST,
+};
+
 /// The declared globals `compliance inventory` accepts without printing: the
 /// shared parser admits every declared global, so the record that prints only
 /// `--output` lists the other six here.
@@ -226,6 +235,10 @@ pub(crate) static COMPLIANCE_LEAVES: &[CommandSpec] = &[
     COMPLIANCE_PEER_STATUS,
     COMPLIANCE_PEER_RETRY,
     COMPLIANCE_PEER_DISPOSITION,
+    COMPLIANCE_REQUEST_LIST,
+    COMPLIANCE_ERASURE_LIST,
+    COMPLIANCE_SUBJECT_LIST,
+    COMPLIANCE_SUBJECT_BANKS,
 ];
 
 #[cfg(test)]

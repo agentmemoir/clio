@@ -68,7 +68,7 @@ fn postgres_history_reads_round_trip() {
         store.task_history_impl(&bank, "task-a", 10).unwrap().len(),
         1
     );
-    assert_eq!(store.list_tasks_impl(&bank, None, 10).unwrap().len(), 1);
+    assert_eq!(store.list_tasks_impl(&bank, None, 10, 0).unwrap().len(), 1);
     assert_eq!(
         store
             .list_tasks_for_subject(&bank, "subject-1", 10)
@@ -105,7 +105,10 @@ fn postgres_history_reads_round_trip() {
             .len(),
         1
     );
-    assert_eq!(store.list_failures_impl(&bank, None, 10).unwrap().len(), 1);
+    assert_eq!(
+        store.list_failures_impl(&bank, None, 10, 0).unwrap().len(),
+        1
+    );
     assert_eq!(
         store
             .list_failures_for_subject(&bank, "subject-1", 10)

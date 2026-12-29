@@ -211,6 +211,10 @@ fn scope_covers(confirmed: &SubjectRequestRecord, args: &EraseArgs<'_>) -> bool 
 mod subject_bank_coordination_started_tests;
 
 #[cfg(test)]
+#[path = "subject_bank_coordination_fixtures.rs"]
+mod subject_bank_coordination_fixtures;
+
+#[cfg(test)]
 #[path = "subject_bank_coordination_tests.rs"]
 mod subject_bank_coordination_tests;
 

@@ -8,8 +8,9 @@
 //! bi-temporal triples, belief confidence history).
 //!
 //! ## Owns
-//! - `task_get`, `task_history`, `failures_for_task`, `memtree_query`,
-//!   `memtree_get`, `temporal_history`, `triple_query`, `belief_history`
+//! - `task_get`, `task_history`, `task_list`, `failures_for_task`,
+//!   `failure_list`, `memtree_query`, `memtree_get`, `temporal_history`,
+//!   `triple_query`, `belief_history`
 //!
 //! ## Does not own
 //! - History/triple/belief persistence (`clio-store`) or the façade semantics
@@ -36,6 +37,8 @@ pub(crate) fn dispatch(
     Some(match name {
         "task_get" => task_get(state, args),
         "task_history" => task_history(state, args),
+        "task_list" => task_list(state, args),
+        "failure_list" => failure_list(state, args),
         "failures_for_task" => failures_for_task(state, args),
         "memtree_query" => memtree_query(state, args),
         "memtree_get" => memtree_get(state, args),
@@ -128,6 +131,34 @@ fn failures_for_task(state: &McpState, args: &Value) -> Result<Value, AmError> {
         "mode": outcome.mode,
         "limit": outcome.limit
     }))
+}
+
+/// `(limit, offset)` of a bank-wide list: 50 rows unless named, 200 at most.
+fn list_page(args: &Value) -> (usize, usize) {
+    (
+        opt_usize(args, "limit").unwrap_or(50).min(200),
+        opt_usize(args, "offset").unwrap_or(0),
+    )
+}
+
+/// `task_list(limit?, offset?)`: the latest version of every task, newest first.
+#[inline(never)]
+fn task_list(state: &McpState, args: &Value) -> Result<Value, AmError> {
+    let ctx = state.resolve_ctx(args)?;
+    let (limit, offset) = list_page(args);
+    let (tasks, total) = state.history.page_tasks(ctx.bank.as_str(), limit, offset)?;
+    Ok(json!({"tasks": tasks, "total": total, "limit": limit, "offset": offset}))
+}
+
+/// `failure_list(limit?, offset?)`: every failure of the bank, newest first.
+#[inline(never)]
+fn failure_list(state: &McpState, args: &Value) -> Result<Value, AmError> {
+    let ctx = state.resolve_ctx(args)?;
+    let (limit, offset) = list_page(args);
+    let (failures, total) = state
+        .history
+        .page_failures(ctx.bank.as_str(), limit, offset)?;
+    Ok(json!({"failures": failures, "total": total, "limit": limit, "offset": offset}))
 }
 
 /// Hard cap on `memtree_query` depth (memory/DoS guard).
@@ -335,3 +366,7 @@ mod read_history_temporal_context_tests;
 #[cfg(test)]
 #[path = "read_history_not_found_tests.rs"]
 mod not_found_tests;
+
+#[cfg(test)]
+#[path = "read_history_list_tests.rs"]
+mod read_history_list_tests;

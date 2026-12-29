@@ -81,14 +81,14 @@ fn failure_list_exact_truncation_and_none() {
 #[test]
 fn failure_list_usage_names_the_task_id_and_the_fallback_matches_definitions() {
     let s = history_state();
-    let (code, _, err) = run_state("failure list", &[], &s, false);
+    let (code, _, err) = run_state("failure list", &["t1", "t2"], &s, false);
     assert_eq!(code, ExitCode::from(2), "{err}");
     assert!(err.contains("usage: clio failure list TASK_ID"), "{err}");
     assert!(!err.contains("TASK_ID_OR_QUERY"), "{err}");
     let record = crate::cli_command_registry::find("failure list").expect("a record");
     assert_eq!(
         crate::cli_command_registry_test_support::positionals(record),
-        [("TASK_ID", true)],
+        [("TASK_ID", false)],
         "the usage hint must name the label the registry record carries"
     );
 

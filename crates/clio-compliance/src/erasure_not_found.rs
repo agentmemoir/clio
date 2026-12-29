@@ -83,7 +83,8 @@ pub(crate) fn refuse_not_found(
     )?;
     let mut closed = open.clone();
     closed.state = state;
-    save_record_if_current(durable, Some(&open), &closed)
+    save_record_if_current(durable, Some(&open), &closed)?;
+    Ok(())
 }
 
 #[cfg(test)]

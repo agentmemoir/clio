@@ -74,6 +74,10 @@ pub const BOUND_WRITE_TOOLS: &[&str] = &[
     "subject_request_peer_status",
     "subject_request_peer_retry",
     "subject_request_peer_disposition",
+    "subject_request_list",
+    "erasure_list",
+    "subject_list",
+    "subject_banks",
 ];
 
 /// Read/retrieve/compose tool names bound over MCP in this build (read rows).
@@ -89,7 +93,9 @@ pub const BOUND_READ_TOOLS: &[&str] = &[
     "persona_get",
     "task_get",
     "task_history",
+    "task_list",
     "failures_for_task",
+    "failure_list",
     "memtree_query",
     "memtree_get",
     "temporal_history",

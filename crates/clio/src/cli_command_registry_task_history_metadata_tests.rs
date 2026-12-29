@@ -45,7 +45,8 @@ fn the_task_history_flag_kinds_match_their_consumers() {
             let Some(value) = flag.value else { continue };
             let expected = match (spec.name, flag.long) {
                 ("history temporal", "time-axis") => ValueKind::Enum(&["valid", "transaction"]),
-                ("task history" | "failure list" | "memtree query", "limit")
+                ("task history" | "task list" | "failure list" | "memtree query", "limit")
+                | ("task list" | "failure list", "offset")
                 | ("failure record", "attempt-n")
                 | ("memtree query", "depth") => ValueKind::Uint,
                 (_, "output") => ValueKind::Enum(&["json", "text"]),

@@ -40,6 +40,10 @@ pub fn request_defs() -> Vec<ToolDef> {
         peer_status_def(),
         peer_retry_def(),
         peer_disposition_def(),
+        request_list_def(),
+        erasure_list_def(),
+        subject_list_def(),
+        subject_banks_def(),
     ]
 }
 
@@ -265,6 +269,64 @@ fn peer_disposition_def() -> ToolDef {
             ),
         ]),
     }
+}
+
+/// `subject_request_list`: every stored request of the bank.
+fn request_list_def() -> ToolDef {
+    ToolDef {
+        name: "subject_request_list",
+        description: "Clio lists the stored subject requests of the bank by request id. It \
+                      requires a harness or system actor. A damaged row is left out.",
+        required: &[],
+        props: props(paging()),
+    }
+}
+
+/// `erasure_list`: the past erasures of the bank.
+fn erasure_list_def() -> ToolDef {
+    ToolDef {
+        name: "erasure_list",
+        description: "Clio lists the past erasures of the bank, newest first, from the \
+                      content-free erasure records: a subject hash, never a subject or item id. \
+                      It requires a harness or system actor.",
+        required: &[],
+        props: props(paging()),
+    }
+}
+
+/// `subject_list`: the data subjects that hold items in the bank.
+fn subject_list_def() -> ToolDef {
+    ToolDef {
+        name: "subject_list",
+        description: "Clio lists the data subjects that hold items in the bank, with the item \
+                      count of each. It requires a harness or system actor.",
+        required: &[],
+        props: props(paging()),
+    }
+}
+
+/// `subject_banks`: the granted banks that hold one data subject.
+fn subject_banks_def() -> ToolDef {
+    let mut base = vec![("subject_id", s("The data subject to look for."))];
+    base.extend(paging());
+    ToolDef {
+        name: "subject_banks",
+        description: "Clio lists the banks that hold one data subject, among the banks this \
+                      credential covers. It requires a harness or system actor.",
+        required: &["subject_id"],
+        props: props(base),
+    }
+}
+
+/// The page arguments every compliance list takes.
+fn paging() -> Vec<(&'static str, serde_json::Value)> {
+    vec![
+        (
+            "limit",
+            num("Maximum rows to return (default 50, max 200)."),
+        ),
+        ("offset", num("Rows to skip (default 0).")),
+    ]
 }
 
 /// Append the shared `bank`/`actor` selectors to a tool's own properties.

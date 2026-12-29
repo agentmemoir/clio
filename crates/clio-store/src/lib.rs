@@ -161,6 +161,7 @@ mod postgres_envelope;
 mod postgres_erase;
 mod postgres_erase_read;
 mod postgres_ext;
+mod postgres_history_list;
 mod postgres_history_read;
 mod postgres_history_write;
 mod postgres_hygiene;
@@ -230,6 +231,7 @@ mod sqlite_erase_purge;
 mod sqlite_erase_records;
 mod sqlite_erase_slot;
 mod sqlite_erase_triples;
+mod sqlite_history_list;
 mod sqlite_history_read;
 mod sqlite_history_triple;
 mod sqlite_history_write;
@@ -258,6 +260,8 @@ mod store;
 mod store_gate;
 mod store_lock;
 mod store_lock_pids;
+mod subject_items;
+pub use subject_items::{SubjectItemCount, SubjectItemStore};
 mod subject_slot;
 mod sync_records;
 mod sync_store;
@@ -325,7 +329,7 @@ pub use memtree_erasures::{MemTreeErasureStore, MemTreeErasures};
 pub use memtree_model::{MemTreeNodeRecord, MemTreeQuery};
 pub use migrate::{
     SCHEMA_VERSION, canonical_optional_stamp, canonical_stamp, canonical_ts, canonical_write_stamp,
-    is_epoch_stamp, millis_to_rfc3339, sqlite_vec_missing,
+    is_epoch_stamp, millis_to_rfc3339, now_iso8601, sqlite_vec_missing,
 };
 pub use model::{
     AssocEdgeRecord, AssocKind, EMBEDDING_DIMS, EmbeddingDims, IndexCoverage, IndexJob,

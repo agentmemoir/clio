@@ -12,6 +12,7 @@
 //!
 //! ## Does not own
 //! - History writes (see `sqlite_history_write`) or the trait contract
+//! - The bank-wide task and failure lists (see `sqlite_history_list`)
 //!
 //! ## Boundary
 //!
@@ -66,8 +67,9 @@ pub(crate) const FAILURE_COLS: &str = "f.id, f.bank_id, f.item_id, f.task_id, f.
 /// The sealed item `context` lives inside the carrier's dual-content cipher,
 /// so task/failure reads join the backing carrier item (left join: a missing
 /// or purged carrier must keep the record readable, with no context).
-const TASK_FROM: &str = "FROM task_records t LEFT JOIN items i ON i.id = t.item_id";
-const FAILURE_FROM: &str = "FROM failure_records f LEFT JOIN items i ON i.id = f.item_id";
+pub(crate) const TASK_FROM: &str = "FROM task_records t LEFT JOIN items i ON i.id = t.item_id";
+pub(crate) const FAILURE_FROM: &str =
+    "FROM failure_records f LEFT JOIN items i ON i.id = f.item_id";
 fn map_task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRaw> {
     Ok((
         r.get(0)?,
@@ -178,26 +180,7 @@ impl SqliteStore {
         )
     }
 
-    pub(crate) fn list_tasks_impl(
-        &self,
-        bank_id: &str,
-        subject: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<TaskRecord>, AmError> {
-        self.list_task_rows(
-            &format!(
-                "SELECT {TASK_COLS}, i.content_ciphertext {TASK_FROM}
-                 JOIN (SELECT bank_id, task_id, MAX(version) AS mv FROM task_records
-                       WHERE bank_id = ?1 GROUP BY bank_id, task_id) m
-                   ON t.bank_id = m.bank_id AND t.task_id = m.task_id AND t.version = m.mv
-                 WHERE (?2 IS NULL OR t.subject_id = ?2)
-                 ORDER BY t.created_at DESC, t.task_id LIMIT ?3"
-            ),
-            params![bank_id, subject, limit as i64],
-        )
-    }
-
-    fn list_task_rows(
+    pub(crate) fn list_task_rows(
         &self,
         sql: &str,
         params: impl rusqlite::Params,
@@ -249,23 +232,7 @@ impl SqliteStore {
         )
     }
 
-    pub(crate) fn list_failures_impl(
-        &self,
-        bank_id: &str,
-        subject: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<FailureRecord>, AmError> {
-        self.list_failure_rows(
-            &format!(
-                "SELECT {FAILURE_COLS}, i.content_ciphertext {FAILURE_FROM}
-                 WHERE f.bank_id = ?1 AND (?2 IS NULL OR f.subject_id = ?2)
-                 ORDER BY f.created_at DESC, f.id LIMIT ?3"
-            ),
-            params![bank_id, subject, limit as i64],
-        )
-    }
-
-    fn list_failure_rows(
+    pub(crate) fn list_failure_rows(
         &self,
         sql: &str,
         params: impl rusqlite::Params,
@@ -309,7 +276,7 @@ impl HistoryStore for SqliteStore {
     }
 
     fn list_tasks(&self, bank_id: &str, limit: usize) -> Result<Vec<TaskRecord>, AmError> {
-        self.list_tasks_impl(bank_id, None, limit)
+        self.list_tasks_impl(bank_id, None, limit, 0)
     }
 
     fn list_tasks_for_subject(
@@ -318,7 +285,16 @@ impl HistoryStore for SqliteStore {
         subject_id: &str,
         limit: usize,
     ) -> Result<Vec<TaskRecord>, AmError> {
-        self.list_tasks_impl(bank_id, Some(subject_id), limit)
+        self.list_tasks_impl(bank_id, Some(subject_id), limit, 0)
+    }
+
+    fn page_tasks(
+        &self,
+        bank_id: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<(Vec<TaskRecord>, usize), AmError> {
+        self.page_tasks_impl(bank_id, limit, offset)
     }
 
     fn commit_failure_record(
@@ -348,7 +324,7 @@ impl HistoryStore for SqliteStore {
     }
 
     fn list_failures(&self, bank_id: &str, limit: usize) -> Result<Vec<FailureRecord>, AmError> {
-        self.list_failures_impl(bank_id, None, limit)
+        self.list_failures_impl(bank_id, None, limit, 0)
     }
 
     fn list_failures_for_subject(
@@ -357,7 +333,16 @@ impl HistoryStore for SqliteStore {
         subject_id: &str,
         limit: usize,
     ) -> Result<Vec<FailureRecord>, AmError> {
-        self.list_failures_impl(bank_id, Some(subject_id), limit)
+        self.list_failures_impl(bank_id, Some(subject_id), limit, 0)
+    }
+
+    fn page_failures(
+        &self,
+        bank_id: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<(Vec<FailureRecord>, usize), AmError> {
+        self.page_failures_impl(bank_id, limit, offset)
     }
 
     fn triple_history(

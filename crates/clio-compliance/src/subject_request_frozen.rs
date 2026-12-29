@@ -284,6 +284,14 @@ pub struct SubjectRequestRecord {
     pub peer_banks: BTreeSet<String>,
     /// The approved retention exception, once recorded; generic text.
     pub exception: Option<String>,
+    /// When the request was opened, UTC. A stored row from before this fact
+    /// carries no value, and it is left out of the record, so the row still
+    /// serializes to the stored text its compare-and-save matches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_at: Option<String>,
+    /// When the request reached its final outcome, UTC; left out until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<String>,
 }
 
 #[cfg(test)]

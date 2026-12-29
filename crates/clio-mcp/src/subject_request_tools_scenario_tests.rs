@@ -119,7 +119,7 @@ impl LocalEventStore for FailingOutcomeEvents {
     }
 }
 
-pub(super) fn state() -> Arc<McpState> {
+pub(crate) fn state() -> Arc<McpState> {
     McpState::open_with_effective(
         &McpOpenOptions {
             backend: "sqlite".into(),

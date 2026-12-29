@@ -214,6 +214,8 @@ fn inspect_call(parsed: &ParsedArgs) -> Result<(&'static str, Value), CliError> 
     for (flag, key) in [
         ("category", "category"),
         ("epistemic-kind", "epistemic_kind"),
+        ("episodic-type", "episodic_type"),
+        ("subject-id", "subject_id"),
         ("time-start", "time_start"),
         ("time-end", "time_end"),
     ] {
@@ -268,7 +270,7 @@ fn stats_call(parsed: &ParsedArgs) -> Result<(&'static str, Value), CliError> {
 /// A usage error (exit 2) naming the accepted keys, when `raw` is not a JSON
 /// object whose keys are all accepted.
 fn parse_filter(raw: &str) -> Result<Map<String, Value>, CliError> {
-    let accepted = "accepted keys: category, epistemic_kind, validity, time_start, time_end, include_discarded";
+    let accepted = "accepted keys: category, episodic_type, epistemic_kind, subject_id, validity, time_start, time_end, include_discarded";
     let value: Value = serde_json::from_str(raw)
         .map_err(|_| CliError::usage_hint("--filter must be a JSON object", accepted))?;
     let Value::Object(map) = value else {
@@ -294,7 +296,9 @@ fn parse_filter(raw: &str) -> Result<Map<String, Value>, CliError> {
 /// The keys `inspect --filter` reads, matching the inspect tool's filter object.
 const FILTER_KEYS: &[&str] = &[
     "category",
+    "episodic_type",
     "epistemic_kind",
+    "subject_id",
     "validity",
     "time_start",
     "time_end",
@@ -308,6 +312,10 @@ fn split_domains(raw: &str) -> Vec<String> {
         .map(str::to_owned)
         .collect()
 }
+
+#[cfg(test)]
+#[path = "cli_read_core_inspect_tests.rs"]
+mod cli_read_core_inspect_tests;
 
 // The temporal-anchor flag tests live in their own child module so both files
 // keep real headroom under the 450-line source-file limit.

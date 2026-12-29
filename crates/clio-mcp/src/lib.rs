@@ -41,6 +41,7 @@ pub mod batch_tools;
 pub mod call_accounting;
 pub mod catalog_invoke;
 mod catalog_search;
+mod compliance_read_tools;
 mod conditional_http;
 pub mod config_tools;
 mod conn_pool;

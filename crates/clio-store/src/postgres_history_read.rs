@@ -12,6 +12,7 @@
 //!
 //! ## Does not own
 //! - History writes (see `postgres_history_write`) or the trait contract
+//! - The bank-wide task and failure lists (see `postgres_history_list`)
 //!
 //! ## Boundary
 //!
@@ -26,16 +27,17 @@ use crate::triple_map::map_triple_row;
 use clio_types::{AmError, FailureRecord, MemoryItem, TaskRecord, TimeAxis, TripleRecord};
 use postgres::Row;
 
-const TASK_COLS: &str = "t.id, t.bank_id, t.item_id, t.task_id, t.subject_id, t.version, t.status, \
+pub(crate) const TASK_COLS: &str = "t.id, t.bank_id, t.item_id, t.task_id, t.subject_id, t.version, t.status, \
      t.definition_cipher, t.steps_cipher, t.evidence_ref, t.admission_score::float8, t.created_at";
-const FAILURE_COLS: &str = "f.id, f.bank_id, f.item_id, f.task_id, f.subject_id, f.attempt_n, \
+pub(crate) const FAILURE_COLS: &str = "f.id, f.bank_id, f.item_id, f.task_id, f.subject_id, f.attempt_n, \
      f.what_failed_cipher, f.lesson_cipher, f.lesson_tokens, f.evidence_ref, f.admission_score::float8, \
      f.epistemic_kind, f.created_at";
 /// The sealed item `context` lives inside the carrier's dual-content cipher,
 /// so task/failure reads join the backing carrier item (left join: a missing
 /// or purged carrier must keep the record readable, with no context).
-const TASK_FROM: &str = "FROM task_records t LEFT JOIN items i ON i.id = t.item_id";
-const FAILURE_FROM: &str = "FROM failure_records f LEFT JOIN items i ON i.id = f.item_id";
+pub(crate) const TASK_FROM: &str = "FROM task_records t LEFT JOIN items i ON i.id = t.item_id";
+pub(crate) const FAILURE_FROM: &str =
+    "FROM failure_records f LEFT JOIN items i ON i.id = f.item_id";
 const TRIPLE_COLS: &str = "id, bank_id, item_id, subject, predicate, object_ciphertext, \
      epistemic_kind, source_type, confidence::float8, valid_from, valid_until, tx_from, tx_until, \
      snapshot_ref, gist_ref, created_at, updated_at";
@@ -191,25 +193,7 @@ impl PostgresStore {
         )
     }
 
-    pub(crate) fn list_tasks_impl(
-        &self,
-        bank_id: &str,
-        subject: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<TaskRecord>, AmError> {
-        self.list_task_rows(
-            &format!(
-                "SELECT {TASK_COLS}, i.content_ciphertext {TASK_FROM}
-                 JOIN (SELECT bank_id, task_id, MAX(version) AS mv FROM task_records
-                       WHERE bank_id = $1 GROUP BY bank_id, task_id) m
-                   ON t.bank_id = m.bank_id AND t.task_id = m.task_id AND t.version = m.mv
-                 WHERE ($2::text IS NULL OR t.subject_id = $2) ORDER BY t.created_at DESC, t.task_id LIMIT $3"
-            ),
-            &[&bank_id, &subject, &(limit as i64)],
-        )
-    }
-
-    fn list_task_rows(
+    pub(crate) fn list_task_rows(
         &self,
         sql: &str,
         params: &[&(dyn postgres::types::ToSql + Sync)],
@@ -252,22 +236,7 @@ impl PostgresStore {
         )
     }
 
-    pub(crate) fn list_failures_impl(
-        &self,
-        bank_id: &str,
-        subject: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<FailureRecord>, AmError> {
-        self.list_failure_rows(
-            &format!(
-                "SELECT {FAILURE_COLS}, i.content_ciphertext {FAILURE_FROM}
-                 WHERE f.bank_id = $1 AND ($2::text IS NULL OR f.subject_id = $2) ORDER BY f.created_at DESC, f.id LIMIT $3"
-            ),
-            &[&bank_id, &subject, &(limit as i64)],
-        )
-    }
-
-    fn list_failure_rows(
+    pub(crate) fn list_failure_rows(
         &self,
         sql: &str,
         params: &[&(dyn postgres::types::ToSql + Sync)],
@@ -369,7 +338,7 @@ impl HistoryStore for PostgresStore {
     }
 
     fn list_tasks(&self, bank_id: &str, limit: usize) -> Result<Vec<TaskRecord>, AmError> {
-        self.list_tasks_impl(bank_id, None, limit)
+        self.list_tasks_impl(bank_id, None, limit, 0)
     }
 
     fn list_tasks_for_subject(
@@ -378,7 +347,16 @@ impl HistoryStore for PostgresStore {
         subject_id: &str,
         limit: usize,
     ) -> Result<Vec<TaskRecord>, AmError> {
-        self.list_tasks_impl(bank_id, Some(subject_id), limit)
+        self.list_tasks_impl(bank_id, Some(subject_id), limit, 0)
+    }
+
+    fn page_tasks(
+        &self,
+        bank_id: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<(Vec<TaskRecord>, usize), AmError> {
+        self.page_tasks_impl(bank_id, limit, offset)
     }
 
     fn commit_failure_record(
@@ -408,7 +386,7 @@ impl HistoryStore for PostgresStore {
     }
 
     fn list_failures(&self, bank_id: &str, limit: usize) -> Result<Vec<FailureRecord>, AmError> {
-        self.list_failures_impl(bank_id, None, limit)
+        self.list_failures_impl(bank_id, None, limit, 0)
     }
 
     fn list_failures_for_subject(
@@ -417,7 +395,16 @@ impl HistoryStore for PostgresStore {
         subject_id: &str,
         limit: usize,
     ) -> Result<Vec<FailureRecord>, AmError> {
-        self.list_failures_impl(bank_id, Some(subject_id), limit)
+        self.list_failures_impl(bank_id, Some(subject_id), limit, 0)
+    }
+
+    fn page_failures(
+        &self,
+        bank_id: &str,
+        limit: usize,
+        offset: usize,
+    ) -> Result<(Vec<FailureRecord>, usize), AmError> {
+        self.page_failures_impl(bank_id, limit, offset)
     }
 
     fn triple_history(

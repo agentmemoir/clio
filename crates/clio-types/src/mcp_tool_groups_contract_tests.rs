@@ -6,7 +6,7 @@
 //! This module is responsible for contract tests that pin the approved tool-group data to an independent fixture.
 //!
 //! ## Owns
-//! - The 86-tool name-to-group fixture, written independently of catalog order
+//! - The 92-tool name-to-group fixture, written independently of catalog order
 //! - Exact table, row-order, and per-group count checks
 //! - Mutation proofs that each contract check rejects a broken catalog
 //!
@@ -25,7 +25,7 @@ use super::*;
 use crate::mcp_tools::bound_tools;
 use std::collections::{BTreeMap, BTreeSet};
 
-const APPROVED_TOOL_GROUPS: [(&str, ToolGroup); 86] = [
+const APPROVED_TOOL_GROUPS: [(&str, ToolGroup); 92] = [
     ("admit_preview", ToolGroup::ItemWrite),
     ("admit_preview_batch", ToolGroup::ItemWrite),
     ("associations", ToolGroup::Retrieval),
@@ -46,7 +46,9 @@ const APPROVED_TOOL_GROUPS: [(&str, ToolGroup); 86] = [
     ("discard", ToolGroup::ItemWrite),
     ("doctor", ToolGroup::Ops),
     ("erase_request", ToolGroup::Compliance),
+    ("erasure_list", ToolGroup::Compliance),
     ("export", ToolGroup::Portability),
+    ("failure_list", ToolGroup::Task),
     ("failure_record", ToolGroup::Task),
     ("failures_for_task", ToolGroup::Task),
     ("get", ToolGroup::ItemRead),
@@ -84,10 +86,13 @@ const APPROVED_TOOL_GROUPS: [(&str, ToolGroup); 86] = [
     ("shared_store", ToolGroup::ItemWrite),
     ("stats", ToolGroup::Ops),
     ("store", ToolGroup::ItemWrite),
+    ("subject_banks", ToolGroup::Compliance),
+    ("subject_list", ToolGroup::Compliance),
     ("subject_request_close", ToolGroup::Compliance),
     ("subject_request_copy", ToolGroup::Compliance),
     ("subject_request_events", ToolGroup::Compliance),
     ("subject_request_exception", ToolGroup::Compliance),
+    ("subject_request_list", ToolGroup::Compliance),
     ("subject_request_path_complete", ToolGroup::Compliance),
     ("subject_request_peer_disposition", ToolGroup::Compliance),
     ("subject_request_peer_retry", ToolGroup::Compliance),
@@ -104,6 +109,7 @@ const APPROVED_TOOL_GROUPS: [(&str, ToolGroup); 86] = [
     ("sync_status", ToolGroup::Sync),
     ("task_get", ToolGroup::Task),
     ("task_history", ToolGroup::Task),
+    ("task_list", ToolGroup::Task),
     ("task_upsert", ToolGroup::Task),
     ("temporal_history", ToolGroup::Memtree),
     ("triple_add", ToolGroup::Triple),
@@ -119,7 +125,7 @@ const APPROVED_GROUP_COUNTS: [(ToolGroup, usize); 17] = [
     (ToolGroup::ItemWrite, 14),
     (ToolGroup::ItemRead, 11),
     (ToolGroup::Persona, 3),
-    (ToolGroup::Task, 5),
+    (ToolGroup::Task, 7),
     (ToolGroup::Memtree, 3),
     (ToolGroup::Triple, 3),
     (ToolGroup::Belief, 2),
@@ -131,7 +137,7 @@ const APPROVED_GROUP_COUNTS: [(ToolGroup, usize); 17] = [
     (ToolGroup::Config, 4),
     (ToolGroup::Ranking, 2),
     (ToolGroup::Sync, 6),
-    (ToolGroup::Compliance, 12),
+    (ToolGroup::Compliance, 16),
 ];
 
 fn table_rows() -> Vec<(ToolGroup, &'static [&'static str])> {
@@ -223,7 +229,7 @@ fn check_table(rows: &[(ToolGroup, &'static [&'static str])]) -> Result<(), Stri
 fn approved_fixture_covers_every_bound_tool() {
     let approved: BTreeSet<&str> = APPROVED_TOOL_GROUPS.iter().map(|(name, _)| *name).collect();
     let bound: BTreeSet<&str> = bound_tools().into_iter().collect();
-    assert_eq!(APPROVED_TOOL_GROUPS.len(), 86);
+    assert_eq!(APPROVED_TOOL_GROUPS.len(), 92);
     assert_eq!(approved, bound);
 }
 

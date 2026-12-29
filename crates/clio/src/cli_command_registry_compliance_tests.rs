@@ -155,6 +155,10 @@ fn the_compliance_leaves_register_once_in_capture_order() {
             "compliance peer-status",
             "compliance peer-retry",
             "compliance peer-disposition",
+            "compliance request-list",
+            "compliance erasure-list",
+            "compliance subject-list",
+            "compliance subject-banks",
         ],
         "the registered leaves"
     );
@@ -179,6 +183,10 @@ fn the_compliance_leaves_register_once_in_capture_order() {
             "peer-status",
             "peer-retry",
             "peer-disposition",
+            "request-list",
+            "erasure-list",
+            "subject-list",
+            "subject-banks",
         ],
         "the derived subcommand list"
     );
