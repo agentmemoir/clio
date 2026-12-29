@@ -133,6 +133,8 @@ fn missing_carrier_holds_task_cursor_but_not_other_kinds() {
         steps: vec!["step".into()],
         status: "open".into(),
         evidence_ref: None,
+        assistant: None,
+        source_memory_id: None,
         context: None,
         admission_score: 0.8,
         created_at: "2026-01-01T00:00:00Z".into(),

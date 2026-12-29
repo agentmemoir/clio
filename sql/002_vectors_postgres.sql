@@ -66,6 +66,11 @@ ALTER TABLE sync_dead_letter ADD COLUMN IF NOT EXISTS copy_owner text;
 -- for fresh databases; pre-existing Postgres databases converge here.
 ALTER TABLE triples ADD COLUMN IF NOT EXISTS peer_close text;
 
+-- The assistant and the source memory of a task version. 001_core.sql declares the columns for
+-- fresh databases; pre-existing Postgres databases converge here.
+ALTER TABLE task_records ADD COLUMN IF NOT EXISTS assistant text;
+ALTER TABLE task_records ADD COLUMN IF NOT EXISTS source_memory_id text;
+
 -- Persona-context erasure tombstone. 001_core.sql declares it
 -- for fresh databases; the IF NOT EXISTS form converges pre-existing ones.
 CREATE TABLE IF NOT EXISTS persona_erase_tombstones

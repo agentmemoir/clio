@@ -8,7 +8,7 @@
 //! Fixtures: `import_fixture.rs`; repro:
 //! `import_rekey_tests.rs`. Never compiled into production builds.
 
-use clio_store::{BankScopeStore, BatchWrite, LocalDevKms, subject_bank_slot};
+use clio_store::{BankScopeStore, BatchWrite, HistoryStore, LocalDevKms, subject_bank_slot};
 use clio_types::{Actor, Bank, ErrorCode, OpContext};
 
 use super::{Planner, opaque_record};
@@ -76,6 +76,38 @@ fn cross_bank_carriers_and_rows_stage_under_derived_ids() {
             row("failure", &failure.item_id),
         ]
     );
+}
+
+/// A restored task version keeps its assistant. Its source memory moves to the
+/// id the memory takes in this bank when the bundle carries it, and keeps its
+/// id when the bundle does not.
+#[test]
+fn a_restored_task_version_keeps_its_origin() {
+    let h = Harness::new();
+    let mut entities = h.full_entities();
+    let carried = entities.items[0].id.clone();
+    for (bank, source, restored) in [
+        ("bank-owns", carried.clone(), format!("{carried}#bank-owns")),
+        (
+            "bank-lacks",
+            "not-in-bundle".to_owned(),
+            "not-in-bundle".to_owned(),
+        ),
+    ] {
+        // Set through JSON, which is the form a bundle holds.
+        let mut record = serde_json::to_value(&entities.tasks[0]).expect("record");
+        record["assistant"] = "writer".into();
+        record["source_memory_id"] = source.into();
+        entities.tasks[0] = serde_json::from_value(record).expect("record");
+        let bundle = write_bundle(&entities, ExportContentMode::DsarPlaintext);
+        let ctx = OpContext::new(Bank::new(bank), Actor::Agent);
+        import(&h.args(&ctx, h.policy(), bundle.path(), false, false, None)).expect("import");
+
+        let task = h.store.get_task(bank, &entities.tasks[0].task_id);
+        let task = serde_json::to_value(task.expect("read")).expect("record");
+        assert_eq!(task["assistant"], "writer", "{task}");
+        assert_eq!(task["source_memory_id"], restored.as_str(), "{task}");
+    }
 }
 
 /// Two banks import the same bundle, and each gets a key slot of its own for the

@@ -89,12 +89,12 @@ where
     I: BufRead,
     O: std::io::Write,
 {
-    let mut opened = false;
+    let mut session = crate::handshake::Session::default();
     serve_frames(input, output, |frame| {
         if clio_types::json_value_bound(frame.as_bytes()) > crate::http::MAX_BODY_VALUES {
             return Some(over_value_bound());
         }
-        crate::handshake::admit(&mut opened, state, frame)
+        crate::handshake::admit(&mut session, state, frame)
     })
 }
 

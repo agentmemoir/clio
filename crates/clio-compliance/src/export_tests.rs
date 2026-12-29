@@ -37,9 +37,8 @@ use clio_store::{
     PersonaStore, SqliteStore, Store, SubjectEraseSpec,
 };
 use clio_types::{
-    Actor, Bank, BeliefObject, ConfidenceEntry, EpisodicType, EpistemicKind, FailureRecord,
-    ItemKind, MemoryItem, OpContext, PersonaPreference, PersonaStableEntry, SemanticCategory,
-    SourceType, TaskRecord, TripleRecord,
+    Actor, Bank, BeliefObject, ConfidenceEntry, EpisodicType, EpistemicKind, ItemKind, MemoryItem,
+    OpContext, PersonaPreference, PersonaStableEntry, SemanticCategory, SourceType, TripleRecord,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -47,6 +46,7 @@ use std::sync::Arc;
 
 pub(crate) const T: &str = "2026-06-01T00:00:00Z";
 pub(crate) use crate::export_dest_fixtures::{DestPath, dest_path};
+pub(crate) use crate::export_history_fixtures::{failure, task};
 use crate::test_unique::unique;
 
 pub(crate) fn store() -> SqliteStore {
@@ -141,63 +141,6 @@ pub(crate) fn pref(bank: &str) -> PersonaPreference {
         admission_score: 0.6,
         as_of: T.into(),
     }
-}
-
-pub(crate) fn task(bank: &str) -> (MemoryItem, TaskRecord) {
-    let carrier = item(
-        "task-1",
-        bank,
-        "sub-a",
-        None,
-        Some(EpisodicType::Task),
-        None,
-    );
-    let record = TaskRecord {
-        context: None,
-        id: "task-rec-1".into(),
-        bank_id: bank.into(),
-        item_id: "task-1".into(),
-        task_id: "build".into(),
-        subject_id: "sub-a".into(),
-        version: 1,
-        definition: "definition".into(),
-        steps: vec!["step one".into()],
-        status: "done".into(),
-        evidence_ref: None,
-        admission_score: 0.7,
-        created_at: T.into(),
-    };
-    (carrier, record)
-}
-
-pub(crate) fn failure(bank: &str) -> (MemoryItem, FailureRecord) {
-    let mut carrier = item(
-        "fail-1",
-        bank,
-        "sub-a",
-        None,
-        Some(EpisodicType::Failure),
-        None,
-    );
-    carrier.epistemic_kind = EpistemicKind::Belief;
-    carrier.source_type = Some(SourceType::AgentInferred);
-    let record = FailureRecord {
-        context: None,
-        id: "fail-rec-1".into(),
-        bank_id: bank.into(),
-        item_id: "fail-1".into(),
-        task_id: "build".into(),
-        subject_id: "sub-a".into(),
-        attempt_n: 1,
-        what_failed: "boom".into(),
-        lesson: "slow down".into(),
-        lesson_tokens: 2,
-        evidence_ref: None,
-        admission_score: 0.7,
-        epistemic_kind: EpistemicKind::Belief,
-        created_at: T.into(),
-    };
-    (carrier, record)
 }
 
 pub(crate) fn belief(bank: &str) -> BeliefObject {

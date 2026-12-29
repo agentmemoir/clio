@@ -253,6 +253,8 @@ fn task_and_failure_records_replicate_end_to_end() {
         steps: vec!["step-a".into()],
         status: "open".into(),
         evidence_ref: Some("turn".into()),
+        assistant: None,
+        source_memory_id: None,
         context: None,
         admission_score: 0.85,
         created_at: "2026-01-01T00:00:00Z".into(),

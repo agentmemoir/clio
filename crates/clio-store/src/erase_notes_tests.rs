@@ -238,7 +238,7 @@ const OTHER_TEXT_NAMES: &str = "actions as_of bank banks belief_id_or_propositio
     new_content new_value node_id object owner path peer_id plan_id predicate \
     product_path proof_ref proposition provider query query_anchor reason_code recipient \
     remote replacement_id request_id required_action scope seed_id session snapshot_ref \
-    source source_id source_text start state status steps subject subject_id sync_key \
+    source source_id source_memory_id source_text start state status steps subject subject_id sync_key \
     sync_mutation_id target target_id task_id task_id_or_query text time_end time_start \
     timestamp token token_file turn_text updated_at valid_from valid_until value \
     what_failed";

@@ -97,6 +97,8 @@ fn seed_task(fixture: &MapFixture, subject: &str, tag: &str, created_at: &str) -
         steps: vec!["write".into()],
         status: "in_progress".into(),
         evidence_ref: None,
+        assistant: None,
+        source_memory_id: None,
         admission_score: 0.5,
         created_at: created_at.to_owned(),
     };

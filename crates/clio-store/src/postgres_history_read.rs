@@ -29,7 +29,8 @@ use clio_types::{AmError, FailureRecord, MemoryItem, TaskRecord, TimeAxis, Tripl
 use postgres::Row;
 
 pub(crate) const TASK_COLS: &str = "t.id, t.bank_id, t.item_id, t.task_id, t.subject_id, t.version, t.status, \
-     t.definition_cipher, t.steps_cipher, t.evidence_ref, t.admission_score::float8, t.created_at";
+     t.definition_cipher, t.steps_cipher, t.evidence_ref, t.admission_score::float8, t.created_at, \
+     t.assistant, t.source_memory_id";
 pub(crate) const FAILURE_COLS: &str = "f.id, f.bank_id, f.item_id, f.task_id, f.subject_id, f.attempt_n, \
      f.what_failed_cipher, f.lesson_cipher, f.lesson_tokens, f.evidence_ref, f.admission_score::float8, \
      f.epistemic_kind, f.created_at";
@@ -119,10 +120,12 @@ impl PostgresStore {
             evidence_ref: t.get(9),
             admission_score: t.get(10),
             created_at: t.get(11),
+            assistant: t.get(12),
+            source_memory_id: t.get(13),
             context: open_context(
                 self.kms().as_ref(),
                 &t.get::<_, String>(2),
-                t.get::<_, Option<String>>(12).as_deref(),
+                t.get::<_, Option<String>>(14).as_deref(),
             )?,
         })
     }

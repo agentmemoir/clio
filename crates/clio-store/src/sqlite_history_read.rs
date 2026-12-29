@@ -41,6 +41,8 @@ type TaskRaw = (
     f64,
     String,
     Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
 type FailureRaw = (
@@ -61,7 +63,8 @@ type FailureRaw = (
 );
 
 pub(crate) const TASK_COLS: &str = "t.id, t.bank_id, t.item_id, t.task_id, t.subject_id, t.version, t.status, \
-     t.definition_cipher, t.steps_cipher, t.evidence_ref, t.admission_score, t.created_at";
+     t.definition_cipher, t.steps_cipher, t.evidence_ref, t.admission_score, t.created_at, \
+     t.assistant, t.source_memory_id";
 pub(crate) const FAILURE_COLS: &str = "f.id, f.bank_id, f.item_id, f.task_id, f.subject_id, f.attempt_n, \
      f.what_failed_cipher, f.lesson_cipher, f.lesson_tokens, f.evidence_ref, f.admission_score, \
      f.epistemic_kind, f.created_at";
@@ -86,6 +89,8 @@ fn map_task_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRaw> {
         r.get(10)?,
         r.get(11)?,
         r.get(12)?,
+        r.get(13)?,
+        r.get(14)?,
     ))
 }
 
@@ -123,7 +128,9 @@ impl SqliteStore {
             evidence_ref: t.9,
             admission_score: t.10,
             created_at: t.11,
-            context: open_context(self.kms().as_ref(), &t.2, t.12.as_deref())?,
+            assistant: t.12,
+            source_memory_id: t.13,
+            context: open_context(self.kms().as_ref(), &t.2, t.14.as_deref())?,
         })
     }
 

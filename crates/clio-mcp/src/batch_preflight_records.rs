@@ -128,6 +128,8 @@ fn task_preflight(
         });
     let context = opt_context(params, "context")?;
     let t_args = clio_history::TaskUpsertArgs {
+        assistant: state.assistant(),
+        source_memory_id: opt_str(params, "source_memory_id"),
         store: &*state.history,
         ctx,
         subject_id: task_id,

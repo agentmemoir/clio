@@ -292,7 +292,7 @@ pub(crate) fn dispatch(state: &McpState, transport: Transport, msg: &Value) -> O
             "Invalid params: this server has no pending input request to answer",
             None,
         ),
-        "tools/call" => delegate(id, state, msg),
+        "tools/call" => delegate(id, &state.with_request_client(msg), msg),
         // This arm is reached only by the stdio path, which has one synchronous
         // channel and cannot carry a stream; the HTTP POST path intercepts the
         // method before dispatch.

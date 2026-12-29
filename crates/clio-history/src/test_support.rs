@@ -128,6 +128,8 @@ pub(crate) fn task_args<'a>(
         steps,
         status,
         evidence_ref: Some("turn_1"),
+        assistant: None,
+        source_memory_id: None,
         policy: AdmissionPolicy::new(env),
         signal_source: &EMPTY_SIGNALS,
         admission_sink: &setup.admission,

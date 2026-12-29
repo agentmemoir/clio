@@ -115,6 +115,8 @@ fn task_payload(bank: &str, item_id: &str, task_id: &str, version: i64) -> Value
         steps: vec!["step".into()],
         status: "open".into(),
         evidence_ref: None,
+        assistant: None,
+        source_memory_id: None,
         context: None,
         admission_score: 0.5,
         created_at: "2026-01-01T00:00:00Z".into(),

@@ -79,6 +79,8 @@ fn task_draft(bank: &str, item_id: &str, task_id: &str, context: Option<&str>) -
         steps: vec!["run tests".into()],
         status: "in_progress".into(),
         evidence_ref: Some("turn_1".into()),
+        assistant: None,
+        source_memory_id: None,
         context: context.map(str::to_owned),
         admission_score: 0.7,
         created_at: "2026-06-01T00:00:00Z".into(),
@@ -231,10 +233,13 @@ fn pg_sync_history_feeds_map_committed_rows() {
     let s = open_pg();
     let bank = unique("bank");
     let item_id = unique("pg-task-item");
+    let mut draft = task_draft(&bank, &item_id, "task-sync", Some("task ctx"));
+    draft.assistant = Some("writer".into());
+    draft.source_memory_id = Some("source-memory".into());
     SyncStore::task_put(
         &s,
         &task_item(&bank, &item_id, Some("task ctx")),
-        &task_draft(&bank, &item_id, "task-sync", Some("task ctx")),
+        &draft,
         "sync-apply",
     )
     .expect("task put");
@@ -247,6 +252,8 @@ fn pg_sync_history_feeds_map_committed_rows() {
     assert_eq!(got.definition, "fix the flaky login test");
     assert_eq!(got.steps, vec!["run tests".to_string()]);
     assert_eq!(got.status, "in_progress");
+    assert_eq!(got.assistant.as_deref(), Some("writer"));
+    assert_eq!(got.source_memory_id.as_deref(), Some("source-memory"));
     assert!(got.context.is_none(), "the feed resolves no carrier text");
     let future_tasks = SyncStore::feed_tasks(&s, &bank, "9999-01-01T00:00:00Z", 200).expect("feed");
     assert!(future_tasks.is_empty(), "{future_tasks:?}");
