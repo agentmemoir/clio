@@ -24,7 +24,7 @@
 //! Never compiled into production builds.
 
 use super::*;
-use crate::db_url::postgres_url_or_default;
+use crate::db_url::postgres_url_from_env;
 use crate::pg_lock::lock_pg_test;
 
 /// A refusal the server owns, produced without touching shared state.
@@ -39,7 +39,7 @@ use crate::pg_lock::lock_pg_test;
 /// fails the suite.
 fn servers_own_refusal() -> Option<AmError> {
     let _guard = lock_pg_test();
-    let url = postgres_url_or_default(std::env::var("CLIO_DATABASE_URL"));
+    let url = postgres_url_from_env();
     let mut client = match crate::pg_tls::connect(&url) {
         Ok(client) => client,
         Err(error) => {
@@ -86,7 +86,7 @@ fn a_server_refusal_reaches_the_operator_with_the_servers_reason() {
 #[test]
 fn the_single_statement_sink_also_keeps_the_servers_reason() {
     let _guard = lock_pg_test();
-    let url = postgres_url_or_default(std::env::var("CLIO_DATABASE_URL"));
+    let url = postgres_url_from_env();
     let mut client = match crate::pg_tls::connect(&url) {
         Ok(client) => client,
         Err(error) => {
@@ -118,7 +118,7 @@ fn an_error_that_is_not_a_driver_error_keeps_its_own_text() {
 #[test]
 fn only_postgres_lock_conflicts_are_retryable() {
     let _guard = lock_pg_test();
-    let url = postgres_url_or_default(std::env::var("CLIO_DATABASE_URL"));
+    let url = postgres_url_from_env();
     let mut client = crate::pg_tls::connect(&url).expect("connect");
     for (state, code) in [
         ("40P01", ErrorCode::StorageBusy),

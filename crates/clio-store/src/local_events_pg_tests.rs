@@ -76,7 +76,7 @@ fn open_pg_at_with_skip(url: &str, skip: bool) -> Option<PostgresStore> {
 
 /// The shared Postgres store, or `None` after the fail-closed skip line.
 fn open_pg() -> Option<PostgresStore> {
-    let url = crate::db_url::postgres_url_or_default(std::env::var("CLIO_DATABASE_URL"));
+    let url = crate::db_url::postgres_url_from_env();
     open_pg_at(&url)
 }
 
