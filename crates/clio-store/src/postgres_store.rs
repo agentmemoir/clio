@@ -323,7 +323,7 @@ impl Store for PostgresStore {
             object,
             valid_until,
             tx_until,
-            false,
+            None,
         )
     }
 

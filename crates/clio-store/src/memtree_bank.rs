@@ -7,7 +7,7 @@
 //! count, and for storing a change of it as one transaction.
 //!
 //! A tree in memory is current while its bank records the count it last matched.
-//! A change stored here raises the count, as an erasure does, so the tree of
+//! A change stored here raises the count, as an erasure and a discard do, so the tree of
 //! another process learns that it has to read the bank again.
 //!
 //! ## Owns
@@ -15,6 +15,7 @@
 //! - The write that stores all the nodes of a change or none, comparing and raising
 //!   the count, for SQLite and Postgres
 //! - The stored form of the gists of such a set of nodes
+//! - Which items a search for missing leaves names (`memtree_unplaced`)
 //!
 //! ## Does not own
 //! - The row SQL (`sqlite_memtree`, `postgres_memtree`)
@@ -35,6 +36,9 @@ use crate::memtree_seal::{seal_gist, try_open_gist};
 use crate::migrate::IntoAmError;
 use crate::subject_slot::begin_subject_write;
 use clio_types::{AmError, ErrorCode};
+
+#[path = "memtree_unplaced.rs"]
+pub(crate) mod memtree_unplaced;
 
 /// The nodes in their stored form, each gist sealed.
 ///

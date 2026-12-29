@@ -136,9 +136,10 @@ pub struct BeliefObject {
     /// was written without context or the sealed value is unreadable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
-    /// Store-derived effective time of `context`: the store stamps it
-    /// at creation (`created_at`) and at each authorized correction, and never
-    /// accepts a value from a caller or wire payload. `None` when the belief
+    /// Effective time of `context`: the store stamps it at creation
+    /// (`created_at`) and at each authorized correction. Sync and a restore
+    /// state the time of the correction they carry, and `created_at` itself
+    /// marks a context that was never corrected. `None` when the belief
     /// carries no context (or on legacy rows written before the stamp existed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_as_of: Option<String>,

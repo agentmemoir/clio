@@ -137,13 +137,18 @@ impl MemTreeMaint {
     ///
     /// A pass that fails leaves the tree marked, and the next one reads it again
     /// and stores what differs from the rows, also while the count stays.
+    ///
+    /// Stored items without a leaf get one after these rows are stored, and are
+    /// stored apart, so a process that ends in between keeps the rows it came for.
     fn store_rows(
         &self,
         store: &dyn Store,
         bank_id: &str,
         node_ids: HashSet<String>,
     ) -> Result<(), AmError> {
-        let stored = self.try_store_rows(store, bank_id, node_ids);
+        let stored = self
+            .try_store_rows(store, bank_id, node_ids)
+            .and_then(|_| self.store_unplaced(store, bank_id));
         if stored.is_err() {
             let mut forest = self.forest.lock().expect("forest");
             if forest.tree(bank_id).is_some() {
@@ -153,18 +158,20 @@ impl MemTreeMaint {
         stored
     }
 
+    /// Returns whether the tree of the bank was read again on the way.
     fn try_store_rows(
         &self,
         store: &dyn Store,
         bank_id: &str,
         mut node_ids: HashSet<String>,
-    ) -> Result<(), AmError> {
+    ) -> Result<bool, AmError> {
         let now = now_stamp();
+        let mut read_again = false;
         for _ in 0..STORE_ATTEMPTS {
             let (records, seen, asked) = {
                 let forest = self.forest.lock().expect("forest");
                 let Some(tree) = forest.tree(bank_id) else {
-                    return Ok(());
+                    return Ok(read_again);
                 };
                 let records: Vec<MemTreeNodeRecord> = node_ids
                     .iter()
@@ -178,6 +185,7 @@ impl MemTreeMaint {
             let erasures = store.memtree_erasures(bank_id, &asked)?;
             if seen != Some(erasures.count) {
                 node_ids = self.reload(store, bank_id)?;
+                read_again = true;
                 continue;
             }
             self.detach_erased(bank_id, &erasures.erased_items);
@@ -192,12 +200,16 @@ impl MemTreeMaint {
                 continue;
             }
             if records.is_empty() {
-                return Ok(());
+                return Ok(read_again);
             }
             if store.commit_memtree_rows(bank_id, &records, erasures.count)? {
                 let mut forest = self.forest.lock().expect("forest");
-                forest.tree_mut(bank_id).seen_erasures = Some(erasures.count + 1);
-                return Ok(());
+                let tree = forest.tree_mut(bank_id);
+                tree.seen_erasures = Some(erasures.count + 1);
+                for item_id in records.iter().filter_map(|record| record.item_id.as_ref()) {
+                    tree.backfilled.remove(item_id);
+                }
+                return Ok(read_again);
             }
         }
         Err(AmError::new(
@@ -207,9 +219,12 @@ impl MemTreeMaint {
     }
 
     /// Read the tree of the bank again from its stored rows, and place again the
-    /// leaves not stored yet. Returns the ids of the nodes to store.
+    /// leaves not stored yet, apart from those the search for missing leaves
+    /// added: the search runs again for them. Returns the ids of the nodes to
+    /// store.
     fn reload(&self, store: &dyn Store, bank_id: &str) -> Result<HashSet<String>, AmError> {
         let (count, rows) = store.memtree_rows(bank_id)?;
+        self.detach_backfilled(bank_id);
         let asked: Vec<String> = {
             let forest = self.forest.lock().expect("forest");
             let placed = forest.tree(bank_id).map(|tree| tree.placement.keys());
@@ -236,6 +251,7 @@ impl MemTreeMaint {
             }
             let changed = tree.restore(stored)?;
             tree.seen_erasures = Some(count);
+            tree.unplaced_after = Some(String::new());
             (changed, tree.dirty_node_ids())
         };
         self.enqueue_dirty(bank_id, &dirty);
@@ -379,6 +395,9 @@ fn now_stamp() -> String {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
     clio_store::millis_to_rfc3339(millis)
 }
+
+#[path = "memtree_backfill.rs"]
+mod memtree_backfill;
 
 #[cfg(test)]
 #[path = "memtree_hook_tests.rs"]

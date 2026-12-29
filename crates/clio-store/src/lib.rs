@@ -287,7 +287,7 @@ pub use audit_model::{
 };
 pub use bank_slot::{bank_slot, subject_bank_slot};
 pub use batch_model::{BatchStore, BatchWrite, MAX_BATCH_OPS};
-pub use belief_store::BeliefStore;
+pub use belief_store::{BeliefStore, ContextMerge, context_corrected_at};
 pub use belief_subject::keyed_generated_subject;
 pub use bootstrap::{StoreBackend, StoreOpenOptions, open_store};
 pub use compliance_store::{
@@ -329,7 +329,7 @@ pub use memtree_erasures::{MemTreeErasureStore, MemTreeErasures};
 pub use memtree_model::{MemTreeNodeRecord, MemTreeQuery};
 pub use migrate::{
     SCHEMA_VERSION, canonical_optional_stamp, canonical_stamp, canonical_ts, canonical_write_stamp,
-    is_epoch_stamp, millis_to_rfc3339, now_iso8601, sqlite_vec_missing,
+    is_epoch_stamp, millis_to_rfc3339, moved_end, now_iso8601, sqlite_vec_missing,
 };
 pub use model::{
     AssocEdgeRecord, AssocKind, EMBEDDING_DIMS, EmbeddingDims, IndexCoverage, IndexJob,

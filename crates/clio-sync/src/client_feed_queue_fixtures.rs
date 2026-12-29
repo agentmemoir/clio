@@ -219,36 +219,41 @@ impl<S: Records> Device<S> {
 
     /// Write one edge of the fact `subject` that begins at `start` and ends at `end`.
     pub(crate) fn write_triple(&self, id: &str, subject: &str, start: &str, end: Option<&str>) {
-        let stamp = end.unwrap_or(start);
-        let item = carrier(&format!("{id}-carrier"), EpisodicType::Triple, stamp);
-        let triple = TripleRecord {
-            id: id.into(),
-            bank_id: BANK.into(),
-            item_id: item.id.clone(),
-            subject: subject.into(),
-            predicate: "uses".into(),
-            object: "tool".into(),
-            epistemic_kind: EpistemicKind::Fact,
-            source_type: None,
-            confidence: None,
-            valid_from: start.into(),
-            valid_until: None,
-            tx_from: start.into(),
-            tx_until: None,
-            snapshot_ref: None,
-            gist_ref: None,
-            context: None,
-            created_at: stamp.into(),
-            updated_at: None,
-        };
-        self.writer
-            .commit_triple_add(&item, &triple, false, "agent")
-            .expect("triple");
+        let (item, triple) = edge_of(id, subject, start, start, end.unwrap_or(start));
+        self.add_triple(&item, &triple, false);
         if let Some(end) = end {
             self.writer
                 .triple_end(BANK, subject, "uses", None, end, end)
                 .expect("triple close");
         }
+    }
+
+    /// Write one open edge of the fact `subject` that begins at `start` and is
+    /// recorded at `recorded`, replacing the edge that is open.
+    pub(crate) fn record_triple(&self, id: &str, subject: &str, start: &str, recorded: &str) {
+        let (item, triple) = edge_of(id, subject, start, recorded, recorded);
+        self.add_triple(&item, &triple, true);
+    }
+
+    /// Write one edge of the fact `subject` that begins at `start`, is stated to end at
+    /// `end` and is recorded at `recorded`.
+    pub(crate) fn state_triple(
+        &self,
+        id: &str,
+        subject: &str,
+        start: &str,
+        end: &str,
+        recorded: &str,
+    ) {
+        let (item, mut triple) = edge_of(id, subject, start, recorded, recorded);
+        triple.valid_until = Some(end.into());
+        self.add_triple(&item, &triple, false);
+    }
+
+    fn add_triple(&self, item: &MemoryItem, triple: &TripleRecord, supersede: bool) {
+        self.writer
+            .commit_triple_add(item, triple, supersede, "agent")
+            .expect("triple");
     }
 
     fn write_task(&self, id: &str, stamp: &str) {
@@ -278,6 +283,38 @@ impl<S: Records> Device<S> {
             .commit_failure_record(&item, &failure, "agent")
             .expect("failure");
     }
+}
+
+/// An open edge of the fact `subject` with its carrier item.
+fn edge_of(
+    id: &str,
+    subject: &str,
+    start: &str,
+    recorded: &str,
+    stamp: &str,
+) -> (MemoryItem, TripleRecord) {
+    let item = carrier(&format!("{id}-carrier"), EpisodicType::Triple, stamp);
+    let triple = TripleRecord {
+        id: id.into(),
+        bank_id: BANK.into(),
+        item_id: item.id.clone(),
+        subject: subject.into(),
+        predicate: "uses".into(),
+        object: "tool".into(),
+        epistemic_kind: EpistemicKind::Fact,
+        source_type: None,
+        confidence: None,
+        valid_from: start.into(),
+        valid_until: None,
+        tx_from: recorded.into(),
+        tx_until: None,
+        snapshot_ref: None,
+        gist_ref: None,
+        context: None,
+        created_at: stamp.into(),
+        updated_at: None,
+    };
+    (item, triple)
 }
 
 fn carrier(id: &str, episodic: EpisodicType, stamp: &str) -> MemoryItem {

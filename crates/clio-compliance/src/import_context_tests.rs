@@ -25,10 +25,11 @@ use std::sync::Arc;
 use crate::bundle::{BundleEnvelope, ExportContentMode, ExportEntities};
 use crate::export::{ExportArgs, ExportFilter, export};
 use crate::import::import;
-use crate::import_fixture::{Harness, unique, write_bundle};
-use clio_store::{LocalDevKms, SqliteStore, Store};
+use crate::import_fixture::{Harness, entry, unique, write_bundle};
+use clio_store::{BeliefStore, LocalDevKms, SqliteStore, Store};
 use clio_types::{
-    Actor, Bank, EpistemicKind, ErrorCode, ItemKind, MemoryItem, OpContext, SemanticCategory,
+    Actor, Bank, BeliefObject, EpistemicKind, ErrorCode, ItemKind, MemoryItem, OpContext,
+    SemanticCategory, proposition_key,
 };
 use serde_json::json;
 
@@ -137,6 +138,46 @@ fn exported_context_round_trips_into_a_fresh_bank() {
         .expect("read restored item")
         .expect("restored item exists");
     assert_eq!(restored.context.as_deref(), Some("team chat"));
+}
+
+/// A corrected context keeps its time, which is its order on every node it is
+/// sent to. A time that no correction can have falls back to the creation time.
+#[test]
+fn a_restored_belief_context_keeps_the_time_of_its_correction() {
+    let created_at = "2026-01-01T00:00:00Z";
+    for (sent, kept) in [
+        (Some("2026-06-01T00:00:00Z"), "2026-06-01T00:00:00Z"),
+        (Some("9998-01-01T00:00:00Z"), created_at),
+        (Some("2026-01-01T00:00:00.000Z"), "2026-01-01T00:00:00.000Z"),
+        (Some("zzzz"), created_at),
+        (None, created_at),
+    ] {
+        let h = Harness::new();
+        let belief = BeliefObject {
+            id: "bel-restored".into(),
+            bank_id: "exported-bank".into(),
+            subject_id: "sub-import-ctx".into(),
+            proposition: "User must use the deploy checklist task".into(),
+            context: Some("corrected".into()),
+            context_as_of: sent.map(str::to_owned),
+            confidence_history: vec![entry(created_at, 0.8, "turn-1")],
+            created_at: created_at.into(),
+            updated_at: created_at.into(),
+        };
+        let key = proposition_key(&belief.proposition);
+        let bundle = write_bundle(
+            &ExportEntities {
+                beliefs: vec![belief],
+                ..ExportEntities::default()
+            },
+            ExportContentMode::DsarPlaintext,
+        );
+        import(&h.args(&h.ctx(), h.policy(), bundle.path(), false, false, None)).expect("import");
+        let got = h.store.find_belief_by_proposition(&h.bank, &key);
+        let got = got.expect("read").expect("restored belief");
+        assert_eq!(got.context.as_deref(), Some("corrected"));
+        assert_eq!(got.context_as_of.as_deref(), Some(kept), "{sent:?}");
+    }
 }
 
 #[test]

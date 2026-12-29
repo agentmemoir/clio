@@ -21,7 +21,7 @@
 //! Keep this module focused on shared schema and driver primitives.
 
 use crate::distilled_freshness::stamp_millis;
-use clio_types::{AmError, ErrorCode, civil_from_days};
+use clio_types::{AmError, ErrorCode, TripleRecord, civil_from_days};
 
 /// Schema version this build expects (kept in lockstep with `SQL_CORE`).
 pub const SCHEMA_VERSION: &str = "1";
@@ -186,7 +186,7 @@ pub fn canonical_stamp(raw: &str) -> Option<String> {
 }
 
 /// The instant a stamp this build can place names, in UTC epoch millis.
-fn stamp_instant(raw: &str) -> Option<i64> {
+pub(crate) fn stamp_instant(raw: &str) -> Option<i64> {
     if is_epoch_stamp(raw) {
         return raw.parse::<i64>().ok();
     }
@@ -251,6 +251,14 @@ pub(crate) fn close_stamp(tx_from: &str, tx_until: &str) -> String {
         return tx_until.to_owned();
     }
     millis_to_rfc3339(from.saturating_add(1_000))
+}
+
+/// The stated end of a closed triple whose transaction end [`close_stamp`] moved off
+/// it, so that the close sent for the triple can carry both.
+#[must_use]
+pub fn moved_end(triple: &TripleRecord) -> Option<&str> {
+    let end = triple.valid_until.as_deref()?;
+    (triple.tx_until.is_some() && close_stamp(&triple.tx_from, end) != end).then_some(end)
 }
 
 /// Refuse a valid-time close that would end a row before it began.

@@ -343,6 +343,10 @@ pub(crate) fn belief_context_correction_detail(
 
 #[path = "belief_context_correct.rs"]
 mod belief_context_correct;
+#[path = "belief_context_order.rs"]
+pub(crate) mod belief_context_order;
+
+pub use belief_context_order::{ContextMerge, context_corrected_at};
 
 #[cfg(test)]
 #[path = "belief_store_belief_tests.rs"]

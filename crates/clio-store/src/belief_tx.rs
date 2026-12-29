@@ -10,7 +10,7 @@
 //!
 //! ## Owns
 //! - `create_belief_*_tx` / `append_confidence_*_tx` SQL for SQLite and Postgres
-//! - Sealed-context persistence, the store-derived `context_as_of` stamp, the
+//! - Sealed-context persistence, the `context_as_of` stamp, the
 //!   monotonic `updated_at` sync, and context-telemetry merge inside those txs
 //! - The shared `validate_belief_create` / `validate_append` validators the
 //!   per-backend impls and batch executors call before their transactions
@@ -27,6 +27,7 @@
 //!
 //! Keep this module focused on belief write transaction bodies.
 
+use crate::belief_store::belief_context_order::{context_corrected_at, context_stamp};
 use crate::belief_store::{
     belief_audit_detail, belief_context_stats, map_belief_insert, require_nonempty, unique_entry_id,
 };
@@ -67,6 +68,18 @@ pub(crate) fn validate_append(
     Ok(())
 }
 
+/// When the context of a new belief took effect, and the change stamp of its
+/// row. A restore or sync states the time of a correction, which moves the change
+/// stamp as the correction did; any other context has the creation time.
+fn create_stamps(belief: &BeliefObject) -> (String, String) {
+    let newest = newest_entry(belief).as_of.clone();
+    let stated = belief.context.as_ref().and(belief.context_as_of.as_deref());
+    let corrected = context_corrected_at(stated, &belief.created_at);
+    let effective = context_stamp(corrected, &belief.created_at);
+    let changed = corrected.map_or(newest.clone(), |_| newest.max(effective.clone()));
+    (effective, changed)
+}
+
 /// Create a belief row + initial trajectory + audit on SQLite.
 pub(crate) fn create_belief_sqlite_tx(
     tx: &rusqlite::Transaction<'_>,
@@ -85,12 +98,9 @@ pub(crate) fn create_belief_sqlite_tx(
         .iter()
         .map(|e| (unique_entry_id(&belief.id, &e.as_of), e.clone()))
         .collect();
-    let updated_at = newest_entry(belief).as_of.clone();
+    let (context_time, updated_at) = create_stamps(belief);
     let last_entry = newest_entry(belief);
-    // The store derives the context effective time: a belief created with a
-    // context carries it from `created_at`. A caller-supplied `context_as_of`
-    // is ignored — sync apply must not be able to forge the stamp.
-    let context_as_of = context_cipher.map(|_| belief.created_at.as_str());
+    let context_as_of = context_cipher.map(|_| context_time.as_str());
     let context_stats = belief_context_stats(belief.context.as_deref());
     let audit_detail = belief_audit_detail(
         "created",
@@ -251,12 +261,9 @@ pub(crate) fn create_belief_postgres_tx(
         .iter()
         .map(|e| (unique_entry_id(&belief.id, &e.as_of), e.clone()))
         .collect();
-    let updated_at = newest_entry(belief).as_of.clone();
+    let (context_time, updated_at) = create_stamps(belief);
     let last_entry = newest_entry(belief);
-    // The store derives the context effective time: a belief created with a
-    // context carries it from `created_at`. A caller-supplied `context_as_of`
-    // is ignored — sync apply must not be able to forge the stamp.
-    let context_as_of = context_cipher.map(|_| belief.created_at.as_str());
+    let context_as_of = context_cipher.map(|_| context_time.as_str());
     let context_stats = belief_context_stats(belief.context.as_deref());
     let audit_detail = belief_audit_detail(
         "created",

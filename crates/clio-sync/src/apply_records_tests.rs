@@ -318,12 +318,11 @@ fn belief_context_rule_omitted_preserves_and_differing_corrects() {
     let mut seed = belief("b-1", "s1", 1);
     seed.context = Some("kept".into());
     store.create_belief(&seed, "seed").expect("seed belief");
-    // Assertion updated to the corrected contract: a differing context is a
-    // replicated authorized correction (appends are gated locally, so the
-    // sender can only have reached it through `correct_belief_context`), and it
-    // applies through the audited correction path instead of dead-lettering.
+    // A differing context with a later time is a replicated authorized
+    // correction, and it applies through the audited correction path.
     let mut differing = seed;
     differing.context = Some("other".into());
+    differing.context_as_of = Some("2026-01-03T00:00:00Z".into());
     differing
         .confidence_history
         .push(ConfidenceEntry::new("2026-01-03", 0.9, "ev-3", SourceType::UserStated).unwrap());

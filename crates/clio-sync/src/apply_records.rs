@@ -25,7 +25,7 @@
 //!
 //! ## Does not own
 //! - Item / assoc / triple apply effects (see `apply`)
-//! - The confidence history merge decision (`apply_belief_merge`)
+//! - The confidence history and context merge decisions (`apply_belief_merge`)
 //! - Record persistence SQL (`clio-store` `SyncStore` record primitives)
 //! - Push-side packaging of the same records (see `client_feed`)
 //! - The `persona_erase_tombstones` writer (compliance erasure, `clio-store`)
@@ -38,10 +38,12 @@
 //! Keep this module focused on the domain-record apply effects.
 
 use crate::apply::{ApplyEngine, ApplyOutcome, dead_letter, lww_loser};
-use crate::apply_belief_merge::{Merge, merge_position};
+use crate::apply_belief_merge::{Merge, merge_position, received_correction};
 use crate::apply_belief_subject::admit_subject;
 use crate::apply_history::{journal_conflict, reject};
+use crate::clock::now_utc;
 use crate::protocol::{SyncContent, SyncMutation};
+use clio_store::{ContextMerge, SyncConflictRow};
 use clio_types::{
     AmError, BeliefObject, ErrorCode, PersonaPreference, PersonaStableEntry, proposition_key,
 };
@@ -231,15 +233,15 @@ fn persona_pref_apply(
 /// is never re-run.
 ///
 /// Context rule: an omitted (or null) `context` preserves the stored
-/// value; a present value that differs from the stored one is a replicated
-/// authorized correction and lands on the audited correction path (the sender
-/// can only have changed the context through `correct_belief_context`, since
-/// appends are gated locally too).
+/// value. Of two contexts the greater one stays, in an order that every node
+/// shares (`clio-store` belief context order), so a node ends with one context
+/// whatever the order of arrival. A text that loses without a later correction
+/// is recorded as a conflict.
 ///
 /// Merge-decides-first ordering: the trajectory merge is decided
-/// before any context correction. A diverged trajectory loses with its
+/// before any context merge. A diverged trajectory loses with its
 /// context UNCHANGED; only an applied outcome (`LocalAhead` or `Extends`)
-/// may carry the correction. `LocalAhead` returns `Applied` (journal
+/// may carry a context. `LocalAhead` returns `Applied` (journal
 /// self-heal), which also keeps a context-only correction journaled. Where
 /// neither history is a prefix of the other, only an unchanged context
 /// applies (`apply_belief_merge`).
@@ -291,6 +293,7 @@ pub(crate) fn belief_apply(
     if let Err(err) = belief.validate() {
         return dead_letter(engine, m, envelope_json, &err);
     }
+    let corrected = received_correction(&belief, &m.transaction_time);
     let stored = engine
         .sync
         .belief_by_proposition(&m.bank, &proposition_key(&belief.proposition))?;
@@ -306,63 +309,67 @@ pub(crate) fn belief_apply(
                 ),
             );
         }
+        belief.context_as_of = belief.context_as_of.filter(|_| corrected.is_some());
         engine.sync.belief_create(&belief, "sync-apply")?;
         return Ok(ApplyOutcome::Applied);
     };
     // Merge-decides-first: a diverged trajectory loses with its stored
     // context untouched; the correction applies only on an applying outcome.
-    match merge_position(&stored, &belief) {
-        Merge::LocalAhead => {
-            correct_context(engine, m, &stored, v)?;
-            Ok(ApplyOutcome::Applied)
-        }
-        Merge::Extends(missing) => {
-            correct_context(engine, m, &stored, v)?;
-            for entry in missing {
-                engine
-                    .sync
-                    .belief_append(&m.bank, &stored.id, entry, "sync-apply", None)?;
-            }
-            Ok(ApplyOutcome::Applied)
-        }
+    let missing = match merge_position(&stored, &belief) {
+        Merge::LocalAhead => Vec::new(),
+        Merge::Extends(missing) => missing,
         Merge::Diverged => {
             journal_conflict(engine, m, &stored.updated_at)?;
-            Ok(ApplyOutcome::ConflictLoser)
+            return Ok(ApplyOutcome::ConflictLoser);
+        }
+    };
+    if let Some(context) = belief.context.as_deref() {
+        let (sync, id) = (engine.sync, &stored.id);
+        let merge = sync.belief_merge_context(&m.bank, id, context, corrected, "sync-apply")?;
+        let held_since = stored.context_as_of.as_ref().unwrap_or(&stored.created_at);
+        match merge {
+            ContextMerge::Agreed => {}
+            ContextMerge::TieReplaced => journal_replaced(engine, m, held_since)?,
+            ContextMerge::HeldStays => {
+                journal_conflict(engine, m, held_since)?;
+                if missing.is_empty() {
+                    return Ok(ApplyOutcome::ConflictLoser);
+                }
+            }
         }
     }
+    for entry in missing {
+        engine
+            .sync
+            .belief_append(&m.bank, &stored.id, entry, "sync-apply", None)?;
+    }
+    Ok(ApplyOutcome::Applied)
 }
 
-/// The replicated authorized context correction on the audited path.
-/// Called only after the merge decided the incoming mutation applies; an
-/// omitted (or null) wire context, or one equal to the stored value, is a no-op.
-fn correct_context(
+/// Record that the context held since `stored_time` gave way to that of `m`
+/// although neither was corrected later.
+fn journal_replaced(
     engine: &ApplyEngine<'_>,
     m: &SyncMutation,
-    stored: &BeliefObject,
-    v: &serde_json::Value,
+    stored_time: &str,
 ) -> Result<(), AmError> {
-    if let Some(ctx) = raw_context(v)
-        && stored.context.as_deref() != Some(ctx)
-    {
-        engine.sync.belief_correct_context(
-            &m.bank,
-            &stored.id,
-            ctx,
-            "sync: replicated authorized belief context correction",
-            "sync-apply",
-        )?;
-    }
-    Ok(())
+    engine.sync.conflict_insert(&SyncConflictRow {
+        bank_id: m.bank.clone(),
+        entity_kind: m.entity_kind.clone(),
+        entity_id: m.entity_id.clone(),
+        winner_mutation_id: m.sync_mutation_id.clone(),
+        loser_mutation_id: format!("local:{}:{}", m.entity_id, m.sync_mutation_id),
+        winner_transaction_time: m.transaction_time.clone(),
+        loser_transaction_time: stored_time.to_owned(),
+        winner_device_id: m.device_id.clone(),
+        loser_device_id: engine.device_id.clone(),
+        created_at: now_utc(),
+    })
 }
 
 /// `true` when the payload entry carried a present `context` string.
 fn has_context_field(entry_v: &serde_json::Value) -> bool {
     matches!(entry_v.get("context"), Some(serde_json::Value::String(_)))
-}
-
-/// The raw payload's `context` string, `None` when absent or null.
-fn raw_context(v: &serde_json::Value) -> Option<&str> {
-    v.get("context").and_then(serde_json::Value::as_str)
 }
 
 /// Fail closed when a persona payload carries a foreign `bank_id` field.

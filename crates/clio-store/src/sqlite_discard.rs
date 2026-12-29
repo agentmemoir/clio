@@ -9,6 +9,7 @@
 //! ## Owns
 //! - `get_item_identity` / `discard_item` SQLite implementations (single audited
 //!   `UPDATE items SET discarded_at, discard_reason`)
+//! - The raise of the bank's MemTree count in the same transaction
 //!
 //! ## Does not own
 //! - Tool-level validation, confirmation gating, or in-memory event sinks (see `clio-write`)
@@ -21,6 +22,7 @@
 
 use crate::erase_notes::ERASED_NOTE;
 use crate::erased_item_note::item_is_erased_sqlite;
+use crate::memtree_erasures::{RAISE, count_key};
 use crate::migrate::IntoAmError;
 use crate::model::ItemIdentity;
 use crate::sqlite::SqliteStore;
@@ -158,6 +160,10 @@ impl SqliteStore {
                 actor,
             )?;
             crate::send_queue_sqlite::queue_if_passed(&tx, bank_id, "item", item_id, actor)?;
+            // A tree that looked for items before this discard cannot store a
+            // leaf against the count it read then.
+            tx.execute(RAISE, [count_key(bank_id)])
+                .am("discard memtree count")?;
             tx.commit().am("discard commit")?;
             Ok(ItemIdentity {
                 item_id: item_id.to_owned(),

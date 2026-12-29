@@ -311,6 +311,7 @@ impl clio_store::MemTreeErasureStore for FaultyStore {
     }
     forward_store! {
         memtree_rows(bank_id: &str) -> Result<(i64, Vec<MemTreeNodeRecord>), AmError>;
+        memtree_unplaced(bank_id: &str, after: &str, limit: usize) -> Result<Vec<String>, AmError>;
         commit_memtree_rows(bank_id: &str, nodes: &[MemTreeNodeRecord], seen: i64) -> Result<bool, AmError>;
     }
 }

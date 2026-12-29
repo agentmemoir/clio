@@ -158,6 +158,7 @@ fn belief_context_only_correction_applies_and_journals() {
     store.create_belief(&seed, "seed").expect("seed belief");
     let mut corrected = seed;
     corrected.context = Some("corrected".into());
+    corrected.context_as_of = Some("2026-01-02T00:00:00Z".into());
     let m = mut_for(
         "m-bcorr",
         "belief",

@@ -36,8 +36,8 @@ pub use crate::sync_store_rows::{
 use crate::{CopyOwnerStore, PairSlotStore, SendQueueStore};
 
 use clio_types::{
-    AmError, BeliefObject, ConfidenceEntry, FailureRecord, MemoryItem, PersonaPreference,
-    PersonaStableEntry, TaskRecord, TripleEndOutcome, TripleQuery,
+    AmError, BeliefObject, ConfidenceEntry, FailureRecord, MemoryItem, PeerClose,
+    PersonaPreference, PersonaStableEntry, TaskRecord, TripleEndOutcome,
 };
 
 /// Sync persistence contract: journal, cursors, conflicts, dead letters, feed.
@@ -372,8 +372,9 @@ pub trait SyncStore:
         actor: &str,
     ) -> Result<FailureRecord, AmError>;
 
-    /// Triple apply write: end the open edges of `fact` at `at`, except one of a later period.
-    fn triple_end_peer(&self, fact: &TripleQuery, at: &str) -> Result<TripleEndOutcome, AmError>;
+    /// Triple apply write: end the open edges of the closed fact, except one of a later
+    /// period, unless the close is already held ([`PeerClose::is_held_by`]).
+    fn triple_end_peer(&self, close: &PeerClose<'_>) -> Result<TripleEndOutcome, AmError>;
 
     /// Persona apply read: the current open stable row for `(bank, attr_key)`.
     fn persona_stable_current(
@@ -423,18 +424,18 @@ pub trait SyncStore:
         context: Option<&str>,
     ) -> Result<(), AmError>;
 
-    /// Belief apply: replace a stored belief's context through the authorized,
-    /// audited correction path. An append may never change a
-    /// stored context, so a replicated mutation carrying a differing context
-    /// lands here instead of being dropped.
-    fn belief_correct_context(
+    /// Belief apply: merge a received context, last corrected at the instant
+    /// `corrected`, or never, into a stored belief. The greater of the two stays
+    /// (`belief_context_order`), and a replacement takes the audited correction
+    /// path, because an append may never change a stored context.
+    fn belief_merge_context(
         &self,
         bank_id: &str,
         belief_id: &str,
-        new_context: &str,
-        reason: &str,
+        context: &str,
+        corrected: Option<i64>,
         actor: &str,
-    ) -> Result<(), AmError>;
+    ) -> Result<crate::ContextMerge, AmError>;
 }
 
 #[cfg(test)]

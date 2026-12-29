@@ -33,8 +33,8 @@ use crate::sync_store::{
 };
 use crate::{BeliefStore, PersonaStore};
 use clio_types::{
-    AmError, BeliefObject, ConfidenceEntry, FailureRecord, MemoryItem, PersonaPreference,
-    PersonaStableEntry, TaskRecord, TripleEndOutcome, TripleQuery,
+    AmError, BeliefObject, ConfidenceEntry, FailureRecord, MemoryItem, PeerClose,
+    PersonaPreference, PersonaStableEntry, TaskRecord, TripleEndOutcome,
 };
 
 #[path = "sqlite_sync_history.rs"]
@@ -321,22 +321,31 @@ impl SyncStore for SqliteStore {
         crate::HistoryStore::commit_failure_record(self, item, draft, actor)
     }
 
-    fn triple_end_peer(&self, fact: &TripleQuery, at: &str) -> Result<TripleEndOutcome, AmError> {
+    fn triple_end_peer(&self, close: &PeerClose<'_>) -> Result<TripleEndOutcome, AmError> {
+        let (fact, at) = (close.fact, close.at);
         let subject = fact.subject.as_deref().unwrap_or_default();
         let predicate = fact.predicate.as_deref().unwrap_or_default();
         let object = fact.object.as_deref();
-        self.triple_end_impl(&fact.bank_id, subject, predicate, object, at, at, true)
+        self.triple_end_impl(
+            &fact.bank_id,
+            subject,
+            predicate,
+            object,
+            at,
+            at,
+            Some(close),
+        )
     }
 
-    fn belief_correct_context(
+    fn belief_merge_context(
         &self,
         bank_id: &str,
         belief_id: &str,
-        new_context: &str,
-        reason: &str,
+        context: &str,
+        corrected: Option<i64>,
         actor: &str,
-    ) -> Result<(), AmError> {
-        self.correct_belief_context(bank_id, belief_id, new_context, reason, actor)
+    ) -> Result<crate::ContextMerge, AmError> {
+        self.merge_belief_context(bank_id, belief_id, context, corrected, actor)
     }
 }
 
