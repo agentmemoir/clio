@@ -139,13 +139,14 @@ scripts-check-git-hygiene:
 scripts-check-prompt-surface:
 	python3 scripts/prompt_surface_diff.py --self-test
 
-# Whether the release workflow publishes only a commit master and CI accepted. A tag can name any commit, so the gate job must check that master holds the commit and that the CI and scoped coverage push runs on it succeeded, every other job must need the gate, and the job that reads the signing key must run in an environment. It also checks that `server.json` names the workspace version and that version's MCPB bundle, and builds a bundle from fake archives to check that its manifest, its hash and its launcher agree. Reads the workflow, `server.json`, and `Cargo.toml`; runs no build.
+# Whether the release workflow publishes only a commit master and CI accepted. A tag can name any commit, so the gate job must check that master holds the commit and that the CI and scoped coverage push runs on it succeeded, every other job must need the gate, and the job that reads the signing key must run in an environment. It also checks that `server.json` names the workspace version and that version's MCPB bundle, and builds a bundle from fake archives to check that its manifest, its hash and its launcher agree. It also runs the guard steps of the workflow that publishes to the MCP Registry, with stand-ins for `gh` and `curl`. Reads the workflows, `server.json`, and `Cargo.toml`; runs no build.
 scripts-check-release-gate:
 	python3 scripts/release_gate_check.py --self-test
 	python3 scripts/release_gate_check.py
 	python3 scripts/server_version_check.py
 	python3 scripts/test_mcpb_bundle.py
 	python3 scripts/test_release_macos.py
+	python3 scripts/test_publish_mcp.py
 
 # The malicious-diff scan reads its input through this filter, so the filter and the one installer line it drops have a test of their own.
 scripts-check-diff-sentry-filter:
