@@ -43,7 +43,7 @@ The job exits 1 when it changed a real config file or the real Clio store (see I
 
 | Harness | Live run | Credential |
 |---|---|---|
-| `claude` | `claude -p --model haiku`, not run, see Limits | `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` set in the shell |
+| `claude` | none, see Limits | none |
 | `codex` | `codex exec` against the OpenCode Go Responses API | Go key file |
 | `copilot` | `copilot -p` against the OpenCode Go Chat Completions API | Go key file |
 | `hermes` | `hermes chat` with its `opencode-go` provider | Go key file |
@@ -69,7 +69,7 @@ For Copilot CLI the runner writes `providers.json` under the throwaway `~/.copil
 
 ## Limits
 
-- The Claude Code run path sends `claude -p --model haiku` with built-in tools off and only Clio tools allowed. It has not run live. Decision (2026-12-29): no headless Claude run, so keep `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` unset and it is marked `not run`.
+- Claude Code has no run path. Decision (2026-12-29): no headless Claude run. Its cells are marked `not run`, whatever keys are set, and the runner never starts `claude`, not even for `clio install`.
 - `agy` keeps the Clio tool descriptions in files under `~/.gemini/antigravity-cli/mcp/`. Its session may read `mcp/clio` of the throwaway home, and `agy` also reads the rest of that `mcp` folder without a rule. A read outside the folders `agy` allows ends a headless session with an empty answer. Checked with `agy` 1.6.4 against a local stub of the Gemini API, with no model call.
 - Codex 0.167.0, `agy` 1.6.4 and Copilot CLI 1.0.129 ran live with a key on 2026-12-29, see `docs/harness-live-acceptance.md`. The Hermes path of the runner has not run. Its tool names follow Hermes 1.1.2 output.
 - Go does not list Copilot CLI or Antigravity among the clients it has validated.

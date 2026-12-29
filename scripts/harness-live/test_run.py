@@ -83,7 +83,9 @@ class DryRun(ThrowawayHome):
         proc = subprocess.run([sys.executable, str(HERE / "run.py"), "--dry-run"], capture_output=True,
                               text=True, timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        for line in ("codex: codex exec, Responses API at https://opencode.ai/inference/go/openai/v1",
+        self.assertNotIn("claude -p", proc.stdout)
+        for line in ("claude: not run: no headless Claude run",
+                     "codex: codex exec, Responses API at https://opencode.ai/inference/go/openai/v1",
                      "copilot: copilot -p, Chat Completions API at https://opencode.ai/inference/go/openai/v1",
                      "hermes: hermes chat, provider opencode-go",
                      "antigravity: agy -p, Gemini API at https://opencode.ai/inference/go/google"):
@@ -273,6 +275,15 @@ class Job(ThrowawayHome):
         # The throwaway count never grows, so a store call of these sessions left no memory there.
         self.job(real_counts=(5, 6), code=0)
         self.job(real_counts=(5, 6), code=1, events=[stored, *OUTPUT["codex"]])
+
+    def test_no_claude_session_starts_whatever_keys_are_set(self) -> None:
+        self.write_key_file()
+        for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"):
+            os.environ[name] = "not-a-real-token"
+        calls, _runs, summary, _printed = self.job()
+        # No session, and no `clio install` for it either, which starts the claude CLI itself.
+        self.assertNotIn("claude", [part for argv, _env in calls for part in argv])
+        self.assertIn("| claude | recall | 0 | - | - | - | not run: no headless Claude run |", summary)
 
     def test_without_the_key_file_no_session_starts(self) -> None:
         calls, runs, summary, _printed = self.job()

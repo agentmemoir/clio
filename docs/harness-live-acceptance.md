@@ -171,7 +171,7 @@ Not tested: Claude Code, OpenCode (no `--ocl`), the desktop apps, and a Hermes s
 
 ## Status 2026-12-29 (issues #960, #898)
 
-- Claude Code: not run. Decision (2026-12-29): no headless Claude run. The Claude Code path of the runner starts `claude -p`, so no live result comes from the runner.
+- Claude Code: not run. Decision (2026-12-29): no headless Claude run. The runner has no Claude Code run path: it marks the cells not run and never starts `claude`.
 - Hermes Agent: Decision (2026-12-29): the 8 of 8 result of the separate driver above is accepted as the Hermes result. The Hermes path of the runner has not run.
 - Antigravity: the runner now lets `agy` read the Clio tool descriptions. `agy` 1.6.4 ran with the new rule against a local stub of the Gemini API, with no model call. It read the files under `mcp/clio` of the throwaway home. It also read another file under that `mcp` folder, which `agy` allows without a rule; in a runner home the folder holds the Clio server only. It refused a file outside the throwaway home, a link from `mcp/clio` to such a file, the installed skills and instruction file, and `/etc/hosts`. No live model run used the new rule, so the `store` call counts above come from the old rule.
 - A read without a rule ends a headless `agy` session with an empty answer. A read that a deny rule or `agy` itself refuses returns an error, and the session goes on.
