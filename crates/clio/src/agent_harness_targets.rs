@@ -172,13 +172,14 @@ impl DirectWriteEnv {
         }
     }
 
-    /// Refuse a delegate config root that is set to a relative path. `HERMES_HOME` counts for Hermes only, which is the one harness that reads it.
+    /// Refuse a delegate config root that is not an absolute path. `HERMES_HOME` counts for Hermes only, which is the one harness that reads it.
     ///
     /// # Errors
     /// The message names the variable.
     pub(crate) fn refuse_relative_overrides(&self, harness: &str) -> Result<(), String> {
         let hermes_home = self.hermes_home.as_ref().filter(|_| harness == "hermes");
         for (name, dir) in [
+            ("HOME", Some(&self.home)),
             ("CLAUDE_CONFIG_DIR", self.claude_config_dir.as_ref()),
             ("CODEX_HOME", self.codex_home.as_ref()),
             ("HERMES_HOME", hermes_home),
