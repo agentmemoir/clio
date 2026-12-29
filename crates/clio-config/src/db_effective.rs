@@ -85,6 +85,7 @@
 //! path, and the store's own open then refuses it instead of quietly using a
 //! local file.
 
+use crate::address_display::{names_a_password, shown_database_address};
 use crate::db_path::{ResolvedDatabase, default_sqlite_path, infer_backend, sqlite_file_path};
 use serde_json::Value;
 
@@ -146,12 +147,14 @@ where
             .then(|| text_at(effective, BACKEND_POINTER))
             .flatten(),
     )?;
-    // A sqlite backend would open a server address as a relative SQLite path
-    // whose directory names hold the password. The address is not echoed.
-    if backend == "sqlite" && infer_backend(&url) == "postgres" {
+    // A sqlite backend would open a server address, or a connection string, as
+    // a relative SQLite path whose names hold the password. The address is not
+    // echoed.
+    if backend == "sqlite" && (infer_backend(&url) == "postgres" || names_a_password(&url)) {
         return Err(
             "the backend `sqlite` does not match a postgres:// or postgresql:// database \
-             address: pass `--backend postgres`, or a path to a SQLite file"
+             address, or a connection string with a password: pass `--backend postgres`, or a \
+             path to a SQLite file"
                 .to_owned(),
         );
     }
@@ -220,10 +223,10 @@ fn check_address(url: &str) -> Result<(), String> {
     if infer_backend(url) == "postgres" || sqlite_file {
         return Ok(());
     }
-    // Only a `scheme://` address can be redacted by the shared redactor; any
-    // other shape is shown by its scheme alone, so no password is echoed.
+    // Only a `scheme://` address has a shown form; any other shape is shown by
+    // its scheme alone, so no password is echoed.
     let shown = if url.contains("://") {
-        clio_types::net::redact_url_credentials(url)
+        shown_database_address(url)
     } else {
         format!("{scheme}:***")
     };

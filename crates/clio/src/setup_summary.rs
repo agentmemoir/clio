@@ -90,14 +90,17 @@ pub(crate) fn applied(
 fn database_line(plan: &DatabasePlan) -> String {
     let locality = crate::connection_text::database_encryption_locality(&plan.address);
     match plan.choice {
-        DatabaseChoice::Sqlite => format!("SQLite file at {}, {locality}", plan.address),
+        DatabaseChoice::Sqlite => format!(
+            "SQLite file at {}, {locality}",
+            clio_config::address_display::shown_database_address(&plan.address)
+        ),
         DatabaseChoice::Managed | DatabaseChoice::Existing => {
             // The address carries the password, so only the host and port are
             // printed. The parser is the store's own, so the two numbers are the
             // ones the driver will dial.
             let shown = match clio_store::parse_connection(&plan.address) {
                 Ok(parsed) => format!("{}:{}", parsed.primary_host(), parsed.primary_port()),
-                Err(_) => clio_ops::redact_credentials(&plan.address),
+                Err(_) => clio_config::address_display::shown_database_address(&plan.address),
             };
             format!("Postgres at {shown}, {locality}")
         }

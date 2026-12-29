@@ -42,10 +42,7 @@ fn row<'a>(rows: &'a [Change], name: &str) -> &'a Change {
 #[test]
 fn a_refused_database_address_is_shown_without_its_password() {
     let refused = rows("postgres://user:pw@host:notaport/db");
-    assert_eq!(
-        row(&refused, "Database address").value,
-        "postgres://***@host:notaport/db"
-    );
+    assert_eq!(row(&refused, "Database address").value, "***");
 
     let file = rows("/var/lib/clio/memories.db");
     assert_eq!(

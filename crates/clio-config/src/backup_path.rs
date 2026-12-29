@@ -27,6 +27,7 @@
 //!
 //! Keep this module focused on pure backup-directory and slug resolution.
 
+use crate::address_display::{HIDDEN, shown_database_address};
 use crate::db_path::{default_sqlite_path, env_value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -183,38 +184,20 @@ fn split_scheme(url: &str) -> (&str, &str) {
 
 /// The Postgres slug source: the database name from the URL path.
 ///
-/// Accepted shapes, after the query and fragment are stripped and the
-/// `scheme://` prefix is removed: an authority on its own (no path) yields an
-/// empty name; an authority followed by a path yields the last segment of that
-/// path. Both read the path only, so a user name, password, host or port in the
-/// authority never reaches the slug — an empty name falls back to the short
-/// hash.
-///
-/// A raw `/` inside the userinfo (`postgres://user:pa/ss@host/db`) is not
-/// valid URL syntax and makes the authority boundary ambiguous: a `@`-split
-/// reads a leaked password as the host, and a first-`/`-split mistakes the
-/// userinfo slash for the path. Neither can be ruled out, so the name is
-/// treated as unknown — it is dropped, never guessed — and the hash fallback
-/// carries the slug. A percent-encoded password (`pa%2Fss`) has no slash at
-/// all and yields the path name as usual.
+/// An address that [`shown_database_address`] hides whole may hold a password
+/// where the path seems to be, so it gives no name and the hash fallback
+/// carries the slug. Otherwise the query and fragment are stripped, then the
+/// `scheme://` prefix: an authority on its own (no path) yields an empty name,
+/// and an authority followed by a path yields the last segment of that path.
 fn postgres_database_name(database_url: &str) -> String {
-    let without_query = database_url.split(['?', '#']).next().unwrap_or("");
-    let (_, after_scheme) = split_scheme(without_query);
-    // The authority runs to the first `/` after the scheme, so the name is
-    // whatever follows it. A `/` in the userinfo hides that boundary: nothing
-    // is guessed, and the empty name falls back to the hash.
-    let Some((authority, path)) = after_scheme.split_once('/') else {
-        return String::new();
-    };
-    if after_scheme
-        .rsplit_once('@')
-        .is_some_and(|(userinfo, _)| userinfo.contains('/'))
-        || authority
-            .rsplit_once('@')
-            .is_some_and(|(userinfo, _)| userinfo.contains(['/', '?', '#']))
-    {
+    if shown_database_address(database_url) == HIDDEN {
         return String::new();
     }
+    let without_query = database_url.split(['?', '#']).next().unwrap_or("");
+    let (_, after_scheme) = split_scheme(without_query);
+    let Some((_, path)) = after_scheme.split_once('/') else {
+        return String::new();
+    };
     path.rsplit('/').next().unwrap_or("").to_owned()
 }
 

@@ -395,7 +395,7 @@ where
     let target = match crate::db_target::resolve_target(get, None, None) {
         Ok(resolved) => format!(
             "  default:    {}  (backend: {})",
-            clio_ops::redact_credentials(&resolved.url),
+            clio_config::address_display::shown_database_address(&resolved.url),
             resolved.backend
         ),
         Err(reason) => format!("  default:    cannot be resolved: {reason}"),

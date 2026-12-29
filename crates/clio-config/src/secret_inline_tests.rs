@@ -23,6 +23,17 @@ fn a_url_password_in_prose_is_scrubbed() {
 }
 
 #[test]
+fn the_words_after_an_address_in_prose_are_kept() {
+    let out = scrubbed(&format!(
+        "see https://example.com/r?password={PW} then call Bob"
+    ));
+    assert_eq!(
+        out,
+        "see https://example.com/r?password=[REDACTED] then call Bob"
+    );
+}
+
+#[test]
 fn a_json_quoted_key_is_scrubbed() {
     let out = scrubbed(&format!("config was {{\"password\": \"{PW}\"}}"));
     assert_eq!(out, "config was {\"password\": \"[REDACTED]\"}");
