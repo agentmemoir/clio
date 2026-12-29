@@ -59,7 +59,8 @@ impl DelegateEnv {
     /// The real machine: the binary comes from `PATH`, and each config file
     /// from the variable its vendor reads, or from the user's home directory.
     pub(crate) fn production() -> DelegateEnv {
-        let home = absolute_env_value(std::env::var_os("HOME")).unwrap_or_default();
+        let home =
+            absolute_env_value(crate::agent_harness_targets::home_value()).unwrap_or_default();
         let codex_home = std::env::var_os("CODEX_HOME")
             .filter(|value| !value.is_empty())
             .map_or_else(|| home.join(".codex"), PathBuf::from);
@@ -73,7 +74,11 @@ impl DelegateEnv {
                 .map(PathBuf::from)
                 .filter(|dir| dir.is_absolute()),
             clio_config_dir: clio_config::config::default_config_dir(&|key| {
-                std::env::var(key).ok()
+                if key == "HOME" {
+                    home.to_str().map(str::to_owned)
+                } else {
+                    std::env::var(key).ok()
+                }
             })
             .unwrap_or_default(),
             hermes_home: hermes_home(std::env::var_os("HERMES_HOME"), &home),

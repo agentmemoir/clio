@@ -71,6 +71,8 @@ pub(crate) struct DirectWriteEnv {
     claude_config_dir: Option<PathBuf>,
     /// The Codex home: `CODEX_HOME` when set.
     codex_home: Option<PathBuf>,
+    /// The Hermes home: `HERMES_HOME` when set.
+    hermes_home: Option<PathBuf>,
 }
 
 impl DirectWriteEnv {
@@ -85,10 +87,7 @@ impl DirectWriteEnv {
             } else {
                 OsLayout::Linux
             },
-            home: absolute_env_value(
-                std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")),
-            )
-            .unwrap_or_default(),
+            home: absolute_env_value(home_value()).unwrap_or_default(),
             xdg_config_home: absolute_env_value(std::env::var_os("XDG_CONFIG_HOME")),
             appdata: absolute_env_value(std::env::var_os("APPDATA")),
             copilot_home: std::env::var_os("COPILOT_HOME")
@@ -98,6 +97,9 @@ impl DirectWriteEnv {
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),
             codex_home: std::env::var_os("CODEX_HOME")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
+            hermes_home: std::env::var_os("HERMES_HOME")
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),
         }
@@ -121,6 +123,7 @@ impl DirectWriteEnv {
             copilot_home,
             claude_config_dir: None,
             codex_home: None,
+            hermes_home: None,
         }
     }
 
@@ -169,16 +172,19 @@ impl DirectWriteEnv {
         }
     }
 
-    /// Refuse a delegate config root that is set to a relative path.
+    /// Refuse a delegate config root that is not an absolute path. `HERMES_HOME` counts for Hermes only, which is the one harness that reads it.
     ///
     /// # Errors
     /// The message names the variable.
-    pub(crate) fn refuse_relative_overrides(&self) -> Result<(), String> {
+    pub(crate) fn refuse_relative_overrides(&self, harness: &str) -> Result<(), String> {
+        let hermes_home = self.hermes_home.as_ref().filter(|_| harness == "hermes");
         for (name, dir) in [
-            ("CLAUDE_CONFIG_DIR", &self.claude_config_dir),
-            ("CODEX_HOME", &self.codex_home),
+            ("HOME", Some(&self.home)),
+            ("CLAUDE_CONFIG_DIR", self.claude_config_dir.as_ref()),
+            ("CODEX_HOME", self.codex_home.as_ref()),
+            ("HERMES_HOME", hermes_home),
         ] {
-            if dir.as_ref().is_some_and(|d| !d.is_absolute()) {
+            if dir.is_some_and(|d| !d.is_absolute()) {
                 return Err(format!(
                     "{name} is not an absolute path, so Clio will not write a config file under the working directory"
                 ));
@@ -210,6 +216,11 @@ impl DirectWriteEnv {
     pub(crate) fn gemini_root(&self) -> Option<PathBuf> {
         self.under_home(".gemini")
     }
+}
+
+/// The variable that names the home directory in both harness environments: `HOME`, or `USERPROFILE` when `HOME` is unset, as on a default Windows session.
+pub(crate) fn home_value() -> Option<std::ffi::OsString> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
 }
 
 /// The skill root a record names, joined to the home directory, or the Claude

@@ -115,6 +115,7 @@ fn run(verb: Verb, args: &[String]) -> ExitCode {
                     crate::skill_install::install_portable_and_report(skill_env, force)
                 }
                 (Verb::Uninstall, Some(record)) if is_claude(record) => {
+                    preflight(record, skill_env)?;
                     remove_skill_only(Some(record), skill_env)
                 }
                 (Verb::Uninstall, _) => Ok(()),
@@ -260,16 +261,28 @@ fn install_skill_step(
     env: &DirectWriteEnv,
     force: bool,
 ) -> Result<(), String> {
-    // The registration step refuses these roots too, but only after this step.
-    if record.mechanism == Mechanism::Delegate {
-        env.refuse_relative_overrides()?;
-    }
+    preflight(record, env)?;
     if !is_claude(record) {
         return crate::skill_install::install_and_report(record, env, force);
     }
     claude_pointer::check(env)?;
     crate::skill_install::install_and_report(record, env, force)?;
     claude_pointer::install(env)
+}
+
+/// Refuse, before any file changes, what the registration step would refuse for this environment.
+fn preflight(record: &HarnessRecord, env: &DirectWriteEnv) -> Result<(), String> {
+    match record.mechanism {
+        Mechanism::Delegate => env.refuse_relative_overrides(record.name),
+        Mechanism::DirectWrite => match record.direct_write_config(env) {
+            Some(_) => Ok(()),
+            None => Err(unresolved_config(record)),
+        },
+    }
+}
+
+fn unresolved_config(record: &HarnessRecord) -> String {
+    format!("cannot resolve the config file for `{}`", record.name)
 }
 
 /// The skill-only removal: the skill packages the record names, and for Claude the session-start pointer after them. Claude's settings file is checked first, so a settings file that cannot be merged removes nothing.
@@ -299,10 +312,7 @@ fn run_direct_write(
         Verb::Uninstall => agent_harness_targets::direct_write_configs(record.name, &env),
     };
     if configs.is_empty() {
-        return fail(
-            verb,
-            &format!("cannot resolve the config file for `{}`", record.name),
-        );
+        return fail(verb, &unresolved_config(record));
     }
     let argv: Vec<OsString> = match verb {
         Verb::Install => match exe() {
