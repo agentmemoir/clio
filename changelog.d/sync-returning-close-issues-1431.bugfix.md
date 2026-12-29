@@ -1,1 +1,1 @@
-`clio sync pull` no longer ends a triple that was stated again after its close. The node's own close, also one sent at the triple's stated end, and another node's copy of a close now leave the new statement open.
+`clio sync pull` no longer ends a triple stated again after its close when the close that comes back is the node's own, also one sent at the triple's stated end, or another node's copy of a close this node still holds. Another node's copy of a close sent at a stated end can still end the new statement once this node has replaced that end.
