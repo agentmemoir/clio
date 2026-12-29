@@ -147,7 +147,8 @@ pub struct ItemAuditTrail {
     /// Item id the caller queried.
     pub item_id: String,
     /// Full lineage (backward via `corrects_item_id`, forward via
-    /// `superseded_by_id`), ordered by transaction-time start.
+    /// `superseded_by_id`), in chain order: a version precedes the one that
+    /// corrects or replaces it, as in the `item:ID` history.
     pub lineage_ids: Vec<String>,
     /// One revision row per lineage id (empty for belief targets).
     pub revisions: Vec<ItemRevision>,
