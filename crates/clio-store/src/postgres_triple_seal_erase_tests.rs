@@ -24,7 +24,7 @@
 //! here. Changes to SQLite-only behaviour should not require changes here.
 
 use crate::compliance_store::{ComplianceStore, SubjectEraseSpec};
-use crate::db_url::postgres_url_or_default;
+use crate::db_url::postgres_url_from_env;
 use crate::dek::{DekProvider, LocalDevKms};
 use crate::migrate::IntoAmError;
 use crate::pg_lock::lock_pg_test;
@@ -65,7 +65,7 @@ pub(crate) fn unique_ids() -> Ids {
 }
 
 pub(crate) fn url() -> String {
-    postgres_url_or_default(std::env::var("CLIO_DATABASE_URL"))
+    postgres_url_from_env()
 }
 
 pub(crate) fn open_pg() -> Option<PostgresStore> {

@@ -13,7 +13,8 @@
 //! - `parse_u64`, `parse_u64_in_range`, `parse_f64`, and `validate_choice` flag
 //!   validation
 //! - `page_limit`, the shared `--limit` page-size contract, with its named
-//!   default and maximum constants
+//!   default and maximum constants, and `page_bounds`, which applies it to the
+//!   flags of one page
 //! - `require_flags`, the all-at-once check for a command's required flags
 //! - The indefinite article used in a positional's usage hint
 //!
@@ -250,6 +251,25 @@ pub(crate) fn parse_u64_in_range(
         format!("--{flag} must be between {min} and {max}, got `{raw}`"),
         format!("try `--{flag} {min}`"),
     ))
+}
+
+/// Add the typed `--limit` and `--offset` of one page to `args`. An omitted flag
+/// keeps the tool's default; `--limit` follows [`page_limit`].
+///
+/// # Errors
+/// A usage error when a bound is not a number, or the limit is `0`.
+pub(crate) fn page_bounds(
+    parsed: &ParsedArgs,
+    args: &mut Map<String, Value>,
+) -> Result<(), CliError> {
+    if let Some(limit) = parsed.value("limit") {
+        let served = page_limit("limit", Some(parse_u64("limit", limit)?))?;
+        args.insert("limit".into(), Value::from(served));
+    }
+    if let Some(offset) = parsed.value("offset") {
+        args.insert("offset".into(), Value::from(parse_u64("offset", offset)?));
+    }
+    Ok(())
 }
 
 /// The page size a page-capable read command serves when `--limit` is omitted.

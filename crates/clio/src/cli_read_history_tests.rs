@@ -24,7 +24,7 @@ use super::{
 use crate::cli_args::ParsedArgs;
 use crate::cli_read_group::ReadGroup;
 use crate::cli_read_test_support::{
-    json_of, run_state, seed_failure, seed_item, seed_task, seed_triple, state,
+    TS, call, json_of, run_state, seed_failure, seed_item, seed_task, seed_triple, state,
 };
 use clio_mcp::runtime::McpState;
 use serde_json::json;
@@ -255,6 +255,22 @@ fn temporal_history_of_one_item() {
 
     let (_, out, _) = run_state("history temporal", args, &s, true);
     assert!(out.contains("target_kind: item\nentries: 1"), "{out}");
+}
+
+#[test]
+fn temporal_history_of_a_preference_counts_its_points() {
+    let s = history_state();
+    let observed = call(
+        &s,
+        "persona_observe_preference",
+        json!({"bank": "bank-a", "key": "brevity", "observed_value": 0.7, "timestamp": TS}),
+    );
+    assert_eq!(observed["outcome"], json!("observed"), "{observed}");
+
+    let args = &["preference:brevity", "--bank", "bank-a"];
+    let (code, out, _) = run_state("history temporal", args, &s, true);
+    assert_eq!(code, ExitCode::from(0), "{out}");
+    assert!(out.contains("target_kind: preference\nentries: 1"), "{out}");
 }
 
 #[test]

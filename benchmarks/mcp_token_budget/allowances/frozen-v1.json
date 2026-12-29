@@ -223,13 +223,22 @@
       "max_tokens": 32124
     },
     {
+      "decision_id": "mcp-sync-dead-letter-list-2026-12-29",
+      "date": "2026-12-29",
+      "reason": "Decision: the MCP surface lists the open sync dead letters with the tool sync_dead_letter_list, and the schema token allowance is raised for it. The canonical tool payload grows from 149561 bytes and 32124 cl100k_base tokens to 150679 bytes and 32376 tokens.",
+      "base_commit": "56aa9bee1ad2bdd904adf4a280829748406690d6",
+      "candidate_sha256": "046dc5453e72b7d2bbda5af26f268e7d00aa3c50d1a86cd987882b4f838d6722",
+      "max_bytes": 150679,
+      "max_tokens": 32376
+    },
+    {
       "decision_id": "mcp-recall-matched-words-2026-12-29",
       "date": "2026-12-29",
-      "reason": "Decision: a retrieve hit lists the query words found in its text, the retrieve description says so, and the schema token allowance is raised for it. The canonical tools array measures 149629 bytes and 32140 cl100k_base tokens: 68 bytes and 16 tokens above the 149561 bytes and 32124 tokens before it. This record covers the new candidate digest at exactly the measured size.",
-      "base_commit": "300420bb0f29527693027d2c73a311be5ccdb22f",
-      "candidate_sha256": "bfbc648fc8b8a833ab68d52fd0a56633282c45378ecf833aa5c5cd1688ec788e",
-      "max_bytes": 149629,
-      "max_tokens": 32140
+      "reason": "Decision: a retrieve hit lists the query words found in its text, the retrieve description says so, and the schema token allowance is raised for it. The canonical tools array measures 150747 bytes and 32392 cl100k_base tokens: 68 bytes and 16 tokens above the 150679 bytes and 32376 tokens before it. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "eecfce07c24b278105ef25deb48041cb16b685ad",
+      "candidate_sha256": "1a154d8bb72a0b4d4c015b0f96307cf76dd5ea05e86b9f81e59f4c910e5f97b2",
+      "max_bytes": 150747,
+      "max_tokens": 32392
     }
   ]
 }

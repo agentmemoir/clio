@@ -12,8 +12,8 @@
 //! ## Owns
 //! - Command resolution, flag parsing, and the in-process `tools/call` bridge
 //! - Opening runtime state through the shared database precedence resolver
-//! - Shared read helpers (positionals, numeric/enum flags, base arguments) and
-//!   the read exit codes
+//! - Shared read helpers (positionals, numeric/enum flags, base arguments, the
+//!   count line of a page) and the read exit codes
 //!
 //! ## Does not own
 //! - Any concrete command group's verbs, flags, or text views (see the
@@ -41,9 +41,9 @@ use std::sync::Arc;
 /// command group reaches them through this module, and the split into
 /// `cli_read_args` exists for size, not for a second import path.
 pub(crate) use crate::cli_read_args::{
-    MAX_PAGE_LIMIT, base_args, flag, no_positionals, one_positional, page_limit, parse_f64,
-    parse_u64, parse_u64_in_range, parse_unit_f64, read_args, require_flags, required_flags,
-    validate_choice, validate_time_axis,
+    MAX_PAGE_LIMIT, base_args, flag, no_positionals, one_positional, page_bounds, page_limit,
+    parse_f64, parse_u64, parse_u64_in_range, parse_unit_f64, read_args, require_flags,
+    required_flags, validate_choice, validate_time_axis,
 };
 
 /// Injected streams, terminal state, and environment for one read command.
@@ -289,6 +289,29 @@ pub(crate) fn add_requested_limit(payload: &mut Value, parsed: &ParsedArgs) {
     if requested > MAX_PAGE_LIMIT {
         payload["requested_limit"] = Value::from(requested);
     }
+}
+
+/// The count line of a page under `key`, naming a lowered `--limit`.
+pub(crate) fn page_header(payload: &Value, key: &str) -> String {
+    let count = |name: &str| payload.get(name).and_then(Value::as_u64).unwrap_or(0);
+    let mut header = format!(
+        "{key}: {} of {} (offset {})",
+        payload
+            .get(key)
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len),
+        count("total"),
+        count("offset")
+    );
+    if let Some(requested) = payload.get("requested_limit").and_then(Value::as_u64) {
+        use std::fmt::Write as _;
+        let _ = write!(
+            header,
+            " (limit {}, lowered from {requested})",
+            count("limit")
+        );
+    }
+    header
 }
 
 /// Mark a page truncated when it filled the resolved `limit`.

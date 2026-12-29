@@ -34,6 +34,7 @@ fn every_sync_tool_definition_is_named_and_described() {
             "sync_push",
             "sync_pull",
             "sync_status",
+            "sync_dead_letter_list",
             "sync_key_status",
             "sync_serve",
             "sync_ack_skip",

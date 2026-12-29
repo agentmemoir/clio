@@ -95,6 +95,7 @@
 - [stats](stats.md)
 - [status](status.md)
 - [summarize](summarize.md)
+- [sync dead-letter list](sync-dead-letter-list.md)
 - [sync key export](sync-key-export.md)
 - [sync key retire](sync-key-retire.md)
 - [sync key status](sync-key-status.md)

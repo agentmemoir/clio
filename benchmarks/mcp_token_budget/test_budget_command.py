@@ -30,7 +30,7 @@ import budget_targets
 REPO_ROOT = HERE.parents[1]
 PACK = REPO_ROOT / "crates" / "clio-mcp" / "tests" / "fixtures" / "schema_pack.json"
 
-FIXTURE_DIGEST = "bfbc648fc8b8a833ab68d52fd0a56633282c45378ecf833aa5c5cd1688ec788e"
+FIXTURE_DIGEST = "1a154d8bb72a0b4d4c015b0f96307cf76dd5ea05e86b9f81e59f4c910e5f97b2"
 
 ACTIVATED_ROW = "activated_skill_body/tokens"
 ACTIVATED_TOKENS = 602
@@ -64,7 +64,7 @@ class CommandTests(unittest.TestCase):
             preset: {
                 "sha256": "ab" * 32,
                 "bytes": 140806 if preset == "all" else 84505,
-                "tokens": 32140 if preset == "all" else 15183,
+                "tokens": 32392 if preset == "all" else 15183,
             }
             for preset in budget_targets.TARGET_PRESETS
         }
@@ -86,17 +86,17 @@ class CommandTests(unittest.TestCase):
         expected_allowance = {
             "decision_id": "mcp-recall-matched-words-2026-12-29",
             "date": "2026-12-29",
-            "base_commit": "300420bb0f29527693027d2c73a311be5ccdb22f",
-            "max_bytes": 149629,
-            "max_tokens": 32140,
+            "base_commit": "eecfce07c24b278105ef25deb48041cb16b685ad",
+            "max_bytes": 150747,
+            "max_tokens": 32392,
         }
         self.assertEqual(report["allowance"], expected_allowance)
         self.assertEqual(report["failures"], [])
         self.assertEqual(
             report["candidate"],
-            {"sha256": FIXTURE_DIGEST, "bytes": 149629, "tokens": 32140},
+            {"sha256": FIXTURE_DIGEST, "bytes": 150747, "tokens": 32392},
         )
-        self.assertEqual([arm["delta"] for arm in report["arms"]], [43997, 10449])
+        self.assertEqual([arm["delta"] for arm in report["arms"]], [45115, 10701])
         for arm in report["arms"]:
             self.assertEqual(arm["verdict"], "pass")
             self.assertEqual(arm["allowance"], expected_allowance)
@@ -295,7 +295,7 @@ class ActivatedCommandTests(unittest.TestCase):
             preset: {
                 "sha256": "ab" * 32,
                 "bytes": 140806 if preset == "all" else 84505,
-                "tokens": 32140 if preset == "all" else 15183,
+                "tokens": 32392 if preset == "all" else 15183,
             }
             for preset in budget_targets.TARGET_PRESETS
         }

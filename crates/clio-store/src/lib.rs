@@ -377,8 +377,8 @@ pub use sqlite_snapshot::{
 pub use store::Store;
 pub use store_lock::ExclusiveHold;
 pub use sync_store::{
-    DeadLetterStatus, JournalAppendOutcome, SyncConflictRow, SyncDeadLetterRow, SyncFeedRow,
-    SyncJournalRow, SyncStore,
+    DeadLetterPageStore, DeadLetterStatus, JournalAppendOutcome, OpenDeadLetter, SyncConflictRow,
+    SyncDeadLetterRow, SyncFeedRow, SyncJournalRow, SyncStore,
 };
 pub use triple_assertion::TripleAssertion;
 pub use vector_backend::{ensure_registered as register_vector_backend, sqlite_vector_ddl};

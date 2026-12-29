@@ -32,7 +32,7 @@ use crate::test_unique::unique;
 use clio_types::ErrorCode;
 
 fn open_pg() -> Option<PostgresStore> {
-    let url = crate::db_url::postgres_url_or_default(std::env::var("CLIO_DATABASE_URL"));
+    let url = crate::db_url::postgres_url_from_env();
     match PostgresStore::open(&url, kms()) {
         Ok(store) => Some(store),
         Err(err) => {
@@ -91,7 +91,7 @@ struct PrivateSchema {
 impl PrivateSchema {
     /// Create the schema; `None` skips the test when the database is down.
     fn create(prefix: &str) -> Option<Self> {
-        let url = crate::db_url::postgres_url_or_default(std::env::var("CLIO_DATABASE_URL"));
+        let url = crate::db_url::postgres_url_from_env();
         let name = unique(prefix).replace('-', "_");
         let mut client = match crate::pg_tls::connect(url.as_str()) {
             Ok(client) => client,
