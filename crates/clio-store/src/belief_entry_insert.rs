@@ -62,12 +62,13 @@ pub(crate) fn insert_entry_pg(
     tx.execute(
         "INSERT INTO belief_confidence_entries (
             id, belief_id, as_of, confidence, evidence_ref, source_type, created_at
-         ) VALUES ($1, $2, $3, $4::float8, $5, $6, $7)",
+         ) VALUES ($1, $2, $3, $4::text::numeric, $5, $6, $7)",
         &[
             &entry_id,
             &belief_id,
             &entry.as_of,
-            &entry.confidence,
+            // As text: a float8 cast to numeric keeps only 15 digits.
+            &entry.confidence.to_string(),
             &entry.evidence_ref,
             &entry.source_type.as_str(),
             &ts,
@@ -76,3 +77,7 @@ pub(crate) fn insert_entry_pg(
     .am("belief entry insert")?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "belief_entry_insert_tests.rs"]
+mod belief_entry_insert_tests;

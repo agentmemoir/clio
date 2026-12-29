@@ -118,7 +118,7 @@ pub(crate) fn put_opaque_item_postgres_tx(
             valid_from, valid_until, tx_from, tx_until, created_at, updated_at
          ) VALUES (
             $1, $2, $3, $4, $5, $6, $7,
-            $8::float8, $9::float8, $10, $11, $12,
+            $8::float8, $9::text::numeric, $10, $11, $12,
             $13, $14, $15, $16, $17, $18
          )
          ON CONFLICT (id) DO UPDATE SET
@@ -149,7 +149,7 @@ pub(crate) fn put_opaque_item_postgres_tx(
                 &item.epistemic_kind,
                 &item.source_type,
                 &item.confidence,
-                &item.admission_score,
+                &item.admission_score.map(|v| v.to_string()),
                 &item.source_ref,
                 &item.content_cipher,
                 &item.subject_id,
