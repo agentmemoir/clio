@@ -394,6 +394,9 @@ pub(crate) fn feed_kind_count(
 }
 
 #[cfg(test)]
+#[path = "client_feed_close_tests.rs"]
+mod client_feed_close_tests;
+#[cfg(test)]
 #[path = "client_feed_distilled_tests.rs"]
 mod client_feed_distilled_tests;
 #[cfg(test)]
