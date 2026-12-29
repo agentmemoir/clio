@@ -1,1 +1,0 @@
-The memory tree stores a row again after a failed write, keeps its texts when the key store cannot be read, refreshes the stored tree on a forced consolidate in a new process, and no longer reports a stored node as refreshing.

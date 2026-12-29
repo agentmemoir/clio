@@ -1,1 +1,0 @@
-`clio sync dead-letter list` and the MCP tool `sync_dead_letter_list` list the open sync dead letters of the selected banks, oldest first: mutation id, bank, reason code and first-seen time, paged by `--limit` and `--offset`. No envelope, detail or error text is shown, and each bank passes the same access gate as `sync_status`.

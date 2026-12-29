@@ -1,1 +1,0 @@
-`clio sync push` now sends records that carry an older time than the last push: records an import brought, writes with a past date, and an older confidence entry added to a belief. Such records stayed on the device, and push reported nothing pending. A push result names each record the server refused, and that record is sent again without holding back the others.

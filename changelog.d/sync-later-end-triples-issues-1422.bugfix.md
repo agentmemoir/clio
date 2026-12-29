@@ -1,1 +1,0 @@
-`clio sync push` now sends a triple ended with a later `--valid-until` once. Before, every push sent it again, `pending_push` did not return to 0, and 200 such triples stopped the end of every triple after them from reaching the other side.
