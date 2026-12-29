@@ -41,6 +41,7 @@ pub mod mcp_tools;
 pub mod net;
 pub mod persona;
 pub mod read;
+mod redact_url;
 mod source_policy;
 pub mod subject;
 pub mod tokens;

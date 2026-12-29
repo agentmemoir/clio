@@ -1,0 +1,1 @@
+A database password is now masked in `clio status` and in printed errors in every form a connection string can carry it, including the `password` query option of a URL and the `key=value` form, and it no longer reaches a backup file name.

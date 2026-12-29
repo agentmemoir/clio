@@ -245,21 +245,22 @@ fn ports_and_db_userinfo_are_reported_redacted() {
         ports: vec![34300, 34302],
         env: HashMap::from([(
             "CLIO_DATABASE_URL".to_owned(),
-            "postgres://user:topsecret@db:5432/clio".to_owned(),
+            "postgres://user:topsecret@db:5432/clio?password=topsecret".to_owned(),
         )]),
         ..FakeDeps::default()
     };
     let (report, _) = build(&args(&[]), &deps).expect("ok build");
     assert_eq!(report.ports, vec![34300, 34302]);
     assert_eq!(report.database.backend, "postgres");
-    assert_eq!(report.database.url, "postgres://***@db:5432/clio");
+    let shown = "postgres://***@db:5432/clio?password=***";
+    assert_eq!(report.database.url, shown);
     assert!(!report.database.url.contains("topsecret"));
     // A non-loopback host resolves to `verify-full`, so the requirement is
     // stated rather than offered: `Prefer` is the loopback-only choice.
     assert_eq!(report.database.encryption, "encrypted and verified, remote");
     let text = render_text(&report);
     assert!(
-        text.contains("postgres://***@db:5432/clio (encrypted and verified, remote)"),
+        text.contains(&format!("{shown} (encrypted and verified, remote)")),
         "{text}"
     );
     assert!(!text.contains("topsecret"), "{text}");

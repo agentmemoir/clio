@@ -305,6 +305,17 @@ fn slug_uses_the_path_not_a_slash_inside_the_userinfo() {
 }
 
 #[test]
+fn slug_never_reads_a_path_out_of_a_keyword_password() {
+    for url in [
+        "host=h password=pa/s3cret",
+        "host=/var/run/postgresql password=s3cret",
+    ] {
+        let slug = store_slug(url, "postgres");
+        assert!(slug.starts_with("db-"), "{url:?} -> {slug:?}");
+    }
+}
+
+#[test]
 fn slug_uses_the_path_when_a_query_or_fragment_carries_a_slash() {
     // The query and fragment go first, so their `/` never becomes a path.
     let cases = [

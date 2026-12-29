@@ -28,6 +28,7 @@
 //! Keep this module focused on pure backup-directory and slug resolution.
 
 use crate::db_path::{default_sqlite_path, env_value};
+use clio_types::net::redact_url_credentials;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -198,6 +199,14 @@ fn split_scheme(url: &str) -> (&str, &str) {
 /// carries the slug. A percent-encoded password (`pa%2Fss`) has no slash at
 /// all and yields the path name as usual.
 fn postgres_database_name(database_url: &str) -> String {
+    // A key/value connection string has no path, so a `/` in one that carries
+    // a password may sit inside that password.
+    let is_url = ["postgres://", "postgresql://"]
+        .iter()
+        .any(|scheme| database_url.starts_with(scheme));
+    if !is_url && redact_url_credentials(database_url) != database_url {
+        return String::new();
+    }
     let without_query = database_url.split(['?', '#']).next().unwrap_or("");
     let (_, after_scheme) = split_scheme(without_query);
     // The authority runs to the first `/` after the scheme, so the name is
