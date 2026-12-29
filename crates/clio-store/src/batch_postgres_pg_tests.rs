@@ -22,7 +22,7 @@
 
 use super::batch_subject_ids;
 use crate::batch_model::{BatchStore, BatchWrite, MAX_BATCH_OPS};
-use crate::db_url::postgres_url_or_default;
+use crate::db_url::postgres_url_from_env;
 use crate::dek::{DekProvider, LocalDevKms};
 use crate::model::{AssocEdgeRecord, AssocKind, OpaqueItemRecord};
 use crate::postgres::PostgresStore;
@@ -105,7 +105,7 @@ fn batch_subject_locks_are_sorted_and_deduplicated() {
 #[allow(clippy::float_cmp)] // exact restored values from the batch payload
 fn postgres_batch_parity() {
     let _guard = crate::pg_lock::lock_pg_test();
-    let url = postgres_url_or_default(std::env::var("CLIO_DATABASE_URL"));
+    let url = postgres_url_from_env();
     let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
     let pg = match PostgresStore::open(&url, kms) {
         Ok(pg) => pg,

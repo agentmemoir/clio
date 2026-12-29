@@ -19,7 +19,7 @@
 //!
 //! Keep this module focused on what a Postgres triple read returns.
 
-use crate::db_url::postgres_url_or_default;
+use crate::db_url::postgres_url_from_env;
 use crate::dek::{DekProvider, LocalDevKms};
 use crate::pg_lock::lock_pg_test;
 use crate::postgres::PostgresStore;
@@ -33,7 +33,7 @@ use std::sync::Arc;
 use crate::test_unique::unique;
 
 pub(crate) fn open_pg() -> Option<PostgresStore> {
-    let url = postgres_url_or_default(std::env::var("CLIO_DATABASE_URL"));
+    let url = postgres_url_from_env();
     let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
     let store = match PostgresStore::open(&url, kms) {
         Ok(store) => store,

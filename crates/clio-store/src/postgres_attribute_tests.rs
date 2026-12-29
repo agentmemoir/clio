@@ -19,7 +19,7 @@
 //! Changes to Postgres continuous expectations should normally update tests here.
 
 use crate::continuous::ContinuousStore;
-use crate::db_url::postgres_url_or_default;
+use crate::db_url::postgres_url_from_env;
 use crate::dek::{DekProvider, LocalDevKms};
 use crate::persona_store::PersonaStore;
 use crate::pg_lock::lock_pg_test;
@@ -33,7 +33,7 @@ use std::sync::Arc;
 use crate::test_unique::unique;
 
 fn open_pg() -> Option<PostgresStore> {
-    let url = postgres_url_or_default(std::env::var("CLIO_DATABASE_URL"));
+    let url = postgres_url_from_env();
     let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
     let store = match PostgresStore::open(&url, kms) {
         Ok(store) => store,
@@ -233,7 +233,7 @@ fn a_declaration_that_commits_first_keeps_its_update_rule() {
 fn t14_pg_concurrent_observes_serialized() {
     let _guard = lock_pg_test();
     let Some(s1) = open_pg() else { return };
-    let url = postgres_url_or_default(std::env::var("CLIO_DATABASE_URL"));
+    let url = postgres_url_from_env();
     let bank = unique("b");
     s1.put_attribute_schema(&schema(&bank, "affinity", UpdateRule::Continuous), "agent")
         .unwrap();

@@ -226,7 +226,7 @@ fn sqlite_correct_subject_move_refused_and_prior_stays_open() {
 // -- Postgres parity --------------------------------------------------------
 
 fn open_pg() -> Option<PostgresStore> {
-    let url = crate::db_url::postgres_url_or_default(std::env::var("CLIO_DATABASE_URL"));
+    let url = crate::db_url::postgres_url_from_env();
     let store = match PostgresStore::open(url.as_str(), kms()) {
         Ok(store) => store,
         Err(err) => {
