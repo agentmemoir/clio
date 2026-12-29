@@ -262,7 +262,7 @@ fn install_skill_step(
 ) -> Result<(), String> {
     // The registration step refuses these roots too, but only after this step.
     if record.mechanism == Mechanism::Delegate {
-        env.refuse_relative_overrides()?;
+        env.refuse_relative_overrides(record.name)?;
     }
     if !is_claude(record) {
         return crate::skill_install::install_and_report(record, env, force);

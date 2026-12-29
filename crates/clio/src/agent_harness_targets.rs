@@ -71,6 +71,8 @@ pub(crate) struct DirectWriteEnv {
     claude_config_dir: Option<PathBuf>,
     /// The Codex home: `CODEX_HOME` when set.
     codex_home: Option<PathBuf>,
+    /// The Hermes home: `HERMES_HOME` when set.
+    hermes_home: Option<PathBuf>,
 }
 
 impl DirectWriteEnv {
@@ -97,6 +99,9 @@ impl DirectWriteEnv {
             codex_home: std::env::var_os("CODEX_HOME")
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),
+            hermes_home: std::env::var_os("HERMES_HOME")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
         }
     }
 
@@ -118,6 +123,7 @@ impl DirectWriteEnv {
             copilot_home,
             claude_config_dir: None,
             codex_home: None,
+            hermes_home: None,
         }
     }
 
@@ -166,16 +172,18 @@ impl DirectWriteEnv {
         }
     }
 
-    /// Refuse a delegate config root that is set to a relative path.
+    /// Refuse a delegate config root that is set to a relative path. `HERMES_HOME` counts for Hermes only, which is the one harness that reads it.
     ///
     /// # Errors
     /// The message names the variable.
-    pub(crate) fn refuse_relative_overrides(&self) -> Result<(), String> {
+    pub(crate) fn refuse_relative_overrides(&self, harness: &str) -> Result<(), String> {
+        let hermes_home = self.hermes_home.as_ref().filter(|_| harness == "hermes");
         for (name, dir) in [
-            ("CLAUDE_CONFIG_DIR", &self.claude_config_dir),
-            ("CODEX_HOME", &self.codex_home),
+            ("CLAUDE_CONFIG_DIR", self.claude_config_dir.as_ref()),
+            ("CODEX_HOME", self.codex_home.as_ref()),
+            ("HERMES_HOME", hermes_home),
         ] {
-            if dir.as_ref().is_some_and(|d| !d.is_absolute()) {
+            if dir.is_some_and(|d| !d.is_absolute()) {
                 return Err(format!(
                     "{name} is not an absolute path, so Clio will not write a config file under the working directory"
                 ));
