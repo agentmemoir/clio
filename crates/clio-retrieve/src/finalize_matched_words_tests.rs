@@ -179,25 +179,42 @@ fn on_postgres(case: fn(&Arc<PostgresStore>)) {
     case(&Arc::new(schema.open()));
 }
 
-macro_rules! on_both_backends {
-    ($($case:ident),+) => {$(
-        mod $case {
-            #[test]
-            fn sqlite() {
-                super::$case(&crate::fixtures_tests::store());
-            }
-
-            #[test]
-            fn postgres() {
-                super::on_postgres(super::$case);
-            }
-        }
-    )+};
+#[test]
+fn sqlite_words_found_in_the_text_are_listed() {
+    words_found_in_the_text(&fx::store());
 }
 
-on_both_backends!(
-    words_found_in_the_text,
-    found_by_meaning_alone,
-    no_word_from_elsewhere,
-    order_is_not_moved
-);
+#[test]
+fn postgres_words_found_in_the_text_are_listed() {
+    on_postgres(words_found_in_the_text);
+}
+
+#[test]
+fn sqlite_a_hit_found_by_meaning_alone_lists_no_word() {
+    found_by_meaning_alone(&fx::store());
+}
+
+#[test]
+fn postgres_a_hit_found_by_meaning_alone_lists_no_word() {
+    on_postgres(found_by_meaning_alone);
+}
+
+#[test]
+fn sqlite_no_word_of_another_hit_bank_or_erased_item_is_listed() {
+    no_word_from_elsewhere(&fx::store());
+}
+
+#[test]
+fn postgres_no_word_of_another_hit_bank_or_erased_item_is_listed() {
+    on_postgres(no_word_from_elsewhere);
+}
+
+#[test]
+fn sqlite_the_lists_do_not_move_the_result_order() {
+    order_is_not_moved(&fx::store());
+}
+
+#[test]
+fn postgres_the_lists_do_not_move_the_result_order() {
+    on_postgres(order_is_not_moved);
+}

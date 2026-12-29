@@ -75,7 +75,7 @@ const PLAIN_TOP_LEVEL_KEYS: [&str; 11] = [
 
 /// Every serialized key of the seeded snapshot-carrying fact on a no-anchor
 /// call: the shape the parameter must not change.
-const PLAIN_HIT_KEYS: [&str; 13] = [
+const PLAIN_HIT_KEYS: [&str; 14] = [
     "item_id",
     "bank_id",
     "kind",
@@ -87,6 +87,7 @@ const PLAIN_HIT_KEYS: [&str; 13] = [
     "score",
     "scores",
     "lexical_rank",
+    "matched_words",
     "snapshot_ref",
     "entities",
 ];

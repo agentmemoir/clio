@@ -179,6 +179,6 @@ fn matched_words_are_listed_once_in_query_order() {
         matched_words("Release café release absent CAFE", "releases at the Café"),
         ["release", "cafe"]
     );
-    assert!(matched_words("", "text").is_empty());
-    assert!(matched_words("text", "").is_empty());
+    assert_eq!(matched_words("", "text"), Vec::<String>::new());
+    assert_eq!(matched_words("text", ""), Vec::<String>::new());
 }
