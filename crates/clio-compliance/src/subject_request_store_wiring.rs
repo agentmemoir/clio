@@ -61,13 +61,13 @@ use crate::erasure_retry::erase_confirmed_request;
 use crate::local_review::authorize;
 use crate::subject_peer::row_of;
 use crate::subject_request::{
-    PathState, RequestActionState, RequestKind, RequestScope, SubjectRequestLedger,
+    PathState, RequestActionState, RequestKind, RequestScope, StateCategory, SubjectRequestLedger,
     SubjectRequestRecord,
 };
 use crate::subject_request_events::ClosureInputs;
 use clio_store::{
     CopyInventoryRow, CopyInventoryStore, DurableRequestRow, DurableRequestStore, LocalEventStore,
-    PeerActionRow,
+    PeerActionRow, now_iso8601,
 };
 use clio_types::{Actor, AmError, ErrorCode, OpContext};
 use serde::Serialize;
@@ -116,20 +116,41 @@ pub fn record_to_row(record: &SubjectRequestRecord) -> DurableRequestRow {
     }
 }
 
-/// Save a request only while its original record still matches the stored row.
+/// Save a request only while its original record still matches the stored row,
+/// and return the record as saved, with the times this save sets.
 pub(crate) fn save_record_if_current(
     durable: &dyn DurableRequestStore,
     expected: Option<&SubjectRequestRecord>,
     record: &SubjectRequestRecord,
-) -> Result<(), AmError> {
+) -> Result<SubjectRequestRecord, AmError> {
+    let saved = stamped(expected, record, now_iso8601());
     let expected = expected.map(record_to_row);
-    if durable.compare_and_save(expected.as_ref(), &record_to_row(record))? {
-        return Ok(());
+    if durable.compare_and_save(expected.as_ref(), &record_to_row(&saved))? {
+        return Ok(saved);
     }
     Err(AmError::new(
         ErrorCode::Forbidden,
         "request changed while saving; retry the operation",
     ))
+}
+
+/// `record` with the time `now` of the save that opens or finishes it. Every
+/// other save keeps the times the record holds.
+fn stamped(
+    expected: Option<&SubjectRequestRecord>,
+    record: &SubjectRequestRecord,
+    now: String,
+) -> SubjectRequestRecord {
+    let finished =
+        |record: &SubjectRequestRecord| record.state.category() == StateCategory::FinalOutcome;
+    let mut record = record.clone();
+    if expected.is_none() {
+        record.opened_at = Some(now.clone());
+    }
+    if finished(&record) && !expected.is_some_and(finished) {
+        record.finished_at = Some(now);
+    }
+    record
 }
 
 /// Decode a stored row back into its record.
@@ -366,7 +387,8 @@ pub fn record_retention_exception(
     let expected = row_to_record(&row)?;
     let mut record = expected.clone();
     record.exception = Some(reason.to_owned());
-    save_record_if_current(durable, Some(&expected), &record)
+    save_record_if_current(durable, Some(&expected), &record)?;
+    Ok(())
 }
 
 #[cfg(test)]

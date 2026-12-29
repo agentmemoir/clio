@@ -32,9 +32,10 @@ use crate::erasure_reconcile::ErasureRetryEnv;
 use crate::erasure_retry::erasure_action_id;
 use crate::subject_request::{PeerEnablement, RequestKind, RequestScope, RequestState};
 use crate::subject_request_events::ProtectedAction;
+use crate::subject_request_reads::report;
 use crate::subject_request_service::{
-    open, peer_disposition, peer_report, peer_retry, record_copy, record_exception, report,
-    retry_erasure, review_events,
+    open, peer_disposition, peer_report, peer_retry, record_copy, record_exception, retry_erasure,
+    review_events,
 };
 use crate::subject_request_service_fixtures::{
     NOW, copy_row, ctx, env, item, persist, record, retry_args, scope, store,
@@ -94,10 +95,10 @@ fn every_read_verb_refuses_a_foreign_bank() {
     let env = env(&store);
     let id = stored(&store, RequestState::InProgress);
     let (own, foreign) = (ctx("bank-a"), ctx("bank-b"));
-    report(&env, &own, &id).expect("the owning bank reads its report");
+    report(&env, &store, &own, &id).expect("the owning bank reads its report");
     peer_report(&env, &own, &id).expect("the owning bank reads its peers");
     review_events(&env, &own, &id, 10, None).expect("the owning bank reads its events");
-    assert_foreign("report", report(&env, &foreign, &id));
+    assert_foreign("report", report(&env, &store, &foreign, &id));
     assert_foreign("peer_report", peer_report(&env, &foreign, &id));
     assert_foreign(
         "review_events",

@@ -236,6 +236,10 @@ fn push_subject_request_inventory(entries: &mut Vec<ToolInventoryEntry>) {
         "subject_request_peer_status",
         "subject_request_peer_retry",
         "subject_request_peer_disposition",
+        "subject_request_list",
+        "erasure_list",
+        "subject_list",
+        "subject_banks",
     ] {
         entries.push(tool_entry(name, "subject_request"));
     }

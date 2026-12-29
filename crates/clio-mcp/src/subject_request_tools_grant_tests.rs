@@ -33,7 +33,7 @@ use crate::erase_scope::{granted_erase_banks, holding_erasure_banks};
 use crate::principal::Principal;
 use crate::runtime::{McpState, StderrSinks};
 use clio_compliance::EraseArgs;
-use clio_store::{BankScopeStore, SubjectBankSlot};
+use clio_store::{BankScopeStore, SubjectBankSlot, SubjectItemCount, SubjectItemStore};
 use clio_types::{Actor, AmError, Bank, OpContext};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -325,6 +325,17 @@ fn covering_credential_retry_covers_every_bank_holding_the_subject() {
 
 /// A store in which every bank holds the subject under a key of its own.
 struct OwnKeys;
+
+impl SubjectItemStore for OwnKeys {
+    fn subject_item_counts(
+        &self,
+        _bank_id: &str,
+        _limit: usize,
+        _offset: usize,
+    ) -> Result<(Vec<SubjectItemCount>, usize), AmError> {
+        unreachable!("an erasure counts no items")
+    }
+}
 
 impl BankScopeStore for OwnKeys {
     fn erase_bank_set(&self, bank_id: &str, _subject_id: &str) -> Result<Vec<String>, AmError> {

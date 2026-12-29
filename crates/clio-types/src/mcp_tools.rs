@@ -74,6 +74,10 @@ pub const BOUND_WRITE_TOOLS: &[&str] = &[
     "subject_request_peer_status",
     "subject_request_peer_retry",
     "subject_request_peer_disposition",
+    "subject_request_list",
+    "erasure_list",
+    "subject_list",
+    "subject_banks",
 ];
 
 /// Read/retrieve/compose tool names bound over MCP in this build (read rows).

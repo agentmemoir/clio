@@ -26,6 +26,9 @@
 
 use crate::erase::{EraseArgs, EraseVecSink};
 use crate::inventory_fixture::FixtureDir;
+use crate::subject_bank_coordination::subject_bank_coordination_fixtures::{
+    BANK_A, BANK_B, SUBJECT, confirmed, two_bank,
+};
 use crate::subject_bank_coordination::{
     coordinated_erase_request, preflight_erase_request, require_all_banks_confirmed,
 };
@@ -41,51 +44,6 @@ use clio_types::{Actor, AmError, Bank, ErrorCode, OpContext};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-
-/// The bank the confirmed request is bound to.
-const BANK_A: &str = "bank-a";
-/// The second bank that shares the subject key.
-const BANK_B: &str = "bank-b";
-/// The subject both banks hold.
-const SUBJECT: &str = "subject-1";
-
-/// A confirmed erasure record with the given kind, scope, and peer slots.
-fn confirmed(
-    kind: RequestKind,
-    scope: RequestScope,
-    peers: BTreeMap<String, PeerState>,
-) -> SubjectRequestRecord {
-    SubjectRequestRecord {
-        request_id: unique("req"),
-        kind,
-        scope,
-        state: RequestState::InProgress,
-        verification: None,
-        deadline: None,
-        actions: BTreeMap::new(),
-        paths: BTreeMap::new(),
-        peer_banks: BTreeSet::new(),
-        peer_enablement: PeerEnablement::for_peer_set(&peers),
-        peers,
-        exception: None,
-    }
-}
-
-/// The two-bank scenario record: bank A's subject also lives in bank B.
-fn two_bank(peer_b: PeerState) -> SubjectRequestRecord {
-    let mut peers = BTreeMap::new();
-    peers.insert(BANK_B.to_owned(), peer_b);
-    let mut record = confirmed(
-        RequestKind::Erasure,
-        RequestScope::Subject {
-            bank_id: BANK_A.into(),
-            subject_id: SUBJECT.into(),
-        },
-        peers,
-    );
-    record.peer_banks.insert(BANK_B.to_owned());
-    record
-}
 
 /// The banks sharing the subject key now.
 fn shared_banks(banks: &[&str]) -> Vec<String> {

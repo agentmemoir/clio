@@ -41,7 +41,7 @@ A Postgres store connection string may name an `sslmode`, and the value is read 
 
 A string that names no `sslmode` gets `verify-full` when any host is off this machine, and `prefer` when every host is local. The names `require` and `verify-ca` are refused with a message that names the value to use instead.
 
-Seven compliance commands need a compliance-privilege actor: `request-copy`, `request-exception`, `peer-disposition`, `request-events`, `review-export`, `request-path-complete`, and `request-close`. Without `--actor harness` or `--actor system` they refuse with `local event review requires a harness or system actor with compliance privilege`. The steps below show `--actor harness` on those commands. Other commands such as `request-start`, `request-status`, `peer-status`, and `peer-retry` run without this gate. `request-retry` and a direct `clio erase` still reach this same authorization gate, and the CLI's default actor is an agent, so pass `--actor harness` or `--actor system` on those commands too.
+Eleven compliance commands need a compliance-privilege actor: `request-list`, `erasure-list`, `subject-list`, `subject-banks`, `request-copy`, `request-exception`, `peer-disposition`, `request-events`, `review-export`, `request-path-complete`, and `request-close`. Without `--actor harness` or `--actor system` they refuse with `local event review requires a harness or system actor with compliance privilege`. The steps below show `--actor harness` on those commands. Other commands such as `request-start`, `request-status`, `peer-status`, and `peer-retry` run without this gate. `request-retry` and a direct `clio erase` still reach this same authorization gate, and the CLI's default actor is an agent, so pass `--actor harness` or `--actor system` on those commands too.
 
 ## Where the evidence lives
 
@@ -95,6 +95,24 @@ clio compliance request-status --request-id r1
 ```
 
 Read the fields separately. A technical completion is a software result; it is not your copy delivery and not the final request outcome.
+
+The JSON report also holds `copies` (one row per recorded copy, empty when none is recorded), `legal_bases` (each legal basis an erasure of the request recorded), and the UTC times `opened_at` and `finished_at`. `finished_at` stays `null` until the outcome is final. A request that release 0.4.1 or earlier started has no start time, so its `opened_at` stays `null`, and one that was already final has no finish time either.
+
+List what the bank holds:
+
+```sh
+clio compliance request-list --actor harness
+clio compliance erasure-list --actor harness
+clio compliance subject-list --actor harness
+clio compliance subject-banks --subject-id s1 --actor harness
+```
+
+- `request-list` returns every stored request of the bank, by request id. A request whose stored row is damaged is left out of the rows and of `total`.
+- `erasure-list` returns past erasures, newest first, from the content-free erasure records: the hash of the subject id, the legal basis, the reason code, the time, the number of items, and their categories. It names no item and no plain subject id.
+- `subject-list` returns the data subjects that hold items in the bank, with the number of items of each. An erased subject is not listed.
+- `subject-banks` returns the banks that hold one data subject. Over MCP it covers only the banks of the caller's credential, and it does not say that another bank exists.
+
+Each list takes `--limit` (50 when omitted, 200 at most) and `--offset`, and reports `total`, the number of rows before paging.
 
 ## Step 4: Record copy custody
 

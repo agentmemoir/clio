@@ -59,7 +59,7 @@ const READ_ONLY_TOOLS: [&str; 6] = [
 ];
 
 /// The `all` preset: every approved row, in catalog order.
-const ALL_TOOLS: [&str; 86] = [
+const ALL_TOOLS: [&str; 90] = [
     "intent_gate",
     "retrieve",
     "compose_context",
@@ -145,6 +145,10 @@ const ALL_TOOLS: [&str; 86] = [
     "subject_request_peer_status",
     "subject_request_peer_retry",
     "subject_request_peer_disposition",
+    "subject_request_list",
+    "erasure_list",
+    "subject_list",
+    "subject_banks",
     "erase_request",
 ];
 
