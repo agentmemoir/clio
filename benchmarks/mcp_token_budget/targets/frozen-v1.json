@@ -238,16 +238,16 @@
         }
       },
       "final_target": {
-        "tokens": 32037,
-        "bytes": 149206
+        "tokens": 32124,
+        "bytes": 149561
       },
       "measured_candidate": {
         "path": "crates/clio-mcp/tests/fixtures/schema_pack.json",
-        "sha256": "93843287dadea31855827cedc0df3a817436b23023424330b4df27c8a74fc62f",
-        "bytes": 149206,
-        "tokens": 32037
+        "sha256": "d886091417950782fb9b9574deda24599858ccf4bbf6bcec1148d041f2512840",
+        "bytes": 149561,
+        "tokens": 32124
       },
-      "reason": "The two tools that confirm an erasure take an optional allow_unknown_subject argument and publish bank_values_kept. Later on the same date the all preset gained the list tools for subject requests, erasures, data subjects and their banks, tasks and failures, and this record was updated to the new measurement. The all preset keeps its record of the initial row, factor, and target. The final ceilings are the live measurement of clio mcp schema-export --tools all at this change: 32037 tokens and 149206 bytes, sha256 93843287dadea31855827cedc0df3a817436b23023424330b4df27c8a74fc62f. No later run recomputes or replaces the final ceilings, and the preset is still checked."
+      "reason": "The two tools that confirm an erasure take an optional allow_unknown_subject argument and publish bank_values_kept. Later on the same date the all preset gained the list tools for subject requests, erasures, data subjects and their banks, tasks and failures, and this record was updated to the new measurement. Later again on the same date temporal_history gained the item:ID target, and this record was updated to the new measurement. The all preset keeps its record of the initial row, factor, and target. The final ceilings are the live measurement of clio mcp schema-export --tools all at this change: 32124 tokens and 149561 bytes, sha256 d886091417950782fb9b9574deda24599858ccf4bbf6bcec1148d041f2512840. No later run recomputes or replaces the final ceilings, and the preset is still checked."
     }
   ],
   "targets": [
@@ -324,8 +324,8 @@
       "baseline_row": "client/synthetic-eager-client/turn/1/tokens",
       "baseline_value": 21691,
       "factor": 70,
-      "target": 32037,
-      "headroom": -10346,
+      "target": 32124,
+      "headroom": -10433,
       "label": "Decision"
     },
     {
@@ -335,8 +335,8 @@
       "baseline_row": "client/synthetic-eager-client/turn/1/bytes",
       "baseline_value": 105632,
       "factor": 80,
-      "target": 149206,
-      "headroom": -43574,
+      "target": 149561,
+      "headroom": -43929,
       "label": "Decision"
     }
   ]

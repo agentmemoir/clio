@@ -54,7 +54,7 @@ const NODE_ID: Positional = Positional {
 const TARGET: Positional = Positional {
     label: "TARGET",
     required: true,
-    description: "The trajectory target: `triple:subject:predicate`, `preference:key`, or `belief:id-or-proposition`.",
+    description: "The trajectory target: `triple:subject:predicate`, `preference:key`, `belief:id-or-proposition`, or `item:ID` for every version of one item.",
 };
 
 /// The `--dry-run` preview flag the write commands here document.
@@ -373,6 +373,10 @@ pub(crate) const HISTORY_TEMPORAL: CommandSpec = CommandSpec {
             Some("one triple"),
         ),
         Example::new("clio history temporal preference:reply-style", None),
+        Example::new(
+            "clio history temporal item:itm-sample-1 -o json",
+            Some("every version of one item"),
+        ),
         Example::new(
             "clio history temporal belief:itm-sample-1 --time-axis transaction -o json",
             None,

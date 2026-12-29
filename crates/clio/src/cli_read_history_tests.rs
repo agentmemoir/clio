@@ -243,6 +243,21 @@ fn temporal_history_triple_and_error() {
 }
 
 #[test]
+fn temporal_history_of_one_item() {
+    let s = history_state();
+    let args = &["item:itm-1", "--bank", "bank-a"];
+    let (code, out, _) = run_state("history temporal", args, &s, false);
+    assert_eq!(code, ExitCode::from(0), "{out}");
+    let value = json_of(&out);
+    assert_eq!(value["target_kind"], json!("item"));
+    assert_eq!(value["versions"][0]["item_id"], json!("itm-1"));
+    assert_eq!(value["versions"][0]["ended"], json!("current"));
+
+    let (_, out, _) = run_state("history temporal", args, &s, true);
+    assert!(out.contains("target_kind: item\nentries: 1"), "{out}");
+}
+
+#[test]
 fn usage_errors_exit_two() {
     let s = history_state();
     let cases: &[(&str, &[&str])] = &[

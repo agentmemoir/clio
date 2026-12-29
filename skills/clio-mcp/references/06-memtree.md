@@ -13,6 +13,7 @@ Read hierarchical or temporal memory.
 ```
 memtree_query({"limit": 10})
 temporal_history({"target": "preference:brevity_affinity"})
+temporal_history({"target": "item:<item id>"})
 ```
 
 ## Exact arguments

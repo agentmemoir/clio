@@ -25,6 +25,7 @@
 //! Keep this module focused on the history repository contract and helpers.
 
 use crate::dek::{CiphertextEnvelope, DekProvider};
+use crate::history_item::ItemVersion;
 use clio_types::{
     AmError, EpisodicType, ErrorCode, FailureRecord, MemoryItem, TaskRecord, TimeAxis, TripleRecord,
 };
@@ -37,6 +38,13 @@ use clio_types::{
 /// carrier item's optional bounded `context` is sealed inside the
 /// carrier's dual content and surfaced again by the task/failure reads.
 pub trait HistoryStore: Send + Sync {
+    /// Every version of the correction chain `item_id` belongs to, oldest
+    /// recorded first; empty when the bank holds no such item.
+    ///
+    /// # Errors
+    /// Crypto or storage failures.
+    fn item_versions(&self, bank_id: &str, item_id: &str) -> Result<Vec<ItemVersion>, AmError>;
+
     /// Atomically insert a carrier `task` item and one task-history version.
     ///
     /// The stored version is `max(existing)+1` within `(bank, task_id)`,

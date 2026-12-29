@@ -212,6 +212,15 @@
       "candidate_sha256": "93843287dadea31855827cedc0df3a817436b23023424330b4df27c8a74fc62f",
       "max_bytes": 149206,
       "max_tokens": 32037
+    },
+    {
+      "decision_id": "mcp-item-history-2026-12-29",
+      "date": "2026-12-29",
+      "reason": "Decision: temporal_history takes an item:ID target that returns every version of one item, says so in its description and publishes item_id and versions in its output schema, and the schema token allowance is raised for it. The canonical tools array measures 149561 bytes and 32124 cl100k_base tokens: 355 bytes and 87 tokens above the 149206 bytes and 32037 tokens before it. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "8c0f11d906ab46be66babd63f8a6638ec29c3cdc",
+      "candidate_sha256": "d886091417950782fb9b9574deda24599858ccf4bbf6bcec1148d041f2512840",
+      "max_bytes": 149561,
+      "max_tokens": 32124
     }
   ]
 }
