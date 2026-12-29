@@ -9,6 +9,7 @@
 //!
 //! ## Owns
 //! - `is_unreadable_content`, the single classification every optional-row reader uses
+//! - `open_optional_text`, the sealed optional text that rule applies to
 //! - `is_purged_content`, the single rule that tells purged content from damaged content
 //! - `is_erased_content`, the rule for content that an erasure took in either way
 //! - The documented `Internal` exclusion that keeps backend failures fail-closed
@@ -38,6 +39,7 @@
 //! published a storage-recovery rule as a property of every error in the
 //! workspace, for callers that have no business skipping authorization failures.
 
+use crate::dek::{CiphertextEnvelope, DekProvider};
 use crate::store::Store;
 use clio_types::{AmError, ErrorCode};
 
@@ -86,6 +88,33 @@ pub fn is_unreadable_content(error: &AmError) -> bool {
         error.code,
         ErrorCode::UnreadableContent | ErrorCode::Forbidden | ErrorCode::ErasedSubject
     )
+}
+
+/// Open a sealed optional text, such as a persona or belief context.
+///
+/// `None` when there is none, or when this row's content is unavailable (see
+/// [`is_unreadable_content`]), so reads keep working after an erasure.
+///
+/// # Errors
+/// The key store cannot be read. A caller that took that for "no text" would
+/// send, export or store the record without it.
+pub(crate) fn open_optional_text(
+    kms: &dyn DekProvider,
+    field: &str,
+    row_id: &str,
+    stored: Option<&str>,
+) -> Result<Option<String>, AmError> {
+    let Some(envelope) = stored
+        .filter(|s| !s.is_empty())
+        .and_then(|s| CiphertextEnvelope::from_storage_string(s).ok())
+    else {
+        return Ok(None);
+    };
+    match kms.decrypt(field, row_id, &envelope) {
+        Ok(bytes) => Ok(String::from_utf8(bytes).ok()),
+        Err(error) if is_unreadable_content(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Whether a failed read of an item found content that an erasure purged, rather

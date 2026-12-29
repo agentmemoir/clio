@@ -33,7 +33,9 @@ use crate::distilled_unit::{
     revision_from_i64,
 };
 use crate::item_persist::{open_dual, require_actor, seal_dual, seal_dual_content};
-use crate::migrate::{IntoAmError, close_stamp, closed_valid_until, refuse_close_before_start};
+use crate::migrate::{
+    IntoAmError, close_stamp, closed_valid_until, next_second_stamp, refuse_close_before_start,
+};
 use crate::postgres::PostgresStore;
 use crate::postgres_memory::create_memory_item_tx;
 use crate::postgres_subject_slot::{
@@ -198,28 +200,32 @@ pub(crate) fn list(
     rows.iter().map(map_row).collect()
 }
 
-/// The current revision item's ciphertext, stored subject and `tx_until`, read
-/// under the subject write lock and a row lock, so they hold until the commit;
-/// `None` when the row is missing.
+/// The current revision item's ciphertext, stored subject, `tx_until` and change stamp.
+type CurrentItem = (Option<String>, Option<String>, Option<String>, String);
+
+/// [`CurrentItem`], read under the subject write lock and a row lock, so it holds
+/// until the commit; `None` when the row is missing.
 fn load_current_item_tx(
     tx: &mut postgres::Transaction<'_>,
     bank_id: &str,
     item_id: &str,
-) -> Result<Option<(Option<String>, Option<String>, Option<String>)>, AmError> {
+) -> Result<Option<CurrentItem>, AmError> {
     let row = locked_row_tx(
         tx,
         "items",
         bank_id,
         item_id,
-        "SELECT subject_id, content_ciphertext, tx_until FROM items
-         WHERE id = $1 AND bank_id = $2 FOR UPDATE",
+        "SELECT subject_id, content_ciphertext, tx_until, COALESCE(updated_at, created_at)
+         FROM items WHERE id = $1 AND bank_id = $2 FOR UPDATE",
     )?;
-    Ok(row.map(|r| (r.get(1), r.get(0), r.get(2))))
+    Ok(row.map(|r| (r.get(1), r.get(0), r.get(2), r.get(3))))
 }
 
 /// Re-project the current revision item's snapshot from `record` and re-seal
 /// the content inside the caller's transaction. The gist and context halves
-/// are preserved byte for byte; only the snapshot projection moves.
+/// are preserved byte for byte; only the snapshot projection moves. A projection
+/// that moves gives the item a later stamp and queues it, so a peer takes it and
+/// keeps an edit of its own made after that stamp.
 ///
 /// Returns `Ok(false)` when the row is unreadable — no ciphertext, no
 /// subject, a closed row, an erased subject, or a body that will not decrypt:
@@ -230,7 +236,8 @@ pub(crate) fn reproject_snapshot_tx(
     record: &DistilledUnitRecord,
 ) -> Result<bool, AmError> {
     let item_id = record.current_revision_item_id();
-    let Some((cipher, subject, tx_until)) = load_current_item_tx(tx, &record.bank_id, &item_id)?
+    let Some((cipher, subject, tx_until, stamp)) =
+        load_current_item_tx(tx, &record.bank_id, &item_id)?
     else {
         return Ok(false);
     };
@@ -256,20 +263,32 @@ pub(crate) fn reproject_snapshot_tx(
         Err(err) if crate::content_read_errors::is_unreadable_content(&err) => return Ok(false),
         Err(err) => return Err(err),
     };
+    let projection = snapshot_projection(record);
+    if dual.snapshot.as_ref() == Some(&projection) {
+        return Ok(true);
+    }
     let slot = subject_slot_postgres(tx, &record.bank_id, &subject)?;
     let sealed = seal_dual_content(
         kms,
         &item_id,
         &slot,
-        Some(snapshot_projection(record)),
+        Some(projection),
         dual.gist,
         dual.context,
     )?;
     tx.execute(
-        "UPDATE items SET content_ciphertext = $1 WHERE id = $2 AND bank_id = $3",
-        &[&sealed, &item_id, &record.bank_id],
+        "UPDATE items SET content_ciphertext = $1, updated_at = $2 WHERE id = $3 AND bank_id = $4",
+        &[
+            &sealed,
+            &next_second_stamp(&stamp),
+            &item_id,
+            &record.bank_id,
+        ],
     )
     .am("distilled unit snapshot reprojection pg")?;
+    // Also under the sync actor: a discard that arrives by sync rewrites the item of a
+    // unit this node holds, and no other node sends that rewrite.
+    crate::send_queue_postgres::queue_if_passed(tx, &record.bank_id, "item", &item_id, "")?;
     Ok(true)
 }
 

@@ -100,10 +100,10 @@ fn decode<T: DeserializeOwned>(text: &str, what: &str) -> Result<T, AmError> {
 
 /// Map a record onto the durable row shape.
 ///
-/// Every column is the record's own canonical serialization: the full record
-/// into the `record` column, its scope into `scope`, and its kind and state
-/// into the query columns. The row round-trips through [`row_to_record`]
-/// unchanged.
+/// Every column is the record's own canonical serialization: the record into
+/// the `record` column, its scope into `scope`, its kind and state into the
+/// query columns, and its times into theirs. The row round-trips through
+/// [`row_to_record`] unchanged.
 #[must_use]
 pub fn record_to_row(record: &SubjectRequestRecord) -> DurableRequestRow {
     DurableRequestRow {
@@ -113,6 +113,8 @@ pub fn record_to_row(record: &SubjectRequestRecord) -> DurableRequestRow {
         scope: encode(&record.scope, "scope"),
         deadline: record.deadline.clone(),
         record: encode(record, "record"),
+        opened_at: record.opened_at.clone(),
+        finished_at: record.finished_at.clone(),
     }
 }
 
@@ -184,7 +186,11 @@ pub fn row_to_record(row: &DurableRequestRow) -> Result<SubjectRequestRecord, Am
             ),
         ));
     }
-    Ok(record)
+    Ok(SubjectRequestRecord {
+        opened_at: row.opened_at.clone(),
+        finished_at: row.finished_at.clone(),
+        ..record
+    })
 }
 
 /// Rebuild the ledger from the store's restart read.

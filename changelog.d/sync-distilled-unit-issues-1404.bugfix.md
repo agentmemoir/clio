@@ -1,0 +1,1 @@
+`clio sync push` now sends the new stale reason and source list of a distilled item after one of its sources changed or was discarded, on this device or on another one. Before, a device that pulled kept the old reason and source list. A later edit of the item on that device is kept.

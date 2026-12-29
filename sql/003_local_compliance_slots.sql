@@ -59,6 +59,9 @@ CREATE TABLE IF NOT EXISTS subject_family_links
 -- Durable subject-request state. One row per request. `scope` and `record`
 -- are the consumer's canonical serializations, stored and compared verbatim;
 -- the normalized columns travel with the row so a restart reads them back.
+-- `opened_at` and `finished_at` stay outside `record`: a released binary
+-- encodes the record again to compare it, and its writes leave columns it does
+-- not name unchanged.
 CREATE TABLE IF NOT EXISTS durable_requests
 (
   request_id                                                                                   text PRIMARY KEY,
@@ -66,7 +69,9 @@ CREATE TABLE IF NOT EXISTS durable_requests
   state                                                                                        text NOT NULL,
   scope                                                                                        text NOT NULL,
   deadline                                                                                     text,
-  record                                                                                       text NOT NULL
+  record                                                                                       text NOT NULL,
+  opened_at                                                                                    text,
+  finished_at                                                                                  text
 );
 
 -- G19: copy inventory, staging, custody, product copy result. One row per

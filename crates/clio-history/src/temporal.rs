@@ -7,7 +7,8 @@
 //! resolves a target to an existing store's trajectory (temporal).
 //!
 //! ## Owns
-//! - Target syntax parsing and dispatch to triple / preference / belief reads
+//! - Target syntax parsing and dispatch to triple / preference / belief / item
+//!   reads
 //! - Point-in-time filtering semantics documented per source
 //! - Context surfacing on the belief trajectory preference context
 //!   rides the store's `ContinuousPoint`s and is present only from the point
@@ -27,12 +28,14 @@
 //! - `triple:<subject>:<predicate>` → all versions of that SPO edge
 //! - `preference:<key>` → EMA trend series (`continuous_series`)
 //! - `belief:<id-or-proposition>` → confidence trajectory
+//! - `item:<id>` → every version of the item's correction chain; the row limit
+//!   does not cut a chain
 //!
 //! An unknown prefix is a structured `invalid_argument` error. The façade is
 //! read-only; belief history stays append-only.
 
 use crate::{HistoryEvent, HistorySink, require_nonempty};
-use clio_store::{BeliefStore, ContinuousStore, HistoryStore};
+use clio_store::{BeliefStore, ContinuousStore, HistoryStore, ItemVersion};
 use clio_types::{
     AmError, ConfidenceEntry, ContinuousPoint, ErrorCode, HistoryPolicy, TimeAxis, TripleRecord,
     proposition_key,
@@ -47,6 +50,8 @@ pub enum TemporalTargetKind {
     Preference,
     /// Belief confidence trajectory.
     Belief,
+    /// Correction chain of one item.
+    Item,
 }
 
 /// Inputs for `temporal_history`.
@@ -59,11 +64,12 @@ pub struct TemporalHistoryArgs<'a> {
     pub beliefs: &'a dyn BeliefStore,
     /// Bank isolation key.
     pub bank_id: &'a str,
-    /// `triple:subject:predicate` | `preference:key` | `belief:id-or-proposition`.
+    /// `triple:subject:predicate` | `preference:key` | `belief:id-or-proposition`
+    /// | `item:id`.
     pub target: &'a str,
     /// Optional point-in-time filter.
     pub as_of: Option<&'a str>,
-    /// Axis for the triple point-in-time filter (default valid).
+    /// Axis for the triple and item point-in-time filter (default valid).
     pub time_axis: TimeAxis,
     /// Requested row count; capped by the policy.
     pub limit: Option<usize>,
@@ -119,6 +125,17 @@ pub enum TemporalHistoryOutcome {
         /// Echo of the point-in-time filter.
         as_of: Option<String>,
     },
+    /// Versions of one item's correction chain.
+    Item {
+        /// The id the caller named.
+        item_id: String,
+        /// Chain versions, oldest first.
+        versions: Vec<ItemVersion>,
+        /// Echo of the point-in-time filter.
+        as_of: Option<String>,
+        /// Axis the point-in-time filter used.
+        time_axis: TimeAxis,
+    },
 }
 
 impl TemporalHistoryOutcome {
@@ -129,6 +146,7 @@ impl TemporalHistoryOutcome {
             Self::Triple { .. } => TemporalTargetKind::Triple,
             Self::Preference { .. } => TemporalTargetKind::Preference,
             Self::Belief { .. } => TemporalTargetKind::Belief,
+            Self::Item { .. } => TemporalTargetKind::Item,
         }
     }
 
@@ -139,6 +157,7 @@ impl TemporalHistoryOutcome {
             Self::Triple { entries, .. } => entries.len(),
             Self::Preference { points, .. } => points.len(),
             Self::Belief { entries, .. } => entries.len(),
+            Self::Item { versions, .. } => versions.len(),
         }
     }
 
@@ -228,6 +247,12 @@ pub fn temporal_history(args: &TemporalHistoryArgs<'_>) -> Result<TemporalHistor
                 as_of: args.as_of.map(str::to_owned),
             }
         }
+        TemporalTargetKind::Item => TemporalHistoryOutcome::Item {
+            versions: item_versions(args, &head)?,
+            item_id: head,
+            as_of: args.as_of.map(str::to_owned),
+            time_axis: args.time_axis,
+        },
     };
     args.sink.emit(HistoryEvent {
         operation: "temporal_history".into(),
@@ -259,12 +284,13 @@ pub(crate) fn parse_target(target: &str) -> Result<(TemporalTargetKind, String, 
                 .ok_or_else(|| malformed(target, "expected `triple:<subject>:<predicate>`"))?;
             (subject, predicate)
         }
-        "preference" | "belief" => (rest, ""),
+        "preference" | "belief" | "item" => (rest, ""),
         other => {
             return Err(AmError::new(
                 ErrorCode::InvalidArgument,
                 format!(
-                    "unknown temporal target type `{other}`; expected triple|preference|belief"
+                    "unknown temporal target type `{other}`; \
+                     expected triple|preference|belief|item"
                 ),
             ));
         }
@@ -275,6 +301,7 @@ pub(crate) fn parse_target(target: &str) -> Result<(TemporalTargetKind, String, 
     let kind = match prefix {
         "triple" => TemporalTargetKind::Triple,
         "preference" => TemporalTargetKind::Preference,
+        "item" => TemporalTargetKind::Item,
         _ => TemporalTargetKind::Belief,
     };
     if kind == TemporalTargetKind::Triple && tail.is_empty() {
@@ -288,6 +315,33 @@ fn malformed(target: &str, detail: &str) -> AmError {
         ErrorCode::InvalidArgument,
         format!("invalid temporal target `{target}`: {detail}"),
     )
+}
+
+/// The chain of `item_id`, cut to the versions that had started by `as_of` on
+/// the chosen axis. The cut keeps the chain order: a version that says it was
+/// true earlier still follows the one it corrects. An id the bank does not hold
+/// is refused in the words `get` uses.
+fn item_versions(
+    args: &TemporalHistoryArgs<'_>,
+    item_id: &str,
+) -> Result<Vec<ItemVersion>, AmError> {
+    let mut versions = args.history.item_versions(args.bank_id, item_id)?;
+    if versions.is_empty() {
+        return Err(AmError::new(
+            ErrorCode::ItemNotFound,
+            format!("item `{item_id}` not found in bank"),
+        ));
+    }
+    if let Some(as_of) = args.as_of {
+        versions.retain(|version| {
+            let start = match args.time_axis {
+                TimeAxis::Valid => &version.valid_from,
+                TimeAxis::Transaction => &version.recorded_at,
+            };
+            start.as_str() <= as_of
+        });
+    }
+    Ok(versions)
 }
 
 /// Resolve a belief by id, falling back to the normalized proposition key.
@@ -312,3 +366,7 @@ fn resolve_belief(
 #[cfg(test)]
 #[path = "temporal_tests.rs"]
 mod temporal_tests;
+
+#[cfg(test)]
+#[path = "temporal_item_tests.rs"]
+mod temporal_item_tests;

@@ -34,8 +34,8 @@ pub use crate::sync_store_rows::{
 };
 
 use clio_types::{
-    AmError, BeliefObject, ConfidenceEntry, FailureRecord, MemoryItem, PersonaPreference,
-    PersonaStableEntry, TaskRecord, TripleEndOutcome, TripleQuery,
+    AmError, BeliefObject, ConfidenceEntry, FailureRecord, MemoryItem, PeerClose,
+    PersonaPreference, PersonaStableEntry, TaskRecord, TripleEndOutcome,
 };
 
 /// Sync persistence contract: journal, cursors, conflicts, dead letters, feed.
@@ -370,8 +370,9 @@ pub trait SyncStore:
         actor: &str,
     ) -> Result<FailureRecord, AmError>;
 
-    /// Triple apply write: end the open edges of `fact` at `at`, except one of a later period.
-    fn triple_end_peer(&self, fact: &TripleQuery, at: &str) -> Result<TripleEndOutcome, AmError>;
+    /// Triple apply write: end the open edges of the closed fact, except one of a later
+    /// period, unless the close is already held ([`PeerClose::is_held_by`]).
+    fn triple_end_peer(&self, close: &PeerClose<'_>) -> Result<TripleEndOutcome, AmError>;
 
     /// Persona apply read: the current open stable row for `(bank, attr_key)`.
     fn persona_stable_current(

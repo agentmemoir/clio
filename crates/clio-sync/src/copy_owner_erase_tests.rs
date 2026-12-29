@@ -54,7 +54,10 @@ pub(crate) fn readable(
             .journal_list_since(bank, 0, 50)
             .expect("journal")
             .iter()
-            .map(|row| format!("{row:?} {:?}", journal_content(row, &[&key], Some(kms))))
+            .map(|row| {
+                let content = journal_content(row, &[&key], Some(kms)).expect("key store");
+                format!("{row:?} {content:?}")
+            })
             .collect(),
         CopyTable::DeadLetter => store
             .dead_letter_list(bank, DeadLetterStatus::Open, 50)

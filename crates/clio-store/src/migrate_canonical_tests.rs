@@ -23,6 +23,7 @@
 
 use super::{
     canonical_optional_stamp, canonical_ts, canonical_write_stamp, close_stamp, millis_to_rfc3339,
+    next_second_stamp,
 };
 
 #[test]
@@ -30,6 +31,17 @@ fn millis_are_converted_to_utc_seconds_with_a_z_suffix() {
     assert_eq!(millis_to_rfc3339(0), "1970-01-01T00:00:00Z");
     assert_eq!(millis_to_rfc3339(1_700_000_000_000), "2023-11-14T22:13:20Z");
     assert_eq!(millis_to_rfc3339(1_700_000_999_999), "2023-11-14T22:29:59Z");
+}
+
+#[test]
+fn the_next_second_stamp_keeps_the_form_it_is_given() {
+    assert_eq!(next_second_stamp("1772323200500"), "1772323201000");
+    assert_eq!(next_second_stamp("1772323201000"), "1772323202000");
+    assert_eq!(
+        next_second_stamp("2026-03-04T05:06:07.500+02:00"),
+        "2026-03-04T03:06:08Z"
+    );
+    assert_eq!(next_second_stamp("not a stamp"), "not a stamp");
 }
 
 #[test]

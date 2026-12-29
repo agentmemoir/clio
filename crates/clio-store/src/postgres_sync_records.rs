@@ -189,10 +189,8 @@ pub(crate) fn feed_triples_pg(
         let rows = client
             .query(
                 "SELECT id, COALESCE(tx_until, valid_until, '') FROM triples \
-                 WHERE bank_id = $1 AND ($2 <> '' OR $3 IN ('', id)) \
-                 AND ($2 = '1970-01-01T00:00:00Z' OR COALESCE(tx_until, '') > $2 \
-                      OR COALESCE(valid_until, '') > $2 \
-                      OR COALESCE(tx_until, valid_until, '') > $2 \
+                 WHERE bank_id = $1 AND COALESCE(tx_until, valid_until, '') <> '' AND ($2 <> '' OR $3 IN ('', id)) \
+                 AND ($2 = '1970-01-01T00:00:00Z' OR COALESCE(tx_until, valid_until, '') > $2 \
                       OR (COALESCE(tx_until, valid_until, '') = $2 AND id > $3)) \
                  ORDER BY COALESCE(tx_until, valid_until, ''), id LIMIT $4",
                 &[&bank_id, &since_stamp, &since_entity, &limit_i64(limit)],
@@ -259,7 +257,7 @@ pub(crate) fn feed_persona_stable_pg(
                         store.kms().as_ref(),
                         &row_id,
                         context_cipher.as_deref(),
-                    ),
+                    )?,
                     confidence: row.get(3),
                     source: row.get(4),
                     source_ref: row.get(5),
@@ -312,7 +310,7 @@ pub(crate) fn feed_persona_prefs_pg(
                         store.kms().as_ref(),
                         &crate::persona_store::preference_row_id(bank_id, &key),
                         context_cipher.as_deref(),
-                    ),
+                    )?,
                     admission_score: row.get(7),
                     as_of: row.get(8),
                 },
@@ -424,7 +422,7 @@ fn beliefs_page(
                         store.kms().as_ref(),
                         &id,
                         context_cipher.as_deref(),
-                    ),
+                    )?,
                     context_as_of,
                     confidence_history: history,
                     created_at,

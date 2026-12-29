@@ -21,7 +21,7 @@
 //! Keep this module focused on shared schema and driver primitives.
 
 use crate::distilled_freshness::stamp_millis;
-use clio_types::{AmError, ErrorCode, civil_from_days};
+use clio_types::{AmError, ErrorCode, TripleRecord, civil_from_days};
 
 /// Schema version this build expects (kept in lockstep with `SQL_CORE`).
 pub const SCHEMA_VERSION: &str = "1";
@@ -253,6 +253,14 @@ pub(crate) fn close_stamp(tx_from: &str, tx_until: &str) -> String {
     millis_to_rfc3339(from.saturating_add(1_000))
 }
 
+/// The stated end of a closed triple whose transaction end [`close_stamp`] moved off
+/// it, so that the close sent for the triple can carry both.
+#[must_use]
+pub fn moved_end(triple: &TripleRecord) -> Option<&str> {
+    let end = triple.valid_until.as_deref()?;
+    (triple.tx_until.is_some() && close_stamp(&triple.tx_from, end) != end).then_some(end)
+}
+
 /// Refuse a valid-time close that would end a row before it began.
 ///
 /// Reads are half-open, `valid_from <= as_of < valid_until`, so a row closed
@@ -324,6 +332,21 @@ pub(crate) fn began_after_close(
 ) -> bool {
     let after = |start| matches!((valid_instant(start), valid_instant(close)), (Some(start), Some(close)) if close < start);
     after(valid_from) && (!has_readable_end(stored) || after(tx_from))
+}
+
+/// The first whole second after `stamp`, written as `stamp` is, or `stamp` itself
+/// when it names no instant. A peer takes new content only under a later stamp,
+/// and a sync record carries whole seconds.
+pub(crate) fn next_second_stamp(stamp: &str) -> String {
+    let Some(at) = valid_instant(stamp) else {
+        return stamp.to_owned();
+    };
+    let next = at.saturating_add(1_000 - at.rem_euclid(1_000));
+    if is_epoch_stamp(stamp) {
+        next.to_string()
+    } else {
+        millis_to_rfc3339(next)
+    }
 }
 
 /// [`stamp_instant`], or [`stamp_millis`] for what a released row may hold

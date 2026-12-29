@@ -23,5 +23,6 @@ host
 huggingface.co
 localhost
 localhost.
+registry.modelcontextprotocol.io
 status.invalid
 x

@@ -1,0 +1,1 @@
+`clio history temporal item:ID` (MCP `temporal_history` with target `item:ID`) returns every version of the correction chain that `ID` belongs to, oldest first: its id, its text, when it was true, when it was recorded, and how it ended (`corrected`, `invalidated`, `discarded` or `current`). `--as-of` and `--time-axis` apply, and an erased version reports no text.

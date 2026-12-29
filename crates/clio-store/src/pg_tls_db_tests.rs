@@ -132,6 +132,21 @@ fn a_refusal_the_server_names_says_why_and_is_not_retried() {
 }
 
 #[test]
+fn a_server_refusal_for_a_hidden_address_gives_the_code_alone() {
+    let _guard = lock_pg_test();
+    // The `@` in the query hides the address; the server's reason quotes the
+    // database name, which in such a string can be a piece of a password.
+    let url = url_for_database("no_such_database_for_this_test");
+    let mark = if url.contains('?') { '&' } else { '?' };
+    let reason = match connect(&format!("{url}{mark}application_name=a@b")) {
+        Ok(_) => panic!("a database that does not exist does not connect"),
+        Err(err) => err.to_string(),
+    };
+    assert!(reason.contains("SQLSTATE 3D000"), "{reason}");
+    assert!(!reason.contains("no_such_database"), "{reason}");
+}
+
+#[test]
 fn a_missing_host_is_a_configuration_failure_and_is_not_retried() {
     let _guard = lock_pg_test();
     let (reason, report) = retry_until_ready(3, || probe_once("postgres://u@/clio"), || {})

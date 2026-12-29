@@ -332,3 +332,24 @@ fn a_backdated_close_is_refused_and_the_prior_edge_stays_open() {
     let prior = store.get_triple(&bank, &e1).unwrap().unwrap();
     assert_eq!(prior.valid_until, None, "the prior edge is still open");
 }
+
+#[test]
+fn postgres_triple_carrier_keeps_the_admission_score_it_received() {
+    let _guard = lock_pg_test();
+    let Some(store) = open_pg() else { return };
+    let (bank, id) = (unique("pg-score-bank"), unique("pg-score-item"));
+    let sum: f64 = 0.1 + 0.2;
+    let at = "2024-01-01";
+    let mut item = carrier(&id, &bank, "Chicago", at, at);
+    item.admission_score = Some(sum);
+    store
+        .commit_triple_add(
+            &item,
+            &edge(&unique("pg-score-edge"), &bank, &id, "Chicago", at, at),
+            true,
+            "agent",
+        )
+        .unwrap();
+    let held = store.get_memory_item(&bank, &id).unwrap().unwrap();
+    assert_eq!(held.admission_score.map(f64::to_bits), Some(sum.to_bits()));
+}

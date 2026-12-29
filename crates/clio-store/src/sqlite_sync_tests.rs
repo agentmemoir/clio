@@ -4,9 +4,9 @@
 //! # Responsibility
 //!
 //! This module tests the `SyncStore` impl surface through the trait: every
-//! read answers empty on a fresh bank, and the journal, cursor, conflict and
-//! dead-letter writes read back through the same impl. The surface check is
-//! shared with the Postgres impl (`postgres_sync_surface_tests`).
+//! read answers empty on a fresh bank, and the journal, cursor, conflict,
+//! dead-letter and persona writes read back through the same impl. The surface
+//! check is shared with the Postgres impl (`postgres_sync_surface_tests`).
 //!
 //! ## Owns
 //! - The shared `SyncStore` surface check and its SQLite run
@@ -23,6 +23,7 @@ use crate::sqlite::sqlite_history_tests::store;
 use crate::sync_store::{
     DeadLetterStatus, SyncConflictRow, SyncDeadLetterRow, SyncJournalRow, SyncStore,
 };
+use clio_types::{PersonaPreference, PersonaStableEntry};
 
 /// Every `SyncStore` read answers empty on the fresh `bank`, and the journal,
 /// cursor, conflict and dead-letter writes read back through the same impl.
@@ -31,6 +32,49 @@ pub(crate) fn sync_surface_reads_back<S: SyncStore>(s: &S, bank: &str) {
     reads_empty(s, bank, &mid);
     journal_and_cursor_read_back(s, bank, &mid);
     conflict_and_dead_letter_read_back(s, bank, &mid);
+    persona_read_back(s, bank);
+}
+
+/// The persona apply writes read back.
+fn persona_read_back<S: SyncStore>(s: &S, bank: &str) {
+    let stable = PersonaStableEntry {
+        bank_id: bank.into(),
+        key: "tone".into(),
+        value: "terse".into(),
+        confidence: None,
+        source: "explicit".into(),
+        source_ref: None,
+        context: None,
+        admission_score: 0.5,
+        as_of: "2026-01-01".into(),
+        valid_until: None,
+    };
+    s.persona_stable_put(&stable, "surface")
+        .expect("stable put");
+    assert!(
+        s.persona_stable_current(bank, "tone")
+            .expect("stable")
+            .is_some()
+    );
+    let preference = PersonaPreference {
+        bank_id: bank.into(),
+        key: "brevity".into(),
+        value: 0.4,
+        trend: 0.1,
+        confidence: None,
+        source: "inferred".into(),
+        source_ref: None,
+        context: None,
+        admission_score: 0.5,
+        as_of: "2026-01-01".into(),
+    };
+    s.persona_preference_put(&preference, "surface")
+        .expect("preference put");
+    assert!(
+        s.persona_preference_current(bank, "brevity")
+            .expect("preference")
+            .is_some()
+    );
 }
 
 /// Every read answers empty on the fresh `bank`.

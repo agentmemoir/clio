@@ -19,6 +19,7 @@
 //! Changes to Postgres history read SQL should normally require changes here.
 //! Changes to history writes should not require changes here.
 
+use crate::ItemVersion;
 use crate::history_store::{HistoryStore, open_history_text, open_steps};
 use crate::item_persist::open_context;
 use crate::migrate::IntoAmError;
@@ -315,6 +316,10 @@ impl PostgresStore {
 }
 
 impl HistoryStore for PostgresStore {
+    fn item_versions(&self, bank_id: &str, item_id: &str) -> Result<Vec<ItemVersion>, AmError> {
+        self.item_versions_impl(bank_id, item_id)
+    }
+
     fn commit_task_upsert(
         &self,
         item: &MemoryItem,

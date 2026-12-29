@@ -12,6 +12,7 @@
 //! - Collision-resistant history row ids and DEK seal/open helpers
 //! - The shared task/failure/triple audit-detail builders with PII-safe
 //!   context statistics (`history_audit_detail` / `triple_audit_detail`)
+//! - The item chain module (`history_item`) and the shapes it answers
 //!
 //! ## Does not own
 //! - SQL for either backend (see `sqlite_history`, `postgres_history`)
@@ -29,6 +30,10 @@ use clio_types::{
     AmError, EpisodicType, ErrorCode, FailureRecord, MemoryItem, TaskRecord, TimeAxis, TripleRecord,
 };
 
+#[path = "history_item.rs"]
+mod history_item;
+pub use history_item::{ItemEnd, ItemVersion};
+
 /// Repository for task and failure history.
 ///
 /// Each write is a gated episodic carrier item plus one structured history row,
@@ -37,6 +42,13 @@ use clio_types::{
 /// carrier item's optional bounded `context` is sealed inside the
 /// carrier's dual content and surfaced again by the task/failure reads.
 pub trait HistoryStore: Send + Sync {
+    /// Every version of the correction chain `item_id` belongs to, oldest
+    /// first along the chain; empty when the bank holds no such item.
+    ///
+    /// # Errors
+    /// Crypto or storage failures.
+    fn item_versions(&self, bank_id: &str, item_id: &str) -> Result<Vec<ItemVersion>, AmError>;
+
     /// Atomically insert a carrier `task` item and one task-history version.
     ///
     /// The stored version is `max(existing)+1` within `(bank, task_id)`,

@@ -376,6 +376,7 @@ fn render_temporal(payload: &Value) -> String {
         .unwrap_or("unknown");
     let entries = payload
         .get("entries")
+        .or_else(|| payload.get("versions"))
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
     format!("target_kind: {kind}\nentries: {entries}")

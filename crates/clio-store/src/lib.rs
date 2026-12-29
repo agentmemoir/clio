@@ -319,7 +319,7 @@ pub use embedding_space::{
 pub use erase_hash::sha256_hex;
 pub use erasure_denial::{DenialCheck, DenialVerdict, ErasureDenial};
 pub use erasure_plan::{DeniedSlot, ErasurePlan, FoundContent, VALUES_KEPT};
-pub use history_store::HistoryStore;
+pub use history_store::{HistoryStore, ItemEnd, ItemVersion};
 pub use hygiene_store::{HygieneLogEntry, HygieneStore};
 pub use index_store::IndexStore;
 pub use journal_seal::{generated_text_subject, journal_seal_slot, journal_subject};
@@ -329,7 +329,7 @@ pub use memtree_erasures::{MemTreeErasureStore, MemTreeErasures};
 pub use memtree_model::{MemTreeNodeRecord, MemTreeQuery};
 pub use migrate::{
     SCHEMA_VERSION, canonical_optional_stamp, canonical_stamp, canonical_ts, canonical_write_stamp,
-    is_epoch_stamp, millis_to_rfc3339, now_iso8601, sqlite_vec_missing,
+    is_epoch_stamp, millis_to_rfc3339, moved_end, now_iso8601, sqlite_vec_missing,
 };
 pub use model::{
     AssocEdgeRecord, AssocKind, EMBEDDING_DIMS, EmbeddingDims, IndexCoverage, IndexJob,

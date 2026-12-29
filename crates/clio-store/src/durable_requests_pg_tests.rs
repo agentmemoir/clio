@@ -47,6 +47,8 @@ fn row(request_id: &str, scope: &str) -> DurableRequestRow {
         scope: scope.to_owned(),
         deadline: None,
         record: format!(r#"{{"request_id":"{request_id}","scope":{scope}}}"#),
+        opened_at: None,
+        finished_at: None,
     }
 }
 
@@ -229,11 +231,11 @@ fn postgres_two_writers_racing_on_one_id_leave_one_winner() {
     );
 }
 
-/// The six request columns a converged table holds, in DDL order.
+/// The request columns a converged table holds, in DDL order.
 fn expected_columns() -> Vec<String> {
-    ["request_id", "kind", "state", "scope", "deadline", "record"]
-        .iter()
-        .map(|column| (*column).to_owned())
+    "request_id kind state scope deadline record opened_at finished_at"
+        .split(' ')
+        .map(str::to_owned)
         .collect()
 }
 
@@ -281,7 +283,7 @@ fn row_count(store: &PostgresStore) -> i64 {
 }
 
 /// A schema created under the old placeholder shape converges on first use: the
-/// table ends as exactly the fresh DDL's six columns with the unique index, the
+/// table ends as exactly the fresh DDL's columns with the unique index, the
 /// placeholder row that carries no request is gone, and the save whose insert the
 /// legacy primary key would have refused lands.
 #[test]

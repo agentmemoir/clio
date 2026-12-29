@@ -1,0 +1,75 @@
+# Publishes the `server.json` of a published release to the official MCP Registry. It is started by hand, and runs from master or main only. A published version and its metadata cannot be changed.
+name: Publish to the MCP Registry
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Released version without the leading v, for example 0.4.3
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: publish-mcp
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: publish
+    if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      # The input reaches each script as this variable, never as script text.
+      VERSION: ${{ inputs.version }}
+    steps:
+      # The release asset carries the hash of the bundle, which the copy in the tree does not.
+      - name: Take server.json from the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::the version must look like 1.2.3"
+            exit 1
+          fi
+          draft="$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
+          if [ "$draft" != false ]; then
+            echo "::error::release v$VERSION is not published"
+            exit 1
+          fi
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern server.json --dir "$RUNNER_TEMP"
+          if ! jq -e --arg version "$VERSION" '.name == "io.github.agentmemoir/clio" and .version == $version' "$RUNNER_TEMP/server.json" > /dev/null; then
+            echo "::error::server.json of v$VERSION does not describe io.github.agentmemoir/clio $VERSION"
+            exit 1
+          fi
+
+      # A new publisher version needs its own hash, from the asset list of that release.
+      - name: Install the pinned publisher
+        env:
+          PUBLISHER_VERSION: v1.8.45
+          PUBLISHER_SHA256: bc5788bfe84a5766eaed844a17116c12dc4ea1e90d840fa2fa723f7561d05a83
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive=mcp-publisher_linux_amd64.tar.gz
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$archive" "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER_VERSION/$archive"
+          echo "$PUBLISHER_SHA256  $archive" | sha256sum -c -
+          tar -xzf "$archive" mcp-publisher
+
+      # The token of this job proves the repository owner, which grants the io.github.agentmemoir namespace.
+      - name: Log in to the registry
+        run: '"$RUNNER_TEMP/mcp-publisher" login github-oidc'
+
+      - name: Publish
+        run: '"$RUNNER_TEMP/mcp-publisher" publish "$RUNNER_TEMP/server.json"'
+
+      - name: Show the listing
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -fsSL "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.agentmemoir/clio&version=$VERSION" | jq .
