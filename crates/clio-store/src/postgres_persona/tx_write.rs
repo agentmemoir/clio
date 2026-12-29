@@ -306,13 +306,15 @@ pub(crate) fn put_stable_entry_tx_audited(
     let prior_row = prior_open_stable_context(tx, &entry.bank_id, &entry.key)?;
     let prior_context = prior_row
         .as_ref()
-        .and_then(|(cipher, prior_id, prior_as_of)| {
+        .map(|(cipher, prior_id, prior_as_of)| {
             open_persona_context(
                 kms,
                 &stable_row_id(&entry.bank_id, &entry.key, prior_as_of, prior_id),
                 Some(cipher),
             )
-        });
+        })
+        .transpose()?
+        .flatten();
     let context_cipher = match context_cipher {
         Some(_) => context_cipher.map(str::to_owned),
         None => prior_context
@@ -388,7 +390,7 @@ pub(crate) fn put_preference_state_tx_audited(
         kms,
         &preference_row_id(&pref.bank_id, &pref.key),
         prior_cipher.as_deref(),
-    );
+    )?;
     put_preference_state_postgres_tx(tx, pref, context_cipher)?;
     let supplied = pref.context.is_some();
     let detail = persona_audit_detail(

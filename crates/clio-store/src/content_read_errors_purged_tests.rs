@@ -7,7 +7,8 @@
 //! derived item an erasure purged from a damaged one, on either backend.
 //!
 //! ## Owns
-//! - The verdict of `is_purged_content` for purged, erased, and damaged rows
+//! - The verdicts of `is_purged_content` and `is_erased_content` for purged,
+//!   erased, and damaged rows
 //! - The index sweep visiting a purged row
 //!
 //! ## Does not own
@@ -20,7 +21,7 @@
 //! Test-only. Never compiled into production builds.
 
 use crate::compliance_store::ComplianceStore;
-use crate::content_read_errors::is_purged_content;
+use crate::content_read_errors::{is_erased_content, is_purged_content};
 use crate::erase_test_support::{local_kms, purged_derivative, seed_hub, spec};
 use crate::index_store::IndexStore;
 use crate::postgres::PostgresStore;
@@ -47,10 +48,11 @@ fn check(
         (
             error.code,
             is_purged_content(store, &bank, id, &error).unwrap(),
+            is_erased_content(store, &bank, id, &error).unwrap(),
         )
     };
-    assert_eq!(verdict(&purged), (ErrorCode::UnreadableContent, true));
-    assert_eq!(verdict(&erased), (ErrorCode::ErasedSubject, false));
+    assert_eq!(verdict(&purged), (ErrorCode::UnreadableContent, true, true));
+    assert_eq!(verdict(&erased), (ErrorCode::ErasedSubject, false, true));
 
     let backend = AmError::new(ErrorCode::Internal, "backend failure");
     assert!(!is_purged_content(store, &bank, &purged, &backend).unwrap());
@@ -60,7 +62,7 @@ fn check(
             "UPDATE items SET content_ciphertext = '{damage}' WHERE id = '{live}'"
         ))
         .unwrap();
-        assert_eq!(verdict(&live), (ErrorCode::UnreadableContent, false));
+        assert_eq!(verdict(&live), (ErrorCode::UnreadableContent, false, false));
     }
     // The sweep still visits the purged row, so a rebuild reports it as erased.
     let swept = store.indexable_items(&bank, 10, 0).unwrap();

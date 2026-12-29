@@ -37,7 +37,7 @@
 //! are wrapped, which is what stops the file from being a place the key that
 //! unwraps it is sitting in.
 
-use clio_types::AmError;
+use clio_types::{AmError, ErrorCode};
 use zeroize::Zeroizing;
 
 /// The stored form of one plaintext slot value.
@@ -45,7 +45,19 @@ use zeroize::Zeroizing;
 /// # Errors
 /// The Clio encryption key cannot be loaded, or the cipher refuses the input.
 pub(crate) fn wrap_key_b64(plain: &str) -> Result<String, AmError> {
-    clio_config::secret_seal::seal(plain)
+    clio_config::secret_seal::seal(plain).map_err(key_store_failure)
+}
+
+/// Report a failed key load as a backend failure.
+///
+/// A refused key file is `Forbidden`, which a caller reading or re-sealing a row
+/// takes to mean that this one row's content is unavailable, and passes over it.
+fn key_store_failure(error: AmError) -> AmError {
+    if crate::is_unreadable_content(&error) {
+        AmError::new(ErrorCode::Internal, error.message)
+    } else {
+        error
+    }
 }
 
 /// The plaintext form of one stored slot value.
@@ -57,7 +69,7 @@ pub(crate) fn wrap_key_b64(plain: &str) -> Result<String, AmError> {
 /// The value is not sealed at all, the envelope is malformed, or was sealed
 /// under a different Clio key.
 pub(crate) fn unwrap_key_b64(stored: &str) -> Result<Zeroizing<String>, AmError> {
-    clio_config::secret_seal::open(stored)
+    clio_config::secret_seal::open(stored).map_err(key_store_failure)
 }
 
 /// The key every key-store test seals under.
@@ -74,6 +86,10 @@ pub(crate) const TEST_KEY: [u8; clio_config::secret_key::KEY_LEN] =
 pub(crate) fn install_test_key() {
     clio_config::secret_seal::test_key::install_process_key(TEST_KEY);
 }
+
+#[cfg(all(test, unix))]
+#[path = "kms_key_file_refusal_tests.rs"]
+mod kms_key_file_refusal_tests;
 
 #[cfg(test)]
 #[path = "kms_migrate_tests.rs"]
