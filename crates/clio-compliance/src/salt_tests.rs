@@ -36,9 +36,8 @@ use std::path::Path;
 fn a_configured_value_wins_and_creates_no_file() {
     let scratch = Scratch::new();
     let journal = scratch.journal();
-    let configured = format!("{:032x}", rand::random::<u128>());
-    let salt =
-        resolve_salt(Some(configured.as_str()), &journal).expect("a configured value resolves");
+    let configured: &str = &format!("{:032x}", rand::random::<u128>());
+    let salt = resolve_salt(Some(configured), &journal).expect("a configured value resolves");
     assert_eq!(
         salt,
         configured.as_bytes(),
