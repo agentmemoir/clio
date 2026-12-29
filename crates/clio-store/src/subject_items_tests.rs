@@ -42,13 +42,20 @@ fn run_counts(store: &(impl SlotStore + SubjectItemStore + ComplianceStore)) {
         ("i3", "bank-a", "b"),
         ("i4", "bank-a", "d"),
         ("i5", "bank-b", "elsewhere"),
-        // No subject was given, so the item sits under its own id, and so does
-        // its later revision.
-        ("own", "bank-a", "own"),
-        ("own-revised", "bank-a", "own"),
+        // No subject was given, so each item sits under the id Clio generated,
+        // and so does its later revision.
+        ("itm-cli-1", "bank-a", "itm-cli-1"),
+        ("own-revised", "bank-a", "itm-cli-1"),
+        ("itm-mcp-1", "bank-a", "itm-mcp-1"),
+        // The caller chose the item id and gave no subject.
+        ("note", "bank-a", "note"),
+        // An item id that equals a named subject hides none of its items.
+        ("alice", "bank-a", "alice"),
+        ("i8", "bank-a", "alice"),
+        ("i9", "bank-a", "alice"),
         // Neither names a self-owned item of its bank, so both are subjects.
         ("i6", "bank-a", "i2"),
-        ("i7", "bank-b", "own"),
+        ("i7", "bank-b", "itm-cli-1"),
     ] {
         store
             .create_memory_item(&memory_item(bank, id, subject), "tester")
@@ -60,24 +67,34 @@ fn run_counts(store: &(impl SlotStore + SubjectItemStore + ComplianceStore)) {
     };
     assert_eq!(
         store.subject_item_counts("bank-a", 50, 0).unwrap(),
-        (vec![row("C", 1), row("b", 2), row("d", 1), row("i2", 1)], 4),
-        "an id given to an item without a subject is no subject"
+        (
+            vec![
+                row("C", 1),
+                row("alice", 3),
+                row("b", 2),
+                row("d", 1),
+                row("i2", 1),
+                row("note", 1),
+            ],
+            6
+        ),
+        "only an id Clio generated for an item without a subject is no subject"
     );
     assert_eq!(
         store.subject_item_counts("bank-b", 50, 0).unwrap(),
-        (vec![row("elsewhere", 1), row("own", 1)], 2),
+        (vec![row("elsewhere", 1), row("itm-cli-1", 1)], 2),
         "an item of another bank hides no subject"
     );
     assert_eq!(
-        store.subject_item_counts("bank-a", 1, 1).unwrap(),
-        (vec![row("b", 2)], 4),
+        store.subject_item_counts("bank-a", 1, 2).unwrap(),
+        (vec![row("b", 2)], 6),
         "a page keeps the total before paging"
     );
     assert_eq!(
         store
             .subject_item_counts("bank-a", usize::MAX, usize::MAX)
             .unwrap(),
-        (vec![], 4)
+        (vec![], 6)
     );
     assert_eq!(
         store.subject_item_counts("bank-none", 50, 0).unwrap(),
@@ -91,7 +108,10 @@ fn run_counts(store: &(impl SlotStore + SubjectItemStore + ComplianceStore)) {
     }
     assert_eq!(
         store.subject_item_counts("bank-a", 50, 0).unwrap(),
-        (vec![row("C", 1), row("i2", 1)], 2),
+        (
+            vec![row("C", 1), row("alice", 3), row("i2", 1), row("note", 1)],
+            4
+        ),
         "an erased subject holds nothing, on either kind of key slot"
     );
 }
