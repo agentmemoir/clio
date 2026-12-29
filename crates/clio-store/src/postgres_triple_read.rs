@@ -24,6 +24,7 @@ use crate::migrate::{
 };
 use crate::postgres::PostgresStore;
 use crate::send_queue_postgres::hold_close;
+use crate::triple_map::held_close::{HeldClose, StoredEdge};
 use crate::triple_map::{already_ended, filter_triples, map_triple_row, query_where_clause};
 use clio_types::{AmError, ErrorCode, PeerClose, TripleEndOutcome, TripleQuery, TripleRecord};
 use postgres::types::ToSql;
@@ -188,7 +189,7 @@ impl PostgresStore {
 
     /// End the open edges of a fact. A `peer` close leaves out a row of a later
     /// period ([`began_after_close`]), which refuses a local call, and changes
-    /// nothing where it is already held (`sync_closes`, [`PeerClose::is_held_by`]).
+    /// nothing where it is already held (`sync_closes`, [`HeldClose`]).
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(crate) fn triple_end_impl(
         &self,
@@ -214,9 +215,10 @@ impl PostgresStore {
         }
         let ts = now_iso();
         // The open edges, and for a peer's close those that may show it is held.
-        let edges = peer.map(PeerClose::edges);
-        let ends = peer.map(PeerClose::ends);
-        let first = peer.map(PeerClose::first_mutation);
+        let held = peer.map(HeldClose::of);
+        let edges = held.as_ref().map(|close| &close.edges);
+        let times = held.as_ref().map(|close| &close.times);
+        let first = held.as_ref().map(|close| &close.first);
         // Kept on each edge the close ends, so that edge's own close names it.
         let origin = peer.map(crate::send_queue::peer_close_column);
         self.with_client(|client| {
@@ -236,7 +238,7 @@ impl PostgresStore {
                             OR tx_until = ANY($5) OR valid_until = ANY($5)
                             OR peer_close::json ->> 'mutation' = $6)
                      FOR UPDATE",
-                    &[&bank_id, &subject, &predicate, &edges, &ends, &first],
+                    &[&bank_id, &subject, &predicate, &edges, &times, &first],
                 )
                 .am("triple_end query")?;
             let mut closed = Vec::new();
@@ -257,20 +259,18 @@ impl PostgresStore {
                     continue;
                 }
                 let stored: Option<String> = r.get(4);
-                let ended: Option<String> = r.get(5);
-                let ended_by: Option<String> = r.get(6);
-                if peer.is_some_and(|close| {
-                    close.is_held_by(
-                        &id,
-                        stored.as_deref(),
-                        ended.as_deref(),
-                        ended_by.as_deref(),
-                    )
-                }) {
+                let edge = StoredEdge {
+                    id: &id,
+                    tx_from: &tx_from,
+                    valid_until: stored.as_deref(),
+                    tx_until: r.get(5),
+                    ended_by: r.get(6),
+                };
+                if held.as_ref().is_some_and(|close| close.is_shown_by(&edge)) {
                     closed.clear();
                     break;
                 }
-                if ended.is_some()
+                if edge.tx_until.is_some()
                     || peer.is_some()
                         && began_after_close(
                             r.get(3),

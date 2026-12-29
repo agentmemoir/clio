@@ -31,8 +31,9 @@ use serde_json::Value;
 /// Package one closed triple as an `invalidate` mutation that names its carrier
 /// item's data subject. An open triple is not an outbound change. An edge that
 /// a peer's close ended names that close in `copy_of`, so whoever holds it does not end
-/// a later statement of the fact. An end other than the time of the close travels in
-/// `closed_at`. The copy keeps an identity and a subject of its own,
+/// a later statement of the fact, and a node that has only the copy gives the fact the
+/// end of the first close, not the one this edge has. A close of this node's own states
+/// its end in `closed_at`, unless that is the time it was recorded. The copy keeps an identity and a subject of its own,
 /// so an erasure of the peer's close leaves it.
 pub(crate) fn triple_mutation(
     cfg: &SyncClientConfig,
@@ -55,11 +56,10 @@ pub(crate) fn triple_mutation(
         "object": triple.object,
         "subject_id": cfg.sync.item_subjects(bank, std::slice::from_ref(&triple.item_id))?.first(),
     });
-    if let Some(end) = triple.valid_until.filter(|end| *end != close) {
-        plain["closed_at"] = end.into();
-    }
     if let Some(first) = cfg.sync.peer_close_origin(bank, &triple.id)? {
         plain["copy_of"] = serde_json::json!(first);
+    } else if triple.tx_until.is_none() || triple.valid_until.as_ref() != Some(&close) {
+        plain["closed_at"] = triple.valid_until.into();
     }
     let content_hash = content_hash(cfg, &plain);
     let m = SyncMutation {

@@ -24,6 +24,9 @@ use clio_types::{
 };
 use std::fmt::Write;
 
+#[path = "held_close.rs"]
+pub(crate) mod held_close;
+
 /// Build a `TripleRecord` from column values.
 ///
 /// The carrier item's sealed `context` is NOT part of this mapping: backend

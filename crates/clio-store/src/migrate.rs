@@ -21,7 +21,7 @@
 //! Keep this module focused on shared schema and driver primitives.
 
 use crate::distilled_freshness::stamp_millis;
-use clio_types::{AmError, ErrorCode, PeerClose, civil_from_days};
+use clio_types::{AmError, ErrorCode, civil_from_days};
 
 /// Schema version this build expects (kept in lockstep with `SQL_CORE`).
 pub const SCHEMA_VERSION: &str = "1";
@@ -253,15 +253,6 @@ pub(crate) fn close_stamp(tx_from: &str, tx_until: &str) -> String {
     millis_to_rfc3339(from.saturating_add(1_000))
 }
 
-/// The end a peer's close gives the fact: the one it states, or the time it travels
-/// with when it states none this build can place.
-pub(crate) fn peer_end(close: &PeerClose<'_>) -> String {
-    close
-        .stated
-        .and_then(valid_instant)
-        .map_or_else(|| close.at.to_owned(), millis_to_rfc3339)
-}
-
 /// Refuse a valid-time close that would end a row before it began.
 ///
 /// Reads are half-open, `valid_from <= as_of < valid_until`, so a row closed
@@ -354,7 +345,7 @@ pub(crate) fn next_second_stamp(stamp: &str) -> String {
 
 /// [`stamp_instant`], or [`stamp_millis`] for what a released row may hold
 /// without a zone, read as UTC: a date-time or a bare date.
-fn valid_instant(raw: &str) -> Option<i64> {
+pub(crate) fn valid_instant(raw: &str) -> Option<i64> {
     stamp_instant(raw).or_else(|| stamp_millis(raw))
 }
 

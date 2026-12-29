@@ -135,10 +135,9 @@ fn triple_query_requires_bank() {
     assert_eq!(q.validate().unwrap_err().code, ErrorCode::MissingBank);
 }
 
-/// An edge of the fact shows a close, or the first close it is a copy of, by its id, by
-/// an end of the close, or by the close it records.
+/// An edge that a copy ends keeps the first close, not the copy.
 #[test]
-fn an_edge_shows_a_close_it_holds() {
+fn a_copy_of_a_close_keeps_its_origin() {
     let fact = TripleQuery {
         bank_id: "b".into(),
         subject: None,
@@ -161,33 +160,13 @@ fn an_edge_shows_a_close_it_holds() {
         stated: None,
         copy_of: Some(&first),
     };
-    let ended = Some("2024-03-01");
-    for (id, valid_until, tx_until, ended_by, held) in [
-        ("e2", None, ended, None, true),
-        ("e1", None, ended, None, true),
-        ("e1", None, None, None, false),
-        ("e3", Some("2024-02-02"), ended, None, true),
-        ("e3", Some("2024-02-01"), ended, None, true),
-        ("e3", Some("2024-01-15"), None, None, true),
-        ("e3", ended, ended, Some("m1"), true),
-        ("e3", ended, ended, Some("m2"), false),
-        ("e3", ended, ended, None, false),
-    ] {
-        assert_eq!(
-            copy.is_held_by(id, valid_until, tx_until, ended_by),
-            held,
-            "{id} {valid_until:?} {tx_until:?} {ended_by:?}"
-        );
-    }
     assert_eq!(copy.origin(), first);
-
+    assert_eq!(copy.first_mutation(), "m1");
     let original = PeerClose {
         copy_of: None,
         ..copy
     };
     assert_eq!(original.origin().mutation, "m2");
-    assert!(original.is_held_by("e3", ended, ended, Some("m2")));
-    assert!(!original.is_held_by("e1", None, ended, None));
 }
 
 #[test]

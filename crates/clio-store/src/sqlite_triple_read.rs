@@ -26,6 +26,7 @@ use crate::send_queue_sqlite::hold_close;
 use crate::sqlite::SqliteStore;
 use crate::sqlite_triple_invalidate::invalidate_item_tx;
 use crate::subject_slot::begin_subject_write;
+use crate::triple_map::held_close::{HeldClose, StoredEdge};
 use crate::triple_map::{already_ended, filter_triples, map_triple_row, query_where_clause};
 use clio_types::{AmError, ErrorCode, PeerClose, TripleEndOutcome, TripleQuery, TripleRecord};
 use rusqlite::{OptionalExtension, params, params_from_iter};
@@ -272,7 +273,7 @@ impl SqliteStore {
 
     /// End the open edges of a fact. A `peer` close leaves out a row of a later
     /// period ([`began_after_close`]), which refuses a local call, and changes
-    /// nothing where it is already held (`sync_closes`, [`PeerClose::is_held_by`]).
+    /// nothing where it is already held (`sync_closes`, [`HeldClose`]).
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(crate) fn triple_end_impl(
         &self,
@@ -306,14 +307,15 @@ impl SqliteStore {
             {
                 return Ok(already_ended());
             }
-            let list = |names: Vec<&str>| serde_json::json!(names).to_string();
-            let edges = peer.map(|close| list(close.edges()));
-            let ends = peer.map(|close| list(close.ends()));
-            let first = peer.map(PeerClose::first_mutation);
+            let held = peer.map(HeldClose::of);
+            let list = |names: &[String]| serde_json::json!(names).to_string();
+            let edges = held.as_ref().map(|close| list(&close.edges));
+            let times = held.as_ref().map(|close| list(&close.times));
+            let first = held.as_ref().map(|close| &close.first);
             let mut stmt = tx.prepare(END_CANDIDATES).am("triple_end select")?;
             let rows = stmt
                 .query_map(
-                    params![bank_id, subject, predicate, edges, ends, first],
+                    params![bank_id, subject, predicate, edges, times, first],
                     |r| EndCandidate::try_from(r),
                 )
                 .am("triple_end query")?;
@@ -333,14 +335,17 @@ impl SqliteStore {
                 {
                     continue;
                 }
-                if peer.is_some_and(|close| {
-                    close.is_held_by(
-                        &id,
-                        open_until.as_deref(),
-                        ended_at.as_deref(),
-                        ended_by.as_deref(),
-                    )
-                }) {
+                let stored = StoredEdge {
+                    id: &id,
+                    tx_from: &tx_from,
+                    valid_until: open_until.as_deref(),
+                    tx_until: ended_at.as_deref(),
+                    ended_by: ended_by.as_deref(),
+                };
+                if held
+                    .as_ref()
+                    .is_some_and(|close| close.is_shown_by(&stored))
+                {
                     closed.clear();
                     break;
                 }
