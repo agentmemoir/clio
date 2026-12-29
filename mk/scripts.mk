@@ -20,7 +20,7 @@ scripts-check: scripts-check-gate scripts-check-scoped-runner \
 	scripts-check-prompt-surface scripts-check-release-gate \
 	scripts-check-diff-sentry-filter scripts-check-diff-scan-allow \
 	scripts-check-workflow-trust \
-	scripts-check-claude-plugin \
+	scripts-check-claude-plugin scripts-check-hermes-plugin \
 	scripts-check-policy-checkers
 
 scripts-check-gate:
@@ -170,3 +170,8 @@ scripts-check-policy-checkers:
 	python3 scripts/golden_version_check.py --self-test
 	python3 scripts/dco_check.py --self-test
 	python3 scripts/check_new_urls.py /dev/null .github/domain-allowlist.txt
+
+# The Hermes Agent memory provider plugin under integrations/, against stand-ins for the Hermes SDK and the clio command. Runs no build.
+.PHONY: scripts-check-hermes-plugin
+scripts-check-hermes-plugin:
+	PYTHONDONTWRITEBYTECODE=1 python3 integrations/hermes/tests/test_provider.py

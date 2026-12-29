@@ -1,0 +1,9 @@
+name: clio
+version: "0.1.0"
+description: "Long-term memory in Clio: recalls before each turn and saves through Clio's admission gate."
+requires_hermes: ">=1.1.0"
+license: Apache-2.0
+homepage: https://github.com/agentmemoir/clio
+provides_tools:
+  - clio_recall
+  - clio_remember

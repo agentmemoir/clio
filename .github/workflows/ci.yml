@@ -35,7 +35,7 @@ name: CI
 on:
   push:
     branches: [master, main]
-    # The shared entries plus `.github/workflows/**`, so an edit to any workflow file runs the workflow-expression check. This is also the list the `changes` job reads for a pull request.
+    # The shared entries plus `hooks/**` and `integrations/**`, whose tests are script suites here, and `.github/workflows/**`, so an edit to any workflow file runs the workflow-expression check. This is also the list the `changes` job reads for a pull request.
     paths:
       - 'crates/**'
       - 'Cargo.toml'
@@ -51,6 +51,7 @@ on:
       - 'CHANGELOG.md'
       - 'server.json'
       - 'hooks/**'
+      - 'integrations/**'
       - '.github/workflows/ci.yml'
       - '.github/workflows/scoped-coverage.yml'
       - '.github/workflows/secret-service.yml'
@@ -418,6 +419,10 @@ jobs:
       - name: Claude plugin hook tests
         if: always()
         run: make scripts-check-claude-plugin
+
+      - name: Hermes memory provider plugin
+        if: always()
+        run: make scripts-check-hermes-plugin
 
   # The one check the branch rule requires. It runs on every outcome, because GitHub counts a skipped required check as passed.
   pr-ok:

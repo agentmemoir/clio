@@ -74,6 +74,8 @@ Hermes must be on your `PATH` first. If the `hermes` command is missing, the ins
 
 The `hermes` command was not installed on the test machine, so the registration step did not run there.
 
+Hermes can also use Clio as its memory provider, so that it recalls before each turn without a tool call. To set that up, see the [Hermes memory provider plugin](../integrations/hermes/clio/README.md). Use the plugin or the MCP server, not both.
+
 To remove Clio: `clio uninstall --harness hermes`
 
 ## Other MCP clients
