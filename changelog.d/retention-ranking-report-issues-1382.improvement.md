@@ -1,0 +1,1 @@
+`clio retention get` reports the whole retention profile, with `mission` and `provenance_floor_default` present as `null` when unset and the mission summary carrying `version` as `retention_profile_get` does, and `clio ranking get` and `ranking_env_get` report `default_retention_half_life_days` beside the effective half-life.

@@ -24,7 +24,7 @@
 use super::{RetentionMissionSummary, RetentionProfileGetData, RetentionProfileSetData, Runtime};
 use crate::error::{AmError, ErrorCode, ToolResult};
 use crate::log;
-use crate::retention::RetentionProfile;
+use crate::retention::{ProvenanceFloorDefault, RetentionProfile};
 use crate::retention_store::RetentionStore;
 use std::path::PathBuf;
 
@@ -70,6 +70,15 @@ impl Runtime {
             verbosity: profile.verbosity.as_str(),
             theta_offsets: profile.theta_offsets.clone(),
             duplicate_tolerance_write: profile.duplicate_tolerance_write.as_str(),
+            duplicate_tolerance_read: profile.duplicate_tolerance_read.as_str(),
+            recall_scope_default: profile.recall_scope_default.as_str(),
+            retention_curve: profile.retention_curve,
+            retention_floor: profile.retention_floor,
+            pack_fidelity_default: profile.pack_fidelity_default.as_str(),
+            provenance_floor_default: profile
+                .provenance_floor_default
+                .map(ProvenanceFloorDefault::as_str),
+            maintenance_trigger: profile.maintenance_trigger,
             version: profile.version,
             mission: RetentionMissionSummary::from_profile(&profile),
             accepted_but_inert: profile.accepted_but_inert(),

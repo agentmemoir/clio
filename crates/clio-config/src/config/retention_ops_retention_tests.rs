@@ -261,3 +261,38 @@ fn a_deployment_default_set_keeps_a_bank_another_process_saved() {
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(crate::auth_tokens_lock::lock_file_path(&path));
 }
+
+#[test]
+fn profile_get_reports_the_read_side_and_curve_fields() {
+    use crate::retention::{
+        DuplicateTolerance, PackFidelityDefault, ProvenanceFloorDefault, RecallScope,
+    };
+
+    let mut rt = Runtime::with_env(&|_| None);
+    rt.clear_retention_path();
+    let ToolResult::Ok { .. } = rt.retention_profile_set(
+        "bank-a",
+        RetentionProfile {
+            duplicate_tolerance_read: DuplicateTolerance::Lenient,
+            recall_scope_default: RecallScope::ConsolidatedOnly,
+            retention_curve: false,
+            retention_floor: 0.4,
+            pack_fidelity_default: PackFidelityDefault::Exact,
+            provenance_floor_default: Some(ProvenanceFloorDefault::Stated),
+            maintenance_trigger: false,
+            ..RetentionProfile::default()
+        },
+    ) else {
+        panic!("set");
+    };
+    let ToolResult::Ok { data, .. } = rt.retention_profile_get("bank-a") else {
+        panic!("get");
+    };
+    assert_eq!(data.duplicate_tolerance_read, "lenient");
+    assert_eq!(data.recall_scope_default, "consolidated_only");
+    assert!(!data.retention_curve);
+    assert!((data.retention_floor - 0.4).abs() < 1e-9);
+    assert_eq!(data.pack_fidelity_default, "exact");
+    assert_eq!(data.provenance_floor_default, Some("stated"));
+    assert!(!data.maintenance_trigger);
+}
