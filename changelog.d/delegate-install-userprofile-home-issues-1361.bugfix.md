@@ -1,0 +1,1 @@
+`clio install` and `clio uninstall`, for a harness that registers through its own command, now take the home directory from `USERPROFILE` when `HOME` is unset, as on a default Windows session. Before, the install failed after it had written the skills and the instruction block.

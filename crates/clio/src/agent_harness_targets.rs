@@ -85,10 +85,7 @@ impl DirectWriteEnv {
             } else {
                 OsLayout::Linux
             },
-            home: absolute_env_value(
-                std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")),
-            )
-            .unwrap_or_default(),
+            home: absolute_env_value(home_value()).unwrap_or_default(),
             xdg_config_home: absolute_env_value(std::env::var_os("XDG_CONFIG_HOME")),
             appdata: absolute_env_value(std::env::var_os("APPDATA")),
             copilot_home: std::env::var_os("COPILOT_HOME")
@@ -210,6 +207,11 @@ impl DirectWriteEnv {
     pub(crate) fn gemini_root(&self) -> Option<PathBuf> {
         self.under_home(".gemini")
     }
+}
+
+/// The variable that names the home directory in both harness environments: `HOME`, or `USERPROFILE` when `HOME` is unset, as on a default Windows session.
+pub(crate) fn home_value() -> Option<std::ffi::OsString> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
 }
 
 /// The skill root a record names, joined to the home directory, or the Claude
