@@ -68,7 +68,14 @@ pub(crate) struct TlsSpec {
 pub(crate) fn spec(input: &str) -> Result<TlsSpec, String> {
     let options = Options::read(input);
     let ssl = match options.mode {
-        Some(raw) => SslChoice::parse(&raw)?,
+        Some(raw) => SslChoice::parse(&raw).map_err(|reason| {
+            // The refusal quotes the value it read.
+            if crate::pg_tls::reason_is_hidden(input) {
+                "sslmode must be disable|prefer|verify-full|encrypt-no-verify".to_owned()
+            } else {
+                reason
+            }
+        })?,
         None => default_mode(&options.kept),
     };
     Ok(TlsSpec {
