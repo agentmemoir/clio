@@ -110,3 +110,22 @@ fn recall_empty_text_page_names_unfinished_index_jobs() {
     assert!(text.contains("no results"), "{text}");
     assert!(text.contains("results may omit"), "{text}");
 }
+
+/// Every hit of the JSON output names the query words found in its text.
+#[test]
+fn recall_json_lists_the_matched_words_of_each_hit() {
+    let state = state_with_items();
+
+    let (_, out, _) = run_state(
+        "recall",
+        &["Terse zebra", "--bank", "bank-a"],
+        &state,
+        false,
+    );
+
+    assert_eq!(
+        json_of(&out)["hits"][0]["matched_words"],
+        json!(["terse"]),
+        "{out}"
+    );
+}

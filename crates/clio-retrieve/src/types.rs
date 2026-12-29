@@ -241,6 +241,11 @@ pub struct ScoredHit {
     /// carries no score.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temporal_rank: Option<usize>,
+    /// The query words the word search finds in this item's searched text (gist
+    /// and snapshot), as `clio_store::matched_words` returns them. Read from the
+    /// item, so it does not depend on which arm returned the hit; empty when the
+    /// text holds none. Always serialized. Never a ranking signal.
+    pub matched_words: Vec<String>,
     /// Item id carrying the authoritative snapshot, when one exists.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snapshot_ref: Option<String>,

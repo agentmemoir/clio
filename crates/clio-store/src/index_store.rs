@@ -25,6 +25,8 @@ use crate::model::{IndexCoverage, IndexJob, KnnHit, SearchHit};
 use clio_types::{AmError, ErrorCode, SearchDomain, TimeAxis};
 use std::fmt::Write as _;
 
+pub use crate::lexical_digest::matched_words;
+
 /// Dual-backend index pipeline repository (queue + lexical + scoped search).
 ///
 /// Search visibility policy (both legs, both backends): never a discarded or

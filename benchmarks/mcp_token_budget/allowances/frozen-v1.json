@@ -221,6 +221,15 @@
       "candidate_sha256": "d886091417950782fb9b9574deda24599858ccf4bbf6bcec1148d041f2512840",
       "max_bytes": 149561,
       "max_tokens": 32124
+    },
+    {
+      "decision_id": "mcp-recall-matched-words-2026-12-29",
+      "date": "2026-12-29",
+      "reason": "Decision: a retrieve hit lists the query words found in its text, the retrieve description says so, and the schema token allowance is raised for it. The canonical tools array measures 149629 bytes and 32140 cl100k_base tokens: 68 bytes and 16 tokens above the 149561 bytes and 32124 tokens before it. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "300420bb0f29527693027d2c73a311be5ccdb22f",
+      "candidate_sha256": "bfbc648fc8b8a833ab68d52fd0a56633282c45378ecf833aa5c5cd1688ec788e",
+      "max_bytes": 149629,
+      "max_tokens": 32140
     }
   ]
 }

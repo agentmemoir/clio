@@ -64,7 +64,13 @@ const TRACE_HIT_KEYS_EXPECTED: [&str; 6] = [
 ];
 
 /// The frozen content-derived hit keys that must never reach the trace.
-const CONTENT_EXCLUDED_EXPECTED: [&str; 4] = ["gist", "context", "entities", "exact_render"];
+const CONTENT_EXCLUDED_EXPECTED: [&str; 5] = [
+    "gist",
+    "context",
+    "entities",
+    "exact_render",
+    "matched_words",
+];
 
 /// The frozen PII-safe hit keys deliberately kept out of the trace.
 /// `temporal_rank` is the temporal arm's payload rank: it stays trace-absent so
@@ -152,6 +158,7 @@ fn full_hit() -> ScoredHit {
         dense_rank: Some(2),
         lexical_rank: Some(3),
         temporal_rank: Some(4),
+        matched_words: vec!["full".into()],
         snapshot_ref: Some("full-hit".into()),
         entities: vec![ENTITY.into()],
         entity_match: true,
@@ -177,7 +184,7 @@ macro_rules! with_hit_fields {
             }
             outer {
                 score, scores, dense_rank, lexical_rank, temporal_rank,
-                snapshot_ref, entities, entity_match, consolidated, source_ids
+                matched_words, snapshot_ref, entities, entity_match, consolidated, source_ids
             }
         }
     };
@@ -223,6 +230,7 @@ fn sparse_hit() -> ScoredHit {
     hit.dense_rank = None;
     hit.lexical_rank = None;
     hit.temporal_rank = None;
+    hit.matched_words = Vec::new();
     hit.snapshot_ref = None;
     hit.hit.exact_render = None;
     hit.entities = Vec::new();
