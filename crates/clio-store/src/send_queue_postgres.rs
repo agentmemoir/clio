@@ -232,7 +232,7 @@ impl SendQueueStore for PostgresStore {
                 }
                 let [label, _] = position_labels(push.kind);
                 let token = crate::push_watermark::encode_watermark(bank_id, to);
-                crate::postgres_sync::state::cursor_put(&mut tx, bank_id, &label, &token)?;
+                crate::push_watermark::cursor_put_postgres(&mut tx, bank_id, &label, &token)?;
             }
             tx.commit().am("push settle commit")
         })

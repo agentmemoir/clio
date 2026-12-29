@@ -166,29 +166,9 @@ pub(crate) fn cursor_set_pg(
 ) -> Result<(), AmError> {
     store.with_client(|client| {
         let mut tx = client.transaction().am("sync cursor begin")?;
-        cursor_put(&mut tx, bank_id, peer_label, token)?;
+        crate::push_watermark::cursor_put_postgres(&mut tx, bank_id, peer_label, token)?;
         tx.commit().am("sync cursor commit")
     })
-}
-
-/// Store the cursor `peer_label` inside the transaction of its caller.
-pub(crate) fn cursor_put(
-    tx: &mut postgres::Transaction<'_>,
-    bank_id: &str,
-    peer_label: &str,
-    token: &str,
-) -> Result<(), AmError> {
-    let now = crate::migrate::now_iso8601();
-    let token = crate::push_watermark::kept_token_postgres(tx, bank_id, peer_label, token)?;
-    tx.execute(
-        "INSERT INTO sync_cursors (bank_id, peer_id, cursor_token, created_at, \
-         updated_at) VALUES ($1, $2, $3, $4, $4) \
-         ON CONFLICT (bank_id, peer_id) DO UPDATE SET \
-         cursor_token = excluded.cursor_token, updated_at = excluded.updated_at",
-        &[&bank_id, &peer_label, &token, &now],
-    )
-    .am("sync cursor set")?;
-    Ok(())
 }
 
 /// Postgres body of `SyncStore::conflict_insert`: append one LWW loser row.

@@ -74,7 +74,7 @@ persona_stable_entries persona_erase_tombstones: sqlite_persona/tx_write
 sync_conflicts recheck_conflict: postgres_sync_state sqlite_sync_state
 sync_conflicts clears: erase_notes late_conflict postgres_erase/note_purge
 sync_conflicts clears: sqlite_erase_notes
-sync_cursors kept_token: postgres_sync_state sqlite_sync_state
+sync_cursors kept_token: push_watermark
 sync_cursors clears: postgres_erase/triple_purge sqlite_erase_triples
 sync_dead_letter recheck_: postgres_sync_state sqlite_sync_state
 sync_dead_letter none: refused_push
