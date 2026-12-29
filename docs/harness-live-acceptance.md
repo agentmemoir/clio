@@ -175,3 +175,11 @@ Not tested: Claude Code, OpenCode (no `--ocl`), the desktop apps, and a Hermes s
 - Hermes Agent: Decision (2026-12-29): the 8 of 8 result of the separate driver above is accepted as the Hermes result. The Hermes path of the runner has not run.
 - Antigravity: the runner now lets `agy` read the Clio tool descriptions. `agy` 1.6.4 ran with the new rule against a local stub of the Gemini API, with no model call. It read the files under `mcp/clio` of the throwaway home. It also read another file under that `mcp` folder, which `agy` allows without a rule; in a runner home the folder holds the Clio server only. It refused a file outside the throwaway home, a link from `mcp/clio` to such a file, the installed skills and instruction file, and `/etc/hosts`. No live model run used the new rule, so the `store` call counts above come from the old rule.
 - A read without a rule ends a headless `agy` session with an empty answer. A read that a deny rule or `agy` itself refuses returns an error, and the session goes on.
+
+## Decision (2026-12-29): issue #960 closes as not proven
+
+Decision (2026-12-29): OpenCode is not proven. Issue #960 closes as not proven, and its OpenCode live cases are dropped.
+
+- The two OpenCode recall rows of the 2026-12-20 run prove nothing. Their check accepted any answer with the word "tea", so an answer without memory could pass.
+- No OpenCode live run counts for this decision. This change makes no model call and starts no run.
+- The results of the other harnesses above are not changed by this decision.

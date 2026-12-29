@@ -48,7 +48,7 @@ The job exits 1 when it changed a real config file or the real Clio store (see I
 | `copilot` | `copilot -p` against the OpenCode Go Chat Completions API | Go key file |
 | `hermes` | `hermes chat` with its `opencode-go` provider | Go key file |
 | `antigravity` | `agy -p` in gateway mode against the OpenCode Go Gemini API | Go key file |
-| `opencode` | `ocl`, given with `--ocl` | its configured provider |
+| `opencode` | `ocl`, given with `--ocl`; not proven, see Limits | its configured provider |
 
 The Go key file is `~/.config/clio-tests/opencode-go.env` and holds one line, `OPENCODE_API_KEY=<key>`. The four Go sessions use the model `deepseek-v4.1-flash`, which the Go workspace of the key must have enabled. No OpenCode program is needed for them.
 
@@ -73,5 +73,5 @@ For Copilot CLI the runner writes `providers.json` under the throwaway `~/.copil
 - `agy` keeps the Clio tool descriptions in files under `~/.gemini/antigravity-cli/mcp/`. Its session may read `mcp/clio` of the throwaway home, and `agy` also reads the rest of that `mcp` folder without a rule. A read outside the folders `agy` allows ends a headless session with an empty answer. Checked with `agy` 1.6.4 against a local stub of the Gemini API, with no model call.
 - Codex 0.167.0, `agy` 1.6.4 and Copilot CLI 1.0.129 ran live with a key on 2026-12-29, see `docs/harness-live-acceptance.md`. The Hermes path of the runner has not run. Its tool names follow Hermes 1.1.2 output.
 - Go does not list Copilot CLI or Antigravity among the clients it has validated.
-- OpenCode runs through `ocl` with the real HOME and a throwaway Clio store (`CLIO_DATA_DIR`). Its own session files are not isolated. `clio install` is not run for OpenCode, because it starts the OpenCode service on a fixed port.
+- OpenCode is not proven. Decision (2026-12-29): its live cases are dropped, and the two OpenCode recall rows of the 2026-12-20 run prove nothing, see `docs/harness-live-acceptance.md`. Its cells use `ocl` with the real HOME and a throwaway Clio store (`CLIO_DATA_DIR`). Its own session files are not isolated. `clio install` is not run for OpenCode, because it starts the OpenCode service on a fixed port.
 - A write to a real config directory that shares no path with a throwaway HOME and does not name the job directory is listed, and does not fail the job. A write by another program to a path that the job also wrote fails it.
