@@ -17,6 +17,8 @@
 //!
 //! Test-only. Never compiled into production builds.
 
+use crate::belief_store::BeliefStore;
+use crate::belief_store::belief_store_belief_tests::mk_belief;
 use crate::db_url::postgres_url_from_env;
 use crate::migrate::IntoAmError;
 use crate::pg_lock::lock_pg_test;
@@ -165,6 +167,27 @@ fn pg_correct_audit_trail_and_append_only_parity() {
             .map(|r| r.item_id.clone())
             .collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn pg_audit_trail_answers_for_ids_with_no_item_row() {
+    let _guard = lock_pg_test();
+    let url = postgres_url_from_env();
+    let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;
+    let pg = PostgresStore::open(url.as_str(), kms).expect("pg");
+    let bank = unique("bank-audit-rowless");
+    let id = unique("bel-audit");
+    pg.create_belief(&mk_belief(&id, &bank, &unique("subj-audit")), "agent")
+        .expect("belief");
+    // A belief has no item row: its trail is its own id.
+    let trail = pg.audit_trail(&bank, &id).expect("trail");
+    assert_eq!(trail.lineage_ids, vec![id]);
+    assert!(trail.revisions.is_empty(), "{:?}", trail.revisions);
+    // A persona handle with no recorded write names nothing.
+    let err = pg
+        .audit_trail(&bank, "persona-stable:communication_style")
+        .expect_err("no write");
+    assert_eq!(err.code, clio_types::ErrorCode::ItemNotFound);
 }
 
 #[test]
