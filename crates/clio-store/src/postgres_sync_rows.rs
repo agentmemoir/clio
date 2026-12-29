@@ -85,6 +85,7 @@ pub(crate) fn feed_item_row(
     tx_until: Option<&str>,
     discarded_at: Option<&str>,
     stamp: &str,
+    change_mark: String,
 ) -> SyncFeedRow {
     let op = if discarded_at.is_some() {
         "discard"
@@ -98,6 +99,7 @@ pub(crate) fn feed_item_row(
         entity_id: id.to_owned(),
         op: op.to_owned(),
         transaction_time: stamp.to_owned(),
+        change_mark,
     }
 }
 

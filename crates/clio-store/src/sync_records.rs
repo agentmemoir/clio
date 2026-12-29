@@ -55,6 +55,18 @@ macro_rules! item_stamp {
 }
 pub(crate) use item_stamp;
 
+/// What the push settlement compares to tell a changed item from a sent one: the
+/// stamps a write moves, and the sealed content, which each write of it seals anew.
+/// The feed stamp cannot do that, because a write can leave it where it was, for
+/// example a discard of an item that ends later.
+macro_rules! item_mark {
+    () => {
+        "COALESCE(updated_at, '') || '|' || tx_from || '|' || COALESCE(tx_until, '') || '|' \
+         || COALESCE(discarded_at, '') || '|' || COALESCE(content_ciphertext, '')"
+    };
+}
+pub(crate) use item_mark;
+
 /// Change-feed SQL: items moved past a watermark, for both backends (SQLite `?N`
 /// placeholders; the Postgres body numbers them `$N`).
 /// Task/failure carrier items are excluded: their carrier rows travel with the
@@ -65,9 +77,13 @@ pub(crate) use item_stamp;
 /// the shared one without it. `since` binds as a compound `(stamp, entity)` pair:
 /// rows resume strictly after `(stamp, entity_id)` in the `ORDER BY stamp, id` order, with the
 /// epoch-millis sentinel guard unchanged. In every feed, an empty stamp selects the one
-/// record with that id (`send_queue::one_record_body`).
+/// record with that id (`send_queue::one_record_body`). The same statement reads the
+/// mark of each row of the page, so no write comes between the row and its mark.
 pub(crate) const FEED_ITEMS_SQL: &str = concat!(
-    "SELECT id, tx_from, tx_until, discarded_at, ",
+    "SELECT id, tx_from, tx_until, discarded_at, stamp, (SELECT ",
+    item_mark!(),
+    " FROM items AS own WHERE own.id = page.id) \
+  FROM (SELECT id, tx_from, tx_until, discarded_at, ",
     item_stamp!(),
     " AS stamp FROM items WHERE bank_id = ?1 \
   AND COALESCE(episodic_type, '') NOT IN ('task', 'failure') \
@@ -80,7 +96,7 @@ pub(crate) const FEED_ITEMS_SQL: &str = concat!(
     item_stamp!(),
     " > ?2 OR (",
     item_stamp!(),
-    " = ?2 AND id > ?3)) ORDER BY stamp, id LIMIT ?4"
+    " = ?2 AND id > ?3)) ORDER BY stamp, id LIMIT ?4) AS page ORDER BY stamp, id"
 );
 
 /// Change-feed SQL: association edges updated past a watermark (compound
@@ -122,6 +138,7 @@ pub(crate) fn feed_items_sqlite(
                         r.get::<_, Option<String>>(2)?.as_deref(),
                         r.get::<_, Option<String>>(3)?.as_deref(),
                         r.get::<_, String>(4)?.as_str(),
+                        r.get(5)?,
                     ))
                 },
             )
@@ -152,6 +169,7 @@ pub(crate) fn feed_assoc_sqlite(
                         entity_kind: "assoc_edge".into(),
                         entity_id: id,
                         op: "upsert".into(),
+                        change_mark: stamp.clone(),
                         transaction_time: stamp,
                     })
                 },
@@ -185,6 +203,7 @@ pub(crate) fn feed_triples_sqlite(
                         entity_kind: "triple".into(),
                         entity_id: id,
                         op: "invalidate".into(),
+                        change_mark: close.clone(),
                         transaction_time: close,
                     })
                 },

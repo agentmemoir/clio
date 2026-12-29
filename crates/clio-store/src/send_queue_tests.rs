@@ -59,9 +59,17 @@ fn queued(store: &impl SlotStore, bank: &str) -> Vec<String> {
     page.into_iter().map(|row| row.record_id).collect()
 }
 
-/// Move the item position of `bank` from the start to `to`, with `page` sent.
+/// The mark the feed reads with row `id` now, which is what a push that sends it holds.
+fn mark(store: &impl SlotStore, bank: &str, id: &str) -> String {
+    let feed = store.feed_items(bank, START, 100).unwrap();
+    let row = feed.into_iter().find(|row| row.entity_id == id);
+    row.expect("the feed returns the row").change_mark
+}
+
+/// Move the item position of `bank` from the start to `to`, with `page` sent: each
+/// entry is an id and the mark it was sent with.
 fn move_to(store: &impl SlotStore, bank: &str, to: (&str, &str), page: &[(&str, &str)]) {
-    let owned = |(id, stamp): &(&str, &str)| ((*id).to_owned(), (*stamp).to_owned());
+    let owned = |(id, mark): &(&str, &str)| ((*id).to_owned(), (*mark).to_owned());
     let settlement = PushSettlement {
         kind: "item",
         advance: Some((START.to_owned(), format!("{}\u{1f}{}", to.0, to.1))),
@@ -83,7 +91,10 @@ pub(crate) fn a_write_the_feed_passed_is_queued(store: &impl SlotStore) {
         store,
         &bank,
         (POSITION, &middle),
-        &[(&first, BEFORE), (&middle, POSITION)],
+        &[
+            (&first, &mark(store, &bank, &first)),
+            (&middle, &mark(store, &bank, &middle)),
+        ],
     );
 
     let passed = [
@@ -117,7 +128,10 @@ pub(crate) fn a_move_queues_what_it_passes_unsent(store: &impl SlotStore) {
         store,
         &bank,
         (POSITION, &sent),
-        &[(&sent, POSITION), (&changed, "2025-12-01T00:00:00Z")],
+        &[
+            (&sent, &mark(store, &bank, &sent)),
+            (&changed, "the mark of an earlier version"),
+        ],
     );
     let mut found = queued(store, &bank);
     found.sort_unstable();
@@ -170,7 +184,8 @@ pub(crate) fn held_records_go_last(store: &impl SlotStore) {
         ..PushSettlement::default()
     };
     store.push_settle(&bank, &settlement).unwrap();
-    move_to(store, &bank, (POSITION, ""), &[(&refused, BEFORE)]);
+    let as_sent = mark(store, &bank, &refused);
+    move_to(store, &bank, (POSITION, ""), &[(&refused, &as_sent)]);
     let next = write(store, &bank, "b-next", BEFORE);
     assert_eq!(queued(store, &bank), [next, refused]);
 }
@@ -199,7 +214,8 @@ pub(crate) fn a_database_without_the_table_gets_it_on_open<S: SlotStore>(open: &
     let bank = unique("b-upgrade");
     let before = open();
     let sent = write(&before, &bank, "sent", BEFORE);
-    move_to(&before, &bank, (POSITION, ""), &[(&sent, BEFORE)]);
+    let as_sent = mark(&before, &bank, &sent);
+    move_to(&before, &bank, (POSITION, ""), &[(&sent, &as_sent)]);
     before.sql("DROP TABLE sync_send_queue");
     drop(before);
 

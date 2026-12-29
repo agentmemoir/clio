@@ -54,6 +54,8 @@ pub(crate) struct FeedRow {
     pub(crate) id: String,
     /// The stamp the feed orders by, in the text of the store.
     pub(crate) stamp: String,
+    /// What the settlement compares (`SyncFeedRow::change_mark`).
+    pub(crate) mark: String,
     pub(crate) packed: Packed,
 }
 
@@ -74,6 +76,7 @@ pub(crate) fn feed_page(
         Ok(FeedRow {
             id: id.to_owned(),
             stamp: stamp.to_owned(),
+            mark: stamp.to_owned(),
             packed: outcome(cfg, bank, kind, packed)?,
         })
     };
@@ -176,6 +179,7 @@ fn item_row(cfg: &SyncClientConfig, bank: &str, row: &SyncFeedRow) -> Result<Fee
     Ok(FeedRow {
         id: row.entity_id.clone(),
         stamp: row.transaction_time.clone(),
+        mark: row.change_mark.clone(),
         packed,
     })
 }

@@ -128,6 +128,7 @@ pub(crate) fn feed_items_pg(
                     r.get::<_, Option<String>>(2).as_deref(),
                     r.get::<_, Option<String>>(3).as_deref(),
                     r.get::<_, String>(4).as_str(),
+                    r.get(5),
                 )
             })
             .collect())
@@ -159,6 +160,7 @@ pub(crate) fn feed_assoc_pg(
                 entity_id: r.get(0),
                 op: "upsert".into(),
                 transaction_time: r.get(1),
+                change_mark: r.get(1),
             })
             .collect())
     })
@@ -190,6 +192,7 @@ pub(crate) fn feed_triples_pg(
                 entity_id: r.get(0),
                 op: "invalidate".into(),
                 transaction_time: r.get(1),
+                change_mark: r.get(1),
             })
             .collect())
     })

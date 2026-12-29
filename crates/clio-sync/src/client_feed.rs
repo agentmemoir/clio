@@ -97,7 +97,7 @@ struct KindPush {
     last: Option<(String, String)>,
     /// A row of the page cannot be sent yet, so the position holds.
     skipped: bool,
-    /// The id and stamp of each row of the page.
+    /// The id and mark of each row of the page.
     page: Vec<(String, String)>,
     /// The place in the payload and the record id of each row that goes out.
     sent: Vec<(usize, String)>,
@@ -144,7 +144,7 @@ impl KindPush {
                     self.held.push((row.id.clone(), ticket));
                 }
             }
-            self.page.push((row.id, row.stamp));
+            self.page.push((row.id, row.mark));
         }
     }
 
