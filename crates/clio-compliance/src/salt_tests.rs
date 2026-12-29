@@ -36,10 +36,12 @@ use std::path::Path;
 fn a_configured_value_wins_and_creates_no_file() {
     let scratch = Scratch::new();
     let journal = scratch.journal();
-    let salt = resolve_salt(Some("custom-configured-salt-32-bytes!"), &journal)
-        .expect("a configured value resolves");
+    let configured = format!("{:032x}", rand::random::<u128>());
+    let salt =
+        resolve_salt(Some(configured.as_str()), &journal).expect("a configured value resolves");
     assert_eq!(
-        salt, b"custom-configured-salt-32-bytes!",
+        salt,
+        configured.as_bytes(),
         "the configured value is the salt"
     );
     assert_eq!(salt.len(), 32, "the configured value is 32 bytes");

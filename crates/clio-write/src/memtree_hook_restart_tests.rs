@@ -32,6 +32,9 @@ use clio_types::{EpisodicType, EpistemicKind, ItemKind, MemoryItem};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
+// A fresh salt per run: no assertion fixes a hash.
+static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
+
 const STAMP: &str = "2026-06-01T00:00:00Z";
 
 trait Backend: Store + ComplianceStore + 'static {}
@@ -257,7 +260,7 @@ fn an_erased_item_stays_out_of_a_loaded_tree<S: Backend>(store: &Arc<S>, bank: &
             legal_basis: "GDPR_ART_17",
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: STAMP,
-            salt: &[7; 16],
+            salt: &SALT[..],
             slot: None,
             banks: None,
         })

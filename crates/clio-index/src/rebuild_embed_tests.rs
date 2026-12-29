@@ -32,6 +32,9 @@ use clio_store::{
 use clio_types::{AmError, ErrorCode};
 use std::sync::Arc;
 
+// A fresh salt per run: no assertion fixes a hash.
+static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
+
 /// Call the free rebuild function with the store acting as both roles.
 fn run(
     store: &Arc<SqliteStore>,
@@ -239,7 +242,7 @@ impl Embedder for ErasingEmbedder {
             legal_basis: "GDPR_ART_17",
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: "2026-09-17T11:00:00Z",
-            salt: &[7; 16],
+            salt: &SALT[..],
             slot: None,
             banks: None,
         })?;
