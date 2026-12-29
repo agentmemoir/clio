@@ -95,15 +95,19 @@ fn graph_expansion_never_returns_a_discarded_item() {
     retriever.set_expander(Arc::new(fx::StaticExpander {
         ids: vec!["discarded".into(), "kept".into()],
     }));
-    let mut req = RetrieveRequest::new("bank", "alpha");
-    req.expand_graph = true;
-    let out = retriever.retrieve(&req).expect("retrieve");
+    // An instant before the discard does not bring the item back.
+    for as_of in [None, Some("2026-01-15T00:00:00Z")] {
+        let mut req = RetrieveRequest::new("bank", "alpha");
+        req.expand_graph = true;
+        req.as_of = as_of.map(Into::into);
+        let out = retriever.retrieve(&req).expect("retrieve");
 
-    let mut ids: Vec<&str> = out
-        .hits
-        .iter()
-        .map(|hit| hit.hit.item_id.as_str())
-        .collect();
-    ids.sort_unstable();
-    assert_eq!(ids, ["kept", "seed"]);
+        let mut ids: Vec<&str> = out
+            .hits
+            .iter()
+            .map(|hit| hit.hit.item_id.as_str())
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["kept", "seed"], "as_of {as_of:?}");
+    }
 }
