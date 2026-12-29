@@ -223,9 +223,29 @@ pub fn run_belief_suite(store: &dyn BeliefStore, kms: &dyn DekProvider) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::belief_store::{
+        belief_context_correction_detail, validate_belief_context_correction,
+    };
     use crate::migrate::IntoAmError;
     use crate::postgres::PostgresStore;
     use crate::sqlite::SqliteStore;
+
+    /// A context correction fails closed on an empty field, and its audit
+    /// detail keeps the hashes of both contexts, never their text.
+    #[test]
+    fn context_correction_is_validated_and_recorded_by_hash() {
+        validate_belief_context_correction("bank", "bel", "new note", "typo", "agent").unwrap();
+        let err =
+            validate_belief_context_correction("bank", "bel", "new note", "", "agent").unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidArgument);
+
+        let detail = belief_context_correction_detail(Some("old note"), "new note", "typo");
+        let fields: serde_json::Value = serde_json::from_str(&detail).unwrap();
+        assert_eq!(fields["reason"], "typo");
+        assert_eq!(fields["prior_context_len"], "old note".len());
+        assert_ne!(fields["prior_context_hash"], fields["context_hash"]);
+        assert!(!detail.contains("note"), "{detail}");
+    }
 
     #[test]
     fn sqlite_belief_parity() {
