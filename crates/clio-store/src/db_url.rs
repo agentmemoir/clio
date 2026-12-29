@@ -9,6 +9,7 @@
 //!
 //! ## Owns
 //! - `DEFAULT_DATABASE_URL` and the absent-value → default mapping
+//! - The `search_path` a test URL carries, and `TEST_SCHEMA`
 //!
 //! ## Does not own
 //! - The variable's name and how it is read (`clio_config`'s `db_url_env`)
@@ -38,10 +39,25 @@ pub(crate) fn postgres_url_or_default(var: Result<String, std::env::VarError>) -
     var.unwrap_or_else(|_| DEFAULT_DATABASE_URL.to_owned())
 }
 
-/// Resolve the shared test database URL from the process environment.
+/// The schema this crate's tests use on the shared database. `public` outlives
+/// every build that runs there, so it can hold a trigger or a column that the
+/// build under test does not know.
+#[cfg(test)]
+pub(crate) const TEST_SCHEMA: &str = "clio_store_tests";
+
+/// Put `schema` ahead of `public`, which holds the shared `vector` extension, on
+/// the connection's `search_path`.
+pub(crate) fn with_search_path(url: &str, schema: &str) -> String {
+    let separator = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{separator}options=-csearch_path%3D{schema}%2Cpublic")
+}
+
+/// Resolve the shared test database URL from the process environment, scoped
+/// to [`TEST_SCHEMA`].
 #[cfg(test)]
 pub(crate) fn postgres_url_from_env() -> String {
-    postgres_url_or_default(clio_config::db_url_env::database_url_from_process_env())
+    let url = postgres_url_or_default(clio_config::db_url_env::database_url_from_process_env());
+    with_search_path(&url, TEST_SCHEMA)
 }
 
 /// Build the read-only connection URL used to check required bootstrap writes.
@@ -54,7 +70,8 @@ pub(crate) fn postgres_read_only_url(url: &str) -> String {
     let mut pairs = query.map_or_else(Vec::new, |query| {
         query.split('&').map(str::to_owned).collect()
     });
-    if let Some(options) = pairs.iter_mut().find(|pair| {
+    // The driver takes the last `options` pair.
+    if let Some(options) = pairs.iter_mut().rev().find(|pair| {
         pair.split_once('=')
             .is_some_and(|(key, _)| key == "options")
     }) {
@@ -131,7 +148,29 @@ mod tests {
     #[test]
     fn the_test_helper_agrees_with_a_direct_read_of_the_owned_name() {
         let direct = postgres_url_or_default(std::env::var(DATABASE_URL_ENV));
-        assert_eq!(postgres_url_from_env(), direct);
+        assert_eq!(
+            postgres_url_from_env(),
+            with_search_path(&direct, TEST_SCHEMA)
+        );
+    }
+
+    /// What another build left in `public` stays out of the way of a store
+    /// opened on the shared URL.
+    #[test]
+    fn a_store_on_the_shared_url_creates_its_tables_outside_public() {
+        let _guard = crate::lock_pg_test();
+        let mut client = match crate::pg_tls::connect(&postgres_url_from_env()) {
+            Ok(client) => client,
+            Err(err) => {
+                crate::pg_skip::unreachable_pg_or_skip("postgres test url tests", &err);
+                return;
+            }
+        };
+        let schema: String = client
+            .query_one("SELECT current_schema()::text", &[])
+            .expect("read current_schema")
+            .get(0);
+        assert_eq!(schema, TEST_SCHEMA);
     }
 
     /// A query string on the base URL must survive the scratch-database swap.
@@ -183,6 +222,11 @@ mod tests {
                 "postgres://u:p@h:5432/clio?options=-c%20search_path%3Dfixture",
                 "options=-c%20search_path%3Dfixture%20-c%20default_transaction_read_only%3Don",
                 "-c search_path=fixture -c default_transaction_read_only=on",
+            ),
+            (
+                "postgres://u:p@h:5432/clio?options=-csearch_path%3Da&options=-csearch_path%3Db",
+                "options=-csearch_path%3Da&options=-csearch_path%3Db%20-c%20default_transaction_read_only%3Don",
+                "-csearch_path=b -c default_transaction_read_only=on",
             ),
         ] {
             let result = postgres_read_only_url(url);

@@ -76,7 +76,7 @@ fn persona_schema_uses_source_column() {
             client
                 .query(
                     "SELECT table_name, column_name FROM information_schema.columns
-                     WHERE table_schema = 'public'
+                     WHERE table_schema = current_schema()
                        AND table_name IN ('persona_stable_entries', 'persona_preferences')",
                     &[],
                 )

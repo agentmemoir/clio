@@ -268,8 +268,8 @@ mod tests {
         let mut client = crate::pg_tls::connect(&url).unwrap();
         client
             .batch_execute(
-                "DROP TABLE IF EXISTS public.memtree_nodes;
-                 CREATE TABLE public.memtree_nodes (
+                "DROP TABLE IF EXISTS memtree_nodes;
+                 CREATE TABLE memtree_nodes (
                    id text PRIMARY KEY,
                    bank_id text NOT NULL,
                    parent_id text,
@@ -287,13 +287,13 @@ mod tests {
     }
 
     /// The guard reads the schema an open creates its tables in, so a store on
-    /// a private schema repairs its own table and leaves `public` alone.
+    /// a private schema repairs its own table and leaves the shared one alone.
     #[test]
     fn postgres_guard_reads_the_current_schema() {
         let _guard = crate::lock_pg_test();
         let url = crate::db_url::postgres_url_from_env();
-        let mut public = crate::pg_tls::connect(&url).unwrap();
-        public.batch_execute(MEMTREE_DDL).unwrap();
+        let mut shared = crate::pg_tls::connect(&url).unwrap();
+        shared.batch_execute(MEMTREE_DDL).unwrap();
         let scoped = crate::pg_scoped_schema::ScopedSchema::new(&url);
         let mut client = crate::pg_tls::connect(scoped.url()).unwrap();
         client
@@ -315,14 +315,14 @@ mod tests {
             pg_has_interval(&mut client).unwrap(),
             "the private table is repaired"
         );
-        let kept: bool = public
+        let kept: bool = shared
             .query_one(
-                "SELECT to_regclass('public.memtree_nodes') IS NOT NULL",
-                &[],
+                "SELECT to_regclass($1::text) IS NOT NULL",
+                &[&format!("{}.memtree_nodes", crate::db_url::TEST_SCHEMA)],
             )
             .unwrap()
             .get(0);
-        assert!(kept, "public.memtree_nodes is untouched");
+        assert!(kept, "the shared memtree_nodes is untouched");
     }
 
     #[test]
@@ -332,8 +332,8 @@ mod tests {
         let mut client = crate::pg_tls::connect(&url).unwrap();
         client
             .batch_execute(
-                "DROP TABLE IF EXISTS public.memtree_nodes;
-                 CREATE TABLE public.memtree_nodes (
+                "DROP TABLE IF EXISTS memtree_nodes;
+                 CREATE TABLE memtree_nodes (
                    id text PRIMARY KEY,
                    bank_id text NOT NULL,
                    parent_id text,
@@ -344,7 +344,7 @@ mod tests {
                    created_at text NOT NULL,
                    updated_at text NOT NULL
                  );
-                 INSERT INTO public.memtree_nodes (id, bank_id, depth, dirty, created_at, updated_at)
+                 INSERT INTO memtree_nodes (id, bank_id, depth, dirty, created_at, updated_at)
                  VALUES ('n', 'b', 0, 0, 't', 't');",
             )
             .unwrap();
@@ -354,16 +354,16 @@ mod tests {
         // alone recreates nothing once the table is gone, and the database's
         // bootstrap stamp stays current, so an open would skip the DDL (#1027).
         client
-            .batch_execute("DROP TABLE IF EXISTS public.memtree_nodes;")
+            .batch_execute("DROP TABLE IF EXISTS memtree_nodes;")
             .unwrap();
         client.batch_execute(MEMTREE_DDL).unwrap();
         let restored: bool = client
             .query_one(
-                "SELECT to_regclass('public.memtree_nodes') IS NOT NULL",
-                &[],
+                "SELECT to_regclass($1::text) IS NOT NULL",
+                &[&format!("{}.memtree_nodes", crate::db_url::TEST_SCHEMA)],
             )
             .unwrap()
             .get(0);
-        assert!(restored, "public.memtree_nodes is restored for later opens");
+        assert!(restored, "memtree_nodes is restored for later opens");
     }
 }

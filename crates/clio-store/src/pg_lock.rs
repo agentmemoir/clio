@@ -9,6 +9,7 @@
 //!
 //! ## Owns
 //! - [`PG_TEST_LOCK`], [`lock_pg_test`], and the advisory-lock half of the guard
+//! - Starting each run of this crate's tests on an empty test schema
 //!
 //! ## Does not own
 //! - Postgres SQL or schema handling (`clio_store` backends)
@@ -67,10 +68,25 @@ pub struct PgTestGuard {
 pub fn lock_pg_test() -> PgTestGuard {
     let process = PG_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let url = postgres_url_or_default(clio_config::db_url_env::database_url_from_process_env());
+    let advisory = advisory_lock(&url, PG_TEST_ADVISORY_KEY);
+    // This crate's own tests are the only users of the test schema.
+    #[cfg(test)]
+    let advisory = advisory.map(on_an_empty_test_schema);
     PgTestGuard {
-        _advisory: advisory_lock(&url, PG_TEST_ADVISORY_KEY),
+        _advisory: advisory,
         _process: process,
     }
+}
+
+/// Empty the test schema once per run, under the lock the session holds.
+#[cfg(test)]
+fn on_an_empty_test_schema(mut session: Client) -> Client {
+    // Nextest runs each test in its own process and names the run; `cargo test`
+    // runs this crate's tests in one process.
+    let run = std::env::var("NEXTEST_RUN_ID").unwrap_or_else(|_| std::process::id().to_string());
+    crate::pg_scoped_schema::empty_for_run(&mut session, crate::db_url::TEST_SCHEMA, &run)
+        .expect("empty the shared test schema");
+    session
 }
 
 /// Take `key` in this session, blocking while another session holds it.
