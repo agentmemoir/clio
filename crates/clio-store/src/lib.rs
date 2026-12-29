@@ -125,6 +125,7 @@ mod local_events_converge;
 mod local_kms_db;
 mod local_kms_migrate;
 mod local_kms_schema;
+mod memtree_bank;
 mod memtree_erasures;
 mod memtree_model;
 mod memtree_schema;

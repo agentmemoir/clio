@@ -73,7 +73,3 @@ pub struct MemTreeQuery {
     /// Max rows (default applied by store).
     pub limit: Option<usize>,
 }
-
-#[cfg(test)]
-#[path = "memtree_model_persist_tests.rs"]
-mod memtree_model_persist_tests;

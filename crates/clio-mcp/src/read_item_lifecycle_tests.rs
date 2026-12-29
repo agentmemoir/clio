@@ -140,6 +140,8 @@ impl clio_store::TripleAssertion for FailingStore {}
 impl clio_store::MemTreeErasureStore for FailingStore {
     fail_every_call! {
         memtree_erasures(bank_id: &str, item_ids: &[String]) -> Result<clio_store::MemTreeErasures, AmError>;
+        memtree_rows(bank_id: &str) -> Result<(i64, Vec<MemTreeNodeRecord>), AmError>;
+        commit_memtree_rows(bank_id: &str, nodes: &[MemTreeNodeRecord], seen: i64) -> Result<bool, AmError>;
     }
 }
 

@@ -176,19 +176,7 @@ impl MemTreeMaint {
             let tree = forest.tree_mut(bank_id);
             for item_id in item_ids {
                 let _ = self.leaves.remove(bank_id, item_id);
-                let Some(node_id) = tree.placement.remove(item_id) else {
-                    continue;
-                };
-                let ancestors = tree.ancestors_of(&node_id);
-                tree.nodes.remove(&node_id);
-                for aid in ancestors {
-                    if let Some(n) = tree.nodes.get_mut(&aid) {
-                        n.dirty = true;
-                        n.generation = n.generation.saturating_add(1);
-                        n.summary_gist = None;
-                        dirty.push(aid);
-                    }
-                }
+                dirty.extend(tree.detach(item_id));
             }
         }
         self.enqueue_dirty(bank_id, &dirty);
@@ -313,6 +301,10 @@ impl MemTreeMaint {
     /// [`MemTreeMaint::begin_wave`] and release it with
     /// [`MemTreeMaint::end_wave`], in the background-wave execution pattern.
     pub fn refresh_bank_inner(&self, bank_id: &str) -> Vec<String> {
+        // Another process can have stored changes of the tree since it was read.
+        if let Err(error) = self.sync(bank_id) {
+            self.record_persist_failure(&error);
+        }
         let pending = self.drain_dirty(bank_id);
         if pending.is_empty() {
             return vec![];

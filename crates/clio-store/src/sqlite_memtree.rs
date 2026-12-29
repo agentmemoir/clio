@@ -6,7 +6,7 @@
 //! This module is responsible for SQLite MemTree node CRUD.
 //!
 //! ## Owns
-//! - Upsert / get / query of `memtree_nodes` on SQLite
+//! - Upsert / get / query of `memtree_nodes` on SQLite, and every node of a bank
 //!
 //! ## Does not own
 //! - Tree split / dirty-path algorithms
@@ -132,6 +132,18 @@ pub(crate) fn get(
     .am("memtree get")
 }
 
+/// Every node of the bank.
+pub(crate) fn of_bank(conn: &Connection, bank_id: &str) -> Result<Vec<MemTreeNodeRecord>, AmError> {
+    conn.prepare(&format!(
+        "SELECT {SELECT_COLS} FROM memtree_nodes WHERE bank_id = ?1"
+    ))
+    .am("memtree bank prepare")?
+    .query_map(params![bank_id], map_row)
+    .am("memtree bank")?
+    .collect::<Result<_, _>>()
+    .am("memtree bank row")
+}
+
 /// Query nodes with optional filters (bank required).
 pub(crate) fn query(
     conn: &Connection,
@@ -181,3 +193,7 @@ pub(crate) fn query(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+#[path = "sqlite_memtree_tests.rs"]
+mod sqlite_memtree_tests;

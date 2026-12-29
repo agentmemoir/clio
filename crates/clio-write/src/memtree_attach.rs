@@ -9,6 +9,7 @@
 //! - Time-ordered leaf insert into a bank tree
 //! - k-ary split on overflow
 //! - Ancestor dirty marking on attach
+//! - Taking the leaf of an erased item out of a tree
 //!
 //! ## Does not own
 //! - Parallel summary refresh or tool handlers
@@ -47,48 +48,57 @@ impl BankMemTree {
             id: leaf_id.clone(),
             bank_id: self.bank_id.clone(),
             parent_id: None,
-            item_id: Some(leaf.item_id.clone()),
+            item_id: Some(leaf.item_id),
             depth: 0,
-            interval_start: leaf.interval_start.clone(),
-            interval_end: leaf.interval_end.clone(),
+            interval_start: leaf.interval_start,
+            interval_end: leaf.interval_end,
             child_ids: vec![],
-            summary_gist: leaf.gist.clone(),
+            summary_gist: leaf.gist,
             dirty: false,
             generation: 0,
             refreshing: false,
-            task_id: leaf.task_id.clone(),
+            task_id: leaf.task_id,
             last_error: None,
         };
-        self.nodes.insert(leaf_id.clone(), node);
-        self.unchecked.insert(leaf.item_id.clone());
-        self.placement.insert(leaf.item_id, leaf_id.clone());
+        let dirty = self.place(node)?;
+        Ok((leaf_id, dirty))
+    }
+
+    /// Put a leaf node where its time says, and split what gets too wide.
+    /// Returns the ids marked dirty.
+    fn place(&mut self, leaf: MemTreeNode) -> Result<Vec<String>, AmError> {
+        let leaf_id = leaf.id.clone();
+        if let Some(item_id) = &leaf.item_id {
+            self.unchecked.insert(item_id.clone());
+            self.placement.insert(item_id.clone(), leaf_id.clone());
+        }
 
         if self.root_id.is_none() {
             let root_id = self.next_id("int");
-            {
-                let leaf_node = self.nodes.get_mut(&leaf_id).expect("leaf just inserted");
-                leaf_node.parent_id = Some(root_id.clone());
-            }
             let root = MemTreeNode {
                 id: root_id.clone(),
                 bank_id: self.bank_id.clone(),
                 parent_id: None,
                 item_id: None,
                 depth: 1,
-                interval_start: leaf.interval_start,
-                interval_end: leaf.interval_end,
+                interval_start: leaf.interval_start.clone(),
+                interval_end: leaf.interval_end.clone(),
                 child_ids: vec![leaf_id.clone()],
                 summary_gist: None,
                 dirty: true,
                 generation: 1,
                 refreshing: false,
-                task_id: leaf.task_id,
+                task_id: leaf.task_id.clone(),
                 last_error: None,
             };
+            let mut leaf = leaf;
+            leaf.parent_id = Some(root_id.clone());
+            self.nodes.insert(leaf_id, leaf);
             self.nodes.insert(root_id.clone(), root);
             self.root_id = Some(root_id.clone());
-            return Ok((leaf_id, vec![root_id]));
+            return Ok(vec![root_id]);
         }
+        self.nodes.insert(leaf_id.clone(), leaf);
 
         let parent_id = self.pick_parent_for_leaf(&leaf_id)?;
         self.insert_child_sorted(&parent_id, &leaf_id);
@@ -97,7 +107,28 @@ impl BankMemTree {
         dirty.extend(split_dirty);
         dirty.sort();
         dirty.dedup();
-        Ok((leaf_id, dirty))
+        Ok(dirty)
+    }
+
+    /// Take the leaf of `item_id` out of the tree, and drop the summaries that
+    /// can hold its text. Returns the ancestors it had.
+    pub(crate) fn detach(&mut self, item_id: &str) -> Vec<String> {
+        let Some(node_id) = self.placement.remove(item_id) else {
+            return Vec::new();
+        };
+        let ancestors = self.ancestors_of(&node_id);
+        let parent_id = self.nodes.remove(&node_id).and_then(|n| n.parent_id);
+        if let Some(parent) = parent_id.and_then(|id| self.nodes.get_mut(&id)) {
+            parent.child_ids.retain(|child| *child != node_id);
+        }
+        for id in &ancestors {
+            if let Some(n) = self.nodes.get_mut(id) {
+                n.dirty = true;
+                n.generation = n.generation.saturating_add(1);
+                n.summary_gist = None;
+            }
+        }
+        ancestors
     }
 
     fn pick_parent_for_leaf(&self, leaf_id: &str) -> Result<String, AmError> {
@@ -318,6 +349,9 @@ impl BankMemTree {
         dirty
     }
 }
+
+#[path = "memtree_restore.rs"]
+mod memtree_restore;
 
 #[cfg(test)]
 #[path = "memtree_attach_tests.rs"]

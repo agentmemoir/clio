@@ -7,9 +7,9 @@
 //! MemTree, whose rows hold text built from the items of a bank.
 //!
 //! A process keeps its own tree in memory, and a row does not tell which items its
-//! summary was built from. So every erasure raises a count of its bank, a tree
-//! remembers the count its text was last checked against, and the store takes a row
-//! only from a tree that has seen every erasure.
+//! summary was built from. So every erasure raises a count of its bank, as every
+//! stored change of a tree does, a tree remembers the count it last matched, and the
+//! store takes a row only from a tree that has seen every change.
 //!
 //! ## Owns
 //! - The count of erasures of a bank, and the read of the erased items of a tree
@@ -28,6 +28,7 @@
 //! Keep this module focused on MemTree rows and erasures.
 
 use crate::distilled_source_guard::{lock_unit_writes, share_unit_writes};
+use crate::memtree_bank::{open_gists, sealed_nodes};
 use crate::memtree_model::MemTreeNodeRecord;
 use crate::migrate::{IntoAmError, now_iso};
 use crate::postgres::PostgresStore;
@@ -40,17 +41,18 @@ use std::collections::BTreeSet;
 /// What a tree in memory has to know of the erasures of its bank.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemTreeErasures {
-    /// How many erasures the bank records. A tree passes it to
-    /// [`crate::Store::upsert_memtree_node`].
+    /// How many changes the bank records, erasures and stored tree changes. A tree
+    /// passes it to [`MemTreeErasureStore::commit_memtree_rows`].
     pub count: i64,
     /// The items asked for whose content an erasure cleared.
     pub erased_items: Vec<String>,
 }
 
-/// The erasures of a bank, for a tree that holds text of its items in memory.
+/// The erasures and the stored tree of a bank, for a tree that holds text of its
+/// items in memory.
 pub trait MemTreeErasureStore {
-    /// The count of erasures of `bank_id`, and which of `item_ids` are erased. An
-    /// item without a row is not. The count is never newer than the items.
+    /// The count of `bank_id`, and which of `item_ids` are erased. An item
+    /// without a row is not. The count is never newer than the items.
     ///
     /// # Errors
     /// Storage failures.
@@ -59,13 +61,33 @@ pub trait MemTreeErasureStore {
         bank_id: &str,
         item_ids: &[String],
     ) -> Result<MemTreeErasures, AmError>;
+
+    /// The count of `bank_id`, and every stored node of the bank. The count is
+    /// never newer than the nodes.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn memtree_rows(&self, bank_id: &str) -> Result<(i64, Vec<MemTreeNodeRecord>), AmError>;
+
+    /// Store `nodes`, all of `bank_id`, and raise the count of the bank, unless it
+    /// records another count than `seen`. All nodes are stored or none. Returns
+    /// whether they were.
+    ///
+    /// # Errors
+    /// Validation or storage failures.
+    fn commit_memtree_rows(
+        &self,
+        bank_id: &str,
+        nodes: &[MemTreeNodeRecord],
+        seen: i64,
+    ) -> Result<bool, AmError>;
 }
 
 /// The count of the bank whose key is `$1`.
 const COUNT: &str = "SELECT CAST(value AS BIGINT) FROM schema_settings WHERE key = $1";
 
 /// Raise the count of the bank whose key is `$1`.
-const RAISE: &str = "INSERT INTO schema_settings (key, value, created_at)
+pub(crate) const RAISE: &str = "INSERT INTO schema_settings (key, value, created_at)
     VALUES ($1, '1', '1970-01-01T00:00:00Z')
     ON CONFLICT (key) DO UPDATE SET
       value = CAST(CAST(schema_settings.value AS BIGINT) + 1 AS TEXT)";
@@ -92,7 +114,7 @@ pub(crate) const START_CLEARING: &str =
 pub(crate) const END_CLEARING: &str = "UPDATE schema_settings SET value = 'done', updated_at = $2
     WHERE key = $1 AND value = 'pending'";
 
-fn count_key(bank_id: &str) -> String {
+pub(crate) fn count_key(bank_id: &str) -> String {
     format!("memtree_erasures:{bank_id}")
 }
 
@@ -122,7 +144,7 @@ fn delete_dead_leaves() -> String {
     )
 }
 
-fn count_sqlite(conn: &rusqlite::Connection, bank_id: &str) -> Result<i64, AmError> {
+pub(crate) fn count_sqlite(conn: &rusqlite::Connection, bank_id: &str) -> Result<i64, AmError> {
     let count = conn
         .query_row(COUNT, [count_key(bank_id)], |row| row.get(0))
         .optional()
@@ -130,7 +152,7 @@ fn count_sqlite(conn: &rusqlite::Connection, bank_id: &str) -> Result<i64, AmErr
     Ok(count.unwrap_or(0))
 }
 
-fn count_postgres(
+pub(crate) fn count_postgres(
     client: &mut impl postgres::GenericClient,
     bank_id: &str,
 ) -> Result<i64, AmError> {
@@ -162,6 +184,23 @@ impl MemTreeErasureStore for SqliteStore {
             })
         })
     }
+
+    fn memtree_rows(&self, bank_id: &str) -> Result<(i64, Vec<MemTreeNodeRecord>), AmError> {
+        let (count, mut nodes) =
+            self.with_conn(|conn| crate::memtree_bank::rows_sqlite(conn, bank_id))?;
+        open_gists(self.kms().as_ref(), &mut nodes);
+        Ok((count, nodes))
+    }
+
+    fn commit_memtree_rows(
+        &self,
+        bank_id: &str,
+        nodes: &[MemTreeNodeRecord],
+        seen: i64,
+    ) -> Result<bool, AmError> {
+        let nodes = sealed_nodes(self.kms().as_ref(), nodes)?;
+        self.with_conn(|conn| crate::memtree_bank::commit_sqlite(conn, bank_id, &nodes, seen))
+    }
 }
 
 impl MemTreeErasureStore for PostgresStore {
@@ -179,6 +218,25 @@ impl MemTreeErasureStore for PostgresStore {
                 count,
                 erased_items: rows.iter().map(|row| row.get(0)).collect(),
             })
+        })
+    }
+
+    fn memtree_rows(&self, bank_id: &str) -> Result<(i64, Vec<MemTreeNodeRecord>), AmError> {
+        let (count, mut nodes) =
+            self.with_client(|client| crate::memtree_bank::rows_postgres(client, bank_id))?;
+        open_gists(self.kms().as_ref(), &mut nodes);
+        Ok((count, nodes))
+    }
+
+    fn commit_memtree_rows(
+        &self,
+        bank_id: &str,
+        nodes: &[MemTreeNodeRecord],
+        seen: i64,
+    ) -> Result<bool, AmError> {
+        let nodes = sealed_nodes(self.kms().as_ref(), nodes)?;
+        self.with_client(|client| {
+            crate::memtree_bank::commit_postgres(client, bank_id, &nodes, seen)
         })
     }
 }
@@ -277,9 +335,8 @@ pub(crate) fn purge_postgres(
 /// summary, the way an erasure clears those of its bank, and each leaf whose item
 /// is erased or has no row.
 ///
-/// A process that holds the tree of a bank builds the cleared summaries again. A
-/// process that starts later has an empty tree and does not load the stored nodes,
-/// so a cleared node has no summary until a new node is stored under its id.
+/// A process that holds the tree of a bank builds the cleared summaries again. So
+/// does one that starts later, after it reads the stored nodes back.
 ///
 /// # Errors
 /// Storage failures.
