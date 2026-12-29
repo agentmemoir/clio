@@ -4,11 +4,11 @@
 //! # Responsibility
 //!
 //! This module is responsible for proving that the MemTree reads follow the erasures
-//! the store records, also the ones the tree in memory was not told of.
+//! and discards the store records, also the ones the tree in memory was not told of.
 //!
 //! ## Owns
-//! - `memtree_query` and `memtree_get` after an erasure that ran through the store,
-//!   which the reads pass to `memtree_tools_forest`
+//! - `memtree_query` and `memtree_get` after an erasure or a discard that ran
+//!   through the store, which the reads pass to `memtree_tools_forest`
 //! - The nodes of other items, stored or not, that stay answered
 //! - What a read marks and reads while the tree is behind, and a check that fails
 //!
@@ -31,30 +31,30 @@ use clio_store::{
     ComplianceStore, LocalDevKms, PostgresStore, ScopedSchema, SqliteStore, Store,
     SubjectEraseSpec, lock_pg_test,
 };
-use clio_types::{ErrorCode, ToolResult};
+use clio_types::{ErrorCode, MemoryItem, ToolResult};
 use std::sync::{Arc, Mutex};
 
 // A fresh salt per run: no assertion fixes a hash.
 static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
 
 /// A process that holds a bank in memory, over a store another process can reach.
-struct Server {
-    store: Arc<dyn Store>,
+pub(super) struct Server {
+    pub(super) store: Arc<dyn Store>,
     /// The same store, which runs the erasures.
     eraser: Arc<dyn ComplianceStore>,
     forest: SharedMemForest,
     leaves: Arc<LeafIndex>,
-    maint: Arc<MemTreeMaint>,
+    pub(super) maint: Arc<MemTreeMaint>,
 }
 
 impl Server {
     /// `flushes` says whether the tree stores its rows.
-    fn new(flushes: bool) -> Self {
+    pub(super) fn new(flushes: bool) -> Self {
         let store = SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).expect("store");
         Self::over(Arc::new(store), flushes)
     }
 
-    fn over<S: Store + ComplianceStore + 'static>(store: Arc<S>, flushes: bool) -> Self {
+    pub(super) fn over<S: Store + ComplianceStore + 'static>(store: Arc<S>, flushes: bool) -> Self {
         let eraser = Arc::clone(&store) as Arc<dyn ComplianceStore>;
         let store: Arc<dyn Store> = store;
         let forest: SharedMemForest = Arc::new(Mutex::new(MemForest::new()));
@@ -80,6 +80,12 @@ impl Server {
         item.subject_id = format!("subject-{id}");
         item.gist = Some(format!("text of {id}"));
         self.store.create_memory_item(&item, "agent").expect("item");
+        self.publish(item);
+    }
+
+    /// Attach a stored item.
+    pub(super) fn publish(&self, item: MemoryItem) {
+        let id = item.id.clone();
         self.leaves.publish(item);
         self.maint
             .on_leaf_attached(MaintenanceSignal::leaf_attached(id, BANK));
@@ -102,20 +108,27 @@ impl Server {
             .expect("erase");
     }
 
-    fn leaf_id(&self, id: &str) -> String {
+    /// Discard an item through the store, without telling the tree.
+    pub(super) fn discard(&self, id: &str) {
+        self.store
+            .discard_item(BANK, id, "withdrawn", "2026-06-02T00:00:00Z", "agent")
+            .expect("discard");
+    }
+
+    pub(super) fn leaf_id(&self, id: &str) -> String {
         let forest = self.forest.lock().expect("forest");
         let tree = forest.tree(BANK).expect("tree");
         tree.leaf_node_id_for_item(id).expect("leaf").to_owned()
     }
 
-    fn root(&self) -> MemTreeNode {
+    pub(super) fn root(&self) -> MemTreeNode {
         let forest = self.forest.lock().expect("forest");
         let tree = forest.tree(BANK).expect("tree");
         let root = tree.root_id().expect("root");
         tree.get(root).expect("root node").clone()
     }
 
-    fn query(&self) -> Vec<MemTreeNode> {
+    pub(super) fn query(&self) -> Vec<MemTreeNode> {
         let filter = MemTreeQueryFilter::default();
         match memtree_query(&*self.store, &self.forest, BANK, &filter) {
             ToolResult::Ok { data, .. } => data,
@@ -123,7 +136,7 @@ impl Server {
         }
     }
 
-    fn get(&self, node_id: &str) -> Result<MemTreeNode, ErrorCode> {
+    pub(super) fn get(&self, node_id: &str) -> Result<MemTreeNode, ErrorCode> {
         match memtree_get(&*self.store, &self.forest, BANK, node_id) {
             ToolResult::Ok { data, .. } => Ok(data),
             ToolResult::Err { code, .. } => Err(code),
@@ -131,7 +144,7 @@ impl Server {
     }
 }
 
-fn texts(nodes: &[MemTreeNode]) -> String {
+pub(super) fn texts(nodes: &[MemTreeNode]) -> String {
     let texts: Vec<&str> = nodes
         .iter()
         .filter_map(|node| node.summary_gist.as_deref())
@@ -145,13 +158,39 @@ fn after_an_erasure(flushes: bool) -> (Server, String) {
 }
 
 fn erase_one_of_two(server: Server) -> (Server, String) {
+    remove_one_of_two(server, Server::erase)
+}
+
+fn remove_one_of_two(server: Server, remove: fn(&Server, &str)) -> (Server, String) {
     server.attach("alpha");
     server.attach("beta");
     server.maint.refresh_bank(BANK);
     assert!(texts(&server.query()).contains("text of alpha"));
     let alpha = server.leaf_id("alpha");
-    server.erase("alpha");
+    remove(&server, "alpha");
     (server, alpha)
+}
+
+#[test]
+fn reads_answer_no_discarded_text() {
+    let (server, alpha) = remove_one_of_two(Server::new(true), Server::discard);
+    assert_flushed_reads(&server, &alpha);
+    let (server, alpha) = remove_one_of_two(Server::new(false), Server::discard);
+    assert_unflushed_reads(&server, &alpha);
+}
+
+#[test]
+fn the_next_write_builds_the_summaries_without_the_discarded_item() {
+    let (server, alpha) = remove_one_of_two(Server::new(true), Server::discard);
+
+    server.attach("gamma");
+    server.maint.refresh_bank(BANK);
+
+    let root = server.get(&server.root().id).expect("root");
+    let summary = root.summary_gist.expect("summary");
+    assert!(summary.contains("text of gamma"), "{summary}");
+    assert!(!texts(&server.query()).contains("alpha"));
+    assert_eq!(server.get(&alpha), Err(ErrorCode::NotFound));
 }
 
 #[test]
@@ -309,6 +348,15 @@ fn a_failing_erasure_check_answers_nothing_from_memory() {
 /// The same reads over PostgreSQL, whose erasure and row queries are its own.
 #[test]
 fn reads_answer_no_erased_text_over_postgres() {
+    assert_no_removed_text_over_postgres(Server::erase);
+}
+
+#[test]
+fn reads_answer_no_discarded_text_over_postgres() {
+    assert_no_removed_text_over_postgres(Server::discard);
+}
+
+fn assert_no_removed_text_over_postgres(remove: fn(&Server, &str)) {
     let Some(url) = clio_store::pg_skip::pg_url_or_skip("the memtree erasure read test") else {
         return;
     };
@@ -316,7 +364,7 @@ fn reads_answer_no_erased_text_over_postgres() {
     for flushes in [true, false] {
         let schema = ScopedSchema::new(&url);
         let store = PostgresStore::open(schema.url(), Arc::new(LocalDevKms::new())).expect("store");
-        let (server, alpha) = erase_one_of_two(Server::over(Arc::new(store), flushes));
+        let (server, alpha) = remove_one_of_two(Server::over(Arc::new(store), flushes), remove);
         if flushes {
             assert_flushed_reads(&server, &alpha);
         } else {

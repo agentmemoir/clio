@@ -18,6 +18,9 @@
 //!
 //! Keep this module focused on Postgres MemTree persistence.
 
+use crate::memtree_erasures::memtree_discarded::{
+    BuiltFromDiscarded, NOT_DISCARDED, built_among_postgres, leaf_items,
+};
 use crate::memtree_model::{MemTreeNodeRecord, MemTreeQuery};
 use crate::migrate::IntoAmError;
 use clio_types::{AmError, ErrorCode};
@@ -112,7 +115,7 @@ pub(crate) fn upsert(
     Ok(())
 }
 
-/// Read one node scoped by bank.
+/// Read one node scoped by bank. A leaf with text of a discarded item is not found.
 pub(crate) fn get(
     client: &mut Client,
     bank_id: &str,
@@ -120,14 +123,18 @@ pub(crate) fn get(
 ) -> Result<Option<MemTreeNodeRecord>, AmError> {
     let rows = client
         .query(
-            "SELECT id, bank_id, parent_id, item_id, depth, interval_start, interval_end,
-                    child_ids_json, summary_gist, dirty, generation, refreshing, task_id,
-                    last_error, created_at, updated_at
-             FROM memtree_nodes WHERE id = $1 AND bank_id = $2",
+            &format!(
+                "SELECT id, bank_id, parent_id, item_id, depth, interval_start, interval_end,
+                        child_ids_json, summary_gist, dirty, generation, refreshing, task_id,
+                        last_error, created_at, updated_at
+                 FROM memtree_nodes WHERE id = $1 AND bank_id = $2 AND {NOT_DISCARDED}"
+            ),
             &[&node_id, &bank_id],
         )
         .am("memtree get pg")?;
-    rows.first().map(map_row).transpose()
+    let node = rows.first().map(map_row).transpose()?;
+    let built = built_among_postgres(client, bank_id, &leaf_items(node.as_slice()))?;
+    Ok(node.filter(|node| !built.hides(node)))
 }
 
 /// Every node of the bank.
@@ -147,7 +154,8 @@ pub(crate) fn of_bank(
     rows.iter().map(map_row).collect()
 }
 
-/// Query nodes with optional filters (bank required).
+/// Query nodes with optional filters (bank required), without the leaves that hold
+/// text of a discarded item.
 pub(crate) fn query(
     client: &mut Client,
     q: &MemTreeQuery,
@@ -155,20 +163,37 @@ pub(crate) fn query(
     if q.bank_id.is_empty() {
         return Err(AmError::new(ErrorCode::MissingBank, "bank is required"));
     }
+    let nodes = select(client, q, &BuiltFromDiscarded::default())?;
+    let built = built_among_postgres(client, &q.bank_id, &leaf_items(&nodes))?;
+    if nodes.iter().any(|node| built.hides(node)) {
+        return select(client, q, &built);
+    }
+    Ok(nodes)
+}
+
+fn select(
+    client: &mut Client,
+    q: &MemTreeQuery,
+    without: &BuiltFromDiscarded,
+) -> Result<Vec<MemTreeNodeRecord>, AmError> {
     let limit = i64::try_from(q.limit.unwrap_or(100).min(1000)).unwrap_or(100);
     let rows = client
         .query(
-            "SELECT id, bank_id, parent_id, item_id, depth, interval_start, interval_end,
-                    child_ids_json, summary_gist, dirty, generation, refreshing, task_id,
-                    last_error, created_at, updated_at
-             FROM memtree_nodes
-             WHERE bank_id = $1
-               AND ($2::text IS NULL OR interval_end >= $2)
-               AND ($3::text IS NULL OR interval_start <= $3)
-               AND ($4::int IS NULL OR depth = $4)
-               AND ($5::text IS NULL OR task_id = $5)
-             ORDER BY interval_start, id
-             LIMIT $6",
+            &format!(
+                "SELECT id, bank_id, parent_id, item_id, depth, interval_start, interval_end,
+                        child_ids_json, summary_gist, dirty, generation, refreshing, task_id,
+                        last_error, created_at, updated_at
+                 FROM memtree_nodes
+                 WHERE bank_id = $1
+                   AND ($2::text IS NULL OR interval_end >= $2)
+                   AND ($3::text IS NULL OR interval_start <= $3)
+                   AND ($4::int IS NULL OR depth = $4)
+                   AND ($5::text IS NULL OR task_id = $5)
+                   AND {NOT_DISCARDED}
+                   AND (item_id IS NULL OR item_id <> ALL($7))
+                 ORDER BY interval_start, id
+                 LIMIT $6"
+            ),
             &[
                 &q.bank_id,
                 &q.time_start,
@@ -176,6 +201,7 @@ pub(crate) fn query(
                 &q.depth,
                 &q.task_id,
                 &limit,
+                &without.quoting,
             ],
         )
         .am("memtree query pg")?;

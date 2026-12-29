@@ -7,7 +7,7 @@
 //! given the erasures the store records.
 //!
 //! ## Owns
-//! - Dropping the leaves of erased items from the candidates of a read
+//! - Dropping the leaves of erased and discarded items from the candidates of a read
 //! - Telling whether the tree is behind the erasures of its bank, and answering an
 //!   internal node of such a tree without its summary
 //!
@@ -27,7 +27,8 @@ use clio_store::Store;
 use clio_types::AmError;
 
 /// The nodes `select` picks from the tree of `bank_id`, without the leaf of an
-/// erased item, and whether the tree is behind the erasures of the bank.
+/// erased or discarded item, and whether the tree is behind the erasures of the
+/// bank.
 ///
 /// Another process can run an erasure, which this tree learns of only at its next
 /// write. So each read asks the store. A tree that was never checked is current
@@ -82,3 +83,7 @@ pub(super) fn withhold_summary(forest: &SharedMemForest, node: &mut MemTreeNode)
 #[cfg(test)]
 #[path = "memtree_tools_forest_tests.rs"]
 mod memtree_tools_forest_tests;
+
+#[cfg(test)]
+#[path = "memtree_tools_units_tests.rs"]
+mod memtree_tools_units_tests;

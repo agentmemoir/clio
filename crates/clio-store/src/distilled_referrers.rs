@@ -14,6 +14,7 @@
 //!   erased item, and a corrected copy as built from the item it replaces
 //! - The walk from an erased item to the items built from it, and to the items
 //!   built from those
+//! - Which of them hold the text of a discarded item: all but its own corrections
 //!
 //! ## Does not own
 //! - The reads of the rows (`distilled_referrer_rows`)
@@ -34,6 +35,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// A source a discard removed from a unit, and the revision that was current then.
 type RemovedSource = (String, Option<u32>);
+
+/// Items by the item they were built from.
+type Links = BTreeMap<String, Vec<String>>;
 
 /// The rows of one bank that tie its items to the items they were built from.
 #[derive(Default)]
@@ -62,54 +66,87 @@ impl UnitLinks {
     /// Nothing says what a unit was built from when its record does not decode, so
     /// it counts as built from any erased item, and its later revisions follow it as
     /// its copies.
-    pub(crate) fn built_from(self, erased: &[String]) -> Vec<String> {
-        let mut built: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (unit, source) in self.edges {
-            built.entry(source).or_default().push(unit);
+    pub(crate) fn built_from(&self, erased: &[String]) -> Vec<String> {
+        let (mut built, copies) = self.links(erased);
+        for (prior, copies) in copies {
+            built.entry(prior).or_default().extend(copies);
         }
-        let mut removed: BTreeMap<String, Vec<RemovedSource>> = BTreeMap::new();
-        for (unit, detail) in self.removed {
+        walk(built, erased)
+    }
+
+    /// The items that hold text of one of `discarded`: the units that quote it, and
+    /// what is built from those by the rule of [`Self::built_from`]. A correction of
+    /// a discarded item is not one, because its text was written to replace it.
+    pub(crate) fn quoting(&self, discarded: &[String]) -> Vec<String> {
+        let (built, _) = self.links(discarded);
+        let mut found: BTreeSet<String> = discarded
+            .iter()
+            .filter_map(|id| built.get(id))
+            .flatten()
+            .cloned()
+            .collect();
+        let units: Vec<String> = found.iter().cloned().collect();
+        found.extend(self.built_from(&units));
+        found.into_iter().collect()
+    }
+
+    /// The units built from each item, and the corrected copies of each item that
+    /// are no revision of a unit. A unit with an unreadable record counts as built
+    /// from the first of `items`.
+    fn links(&self, items: &[String]) -> (Links, Links) {
+        let mut built = Links::new();
+        for (unit, source) in &self.edges {
+            built.entry(source.clone()).or_default().push(unit.clone());
+        }
+        let mut removed: BTreeMap<&str, Vec<RemovedSource>> = BTreeMap::new();
+        for (unit, detail) in &self.removed {
             removed
                 .entry(unit)
                 .or_default()
-                .extend(removed_source(&detail));
+                .extend(removed_source(detail));
         }
         let mut revisions = BTreeSet::new();
-        for record in self.records {
-            let removed = removed.remove(&record.item_id).unwrap_or_default();
+        for record in &self.records {
+            let removed = removed.remove(record.item_id.as_str()).unwrap_or_default();
             for revision in 1..=record.revision {
                 let unit = revision_item_id(&record.item_id, revision);
                 revisions.insert(unit.clone());
-                for source in revision_sources(&record, revision, &removed) {
+                for source in revision_sources(record, revision, &removed) {
                     built.entry(source).or_default().push(unit.clone());
                 }
             }
         }
-        for (copy, prior) in self.corrected {
-            if !revisions.contains(&copy) {
-                built.entry(prior).or_default().push(copy);
+        let mut copies = Links::new();
+        for (copy, prior) in &self.corrected {
+            if !revisions.contains(copy) {
+                copies.entry(prior.clone()).or_default().push(copy.clone());
             }
         }
-        if let Some(any) = erased.first() {
+        if let Some(any) = items.first() {
             built
                 .entry(any.clone())
                 .or_default()
-                .extend(self.unreadable);
+                .extend(self.unreadable.iter().cloned());
         }
-        let mut seen: BTreeSet<String> = erased.iter().cloned().collect();
-        let mut next = erased.to_vec();
-        let mut found = Vec::new();
-        while let Some(id) = next.pop() {
-            for unit in built.remove(&id).unwrap_or_default() {
-                if seen.insert(unit.clone()) {
-                    found.push(unit.clone());
-                    next.push(unit);
-                }
+        (built, copies)
+    }
+}
+
+/// Every item `built` leads to from `items`, in id order and without `items`.
+fn walk(mut built: Links, items: &[String]) -> Vec<String> {
+    let mut seen: BTreeSet<String> = items.iter().cloned().collect();
+    let mut next = items.to_vec();
+    let mut found = Vec::new();
+    while let Some(id) = next.pop() {
+        for unit in built.remove(&id).unwrap_or_default() {
+            if seen.insert(unit.clone()) {
+                found.push(unit.clone());
+                next.push(unit);
             }
         }
-        found.sort();
-        found
     }
+    found.sort();
+    found
 }
 
 /// The items the text of one revision of a unit can quote.
@@ -178,7 +215,7 @@ mod tests {
         (from.to_owned(), to.to_owned())
     }
 
-    fn built_from(links: UnitLinks, erased: &str) -> Vec<String> {
+    fn built_from(links: &UnitLinks, erased: &str) -> Vec<String> {
         links.built_from(&[erased.to_owned()])
     }
 
@@ -188,9 +225,9 @@ mod tests {
             edges: vec![pair("u1", "a"), pair("u1", "b"), pair("u2", "u1")],
             ..UnitLinks::default()
         };
-        assert_eq!(built_from(edges(), "a"), ["u1", "u2"]);
-        assert_eq!(built_from(edges(), "u1"), ["u2"]);
-        assert_eq!(built_from(edges(), "u2"), [""; 0]);
+        assert_eq!(built_from(&edges(), "a"), ["u1", "u2"]);
+        assert_eq!(built_from(&edges(), "u1"), ["u2"]);
+        assert_eq!(built_from(&edges(), "u2"), [""; 0]);
     }
 
     #[test]
@@ -199,7 +236,7 @@ mod tests {
             edges: vec![pair("u1", "u2"), pair("u2", "u1"), pair("u1", "a")],
             ..UnitLinks::default()
         };
-        assert_eq!(built_from(links, "a"), ["u1", "u2"]);
+        assert_eq!(built_from(&links, "a"), ["u1", "u2"]);
     }
 
     #[test]
@@ -209,8 +246,23 @@ mod tests {
             corrected: vec![pair("copy", "u"), pair("again", "copy"), pair("x", "y")],
             ..UnitLinks::default()
         };
-        assert_eq!(built_from(links(), "a"), ["again", "copy", "u"]);
-        assert_eq!(built_from(links(), "copy"), ["again"]);
+        assert_eq!(built_from(&links(), "a"), ["again", "copy", "u"]);
+        assert_eq!(built_from(&links(), "copy"), ["again"]);
+    }
+
+    #[test]
+    fn a_correction_of_a_discarded_item_does_not_quote_it() {
+        let links = UnitLinks {
+            edges: vec![pair("u", "a")],
+            corrected: vec![pair("a2", "a"), pair("copy", "u"), pair("again", "copy")],
+            ..UnitLinks::default()
+        };
+        let quoting =
+            |ids: &[&str]| links.quoting(&ids.iter().map(ToString::to_string).collect::<Vec<_>>());
+        assert_eq!(quoting(&["a"]), ["again", "copy", "u"]);
+        assert_eq!(quoting(&["a", "u"]), ["again", "copy", "u"]);
+        assert_eq!(quoting(&["u"]), [""; 0]);
+        assert_eq!(quoting(&[]), [""; 0]);
     }
 
     #[test]
@@ -220,7 +272,7 @@ mod tests {
             corrected: vec![pair("u:v2", "u")],
             ..UnitLinks::default()
         };
-        assert_eq!(built_from(links(), "any"), ["u", "u:v2"]);
+        assert_eq!(built_from(&links(), "any"), ["u", "u:v2"]);
         assert_eq!(links().built_from(&[]), [""; 0]);
     }
 
@@ -247,7 +299,7 @@ mod tests {
             corrected: vec![pair("u:v2", "u"), pair("u:v3", "u:v2")],
             ..UnitLinks::default()
         };
-        built_from(links, erased)
+        built_from(&links, erased)
     }
 
     #[test]

@@ -277,7 +277,8 @@ fn a_discard_before_a_later_store_gets_no_leaf<S: Backend>(store: &Arc<S>, bank:
 }
 
 /// A source of an older revision is discarded after the search named that
-/// revision and before its leaf is stored. The current revision gets its leaf.
+/// revision and before its leaf is stored. No revision gets a leaf, because each
+/// can hold text of the source.
 fn a_source_discarded_before_the_commit_leaves_the_older_revision_out<S: Backend>(
     store: &Arc<S>,
     bank: &str,
@@ -299,8 +300,8 @@ fn a_source_discarded_before_the_commit_leaves_the_older_revision_out<S: Backend
     };
     store.put_assoc_edge(&quotes).expect("edge");
     let revision = MemoryItem {
-        id: current.clone(),
         gist: Some(format!("text of {current}")),
+        id: current,
         ..unit
     };
     let correction = CorrectionSpec {
@@ -324,7 +325,7 @@ fn a_source_discarded_before_the_commit_leaves_the_older_revision_out<S: Backend
         later.after_next_erasure_read(move || discard(other.as_ref(), &at, &gone));
     });
     process.write(bank, &new);
-    assert_eq!(leaf_items(store.as_ref(), bank), [current, kept, new]);
+    assert_eq!(leaf_items(store.as_ref(), bank), [kept, new]);
 }
 
 fn sqlite() -> Arc<SqliteStore> {

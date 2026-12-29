@@ -10,7 +10,7 @@
 //! - `get_item_identity` / `discard_item` Postgres implementations (single
 //!   audited `UPDATE items SET discarded_at, discard_reason` plus the
 //!   telemetry row inside the same transaction)
-//! - The raise of the bank's MemTree count in the same transaction
+//! - The removal of the item from the stored MemTree in the same transaction
 //!
 //! ## Does not own
 //! - Tool-level validation, confirmation gating, or in-memory event sinks (see `clio-write`)
@@ -21,9 +21,10 @@
 //! Changes to Postgres discard SQL should normally require changes here.
 //! Changes to SQLite discard SQL should not require changes here.
 
+use crate::distilled_referrer_rows::unit_links_postgres;
 use crate::erase_notes::ERASED_NOTE;
 use crate::erased_item_note::item_is_erased_postgres;
-use crate::memtree_erasures::{RAISE, count_key};
+use crate::memtree_erasures::purge_postgres;
 use crate::migrate::{IntoAmError, now_iso8601};
 use crate::model::ItemIdentity;
 use crate::postgres::PostgresStore;
@@ -159,11 +160,14 @@ impl PostgresStore {
                 actor,
             )?;
             crate::send_queue_postgres::queue_if_passed(&mut tx, bank_id, "item", item_id, actor)?;
-            // A tree that looked for items before this discard cannot store a
-            // leaf against the count it read then. Raised last: the row stays
-            // locked to the commit, and a commit of leaves waits for it.
-            tx.execute(RAISE, &[&count_key(bank_id)])
-                .am("discard memtree count")?;
+            // A stored summary can hold text of the item, so each is cleared, and
+            // its leaf and those of the units that quote it are deleted. A tree that looked for items before this discard
+            // cannot store a leaf against the count it read then. Last: the count
+            // row stays locked to the commit, and a commit of leaves waits for it.
+            let item = [item_id.to_owned()];
+            let quoting = unit_links_postgres(&mut tx, bank_id)?.quoting(&item);
+            let leaves: Vec<&String> = item.iter().chain(&quoting).collect();
+            purge_postgres(&mut tx, bank_id, &leaves)?;
             tx.commit().am("discard commit")?;
             Ok(ItemIdentity {
                 item_id: item_id.to_owned(),

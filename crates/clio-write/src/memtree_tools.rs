@@ -263,9 +263,9 @@ mod memtree_tools_forest;
 /// The store is the source of truth. A process that has held this bank in its
 /// forest for a long time would otherwise answer from memory and never see a
 /// row an earlier process wrote, so the forest is consulted only when the store
-/// holds no row for the id. The leaf of an erased item is not found, and a tree
-/// that is behind the erasures of the bank answers an internal node without its
-/// summary.
+/// holds no row for the id. The leaf of an erased or discarded item is not found,
+/// and a tree that is behind the erasures of the bank answers an internal node
+/// without its summary.
 pub fn memtree_get(
     store: &dyn Store,
     forest: &SharedMemForest,
@@ -312,7 +312,7 @@ pub fn memtree_get(
 /// forest holds what this process just attached and is the fresher of the two.
 /// That does not hold for a tree that is behind the erasures of the bank: then
 /// the stored row wins, and an internal node without one has no summary. The
-/// leaf of an erased item is in neither.
+/// leaf of an erased or discarded item is in neither.
 /// Sorting and truncation are `BankMemTree::query`'s own, so the answer is
 /// ordered the same way whichever side a node came from.
 ///

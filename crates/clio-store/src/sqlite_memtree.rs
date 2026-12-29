@@ -18,6 +18,9 @@
 //!
 //! Keep this module focused on SQLite MemTree persistence.
 
+use crate::memtree_erasures::memtree_discarded::{
+    BuiltFromDiscarded, NOT_DISCARDED, built_among_sqlite, leaf_items,
+};
 use crate::memtree_model::{MemTreeNodeRecord, MemTreeQuery};
 use crate::migrate::IntoAmError;
 use clio_types::{AmError, ErrorCode};
@@ -117,19 +120,25 @@ pub(crate) fn upsert(conn: &Connection, node: &MemTreeNodeRecord) -> Result<(), 
     Ok(())
 }
 
-/// Read one node scoped by bank.
+/// Read one node scoped by bank. A leaf with text of a discarded item is not found.
 pub(crate) fn get(
     conn: &Connection,
     bank_id: &str,
     node_id: &str,
 ) -> Result<Option<MemTreeNodeRecord>, AmError> {
-    conn.query_row(
-        &format!("SELECT {SELECT_COLS} FROM memtree_nodes WHERE id = ?1 AND bank_id = ?2"),
-        params![node_id, bank_id],
-        map_row,
-    )
-    .optional()
-    .am("memtree get")
+    let node = conn
+        .query_row(
+            &format!(
+                "SELECT {SELECT_COLS} FROM memtree_nodes
+                 WHERE id = ?1 AND bank_id = ?2 AND {NOT_DISCARDED}"
+            ),
+            params![node_id, bank_id],
+            map_row,
+        )
+        .optional()
+        .am("memtree get")?;
+    let built = built_among_sqlite(conn, bank_id, &leaf_items(node.as_slice()))?;
+    Ok(node.filter(|node| !built.hides(node)))
 }
 
 /// Every node of the bank.
@@ -144,7 +153,8 @@ pub(crate) fn of_bank(conn: &Connection, bank_id: &str) -> Result<Vec<MemTreeNod
     .am("memtree bank row")
 }
 
-/// Query nodes with optional filters (bank required).
+/// Query nodes with optional filters (bank required), without the leaves that hold
+/// text of a discarded item.
 pub(crate) fn query(
     conn: &Connection,
     q: &MemTreeQuery,
@@ -152,11 +162,24 @@ pub(crate) fn query(
     if q.bank_id.is_empty() {
         return Err(AmError::new(ErrorCode::MissingBank, "bank is required"));
     }
+    let nodes = select(conn, q, &BuiltFromDiscarded::default())?;
+    let built = built_among_sqlite(conn, &q.bank_id, &leaf_items(&nodes))?;
+    if nodes.iter().any(|node| built.hides(node)) {
+        return select(conn, q, &built);
+    }
+    Ok(nodes)
+}
+
+fn select(
+    conn: &Connection,
+    q: &MemTreeQuery,
+    without: &BuiltFromDiscarded,
+) -> Result<Vec<MemTreeNodeRecord>, AmError> {
     let limit = i64::try_from(q.limit.unwrap_or(100).min(1000)).unwrap_or(100);
     // Fetch bank-scoped rows then filter in-process (keeps SQL portable/simple).
     let mut stmt = conn
         .prepare(&format!(
-            "SELECT {SELECT_COLS} FROM memtree_nodes WHERE bank_id = ?1
+            "SELECT {SELECT_COLS} FROM memtree_nodes WHERE bank_id = ?1 AND {NOT_DISCARDED}
              ORDER BY interval_start, id"
         ))
         .am("memtree query prepare")?;
@@ -166,6 +189,9 @@ pub(crate) fn query(
     let mut out = Vec::new();
     for row in rows {
         let n = row.am("memtree query row")?;
+        if without.hides(&n) {
+            continue;
+        }
         if let Some(ref start) = q.time_start
             && n.interval_end.as_str() < start.as_str()
         {
