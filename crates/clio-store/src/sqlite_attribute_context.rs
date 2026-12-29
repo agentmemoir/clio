@@ -63,7 +63,8 @@ impl SqliteStore {
             self.kms().as_ref(),
             &crate::persona_store::preference_row_id(bank_id, attr_key),
             cipher.as_deref(),
-        ) else {
+        )?
+        else {
             return Ok(None);
         };
         Ok(Some((text, context_as_of.unwrap_or(row_as_of))))

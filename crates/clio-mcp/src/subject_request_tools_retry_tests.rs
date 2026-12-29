@@ -218,6 +218,8 @@ fn an_undecodable_request_does_not_stop_another_erasure(state: &McpState) {
             scope: "{}".to_owned(),
             deadline: None,
             record: "{}".to_owned(),
+            opened_at: None,
+            finished_at: None,
         })
         .expect("the store keeps the row as it is");
     let subject = unique_subject("beside-broken");

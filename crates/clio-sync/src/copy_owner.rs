@@ -36,8 +36,8 @@ use crate::protocol::{
     ENTITY_KIND_PERSONA, ENTITY_KIND_TASK, ENTITY_KIND_TRIPLE, SyncContent, SyncMutation,
 };
 use clio_store::{
-    CopyOwner, CopySet, CopyTable, DekProvider, ERASED_SYNC_PAYLOAD, OwnedCopy, SyncJournalRow,
-    SyncStore, named_items, owner_unknown,
+    CiphertextEnvelope, CopyOwner, CopySet, CopyTable, DekProvider, ERASED_SYNC_PAYLOAD, OwnedCopy,
+    SyncJournalRow, SyncStore, is_unreadable_content, named_items, owner_unknown,
 };
 use clio_types::AmError;
 use serde_json::Value;
@@ -271,7 +271,7 @@ pub(crate) fn record_copy_owners(
         after = (last.bank_id.clone(), last.sync_mutation_id.clone());
         let mut found = Vec::new();
         for row in rows {
-            if let Some(content) = journal_content(&row, keys, kms) {
+            if let Some(content) = journal_content(&row, keys, kms)? {
                 let owner = content_owner(
                     sync,
                     &[&row.bank_id],
@@ -337,16 +337,33 @@ pub(crate) fn record_copy_owners(
 }
 
 /// The payload of one journal row, or `None` when this node does not open it.
+///
+/// # Errors
+/// A key store that cannot be read. A row that is damaged, erased, or sealed under a
+/// key this node does not hold is not an error.
 pub(crate) fn journal_content(
     row: &SyncJournalRow,
     keys: &[&SyncCipherKey],
     kms: Option<&dyn DekProvider>,
-) -> Option<Value> {
-    let sealed = row.content_sealed.as_deref()?;
+) -> Result<Option<Value>, AmError> {
+    let Some(sealed) = row.content_sealed.as_deref() else {
+        return Ok(None);
+    };
     if row.client_encrypted {
-        return opened_content(&serde_json::from_str(sealed).ok()?, keys);
+        let change = serde_json::from_str(sealed).ok();
+        return Ok(change.and_then(|m| opened_content(&m, keys)));
     }
-    serde_json::from_slice(&open_journal_bytes(row, sealed, kms?).ok()?).ok()
+    let Some(kms) = kms else {
+        return Ok(None);
+    };
+    if CiphertextEnvelope::from_storage_string(sealed).is_err() {
+        return Ok(None);
+    }
+    match open_journal_bytes(row, sealed, kms) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+        Err(err) if is_unreadable_content(&err) => Ok(None),
+        Err(err) => Err(err),
+    }
 }
 
 /// The payload of one change as this node reads it.
@@ -367,6 +384,10 @@ mod copy_owner_close_tests;
 #[cfg(test)]
 #[path = "copy_owner_erase_tests.rs"]
 pub(crate) mod copy_owner_erase_tests;
+
+#[cfg(test)]
+#[path = "copy_owner_key_read_tests.rs"]
+mod copy_owner_key_read_tests;
 
 #[cfg(test)]
 #[path = "copy_owner_persona_tests.rs"]

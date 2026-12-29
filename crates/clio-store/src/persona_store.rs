@@ -27,6 +27,7 @@
 //!
 //! Keep this module focused on the persona repository contract and id/crypto helpers.
 
+use crate::content_read_errors::open_optional_text;
 use crate::dek::{CiphertextEnvelope, DekProvider};
 use clio_types::{
     AmError, ErrorCode, PersonaDocument, PersonaPreference, PersonaStableEntry, validate_context,
@@ -189,21 +190,17 @@ pub(crate) fn seal_persona_context(
     }
 }
 
-/// Open sealed persona `context` ciphertext back into plaintext.
+/// Open sealed persona `context` ciphertext back into plaintext, with the
+/// tolerance of [`open_optional_text`].
 ///
-/// `None` covers three states: no sealed value, an empty column, or an
-/// unreadable body (for example a crypto-shredded subject). Persona reads must
-/// keep working after erasure, so decryption failures are not errors here —
-/// the same tolerance as [`crate::item_persist::open_context`].
+/// # Errors
+/// The key store cannot be read.
 pub(crate) fn open_persona_context(
     kms: &dyn DekProvider,
     row_id: &str,
     cipher: Option<&str>,
-) -> Option<String> {
-    let cipher = cipher.filter(|s| !s.is_empty())?;
-    let envelope = CiphertextEnvelope::from_storage_string(cipher).ok()?;
-    let bytes = kms.decrypt("persona.context", row_id, &envelope).ok()?;
-    String::from_utf8(bytes).ok()
+) -> Result<Option<String>, AmError> {
+    open_optional_text(kms, "persona.context", row_id, cipher)
 }
 
 /// Open persona value ciphertext back into plaintext.
@@ -396,12 +393,17 @@ mod tests {
             .expect("some cipher");
         assert!(!sealed.contains("why recorded"));
         assert_eq!(
-            open_persona_context(&kms, &row, Some(&sealed)).as_deref(),
+            open_persona_context(&kms, &row, Some(&sealed))
+                .unwrap()
+                .as_deref(),
             Some("why recorded")
         );
-        assert_eq!(open_persona_context(&kms, &row, None), None);
-        assert_eq!(open_persona_context(&kms, &row, Some("")), None);
-        assert_eq!(open_persona_context(&kms, &row, Some("not-json")), None);
+        assert_eq!(open_persona_context(&kms, &row, None).unwrap(), None);
+        assert_eq!(open_persona_context(&kms, &row, Some("")).unwrap(), None);
+        assert_eq!(
+            open_persona_context(&kms, &row, Some("not-json")).unwrap(),
+            None
+        );
         let err = seal_persona_context(&kms, &row, "bank", Some("")).unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidArgument);
         let err = seal_persona_context(&kms, &row, "bank", Some(&"a".repeat(4097))).unwrap_err();
@@ -422,7 +424,7 @@ mod tests {
             ErrorCode::Forbidden
         );
         assert_eq!(
-            open_persona_context(&kms, &preference_row_id("bank", "key"), Some(&sealed)),
+            open_persona_context(&kms, &preference_row_id("bank", "key"), Some(&sealed)).unwrap(),
             None
         );
     }
@@ -431,3 +433,7 @@ mod tests {
 #[cfg(test)]
 #[path = "persona_store_persona_tests.rs"]
 pub(crate) mod persona_store_persona_tests;
+
+#[cfg(test)]
+#[path = "persona_store_context_read_tests.rs"]
+mod persona_store_context_read_tests;

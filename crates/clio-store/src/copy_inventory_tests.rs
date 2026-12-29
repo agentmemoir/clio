@@ -222,6 +222,8 @@ fn request_row(request_id: &str) -> DurableRequestRow {
         scope: "subject".to_owned(),
         deadline: None,
         record: "{}".to_owned(),
+        opened_at: None,
+        finished_at: None,
     }
 }
 

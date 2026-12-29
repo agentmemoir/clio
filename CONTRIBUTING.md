@@ -166,6 +166,8 @@ If a hook is registered but cannot run, the run **fails** rather than passing. A
 
 The release workflow builds the three platform binaries, `clio-aarch64-apple-darwin`, `clio-x86_64-unknown-linux-musl`, and `clio-aarch64-unknown-linux-musl`, and publishes the matching changelog section as the release notes. It also attaches `clio.mcpb`, one MCPB bundle of the three binaries, and `server.json` with the hash of that bundle, which is the file to publish to the MCP Registry. It refuses to publish when the tag disagrees with the version in `Cargo.toml`, when a build fails, when any of the three archives is missing, or when the changelog has nothing under that version. A partial release, or one with no notes, is never published.
 
+To publish a released version to the MCP Registry, open Actions, choose `Publish to the MCP Registry`, select `master`, and enter the version without the `v`. The workflow takes `server.json` from that release, checks its version, logs in with the identity of the run, publishes, and shows the listing. A published version cannot be changed. The publisher binary is pinned by version and SHA-256 in `.github/workflows/publish-mcp.yml`; change both together.
+
 Release notes are the hand-written section rather than a generated list of commit titles, for the reason that specification gives: a generated changelog is mostly noise, and a commit log is not a changelog.
 
 ### When GitHub gives no macOS runner

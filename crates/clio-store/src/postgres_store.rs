@@ -20,7 +20,8 @@ use crate::distilled_unit::DistilledUnitRecord;
 use crate::embedding_space::EmbeddingSpace;
 use crate::erased_row_guard::holds_live_item_postgres;
 use crate::index_store::candidate_predicate;
-use crate::memtree_seal::{open_gist, seal_gist};
+use crate::memtree_bank::open_gists;
+use crate::memtree_seal::seal_gist;
 use crate::migrate::{IntoAmError, now_iso};
 use crate::model::{AssocEdgeRecord, ItemInspectFilter, ItemInspectRow, KnnHit, VectorSlot};
 use crate::postgres::{PostgresStore, distance_expr};
@@ -262,30 +263,19 @@ impl Store for PostgresStore {
         bank_id: &str,
         node_id: &str,
     ) -> Result<Option<crate::memtree_model::MemTreeNodeRecord>, AmError> {
-        let node =
+        let mut node =
             self.with_client(|client| crate::postgres_memtree::get(client, bank_id, node_id))?;
-        let kms = self.kms();
-        Ok(node.map(|mut n| {
-            let stored = n.summary_gist.take();
-            n.summary_gist = open_gist(kms.as_ref(), &n.bank_id, &n.id, stored.as_deref());
-            n
-        }))
+        open_gists(self.kms().as_ref(), node.as_mut_slice())?;
+        Ok(node)
     }
 
     fn query_memtree_nodes(
         &self,
         query: &crate::memtree_model::MemTreeQuery,
     ) -> Result<Vec<crate::memtree_model::MemTreeNodeRecord>, AmError> {
-        let nodes = self.with_client(|client| crate::postgres_memtree::query(client, query))?;
-        let kms = self.kms();
-        Ok(nodes
-            .into_iter()
-            .map(|mut n| {
-                let stored = n.summary_gist.take();
-                n.summary_gist = open_gist(kms.as_ref(), &n.bank_id, &n.id, stored.as_deref());
-                n
-            })
-            .collect())
+        let mut nodes = self.with_client(|client| crate::postgres_memtree::query(client, query))?;
+        open_gists(self.kms().as_ref(), &mut nodes)?;
+        Ok(nodes)
     }
 
     fn commit_triple_add(
