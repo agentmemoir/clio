@@ -31,30 +31,30 @@ use clio_store::{
     ComplianceStore, LocalDevKms, PostgresStore, ScopedSchema, SqliteStore, Store,
     SubjectEraseSpec, lock_pg_test,
 };
-use clio_types::{ErrorCode, ToolResult};
+use clio_types::{ErrorCode, MemoryItem, ToolResult};
 use std::sync::{Arc, Mutex};
 
 // A fresh salt per run: no assertion fixes a hash.
 static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
 
 /// A process that holds a bank in memory, over a store another process can reach.
-struct Server {
-    store: Arc<dyn Store>,
+pub(super) struct Server {
+    pub(super) store: Arc<dyn Store>,
     /// The same store, which runs the erasures.
     eraser: Arc<dyn ComplianceStore>,
     forest: SharedMemForest,
     leaves: Arc<LeafIndex>,
-    maint: Arc<MemTreeMaint>,
+    pub(super) maint: Arc<MemTreeMaint>,
 }
 
 impl Server {
     /// `flushes` says whether the tree stores its rows.
-    fn new(flushes: bool) -> Self {
+    pub(super) fn new(flushes: bool) -> Self {
         let store = SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).expect("store");
         Self::over(Arc::new(store), flushes)
     }
 
-    fn over<S: Store + ComplianceStore + 'static>(store: Arc<S>, flushes: bool) -> Self {
+    pub(super) fn over<S: Store + ComplianceStore + 'static>(store: Arc<S>, flushes: bool) -> Self {
         let eraser = Arc::clone(&store) as Arc<dyn ComplianceStore>;
         let store: Arc<dyn Store> = store;
         let forest: SharedMemForest = Arc::new(Mutex::new(MemForest::new()));
@@ -80,6 +80,12 @@ impl Server {
         item.subject_id = format!("subject-{id}");
         item.gist = Some(format!("text of {id}"));
         self.store.create_memory_item(&item, "agent").expect("item");
+        self.publish(item);
+    }
+
+    /// Attach a stored item.
+    pub(super) fn publish(&self, item: MemoryItem) {
+        let id = item.id.clone();
         self.leaves.publish(item);
         self.maint
             .on_leaf_attached(MaintenanceSignal::leaf_attached(id, BANK));
@@ -103,26 +109,26 @@ impl Server {
     }
 
     /// Discard an item through the store, without telling the tree.
-    fn discard(&self, id: &str) {
+    pub(super) fn discard(&self, id: &str) {
         self.store
             .discard_item(BANK, id, "withdrawn", "2026-06-02T00:00:00Z", "agent")
             .expect("discard");
     }
 
-    fn leaf_id(&self, id: &str) -> String {
+    pub(super) fn leaf_id(&self, id: &str) -> String {
         let forest = self.forest.lock().expect("forest");
         let tree = forest.tree(BANK).expect("tree");
         tree.leaf_node_id_for_item(id).expect("leaf").to_owned()
     }
 
-    fn root(&self) -> MemTreeNode {
+    pub(super) fn root(&self) -> MemTreeNode {
         let forest = self.forest.lock().expect("forest");
         let tree = forest.tree(BANK).expect("tree");
         let root = tree.root_id().expect("root");
         tree.get(root).expect("root node").clone()
     }
 
-    fn query(&self) -> Vec<MemTreeNode> {
+    pub(super) fn query(&self) -> Vec<MemTreeNode> {
         let filter = MemTreeQueryFilter::default();
         match memtree_query(&*self.store, &self.forest, BANK, &filter) {
             ToolResult::Ok { data, .. } => data,
@@ -130,7 +136,7 @@ impl Server {
         }
     }
 
-    fn get(&self, node_id: &str) -> Result<MemTreeNode, ErrorCode> {
+    pub(super) fn get(&self, node_id: &str) -> Result<MemTreeNode, ErrorCode> {
         match memtree_get(&*self.store, &self.forest, BANK, node_id) {
             ToolResult::Ok { data, .. } => Ok(data),
             ToolResult::Err { code, .. } => Err(code),
@@ -138,7 +144,7 @@ impl Server {
     }
 }
 
-fn texts(nodes: &[MemTreeNode]) -> String {
+pub(super) fn texts(nodes: &[MemTreeNode]) -> String {
     let texts: Vec<&str> = nodes
         .iter()
         .filter_map(|node| node.summary_gist.as_deref())

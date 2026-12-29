@@ -83,3 +83,7 @@ pub(super) fn withhold_summary(forest: &SharedMemForest, node: &mut MemTreeNode)
 #[cfg(test)]
 #[path = "memtree_tools_forest_tests.rs"]
 mod memtree_tools_forest_tests;
+
+#[cfg(test)]
+#[path = "memtree_tools_units_tests.rs"]
+mod memtree_tools_units_tests;

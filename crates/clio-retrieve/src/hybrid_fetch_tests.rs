@@ -8,7 +8,7 @@
 //! current-belief check before it can enter the page.
 //!
 //! ## Owns
-//! - The closed-row fetch-gate regression test
+//! - The closed-row and discarded-row fetch-gate regression tests
 //!
 //! ## Does not own
 //! - The fetch loop implementation (`hybrid_fetch`) or the arm behavior
@@ -70,4 +70,40 @@ fn graph_expansion_never_readmits_a_closed_row() {
         "a closed row must not re-enter through graph expansion: {:?}",
         out.hits
     );
+}
+
+#[test]
+fn graph_expansion_never_returns_a_discarded_item() {
+    let store = fx::store();
+    let seed = fx::item("seed", "bank", "alpha");
+    fx::put_lexical(&store, &seed, "alpha");
+    for id in ["kept", "discarded"] {
+        let item = fx::item(id, "bank", "a neighbor");
+        store.create_memory_item(&item, "agent").expect("item");
+    }
+    store
+        .discard_item(
+            "bank",
+            "discarded",
+            "wrong",
+            "2026-02-01T00:00:00Z",
+            "agent",
+        )
+        .expect("discard");
+
+    let mut retriever = fx::retriever(&store);
+    retriever.set_expander(Arc::new(fx::StaticExpander {
+        ids: vec!["discarded".into(), "kept".into()],
+    }));
+    let mut req = RetrieveRequest::new("bank", "alpha");
+    req.expand_graph = true;
+    let out = retriever.retrieve(&req).expect("retrieve");
+
+    let mut ids: Vec<&str> = out
+        .hits
+        .iter()
+        .map(|hit| hit.hit.item_id.as_str())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["kept", "seed"]);
 }

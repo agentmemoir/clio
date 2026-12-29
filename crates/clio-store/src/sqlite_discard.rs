@@ -20,6 +20,7 @@
 //! Changes to SQLite discard SQL should normally require changes here.
 //! Changes to Postgres discard SQL should not require changes here.
 
+use crate::distilled_referrer_rows::unit_links_sqlite;
 use crate::erase_notes::ERASED_NOTE;
 use crate::erased_item_note::item_is_erased_sqlite;
 use crate::memtree_erasures::purge_sqlite;
@@ -160,10 +161,12 @@ impl SqliteStore {
                 actor,
             )?;
             crate::send_queue_sqlite::queue_if_passed(&tx, bank_id, "item", item_id, actor)?;
-            // A stored summary can hold text of the item, so each is cleared and
-            // its leaf deleted. A tree that looked for items before this discard
+            // A stored summary can hold text of the item, so each is cleared, and
+            // its leaf and those of the units that quote it are deleted. A tree that looked for items before this discard
             // cannot store a leaf against the count it read then.
-            purge_sqlite(&tx, bank_id, std::iter::once(&item_id.to_owned()))?;
+            let item = [item_id.to_owned()];
+            let quoting = unit_links_sqlite(&tx, bank_id)?.quoting(&item);
+            purge_sqlite(&tx, bank_id, item.iter().chain(&quoting))?;
             tx.commit().am("discard commit")?;
             Ok(ItemIdentity {
                 item_id: item_id.to_owned(),

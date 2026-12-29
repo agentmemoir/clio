@@ -43,7 +43,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// A leaf of `item`, or a summary when there is none.
-fn node(bank: &str, id: &str, item: Option<&str>) -> MemTreeNodeRecord {
+pub(super) fn node(bank: &str, id: &str, item: Option<&str>) -> MemTreeNodeRecord {
     MemTreeNodeRecord {
         id: id.into(),
         bank_id: bank.into(),
@@ -209,7 +209,7 @@ fn states(store: &impl Store, bank: &str) -> Vec<(String, Option<String>, bool, 
 
 /// The statement that takes the setting of the pass back, as an earlier release
 /// left the database.
-const EARLIER: &str =
+pub(super) const EARLIER: &str =
     "DELETE FROM schema_settings WHERE key = 'earlier_memtree_summaries_cleared_2'";
 
 /// The first open of a database an earlier release wrote clears its summaries and

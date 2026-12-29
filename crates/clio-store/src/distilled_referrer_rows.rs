@@ -55,6 +55,17 @@ pub(crate) fn distilled_referrers_sqlite(
     bank_id: &str,
     item_ids: &[String],
 ) -> Result<Vec<String>, AmError> {
+    Ok(unit_links_sqlite(tx, bank_id)?.built_from(item_ids))
+}
+
+/// The rows of `bank_id` that tie its items to the items they were built from.
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn unit_links_sqlite(
+    tx: &rusqlite::Connection,
+    bank_id: &str,
+) -> Result<UnitLinks, AmError> {
     let pairs = |sql: &str, params: &[&str]| {
         let mut stmt = tx.prepare(sql).am("erase derived prepare")?;
         let rows = stmt
@@ -71,7 +82,7 @@ pub(crate) fn distilled_referrers_sqlite(
         ..UnitLinks::default()
     };
     (links.records, links.unreadable) = unit_records_sqlite(tx, bank_id)?;
-    Ok(links.built_from(item_ids))
+    Ok(links)
 }
 
 /// The unit records of `bank_id`, and the unit ids of those that do not decode.
@@ -79,7 +90,7 @@ pub(crate) fn distilled_referrers_sqlite(
 /// # Errors
 /// Storage failures.
 fn unit_records_sqlite(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     bank_id: &str,
 ) -> Result<(Vec<DistilledUnitRecord>, Vec<String>), AmError> {
     let (mut records, mut unreadable) = (Vec::new(), Vec::new());
@@ -130,6 +141,17 @@ pub(crate) fn distilled_referrers_postgres(
     bank_id: &str,
     item_ids: &[String],
 ) -> Result<Vec<String>, AmError> {
+    Ok(unit_links_postgres(tx, bank_id)?.built_from(item_ids))
+}
+
+/// The Postgres twin of [`unit_links_sqlite`].
+///
+/// # Errors
+/// Storage failures.
+pub(crate) fn unit_links_postgres(
+    tx: &mut impl postgres::GenericClient,
+    bank_id: &str,
+) -> Result<UnitLinks, AmError> {
     let mut pairs = |sql: &str, params: &[&(dyn postgres::types::ToSql + Sync)]| {
         let rows = tx.query(sql, params).am("erase derived query")?;
         Ok(rows.iter().map(|row| (row.get(0), row.get(1))).collect())
@@ -141,7 +163,7 @@ pub(crate) fn distilled_referrers_postgres(
         ..UnitLinks::default()
     };
     (links.records, links.unreadable) = unit_records_postgres(tx, bank_id)?;
-    Ok(links.built_from(item_ids))
+    Ok(links)
 }
 
 /// The Postgres twin of [`unit_records_sqlite`].
@@ -149,7 +171,7 @@ pub(crate) fn distilled_referrers_postgres(
 /// # Errors
 /// Storage failures.
 pub(crate) fn unit_records_postgres(
-    tx: &mut postgres::Transaction<'_>,
+    tx: &mut impl postgres::GenericClient,
     bank_id: &str,
 ) -> Result<(Vec<DistilledUnitRecord>, Vec<String>), AmError> {
     let (mut records, mut unreadable) = (Vec::new(), Vec::new());
