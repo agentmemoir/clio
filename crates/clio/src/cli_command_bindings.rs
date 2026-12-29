@@ -118,6 +118,7 @@ pub(crate) static BINDING_ORDER: &[&str] = &[
     "sync pull",
     "sync serve",
     "sync key status",
+    "sync dead-letter list",
 ];
 
 /// The catalog surface's key order: the whole catalog, exactly as
@@ -221,6 +222,7 @@ pub(crate) static CATALOG_ORDER: &[&str] = &[
     "ranking get",
     "ranking set",
     "sync status",
+    "sync dead-letter list",
     "sync push",
     "sync pull",
     "sync serve",

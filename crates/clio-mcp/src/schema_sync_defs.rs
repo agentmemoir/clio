@@ -9,7 +9,7 @@
 //!
 //! ## Owns
 //! - One `inputSchema` per sync tool: `sync_push`, `sync_pull`, `sync_status`,
-//!   `sync_key_status`, `sync_serve`, `sync_ack_skip`
+//!   `sync_key_status`, `sync_serve`, `sync_ack_skip`, `sync_dead_letter_list`
 //!
 //! ## Does not own
 //! - Core or other additive tool definitions (`schema_defs` /
@@ -43,7 +43,7 @@ fn sync_key_prop(desc: &str) -> Value {
     })
 }
 
-/// All sync tool definitions (four mutating/operator rows + two read rows).
+/// All sync tool definitions (four mutating/operator rows + three read rows).
 #[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn sync_defs() -> Vec<ToolDef> {
@@ -120,6 +120,22 @@ pub fn sync_defs() -> Vec<ToolDef> {
                         "Optional override for this report: with no argument the tool reads the keys the node itself holds, so the encryption state reflects the node's real custody; one string or a newest-first array of strings overrides those keys when the summary is computed. Never returns key material.",
                     ),
                 ),
+            ],
+        },
+        ToolDef {
+            name: "sync_dead_letter_list",
+            description: "Clio lists the open sync dead letters of the given banks, oldest first: mutation id, bank, reason code, and first-seen time, never content or error text. A bound call refuses a bank outside the credential's list or a `shared` bank the deployment has not enabled.",
+            required: &[],
+            props: vec![
+                (
+                    "banks",
+                    arr(
+                        "Banks to list (default: the connection default bank).",
+                        &json!({"type": "string"}),
+                    ),
+                ),
+                ("limit", num("Rows to return (default 50, at most 200).")),
+                ("offset", num("Rows to skip before the page (default 0).")),
             ],
         },
         ToolDef {
