@@ -9,6 +9,7 @@
 //! ## Owns
 //! - When missing leaves are looked for, and how many a pass takes
 //! - The leaf a stored item gets
+//! - Taking out such a leaf, not stored yet, whose item may get none by now
 //!
 //! ## Does not own
 //! - Which items the store names as lacking a leaf (`clio-store`)
@@ -65,8 +66,10 @@ impl MemTreeMaint {
             let more = item_ids.len() == BACKFILL_BATCH;
             tree.unplaced_after = item_ids.last().filter(|_| more).cloned();
             for leaf in leaves {
+                let item_id = leaf.item_id.clone();
                 // An attach of this process can have placed the item already.
                 if let Ok((leaf_id, ancestors)) = tree.attach_leaf(leaf) {
+                    tree.backfilled.insert(item_id);
                     added.push(leaf_id);
                     dirty.extend(ancestors);
                 }
@@ -81,6 +84,35 @@ impl MemTreeMaint {
         self.enqueue_dirty(bank_id, &dirty);
         // A moved node needs its new parent stored, not a new summary.
         Ok(dirty.into_iter().chain(moved).chain(added).collect())
+    }
+
+    /// Take out each backfilled leaf not stored yet whose item may get none now,
+    /// as a discard since the search leaves it. Returns whether one was.
+    pub(super) fn drop_ineligible(
+        &self,
+        store: &dyn Store,
+        bank_id: &str,
+    ) -> Result<bool, AmError> {
+        let pending: Vec<String> = {
+            let forest = self.forest.lock().expect("forest");
+            let tree = forest.tree(bank_id);
+            tree.map_or_else(Vec::new, |tree| tree.backfilled.iter().cloned().collect())
+        };
+        if pending.is_empty() {
+            return Ok(false);
+        }
+        let gone = store.memtree_ineligible(bank_id, &pending)?;
+        if gone.is_empty() {
+            return Ok(false);
+        }
+        self.detach_erased(bank_id, &gone);
+        let mut forest = self.forest.lock().expect("forest");
+        let tree = forest.tree_mut(bank_id);
+        for item_id in &gone {
+            tree.backfilled.remove(item_id);
+            tree.unchecked.remove(item_id);
+        }
+        Ok(true)
     }
 }
 

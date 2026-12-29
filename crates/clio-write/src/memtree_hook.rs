@@ -172,7 +172,7 @@ impl MemTreeMaint {
     ) -> Result<(), AmError> {
         let now = now_stamp();
         for _ in 0..STORE_ATTEMPTS {
-            let (records, seen, asked) = {
+            let (records, seen, asked, backfilled) = {
                 let forest = self.forest.lock().expect("forest");
                 let Some(tree) = forest.tree(bank_id) else {
                     return Ok(());
@@ -184,7 +184,10 @@ impl MemTreeMaint {
                     .collect();
                 let asked: Vec<String> = tree.unchecked.iter().cloned().collect();
                 let seen = tree.seen_erasures.filter(|_| !tree.unstored);
-                (records, seen, asked)
+                let items = records.iter().filter_map(|record| record.item_id.clone());
+                let backfilled: Vec<String> =
+                    items.filter(|id| tree.backfilled.contains(id)).collect();
+                (records, seen, asked, backfilled)
             };
             let erasures = store.memtree_erasures(bank_id, &asked)?;
             if seen != Some(erasures.count) {
@@ -205,9 +208,16 @@ impl MemTreeMaint {
             if records.is_empty() {
                 return Ok(());
             }
-            if store.commit_memtree_rows(bank_id, &records, erasures.count)? {
+            if self.drop_ineligible(store, bank_id)? {
+                continue;
+            }
+            if store.commit_memtree_rows(bank_id, &records, erasures.count, &backfilled)? {
                 let mut forest = self.forest.lock().expect("forest");
-                forest.tree_mut(bank_id).seen_erasures = Some(erasures.count + 1);
+                let tree = forest.tree_mut(bank_id);
+                tree.seen_erasures = Some(erasures.count + 1);
+                for item_id in &backfilled {
+                    tree.backfilled.remove(item_id);
+                }
                 return Ok(());
             }
         }
@@ -234,6 +244,16 @@ impl MemTreeMaint {
         };
         let erased = store.memtree_erasures(bank_id, &asked)?.erased_items;
         self.detach_erased(bank_id, &erased);
+        {
+            let mut forest = self.forest.lock().expect("forest");
+            let tree = forest.tree_mut(bank_id);
+            for item_id in rows.iter().filter_map(|row| row.item_id.as_ref()) {
+                tree.backfilled.remove(item_id);
+            }
+        }
+        // A leaf only this tree holds is placed again below, unless its item may
+        // not get one now.
+        self.drop_ineligible(store, bank_id)?;
         let stored = rows
             .into_iter()
             .filter(|row| row.item_id.as_ref().is_none_or(|id| !erased.contains(id)))

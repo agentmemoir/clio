@@ -15,7 +15,8 @@
 //! - The write that stores all the nodes of a change or none, comparing and raising
 //!   the count, for SQLite and Postgres
 //! - The stored form of the gists of such a set of nodes
-//! - Which items of a bank no stored node names
+//! - The write of one node against the count
+//! - Which items may get a leaf they lack (`memtree_unplaced`)
 //!
 //! ## Does not own
 //! - The row SQL (`sqlite_memtree`, `postgres_memtree`)
@@ -30,12 +31,16 @@
 
 use crate::dek::DekProvider;
 use crate::distilled_source_guard::share_unit_writes;
-use crate::memtree_erasures::{RAISE, count_key, count_postgres, count_sqlite, erased_items};
+use crate::memtree_erasures::{RAISE, count_key, count_postgres, count_sqlite};
 use crate::memtree_model::MemTreeNodeRecord;
 use crate::memtree_seal::{seal_gist, try_open_gist};
 use crate::migrate::IntoAmError;
 use crate::subject_slot::begin_subject_write;
 use clio_types::{AmError, ErrorCode};
+use memtree_unplaced::{ineligible_postgres, ineligible_sqlite};
+
+#[path = "memtree_unplaced.rs"]
+pub(crate) mod memtree_unplaced;
 
 /// The nodes in their stored form, each gist sealed.
 ///
@@ -98,52 +103,47 @@ pub(crate) fn rows_postgres(
     Ok((count, crate::postgres_memtree::of_bank(client, bank_id)?))
 }
 
-/// The items of the bank `$1` after the id `$2` that no stored node names, in id
-/// order and at most `$3`. An erased item and a discarded one are not among them.
-fn unplaced() -> String {
-    format!(
-        "SELECT o.id FROM items o
-         WHERE o.bank_id = $1 AND o.id > $2 AND o.discarded_at IS NULL
-           AND NOT EXISTS (
-             SELECT 1 FROM memtree_nodes n WHERE n.item_id = o.id AND n.bank_id = $1)
-           AND NOT EXISTS ({})
-         ORDER BY o.id LIMIT $3",
-        erased_items("= o.id")
-    )
+/// Store `node`, unless its bank records another count of erasures than `seen`.
+/// Returns whether the node was stored.
+///
+/// # Errors
+/// Validation or storage failures.
+pub(crate) fn upsert_sqlite(
+    conn: &mut rusqlite::Connection,
+    node: &MemTreeNodeRecord,
+    seen: i64,
+) -> Result<bool, AmError> {
+    // The write lock is held from the start, so no erasure comes between.
+    let tx = begin_subject_write(conn, "memtree upsert begin")?;
+    if count_sqlite(&tx, &node.bank_id)? != seen {
+        return Ok(false);
+    }
+    crate::sqlite_memtree::upsert(&tx, node)?;
+    tx.commit().am("memtree upsert commit")?;
+    Ok(true)
 }
 
-/// Run [`unplaced`] on `SQLite`.
-pub(crate) fn unplaced_sqlite(
-    conn: &rusqlite::Connection,
-    bank_id: &str,
-    after: &str,
-    limit: usize,
-) -> Result<Vec<String>, AmError> {
-    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-    conn.prepare(&unplaced())
-        .am("memtree unplaced items prepare")?
-        .query_map(rusqlite::params![bank_id, after, limit], |row| row.get(0))
-        .am("memtree unplaced items")?
-        .collect::<Result<_, _>>()
-        .am("memtree unplaced item")
-}
-
-/// The Postgres twin of [`unplaced_sqlite`].
-pub(crate) fn unplaced_postgres(
-    client: &mut postgres::Client,
-    bank_id: &str,
-    after: &str,
-    limit: usize,
-) -> Result<Vec<String>, AmError> {
-    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-    let rows = client
-        .query(&unplaced(), &[&bank_id, &after, &limit])
-        .am("memtree unplaced items")?;
-    Ok(rows.iter().map(|row| row.get(0)).collect())
+/// The Postgres twin of [`upsert_sqlite`].
+///
+/// # Errors
+/// Validation or storage failures.
+pub(crate) fn upsert_postgres(
+    client: &mut impl postgres::GenericClient,
+    node: &MemTreeNodeRecord,
+    seen: i64,
+) -> Result<bool, AmError> {
+    let mut tx = client.transaction().am("memtree upsert begin")?;
+    share_unit_writes(&mut tx, &node.bank_id)?;
+    if count_postgres(&mut tx, &node.bank_id)? != seen {
+        return Ok(false);
+    }
+    crate::postgres_memtree::upsert(&mut tx, node)?;
+    tx.commit().am("memtree upsert commit")?;
+    Ok(true)
 }
 
 /// Store `nodes` and raise the count of `bank_id`, unless the bank records another
-/// count than `seen`.
+/// count than `seen`, or an item of `backfilled` may get no leaf now.
 ///
 /// # Errors
 /// Validation or storage failures.
@@ -152,10 +152,13 @@ pub(crate) fn commit_sqlite(
     bank_id: &str,
     nodes: &[MemTreeNodeRecord],
     seen: i64,
+    backfilled: &[String],
 ) -> Result<bool, AmError> {
     // The write lock is held from the start, so no other change comes between.
     let tx = begin_subject_write(conn, "memtree commit begin")?;
-    if count_sqlite(&tx, bank_id)? != seen {
+    if count_sqlite(&tx, bank_id)? != seen
+        || !ineligible_sqlite(&tx, bank_id, backfilled)?.is_empty()
+    {
         return Ok(false);
     }
     for node in nodes {
@@ -177,9 +180,13 @@ pub(crate) fn commit_postgres(
     bank_id: &str,
     nodes: &[MemTreeNodeRecord],
     seen: i64,
+    backfilled: &[String],
 ) -> Result<bool, AmError> {
     let mut tx = client.transaction().am("memtree commit begin")?;
     share_unit_writes(&mut tx, bank_id)?;
+    if !ineligible_postgres(&mut tx, bank_id, backfilled)?.is_empty() {
+        return Ok(false);
+    }
     // Raising the count locks its row, so a concurrent change of the bank waits
     // here and then finds another count. A dropped transaction raises nothing.
     let raise = format!("{RAISE} RETURNING CAST(value AS BIGINT)");

@@ -21,6 +21,7 @@
 //! Test-only. Never compiled into production builds.
 
 use super::BACKFILL_BATCH;
+use crate::hub_distill_test_support::CrashSeam;
 use crate::maintenance::{LeafIndex, MaintenanceHook, MaintenanceSignal};
 use crate::memtree::MemForest;
 use crate::memtree_maint::MemTreeMaint;
@@ -34,6 +35,8 @@ use clio_types::{AmError, EpisodicType, EpistemicKind, ItemKind, MemoryItem, Too
 use std::sync::{Arc, Mutex};
 
 const STAMP: &str = "2026-06-01T00:00:00Z";
+// A fresh salt per run: no assertion fixes a hash.
+static SALT: std::sync::LazyLock<[u8; 16]> = std::sync::LazyLock::new(rand::random);
 
 trait Backend: Store + ComplianceStore + 'static {
     fn sql(&self, sql: &str) -> Result<(), AmError>;
@@ -164,7 +167,7 @@ fn erased_and_discarded_items_get_no_leaf<S: Backend>(store: &Arc<S>, bank: &str
             legal_basis: "GDPR_ART_17",
             reason_code: "COMPLIANCE_CRYPTO_SHRED",
             deleted_at: STAMP,
-            salt: b"0123456789abcdef",
+            salt: &SALT[..],
             slot: None,
             banks: None,
         })
@@ -215,6 +218,63 @@ fn a_forced_consolidate_adds_the_missing_leaves<S: Backend>(store: &Arc<S>, bank
     assert_eq!(leaf_items(store.as_ref(), bank), [a, b]);
 }
 
+/// A process whose store runs a test's action in the middle of a pass.
+fn through<S: Backend>(store: &Arc<S>) -> (Arc<CrashSeam>, Process<S>) {
+    let seam = CrashSeam::new(Arc::clone(store) as Arc<dyn Store>);
+    let mut process = Process::start(store);
+    process.maint = MemTreeMaint::with_store(
+        Arc::new(Mutex::new(MemForest::new())),
+        Arc::clone(&process.leaves),
+        Arc::clone(&seam) as Arc<dyn Store>,
+    );
+    (seam, process)
+}
+
+fn discard(store: &dyn Store, bank: &str, id: &str) {
+    store
+        .discard_item(bank, id, "withdrawn", STAMP, "agent")
+        .expect("discard");
+}
+
+/// The discard lands after the pass read its items and before it stores their
+/// leaves.
+fn a_discard_before_the_commit_gets_no_leaf<S: Backend>(store: &Arc<S>, bank: &str) {
+    let [kept, lost, new] = named(bank, ["kept", "lost", "new"]);
+    for id in [&kept, &lost] {
+        stored(store.as_ref(), bank, id);
+    }
+    let (seam, process) = through(store);
+    let (later, other, gone, at) = (Arc::clone(&seam), Arc::clone(store), lost, bank.to_owned());
+    seam.after_next_unplaced_search(move || {
+        later.after_next_erasure_read(move || discard(other.as_ref(), &at, &gone));
+    });
+    process.write(bank, &new);
+    assert_eq!(leaf_items(store.as_ref(), bank), [kept, new]);
+}
+
+/// The pass fails after it placed the leaves, and the discard lands before the
+/// next one reads the tree again.
+fn a_discard_before_a_later_store_gets_no_leaf<S: Backend>(store: &Arc<S>, bank: &str) {
+    let [kept, lost, new, next] = named(bank, ["kept", "lost", "new", "next"]);
+    for id in [&kept, &lost] {
+        stored(store.as_ref(), bank, id);
+    }
+    let (seam, process) = through(store);
+    let later = Arc::clone(&seam);
+    seam.after_next_unplaced_search(move || later.fail_erasure_reads());
+    process.leaves.publish(stored(store.as_ref(), bank, &new));
+    let signal = MaintenanceSignal::leaf_attached(&new, bank);
+    process.maint.on_leaf_attached(signal);
+    assert_eq!(process.maint.persist_failures().0, 1);
+
+    discard(store.as_ref(), bank, &lost);
+    seam.allow_erasure_reads();
+    process.leaves.publish(stored(store.as_ref(), bank, &next));
+    let signal = MaintenanceSignal::leaf_attached(&next, bank);
+    process.maint.on_leaf_attached(signal);
+    assert_eq!(leaf_items(store.as_ref(), bank), [kept, new, next]);
+}
+
 fn sqlite() -> Arc<SqliteStore> {
     let kms = Arc::new(LocalDevKms::new());
     Arc::new(SqliteStore::open_in_memory(kms).expect("store"))
@@ -246,6 +306,16 @@ fn a_forced_consolidate_adds_the_missing_leaves_on_sqlite() {
 }
 
 #[test]
+fn a_discard_before_the_commit_gets_no_leaf_on_sqlite() {
+    a_discard_before_the_commit_gets_no_leaf(&sqlite(), "lost-racing");
+}
+
+#[test]
+fn a_discard_before_a_later_store_gets_no_leaf_on_sqlite() {
+    a_discard_before_a_later_store_gets_no_leaf(&sqlite(), "lost-retried");
+}
+
+#[test]
 fn missing_leaves_are_added_over_postgres() {
     let Some(url) = clio_store::pg_skip::pg_url_or_skip("the memtree backfill test") else {
         return;
@@ -259,4 +329,6 @@ fn missing_leaves_are_added_over_postgres() {
     an_unreadable_item_does_not_stop_the_others(&store, "lost-damaged");
     later_passes_take_what_one_pass_leaves(&store, "lost-many");
     a_forced_consolidate_adds_the_missing_leaves(&store, "lost-force");
+    a_discard_before_the_commit_gets_no_leaf(&store, "lost-racing");
+    a_discard_before_a_later_store_gets_no_leaf(&store, "lost-retried");
 }

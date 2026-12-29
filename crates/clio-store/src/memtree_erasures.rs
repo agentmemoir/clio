@@ -27,13 +27,12 @@
 //!
 //! Keep this module focused on MemTree rows and erasures.
 
-use crate::distilled_source_guard::{lock_unit_writes, share_unit_writes};
+use crate::distilled_source_guard::lock_unit_writes;
 use crate::memtree_bank::{open_gists, sealed_nodes};
 use crate::memtree_model::MemTreeNodeRecord;
 use crate::migrate::{IntoAmError, now_iso};
 use crate::postgres::PostgresStore;
 use crate::sqlite::SqliteStore;
-use crate::subject_slot::begin_subject_write;
 use clio_types::AmError;
 use rusqlite::{OptionalExtension, params};
 use std::collections::BTreeSet;
@@ -71,7 +70,7 @@ pub trait MemTreeErasureStore {
 
     /// Up to `limit` items of `bank_id` with an id after `after` that no stored
     /// node names, in id order. An erased item and a discarded one are not among
-    /// them.
+    /// them, nor a closed one that was built from a discarded item.
     ///
     /// # Errors
     /// Storage failures.
@@ -82,9 +81,19 @@ pub trait MemTreeErasureStore {
         limit: usize,
     ) -> Result<Vec<String>, AmError>;
 
+    /// Which of `item_ids` may get no leaf for lacking one.
+    ///
+    /// # Errors
+    /// Storage failures.
+    fn memtree_ineligible(
+        &self,
+        bank_id: &str,
+        item_ids: &[String],
+    ) -> Result<Vec<String>, AmError>;
+
     /// Store `nodes`, all of `bank_id`, and raise the count of the bank, unless it
-    /// records another count than `seen`. All nodes are stored or none. Returns
-    /// whether they were.
+    /// records another count than `seen`, or an item of `backfilled` may get no
+    /// leaf. All nodes are stored or none. Returns whether they were.
     ///
     /// # Errors
     /// Validation or storage failures.
@@ -93,6 +102,7 @@ pub trait MemTreeErasureStore {
         bank_id: &str,
         nodes: &[MemTreeNodeRecord],
         seen: i64,
+        backfilled: &[String],
     ) -> Result<bool, AmError>;
 }
 
@@ -211,7 +221,20 @@ impl MemTreeErasureStore for SqliteStore {
         after: &str,
         limit: usize,
     ) -> Result<Vec<String>, AmError> {
-        self.with_conn(|conn| crate::memtree_bank::unplaced_sqlite(conn, bank_id, after, limit))
+        self.with_conn(|conn| {
+            crate::memtree_bank::memtree_unplaced::unplaced_sqlite(conn, bank_id, after, limit)
+        })
+    }
+
+    fn memtree_ineligible(
+        &self,
+        bank_id: &str,
+        item_ids: &[String],
+    ) -> Result<Vec<String>, AmError> {
+        self.with_conn(|conn| {
+            let tx = conn.transaction().am("memtree item states begin")?;
+            crate::memtree_bank::memtree_unplaced::ineligible_sqlite(&tx, bank_id, item_ids)
+        })
     }
 
     fn commit_memtree_rows(
@@ -219,9 +242,12 @@ impl MemTreeErasureStore for SqliteStore {
         bank_id: &str,
         nodes: &[MemTreeNodeRecord],
         seen: i64,
+        backfilled: &[String],
     ) -> Result<bool, AmError> {
         let nodes = sealed_nodes(self.kms().as_ref(), nodes)?;
-        self.with_conn(|conn| crate::memtree_bank::commit_sqlite(conn, bank_id, &nodes, seen))
+        self.with_conn(|conn| {
+            crate::memtree_bank::commit_sqlite(conn, bank_id, &nodes, seen, backfilled)
+        })
     }
 }
 
@@ -257,7 +283,18 @@ impl MemTreeErasureStore for PostgresStore {
         limit: usize,
     ) -> Result<Vec<String>, AmError> {
         self.with_client(|client| {
-            crate::memtree_bank::unplaced_postgres(client, bank_id, after, limit)
+            crate::memtree_bank::memtree_unplaced::unplaced_postgres(client, bank_id, after, limit)
+        })
+    }
+
+    fn memtree_ineligible(
+        &self,
+        bank_id: &str,
+        item_ids: &[String],
+    ) -> Result<Vec<String>, AmError> {
+        self.with_client(|client| {
+            let mut tx = client.transaction().am("memtree item states begin")?;
+            crate::memtree_bank::memtree_unplaced::ineligible_postgres(&mut tx, bank_id, item_ids)
         })
     }
 
@@ -266,51 +303,13 @@ impl MemTreeErasureStore for PostgresStore {
         bank_id: &str,
         nodes: &[MemTreeNodeRecord],
         seen: i64,
+        backfilled: &[String],
     ) -> Result<bool, AmError> {
         let nodes = sealed_nodes(self.kms().as_ref(), nodes)?;
         self.with_client(|client| {
-            crate::memtree_bank::commit_postgres(client, bank_id, &nodes, seen)
+            crate::memtree_bank::commit_postgres(client, bank_id, &nodes, seen, backfilled)
         })
     }
-}
-
-/// Store `node`, unless its bank records another count of erasures than `seen`.
-/// Returns whether the node was stored.
-///
-/// # Errors
-/// Validation or storage failures.
-pub(crate) fn upsert_sqlite(
-    conn: &mut rusqlite::Connection,
-    node: &MemTreeNodeRecord,
-    seen: i64,
-) -> Result<bool, AmError> {
-    // The write lock is held from the start, so no erasure comes between.
-    let tx = begin_subject_write(conn, "memtree upsert begin")?;
-    if count_sqlite(&tx, &node.bank_id)? != seen {
-        return Ok(false);
-    }
-    crate::sqlite_memtree::upsert(&tx, node)?;
-    tx.commit().am("memtree upsert commit")?;
-    Ok(true)
-}
-
-/// The Postgres twin of [`upsert_sqlite`].
-///
-/// # Errors
-/// Validation or storage failures.
-pub(crate) fn upsert_postgres(
-    client: &mut impl postgres::GenericClient,
-    node: &MemTreeNodeRecord,
-    seen: i64,
-) -> Result<bool, AmError> {
-    let mut tx = client.transaction().am("memtree upsert begin")?;
-    share_unit_writes(&mut tx, &node.bank_id)?;
-    if count_postgres(&mut tx, &node.bank_id)? != seen {
-        return Ok(false);
-    }
-    crate::postgres_memtree::upsert(&mut tx, node)?;
-    tx.commit().am("memtree upsert commit")?;
-    Ok(true)
 }
 
 /// Record an erasure of `bank_id`, delete the leaves of `item_ids`, and clear every

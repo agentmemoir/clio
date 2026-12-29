@@ -82,6 +82,7 @@ impl BankMemTree {
         }
         next.unchecked = std::mem::take(&mut self.unchecked);
         next.seen_erasures = self.seen_erasures;
+        next.backfilled = std::mem::take(&mut self.backfilled);
         next.split.clear();
         next.reparented.clear();
         *self = next;

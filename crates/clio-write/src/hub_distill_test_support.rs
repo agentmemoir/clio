@@ -80,6 +80,8 @@ pub(crate) struct CrashSeam {
     state: Mutex<SeamState>,
     /// What runs once, after the next read of the erasures of a bank.
     after_erasure_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// What runs once, after the next search for items without a leaf.
+    after_unplaced_search: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Set by `fail_erasure_reads`: every read of the erasures then fails.
     erasure_reads_fail: AtomicBool,
     /// How many single MemTree rows were read.
@@ -99,6 +101,7 @@ impl CrashSeam {
                 claim_fired: 0,
             }),
             after_erasure_read: Mutex::new(None),
+            after_unplaced_search: Mutex::new(None),
             erasure_reads_fail: AtomicBool::new(false),
             node_reads: AtomicUsize::new(0),
         })
@@ -107,6 +110,16 @@ impl CrashSeam {
     /// Fail every read of the erasures of a bank from now on.
     pub(crate) fn fail_erasure_reads(&self) {
         self.erasure_reads_fail.store(true, Ordering::Relaxed);
+    }
+
+    /// Read the erasures again after [`Self::fail_erasure_reads`].
+    pub(crate) fn allow_erasure_reads(&self) {
+        self.erasure_reads_fail.store(false, Ordering::Relaxed);
+    }
+
+    /// Run `action` once, after the next search for items without a leaf.
+    pub(crate) fn after_next_unplaced_search(&self, action: impl FnOnce() + Send + 'static) {
+        *self.after_unplaced_search.lock().expect("seam") = Some(Box::new(action));
     }
 
     /// How many single MemTree rows were read through the seam.
@@ -412,9 +425,22 @@ impl clio_store::MemTreeErasureStore for CrashSeam {
         }
         erasures
     }
+    fn memtree_unplaced(
+        &self,
+        bank_id: &str,
+        after: &str,
+        limit: usize,
+    ) -> Result<Vec<String>, AmError> {
+        let items = self.inner.memtree_unplaced(bank_id, after, limit);
+        let action = self.after_unplaced_search.lock().expect("seam").take();
+        if let Some(action) = action {
+            action();
+        }
+        items
+    }
     forward_store! {
         memtree_rows(bank_id: &str) -> Result<(i64, Vec<MemTreeNodeRecord>), AmError>;
-        memtree_unplaced(bank_id: &str, after: &str, limit: usize) -> Result<Vec<String>, AmError>;
-        commit_memtree_rows(bank_id: &str, nodes: &[MemTreeNodeRecord], seen: i64) -> Result<bool, AmError>;
+        memtree_ineligible(bank_id: &str, item_ids: &[String]) -> Result<Vec<String>, AmError>;
+        commit_memtree_rows(bank_id: &str, nodes: &[MemTreeNodeRecord], seen: i64, backfilled: &[String]) -> Result<bool, AmError>;
     }
 }

@@ -253,7 +253,7 @@ impl Store for PostgresStore {
         let mut node = node.clone();
         node.summary_gist = seal_gist(kms.as_ref(), &node)?;
         self.with_client(|client| {
-            crate::memtree_erasures::upsert_postgres(client, &node, seen_erasures)
+            crate::memtree_bank::upsert_postgres(client, &node, seen_erasures)
         })
     }
 

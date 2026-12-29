@@ -69,7 +69,7 @@ fn read(store: &impl MemTreeErasureStore, bank: &str) -> (i64, Vec<(String, Opti
 fn check_commit(store: &(impl SlotStore + MemTreeErasureStore)) {
     let bank = unique("b-commit");
     let nodes = [node(&bank, "a"), node(&bank, "b")];
-    let commit = |seen| store.commit_memtree_rows(&bank, &nodes, seen).unwrap();
+    let commit = |seen| store.commit_memtree_rows(&bank, &nodes, seen, &[]).unwrap();
     assert_eq!(read(store, &bank), (0, vec![]));
 
     assert!(!commit(1), "the bank records another count");
@@ -88,7 +88,7 @@ fn check_commit(store: &(impl SlotStore + MemTreeErasureStore)) {
 
     let foreign = node(&unique("b-foreign"), "d");
     let error = store
-        .commit_memtree_rows(&bank, &[node(&bank, "c"), foreign], 1)
+        .commit_memtree_rows(&bank, &[node(&bank, "c"), foreign], 1, &[])
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidArgument);
     assert_eq!(
@@ -169,7 +169,7 @@ fn a_locked_key_store_fails_the_read_of_a_tree() {
     let bank = unique("b-locked");
     assert!(
         store
-            .commit_memtree_rows(&bank, &[node(&bank, "a")], 0)
+            .commit_memtree_rows(&bank, &[node(&bank, "a")], 0, &[])
             .unwrap()
     );
     for locked in [&kms.tag_locked, &kms.slot_locked] {
@@ -204,7 +204,7 @@ fn postgres_a_commit_waits_for_another_one_of_its_bank() {
     let holder = session_of(&mut tx);
     tx.execute(RAISE, &[&count_key(&bank)]).unwrap();
     std::thread::scope(|scope| {
-        let commit = scope.spawn(|| store.commit_memtree_rows(&bank, &[node(&bank, "a")], 0));
+        let commit = scope.spawn(|| store.commit_memtree_rows(&bank, &[node(&bank, "a")], 0, &[]));
         let waited = is_waited_for(holder, || commit.is_finished());
         tx.commit().unwrap();
         assert!(
