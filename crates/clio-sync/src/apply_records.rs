@@ -240,7 +240,9 @@ fn persona_pref_apply(
 /// before any context correction. A diverged trajectory loses with its
 /// context UNCHANGED; only an applied outcome (`LocalAhead` or `Extends`)
 /// may carry the correction. `LocalAhead` returns `Applied` (journal
-/// self-heal), which also keeps a context-only correction journaled.
+/// self-heal), which also keeps a context-only correction journaled. Where
+/// neither history is a prefix of the other, only an unchanged context
+/// applies (`apply_belief_merge`).
 pub(crate) fn belief_apply(
     engine: &ApplyEngine<'_>,
     m: &SyncMutation,
