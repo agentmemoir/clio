@@ -18,7 +18,7 @@ drives one durable subject request through the in-process subject-request tool, 
 | Option | Kind | Default | Description |
 | --- | --- | --- | --- |
 | `--request-id ID` | text |  | The durable request id. |
-| `--limit N` | uint |  | Bounds the review page; the tool default applies when omitted. |
+| `--limit N` | uint |  | Bounds the review page; the tool default applies when omitted, a limit above 200 is lowered to 200, and `0` is refused. |
 | `--cursor C` | text |  | Resumes the review after this decimal sequence position. |
 | `--bank BANK` | text |  | Scopes the command to one bank; `cli_read_args::base_args` passes it to the tool and the write scope defaults to `default`. |
 | `--actor ACTOR` | text |  | Names the acting identity; `cli_read_args::base_args` passes it to the tool and `auth_cli` reads it for the actor commands. |

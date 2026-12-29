@@ -105,9 +105,34 @@ fn a_limit_keeps_the_newest_rows() {
 
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     assert_eq!(payload["count"], json!(2), "{payload}");
-    let (code, payload, err) = run_json_in(&scratch, &["list", "--limit", "0"]);
+    let (code, _, err) = run_in(&scratch, &["list", "--limit", "0"], false);
+    assert_eq!(code, ExitCode::from(2), "{err}");
+    assert!(err.contains("positive page size"), "{err}");
+}
+
+#[test]
+fn backup_list_follows_the_page_rule() {
+    let scratch = Scratch::new("list-ceiling");
+    snapshots(&scratch, 1);
+    let backups = scratch.join("backups");
+    let archive = std::fs::read_dir(&backups)
+        .expect("read the directory")
+        .next()
+        .expect("one archive")
+        .expect("an entry")
+        .path();
+    for n in 0..200 {
+        std::fs::copy(&archive, backups.join(format!("copy-{n}.cliobak.tar.gz"))).expect("copy");
+    }
+
+    let (code, payload, err) = run_json_in(&scratch, &["list", "--limit", "500"]);
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
-    assert_eq!(payload["count"], json!(0), "{payload}");
+    assert_eq!(payload["count"], json!(200), "{err}");
+    assert_eq!(payload["requested_limit"], json!(500), "{err}");
+    let (_, out, err) = run_in(&scratch, &["list", "--limit", "500"], true);
+    assert!(out.contains("(limit 200, lowered from 500)"), "{err}");
+    let (_, payload, err) = run_json_in(&scratch, &["list"]);
+    assert_eq!(payload["count"], json!(201), "{err}");
 }
 
 #[test]

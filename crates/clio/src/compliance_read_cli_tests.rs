@@ -247,6 +247,40 @@ fn an_agent_and_a_bad_page_bound_are_refused() {
     assert!(err.contains("--subject-id"), "{err}");
 }
 
+/// `--limit 0` is a usage error, and a limit above the ceiling serves the
+/// ceiling and says so.
+fn follows_the_page_rule(args: &[&str]) {
+    let state = state();
+    let (code, out, err) = run(&state, "harness", &[args, &["--limit", "0"]].concat());
+    assert_eq!(code, ExitCode::from(EXIT_USAGE), "{out}{err}");
+    let over = [args, &["--limit", "500"]].concat();
+    let page = json(&state, &over);
+    assert_eq!(page["limit"], json!(200), "{page}");
+    assert_eq!(page["requested_limit"], json!(500), "{page}");
+    let text = ok(&state, &[&over[..], &["-o", "text"]].concat());
+    assert!(text.contains("(limit 200, lowered from 500)"), "{text}");
+}
+
+#[test]
+fn request_list_follows_the_page_rule() {
+    follows_the_page_rule(LISTS[0]);
+}
+
+#[test]
+fn erasure_list_follows_the_page_rule() {
+    follows_the_page_rule(LISTS[1]);
+}
+
+#[test]
+fn subject_list_follows_the_page_rule() {
+    follows_the_page_rule(LISTS[2]);
+}
+
+#[test]
+fn subject_banks_follows_the_page_rule() {
+    follows_the_page_rule(LISTS[3]);
+}
+
 #[test]
 fn a_row_without_categories_and_another_verb_have_their_own_text() {
     let page = json!({"erasures": [{"categories": []}], "total": 1, "offset": 0});

@@ -24,14 +24,14 @@
 
 use crate::cli_args::ParsedArgs;
 use crate::cli_error::CliError;
-use crate::cli_read::{base_args, flag, parse_u64};
+use crate::cli_read::{base_args, flag, page_bounds, page_header};
 use crate::compliance_request_cli::state_label;
 use serde_json::Value;
 
 /// The tool and arguments of a list verb, or `None` for any other verb.
 ///
 /// # Errors
-/// A usage error when a page bound is not a number.
+/// A usage error when a page bound is not a number, or the limit is `0`.
 pub(crate) fn list_call(
     sub: &str,
     parsed: &ParsedArgs,
@@ -47,11 +47,7 @@ pub(crate) fn list_call(
     if sub == "subject-banks" {
         args.insert("subject_id".into(), flag(parsed, "subject-id").into());
     }
-    for bound in ["limit", "offset"] {
-        if let Some(raw) = parsed.value(bound) {
-            args.insert(bound.into(), parse_u64(bound, raw)?.into());
-        }
-    }
+    page_bounds(parsed, &mut args)?;
     Ok(Some((tool, Value::Object(args))))
 }
 
@@ -68,12 +64,7 @@ pub(crate) fn render_list(sub: &str, payload: &Value) -> Option<String> {
         _ => return None,
     };
     let rows = payload[key].as_array().map_or(&[][..], Vec::as_slice);
-    let mut lines = vec![format!(
-        "{key}: {} of {} (offset {})",
-        rows.len(),
-        payload["total"],
-        payload["offset"]
-    )];
+    let mut lines = vec![page_header(payload, key)];
     lines.extend(rows.iter().map(|row| format!("  {}", line(row))));
     Some(lines.join("\n"))
 }

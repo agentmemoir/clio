@@ -303,15 +303,19 @@ pub(crate) fn page_header(payload: &Value, key: &str) -> String {
         count("total"),
         count("offset")
     );
-    if let Some(requested) = payload.get("requested_limit").and_then(Value::as_u64) {
-        use std::fmt::Write as _;
-        let _ = write!(
-            header,
-            " (limit {}, lowered from {requested})",
-            count("limit")
-        );
-    }
+    header.push_str(&lowered_note(payload, count("limit")));
     header
+}
+
+/// The text note of a `--limit` lowered to `served`; empty when the limit was
+/// served as typed.
+pub(crate) fn lowered_note(payload: &Value, served: u64) -> String {
+    payload
+        .get("requested_limit")
+        .and_then(Value::as_u64)
+        .map_or_else(String::new, |requested| {
+            format!(" (limit {served}, lowered from {requested})")
+        })
 }
 
 /// Mark a page truncated when it filled the resolved `limit`.
