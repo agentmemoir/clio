@@ -88,12 +88,12 @@ where
         })
 }
 
-/// Whether `dir` is the data directory this process's own `XDG_DATA_HOME` or
-/// `HOME` gives when no variable names one. Only test builds ask.
+/// Whether `dir` is the data directory this process's own `XDG_DATA_HOME`,
+/// `HOME`, or `USERPROFILE` gives when no variable names one. Only test builds ask.
 #[cfg(any(test, feature = "test-journal-guard"))]
 fn is_own_default_data_dir(dir: &Path) -> bool {
     let own_home = |key: &str| {
-        matches!(key, "HOME" | "XDG_DATA_HOME")
+        matches!(key, "HOME" | "USERPROFILE" | "XDG_DATA_HOME")
             .then(|| std::env::var(key).ok())
             .flatten()
     };

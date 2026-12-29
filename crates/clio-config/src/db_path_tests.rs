@@ -288,3 +288,15 @@ fn default_sqlite_path_prefers_am_data_dir_then_xdg_then_home() {
     );
     assert_eq!(default_sqlite_path(&none), PathBuf::from(DB_FILE_NAME));
 }
+
+#[test]
+fn default_sqlite_path_takes_userprofile_only_when_home_is_unset() {
+    assert_eq!(
+        default_sqlite_path(&env(&[("USERPROFILE", "/u")])),
+        PathBuf::from("/u/.local/share/clio/clio.db")
+    );
+    assert_eq!(
+        default_sqlite_path(&env(&[("HOME", "/h"), ("USERPROFILE", "/u")])),
+        PathBuf::from("/h/.local/share/clio/clio.db")
+    );
+}
