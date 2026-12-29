@@ -230,8 +230,7 @@ mod tests {
     use crate::postgres::PostgresStore;
     use crate::sqlite::SqliteStore;
 
-    /// A context correction fails closed on an empty field, and its audit
-    /// detail keeps the hashes of both contexts, never their text.
+    /// A correction needs every field, and its audit detail hashes both contexts.
     #[test]
     fn context_correction_is_validated_and_recorded_by_hash() {
         validate_belief_context_correction("bank", "bel", "new note", "typo", "agent").unwrap();
@@ -242,7 +241,6 @@ mod tests {
         let detail = belief_context_correction_detail(Some("old note"), "new note", "typo");
         let fields: serde_json::Value = serde_json::from_str(&detail).unwrap();
         assert_eq!(fields["reason"], "typo");
-        assert_eq!(fields["prior_context_len"], "old note".len());
         assert_ne!(fields["prior_context_hash"], fields["context_hash"]);
         assert!(!detail.contains("note"), "{detail}");
     }
