@@ -10,6 +10,12 @@ Build the binary first:
 cargo build --locked -p clio
 ```
 
+Test the runner. No harness CLI starts and no model is called:
+
+```sh
+make scripts-check-harness-live
+```
+
 Print the plan. This makes no call, installs nothing and writes no file:
 
 ```sh
@@ -31,7 +37,7 @@ Options:
 - `--keep-runs`: keep the throwaway runs after the job.
 - `--clio PATH`: the Clio binary. Default `target/debug/clio`.
 
-The job exits 0 when the real config listing is unchanged, and 1 when it changed. It exits 2 for a usage error.
+The job exits 1 when it changed a real config file or the real Clio store (see Isolation), and 0 otherwise. It exits 2 for a usage error.
 
 ## Run paths
 
@@ -48,13 +54,13 @@ The Go key file is `~/.config/clio-tests/opencode-go.env` and holds one line, `O
 
 Codex, Hermes and Antigravity get the key in the environment of their model session, and Copilot CLI reads the key file itself with its `apiKeyCommand`. The key is not passed as an argument, not given to the `clio` commands of the runner and not written to a file, and it is redacted from the recorded answer. No session can run a shell command: Codex starts without the tool, and Copilot CLI and `agy` deny it. Hermes starts with only the Clio tools.
 
-For Copilot CLI the runner writes `providers.json` and `mcp-config.json` under the throwaway `~/.copilot`, because `clio install --harness "github copilot"` writes the VS Code file on macOS and Linux.
+For Copilot CLI the runner writes `providers.json` under the throwaway `~/.copilot`. The MCP config there is the one `clio install --harness "github copilot"` writes: with no VS Code in the home, it writes `mcp-config.json`.
 
 ## Isolation
 
 - Each run gets a new throwaway HOME, a new throwaway Clio database and empty working directories outside the repository.
 - The harness starts with only a built environment: HOME, TMPDIR, PATH and LANG. Variables such as `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `COPILOT_HOME` and `APPDATA` never reach it.
-- Before and after the job, the runner lists the files of the real harness config directories (path, size, modification time, inode). It prints each difference.
+- Before and after the job, the runner lists the files of the real harness config directories (path, size, modification time, inode). It prints each difference. Other programs, such as a live Claude Code session, write there too, so a difference fails the job only when the job made it: the file has a path that the job also wrote under a throwaway HOME, or it names the job directory. A changed item count of the real Clio store fails the job only when a store call of the job left no memory in its throwaway store.
 - A harness without its credential, or whose CLI is not installed, is marked `not run: <reason>` and makes no model call. The runner never prints a credential and never copies, reads or shares a login file.
 
 ## Output
@@ -64,7 +70,7 @@ For Copilot CLI the runner writes `providers.json` and `mcp-config.json` under t
 ## Limits
 
 - The Claude Code run path sends `claude -p --model haiku` with built-in tools off and only Clio tools allowed. It was not exercised live by the change that added this file.
-- Codex 0.167.0 and `agy` 1.6.4 ran live with a key on 2026-12-29, see `docs/harness-live-acceptance.md`. The Copilot CLI and Hermes paths follow their documentation and have not run.
+- Codex 0.167.0, `agy` 1.6.4 and Copilot CLI 1.0.129 ran live with a key on 2026-12-29, see `docs/harness-live-acceptance.md`. The Hermes path of the runner has not run. Its tool names follow Hermes 1.1.2 output.
 - Go does not list Copilot CLI or Antigravity among the clients it has validated.
 - OpenCode runs through `ocl` with the real HOME and a throwaway Clio store (`CLIO_DATA_DIR`). Its own session files are not isolated. `clio install` is not run for OpenCode, because it starts the OpenCode service on a fixed port.
-- The snapshot compares file listings, not file contents. A session that writes to a listed directory while the job runs can change the listing.
+- A write to a real config directory that shares no path with a throwaway HOME and does not name the job directory is listed, and does not fail the job. A write by another program to a path that the job also wrote fails it.

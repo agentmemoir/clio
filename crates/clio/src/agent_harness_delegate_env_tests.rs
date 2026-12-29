@@ -7,6 +7,7 @@
 
 use super::DelegateEnv;
 use crate::agent_harness::resolve;
+use crate::agent_harness_delegate::test_support_tests::Fixture;
 use std::path::PathBuf;
 
 fn env(home: &str) -> DelegateEnv {
@@ -81,7 +82,7 @@ fn production_reads_the_home_directory_from_the_environment() {
 
 #[test]
 fn a_relative_home_claude_dir_or_codex_home_is_refused_before_any_write() {
-    let refusing = |env: DelegateEnv| env.relative_root();
+    let refusing = |env: DelegateEnv| env.relative_root("claude");
     let absolute = || {
         DelegateEnv::with(
             |_| Vec::new(),
@@ -106,4 +107,49 @@ fn a_relative_home_claude_dir_or_codex_home_is_refused_before_any_write() {
         refusing(absolute().with_codex_home(PathBuf::from("relative/codex"))),
         Some("CODEX_HOME")
     );
+    // A relative HERMES_HOME stops Hermes only, which is the one that reads it.
+    let hermes = absolute().with_hermes_home(PathBuf::from("relative/hermes"));
+    assert_eq!(hermes.relative_root("hermes"), Some("HERMES_HOME"));
+    assert_eq!(hermes.relative_root("claude"), None);
+}
+
+#[test]
+fn hermes_config_file_follows_the_active_profile_of_the_root() {
+    let fixture = Fixture::new("hermes-profile");
+    let root = fixture.root.join(".hermes");
+    std::fs::create_dir_all(&root).expect("the Hermes root");
+    std::fs::write(root.join("active_profile"), "Work\n").expect("the active profile");
+    let env = env(fixture.root.to_str().expect("a UTF-8 path"));
+    assert_eq!(
+        config_of("hermes", &env),
+        root.join("profiles").join("work").join("config.yaml")
+    );
+}
+
+#[test]
+fn hermes_config_file_is_in_hermes_home_when_it_is_a_profile_folder() {
+    let env = env("/home/u").with_hermes_home(PathBuf::from("/data/profiles/coder"));
+    assert_eq!(
+        config_of("hermes", &env),
+        PathBuf::from("/data/profiles/coder/config.yaml")
+    );
+}
+
+#[test]
+fn hermes_config_file_follows_only_a_named_profile_of_a_custom_root() {
+    let fixture = Fixture::new("hermes-root");
+    let root = fixture.root.clone();
+    for (active, expected) in [
+        ("\u{feff}coder\n", root.join("profiles").join("coder")),
+        ("default", root.clone()),
+        ("../other", root.clone()),
+    ] {
+        std::fs::write(root.join("active_profile"), active).expect("the active profile");
+        let env = env("/home/u").with_hermes_home(root.clone());
+        assert_eq!(
+            config_of("hermes", &env),
+            expected.join("config.yaml"),
+            "{active:?}"
+        );
+    }
 }

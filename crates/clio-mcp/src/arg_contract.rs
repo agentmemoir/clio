@@ -12,6 +12,7 @@
 //! - Refusing an argument value the tool's schema does not type, and an array
 //!   entry whose type the schema's `items` does not accept
 //! - Refusing a missing required argument and a blank required string
+//! - Naming, in the result, a member of `item` that the schema does not declare
 //! - The contract of every bound tool, read from the full catalog so no profile
 //!   and no listing can remove or change an entry, plus the contract of each
 //!   published discovery definition
@@ -179,6 +180,8 @@ pub(crate) struct Contract {
     accepts: Accepts,
     required: Vec<String>,
     required_strings: Vec<String>,
+    /// The members of `item`, when the schema closes it to any other.
+    item_members: Option<HashSet<String>>,
 }
 
 impl Contract {
@@ -204,11 +207,17 @@ impl Contract {
             .cloned()
             .collect();
         let accepts = declared_types(properties);
+        let item_members = properties
+            .and_then(|props| props.get("item"))
+            .filter(|item| item.get("additionalProperties") == Some(&Value::Bool(false)))
+            .and_then(|item| item.get("properties")?.as_object())
+            .map(|members| members.keys().cloned().collect());
         Self {
             declared: properties.map(|props| props.keys().cloned().collect()),
             accepts,
             required,
             required_strings,
+            item_members,
         }
     }
 }
@@ -284,10 +293,23 @@ pub(crate) fn check(name: &str, args: &Value) -> Result<(), AmError> {
                     .any(|(name, _)| *name == key.as_str())
         })
     {
+        // A model that guessed the name may not be able to read the schema.
+        let mut names: Vec<String> = declared
+            .iter()
+            .map(|name| {
+                if contract.required.contains(name) {
+                    format!("{name} (required)")
+                } else {
+                    name.clone()
+                }
+            })
+            .collect();
+        names.sort_unstable();
         return Err(AmError::new(
             ErrorCode::InvalidArgument,
             format!(
-                "unknown argument `{unknown}` for `{name}`; tools/list names the accepted arguments"
+                "unknown argument `{unknown}` for `{name}`; tools/list names the accepted arguments: {}",
+                names.join(", ")
             ),
         ));
     }
@@ -326,6 +348,31 @@ pub(crate) fn check(name: &str, args: &Value) -> Result<(), AmError> {
         }
     }
     Ok(())
+}
+
+/// Add to `warnings` of `result` each member of `item` that the tool's schema
+/// does not declare. No tool reads such a member, so the caller learns that it
+/// was not stored. It is not refused: releases before this accepted it.
+pub(crate) fn warn_ignored_members(name: &str, args: &Value, result: &mut Value) {
+    let declared = contracts().get(name).and_then(|c| c.item_members.as_ref());
+    let item = args.get("item").and_then(Value::as_object);
+    let (Some(declared), Some(item), Value::Object(fields)) = (declared, item, result) else {
+        return;
+    };
+    let ignored: Vec<Value> = item
+        .keys()
+        .filter(|member| !declared.contains(*member))
+        .map(|member| format!("`item.{member}` was ignored: it is not a member of `item`").into())
+        .collect();
+    if ignored.is_empty() {
+        return;
+    }
+    let warnings = fields
+        .entry("warnings")
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if let Value::Array(list) = warnings {
+        list.extend(ignored);
+    }
 }
 
 /// The message for a missing or empty required argument. It keeps the wording

@@ -97,9 +97,10 @@ fn a_call_rejected_by_the_argument_contract_records_nothing() {
     assert_eq!(response["result"]["isError"], json!(true));
     let payload = &response["result"]["structuredContent"];
     assert_eq!(payload["code"], json!("invalid_argument"));
-    assert_eq!(
-        payload["message"],
-        json!("unknown argument `text` for `store`; tools/list names the accepted arguments")
+    let message = payload["message"].as_str().unwrap_or_default();
+    assert!(
+        message.starts_with("unknown argument `text` for `store`; "),
+        "{message}"
     );
     assert!(
         state.calls.snapshot().is_empty(),

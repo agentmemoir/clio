@@ -354,7 +354,9 @@ pub(crate) fn build_candidate(args: &Value) -> Result<Candidate, AmError> {
     }
     Err(AmError::new(
         ErrorCode::InvalidArgument,
-        "category or episodic_type is required",
+        "category or episodic_type is required: pass one beside `item`, not inside it \
+         (category: task_spec, schema, tool_config, output_constraint or persona; \
+         episodic_type: triple, gist, task, failure or temporal)",
     ))
 }
 

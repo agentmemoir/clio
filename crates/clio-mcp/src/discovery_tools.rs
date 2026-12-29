@@ -86,7 +86,7 @@ fn exact_name(args: &Value) -> Result<&str, RpcError> {
     };
     if let Some(extra) = fields.keys().find(|key| key.as_str() != "name") {
         return Err(invalid_params(format!(
-            "unknown argument `{extra}` for `tool_describe`"
+            "unknown argument `{extra}` for `tool_describe`; it takes `name`"
         )));
     }
     match fields.get("name") {

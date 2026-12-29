@@ -424,6 +424,10 @@ jobs:
         if: always()
         run: make scripts-check-hermes-plugin
 
+      - name: Live harness runner tests
+        if: always()
+        run: make scripts-check-harness-live
+
   # The one check the branch rule requires. It runs on every outcome, because GitHub counts a skipped required check as passed.
   pr-ok:
     name: pr-ok
