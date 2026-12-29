@@ -23,7 +23,23 @@ use crate::subject_request::{
     RequestActionState, RequestKind, RequestScope, RequestState, SubjectRequestLedger,
     SubjectRequestRecord, VerificationResult,
 };
+use crate::subject_request_store_wiring::record_to_row;
+use clio_types::ErrorCode;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The record text release 0.4.1 stores for an open erasure request.
+const RELEASED_RECORD: &str = r#"{"request_id":"rq-041","kind":"erasure","scope":{"Subject":{"bank_id":"default","subject_id":"s1"}},"state":"InProgress","verification":null,"deadline":null,"actions":{},"paths":{},"peers":{},"peer_enablement":"not_applicable","peer_banks":[],"exception":null}"#;
+
+/// Release 0.4.1 changes a request only while its own encoding of the record
+/// equals the stored text, so that text holds no field the release lacks.
+#[test]
+fn a_timed_request_stores_the_record_text_of_the_released_shape() {
+    let mut record: SubjectRequestRecord =
+        serde_json::from_str(RELEASED_RECORD).expect("a released record loads");
+    record.opened_at = Some("2026-01-01T00:00:00Z".to_owned());
+    record.finished_at = Some("2026-01-02T00:00:00Z".to_owned());
+    assert_eq!(record_to_row(&record).record, RELEASED_RECORD);
+}
 
 fn sample_record() -> SubjectRequestRecord {
     let mut paths = BTreeMap::new();
@@ -86,7 +102,7 @@ fn sample_record() -> SubjectRequestRecord {
         peer_enablement: PeerEnablement::Required,
         peer_banks: BTreeSet::from(["bank-b".to_owned()]),
         exception: Some("approved archival hold".to_owned()),
-        opened_at: Some("2026-01-01T00:00:00Z".to_owned()),
+        opened_at: None,
         finished_at: None,
     }
 }
@@ -216,6 +232,34 @@ fn a_row_without_the_peer_bank_set_loads_an_empty_set() {
         legacy.peer_banks.is_empty(),
         "a row from before the fact loads an empty set"
     );
+}
+
+#[test]
+fn the_scope_check_refuses_a_blank_bank_or_subject() {
+    let bank = |bank_id: &str| RequestScope::Bank {
+        bank_id: bank_id.to_owned(),
+    };
+    let subject = |bank_id: &str, subject_id: &str| RequestScope::Subject {
+        bank_id: bank_id.to_owned(),
+        subject_id: subject_id.to_owned(),
+    };
+    let code = |scope: RequestScope| scope.validate().map_err(|error| error.code);
+    assert_eq!(code(bank("b")), Ok(()));
+    assert_eq!(code(subject("b", "s")), Ok(()));
+    assert_eq!(code(bank(" ")), Err(ErrorCode::MissingBank));
+    assert_eq!(code(subject(" ", "s")), Err(ErrorCode::MissingBank));
+    assert_eq!(code(subject("b", " ")), Err(ErrorCode::InvalidArgument));
+}
+
+#[test]
+fn a_peer_set_makes_the_peers_required_only_when_it_has_labels() {
+    let none = BTreeMap::new();
+    let one = BTreeMap::from([("peer-1".to_owned(), PeerState::Pending)]);
+    assert_eq!(
+        PeerEnablement::for_peer_set(&none),
+        PeerEnablement::NotApplicable
+    );
+    assert_eq!(PeerEnablement::for_peer_set(&one), PeerEnablement::Required);
 }
 
 #[test]

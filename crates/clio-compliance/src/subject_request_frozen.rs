@@ -240,8 +240,9 @@ impl PeerEnablement {
 /// One durable subject request: what it is, what it covers, and every slot
 /// its completion depends on.
 ///
-/// The whole record serializes to one canonical form, so a store can persist
-/// it as a single value and compare it by equality after a restart. The id,
+/// The record serializes to one canonical form, so a store can persist it as a
+/// single value and compare it by equality after a restart. Only the two times
+/// stay outside that value, in columns of their own. The id,
 /// kind, and scope are fixed when the request is opened and never change.
 /// Technical completion, operator action, and the final outcome are separate
 /// results carried by [`RequestState`].
@@ -284,13 +285,13 @@ pub struct SubjectRequestRecord {
     pub peer_banks: BTreeSet<String>,
     /// The approved retention exception, once recorded; generic text.
     pub exception: Option<String>,
-    /// When the request was opened, UTC. A stored row from before this fact
-    /// carries no value, and it is left out of the record, so the row still
-    /// serializes to the stored text its compare-and-save matches.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// When the request was opened, UTC. A request of an earlier release has
+    /// no value. Never part of the serialized record: a released binary
+    /// encodes the record again to compare it, and would drop the field.
+    #[serde(skip)]
     pub opened_at: Option<String>,
-    /// When the request reached its final outcome, UTC; left out until then.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// When the request reached its final outcome, UTC; absent until then.
+    #[serde(skip)]
     pub finished_at: Option<String>,
 }
 

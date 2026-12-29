@@ -23,6 +23,8 @@ fn row() -> DurableRequestRow {
         scope: r#"{"bank":{"bank_id":"bank"}}"#.into(),
         deadline: None,
         record: r#"{"paths":{}}"#.into(),
+        opened_at: None,
+        finished_at: None,
     }
 }
 
@@ -36,13 +38,15 @@ pub(super) fn assert_conditional_save_contract(
     assert!(first.compare_and_save(None, &original).unwrap());
     assert!(!second.compare_and_save(None, &original).unwrap());
     assert!(second.compare_and_save(Some(&original), &original).unwrap());
-    let mismatches: [fn(&mut DurableRequestRow); 6] = [
+    let mismatches: [fn(&mut DurableRequestRow); 8] = [
         |row| row.request_id = "other".into(),
         |row| row.kind = "export".into(),
         |row| row.scope = r#"{"bank":{"bank_id":"other"}}"#.into(),
         |row| row.state = "final".into(),
         |row| row.deadline = Some("2026-02-01T00:00:00Z".into()),
         |row| row.record = r#"{"paths":{"other":"done"}}"#.into(),
+        |row| row.opened_at = Some("2026-01-01T00:00:00Z".into()),
+        |row| row.finished_at = Some("2026-01-02T00:00:00Z".into()),
     ];
     for mismatch in mismatches {
         let mut stale = original.clone();

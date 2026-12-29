@@ -4,15 +4,16 @@
 //! # Responsibility
 //!
 //! This module is responsible for converging a pre-existing placeholder
-//! `durable_requests` table, which holds only a legacy `id` key, onto the six
-//! request columns the durable request store writes, on both backends.
+//! `durable_requests` table onto the request columns the durable request store
+//! writes, on both backends: a placeholder that holds only a legacy `id` key,
+//! and a released table that lacks `opened_at` and `finished_at`.
 //!
 //! ## Owns
 //! - The shape read that decides a table is already converged: its columns and
 //!   the unique guarantee on `request_id`
 //! - The additive request-column repair and the removal of the legacy `id`
 //!   column
-//! - The deletion of a row whose six request columns are all NULL
+//! - The deletion of a row whose request columns are all NULL
 //! - The SQLite rebuild, run under one write transaction
 //!
 //! ## Does not own
@@ -22,15 +23,15 @@
 //!
 //! ## Boundary
 //!
-//! Changes to how a placeholder `durable_requests` table is repaired should
-//! normally require changes here. Changes to which columns the store writes
-//! should not require changes here.
+//! Changes to how an older `durable_requests` table is repaired should
+//! normally require changes here. A new column the store writes is added to
+//! the list here.
 //!
-//! Keep this module focused on placeholder convergence.
+//! Keep this module focused on table convergence.
 //!
 //! # The converged shape
 //!
-//! A repaired table ends with exactly the six request columns, in store write
+//! A repaired table ends with exactly the request columns, in store write
 //! order, and nothing else. A unique single-column index backs `request_id`: that
 //! is the guarantee the save's conflict target and its duplicate refusal rest on,
 //! and a partial, invalid, or expression index is not such a guarantee. A backup
@@ -38,7 +39,7 @@
 //! target lacks, so a repaired table must hold the same columns as a fresh one. A
 //! leftover `id` column makes every backup of that store unrestorable, and on
 //! Postgres the primary key behind it makes the column NOT NULL, so every insert
-//! that names the six request columns would be refused.
+//! that names the request columns would be refused.
 //!
 //! A table that already lost the legacy key is repaired in place: it gains the
 //! columns and unique index it lacks, and it is never dropped and recreated.
@@ -53,7 +54,7 @@
 //!
 //! # Rows that carry no request
 //!
-//! A row whose six request columns are all NULL is a leftover placeholder row: a
+//! A row whose request columns are all NULL is a leftover placeholder row: a
 //! restart read cannot report it, so the repair deletes exactly those rows. A row
 //! with any request value is kept.
 //!
@@ -74,13 +75,15 @@ use std::time::Duration;
 
 /// The request columns a placeholder table converges onto, with the type each is
 /// added as, in store write order.
-const REQUEST_COLUMNS: [(&str, &str); 6] = [
+const REQUEST_COLUMNS: [(&str, &str); 8] = [
     ("request_id", "text"),
     ("kind", "text"),
     ("state", "text"),
     ("scope", "text"),
     ("deadline", "text"),
     ("record", "text"),
+    ("opened_at", "text"),
+    ("finished_at", "text"),
 ];
 
 /// The legacy key a placeholder `durable_requests` table carries, and the column
@@ -98,17 +101,17 @@ const REBUILD_TABLE: &str = "durable_requests_repaired";
 /// How long the SQLite repair waits for another writer's write lock.
 const WRITE_LOCK_WAIT: Duration = Duration::from_secs(10);
 
-/// The six request column names, in store write order.
+/// The request column names, in store write order.
 fn request_columns() -> Vec<&'static str> {
     REQUEST_COLUMNS.iter().map(|(column, _)| *column).collect()
 }
 
-/// The column list every statement that names all six request columns uses.
+/// The column list every statement that names all the request columns uses.
 fn request_column_list() -> String {
     request_columns().join(", ")
 }
 
-/// The predicate that holds only for a row whose six request columns are all
+/// The predicate that holds only for a row whose request columns are all
 /// NULL, and so carries no request.
 fn all_columns_null() -> String {
     request_columns()
@@ -128,8 +131,8 @@ struct SqliteShape {
 }
 
 impl SqliteShape {
-    /// Whether the table holds exactly the six request columns and the unique
-    /// guarantee, so the repair has nothing to do. Six columns that are all
+    /// Whether the table holds exactly the request columns and the unique
+    /// guarantee, so the repair has nothing to do. Columns that are all
     /// request columns cannot include the legacy key.
     fn is_current(&self) -> bool {
         let expected = request_columns();
@@ -151,7 +154,7 @@ impl SqliteShape {
 ///
 /// The shape is read first, so a database with no table and a table that already
 /// holds the converged shape both run no DDL. A table that still carries the
-/// legacy `id` key is rebuilt as exactly the six nullable request columns and the
+/// legacy `id` key is rebuilt as exactly the nullable request columns and the
 /// unique index: SQLite refuses to drop a `PRIMARY KEY` column, so the key leaves
 /// with the table it belongs to. A table without the legacy key keeps its shape
 /// and gains only what it lacks. Both repairs run in one write transaction.
@@ -202,9 +205,9 @@ fn sqlite_additive(tx: &rusqlite::Transaction<'_>) -> Result<(), AmError> {
     Ok(())
 }
 
-/// Rebuild `durable_requests` as exactly the six nullable request columns.
+/// Rebuild `durable_requests` as exactly the nullable request columns.
 ///
-/// Missing columns are added first so the copy can name all six. A row whose six
+/// Missing columns are added first so the copy can name them all. A row whose
 /// request columns are all NULL is a leftover placeholder row and is not copied;
 /// a row with any request value is. The replacement is dropped first when a
 /// crashed attempt left it behind, so the rebuild can run again.
@@ -276,11 +279,11 @@ fn sqlite_shape(conn: &rusqlite::Connection) -> Result<Option<SqliteShape>, AmEr
     }))
 }
 
-/// The shape facts the Postgres repair decides on: how many of the six request
+/// The shape facts the Postgres repair decides on: how many of the request
 /// columns the table holds, whether the legacy key is still a column, and whether
 /// a unique single-column index backs `request_id`.
 struct PgShape {
-    /// How many of the six request columns the table holds.
+    /// How many of the request columns the table holds.
     request_columns: i64,
     /// The legacy key is still a column, whatever its nullability.
     legacy_key: bool,
@@ -289,7 +292,7 @@ struct PgShape {
 }
 
 impl PgShape {
-    /// Whether the table holds all six request columns, no legacy key, and the
+    /// Whether the table holds all the request columns, no legacy key, and the
     /// unique guarantee, so the repair has nothing to do.
     fn is_current(&self) -> bool {
         self.request_columns == REQUEST_COLUMNS.len() as i64 && !self.legacy_key && self.unique_key
@@ -392,7 +395,7 @@ pub(crate) fn converge_pg(client: &mut postgres::Client) -> Result<(), AmError> 
             "ALTER TABLE durable_requests ADD COLUMN IF NOT EXISTS {column} {sql_type};"
         ));
     }
-    // After the columns exist: only a row whose six request columns are all NULL
+    // After the columns exist: only a row whose request columns are all NULL
     // is the leftover placeholder row.
     statements.push(format!(
         "DELETE FROM durable_requests WHERE {};",
@@ -405,3 +408,7 @@ pub(crate) fn converge_pg(client: &mut postgres::Client) -> Result<(), AmError> 
         .batch_execute(&statements.join("\n"))
         .am("durable request converge")
 }
+
+#[cfg(test)]
+#[path = "durable_requests_converge_tests.rs"]
+mod durable_requests_converge_tests;
