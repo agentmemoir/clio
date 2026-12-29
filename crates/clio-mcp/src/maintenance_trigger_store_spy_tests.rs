@@ -135,6 +135,10 @@ impl clio_store::MemTreeErasureStore for CountingStore {
     ) -> Result<clio_store::MemTreeErasures, AmError> {
         self.inner.memtree_erasures(bank_id, item_ids)
     }
+    delegate_every_call! {
+        memtree_rows(bank_id: &str) -> Result<(i64, Vec<MemTreeNodeRecord>), AmError>;
+        commit_memtree_rows(bank_id: &str, nodes: &[MemTreeNodeRecord], seen: i64) -> Result<bool, AmError>;
+    }
 }
 
 /// Two idle ticks read only the banks the tick selects, never the store's

@@ -9,6 +9,7 @@
 //! - The SQLite round trip of memtree node upsert / get / query
 //! - Missing-bank and filter-miss error-arm coverage for MemTree CRUD
 //! - The creation time a re-persisted node keeps from its first write
+//! - The read of every node of a bank, past the limit of a query
 //!
 //! ## Does not own
 //! - MemTree engine or attach logic (lives in `clio-write`)
@@ -23,6 +24,7 @@
 //! Keep this module focused on SQLite MemTree persistence coverage.
 
 use crate::dek::LocalDevKms;
+use crate::memtree_erasures::MemTreeErasureStore;
 use crate::memtree_model::{MemTreeNodeRecord, MemTreeQuery};
 use crate::sqlite::SqliteStore;
 use crate::store::Store;
@@ -126,4 +128,22 @@ fn a_re_persisted_node_keeps_its_first_created_at() {
         Some("refreshed"),
         "the later write still replaces the gist"
     );
+}
+
+#[test]
+fn every_node_of_a_bank_is_read() {
+    let store = SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).unwrap();
+    // One more than a query hands out.
+    let nodes: Vec<_> = (0..1001)
+        .map(|n| sample_node("bank-a", &format!("n{n}")))
+        .collect();
+    assert!(store.commit_memtree_rows("bank-a", &nodes, 0).unwrap());
+    store
+        .upsert_memtree_node(&sample_node("bank-b", "other"), 0)
+        .unwrap();
+
+    let (count, rows) = store.memtree_rows("bank-a").unwrap();
+
+    assert_eq!((count, rows.len()), (1, 1001));
+    assert!(rows.iter().all(|row| row.bank_id == "bank-a"));
 }

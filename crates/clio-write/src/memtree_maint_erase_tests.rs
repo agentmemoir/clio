@@ -45,6 +45,30 @@ fn ancestor_summary(forest: &Arc<Mutex<MemForest>>, bank: &str) -> String {
         .unwrap_or_default()
 }
 
+/// A detached leaf leaves the children of its parent too, so a later split moves
+/// only nodes that are there.
+#[test]
+fn a_split_after_a_detach_moves_only_leaves_that_are_left() {
+    let leaves = Arc::new(LeafIndex::new());
+    let forest: Arc<Mutex<MemForest>> = Arc::new(Mutex::new(MemForest::new()));
+    let maint = MemTreeMaint::new(Arc::clone(&forest), Arc::clone(&leaves));
+    let bank = "split-bank";
+    let attach = |n: usize| {
+        let id = format!("s-{n}");
+        leaves.publish(item(&id, bank, "text"));
+        maint.on_leaf_attached(MaintenanceSignal::leaf_attached(&id, bank));
+    };
+    (0..8).for_each(attach);
+    maint.detach_erased(bank, &["s-7".to_owned()]);
+    (8..10).for_each(attach);
+
+    let guard = forest.lock().expect("forest");
+    let tree = guard.tree(bank).expect("tree");
+    let nodes = tree.query(&crate::memtree::MemTreeQueryFilter::default());
+    let listed: usize = nodes.iter().map(|node| node.child_ids.len()).sum();
+    assert_eq!(listed, nodes.len() - 1, "{nodes:#?}");
+}
+
 #[test]
 fn detach_erased_removes_leaf_and_regenerates_ancestor() {
     let leaves = Arc::new(LeafIndex::new());
