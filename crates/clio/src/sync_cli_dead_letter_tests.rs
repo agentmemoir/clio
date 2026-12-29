@@ -131,6 +131,29 @@ fn postgres_dead_letter_list_is_oldest_first_without_content() {
 }
 
 #[test]
+fn dead_letter_list_follows_the_page_limit_contract() {
+    let state = state();
+    set_aside(&state, "m-one", "2026-01-01T00:00:00Z");
+
+    let (code, out, err) = run_sync(&state, &["dead-letter", "list", "--limit", "0"]);
+    assert_eq!(code, ExitCode::from(2), "{out}{err}");
+    assert!(err.contains("positive page size"), "{err}");
+
+    let out = list(&state, &["--limit", "500", "-o", "json"]);
+    let payload: Value = serde_json::from_str(out.trim()).expect("json");
+    assert_eq!(
+        (&payload["limit"], &payload["requested_limit"]),
+        (&json!(200), &json!(500)),
+        "{out}"
+    );
+    let text = list(&state, &["--limit", "500", "-o", "text"]);
+    assert!(
+        text.starts_with("dead_letters: 1 of 1 (offset 0) (limit 200, lowered from 500)\n"),
+        "{text}"
+    );
+}
+
+#[test]
 fn the_group_needs_its_leaf_and_refuses_a_bad_page_bound() {
     let state = state();
     for args in [

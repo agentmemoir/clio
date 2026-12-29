@@ -25,6 +25,7 @@
 //! file-size limit when the key verbs landed beside it, and the views are the
 //! cohesive half that does not touch the store.
 
+use crate::cli_read::page_header;
 use serde_json::Value;
 
 /// Human text for a sync success payload.
@@ -42,12 +43,7 @@ fn render_dead_letters(payload: &Value) -> String {
     let rows = payload["dead_letters"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
-    let mut lines = vec![format!(
-        "dead_letters: {} of {} (offset {})",
-        rows.len(),
-        payload["total"],
-        payload["offset"]
-    )];
+    let mut lines = vec![page_header(payload, "dead_letters")];
     lines.extend(rows.iter().map(|row| {
         let text = |key: &str| row[key].as_str().unwrap_or("?");
         format!(

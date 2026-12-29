@@ -35,7 +35,7 @@ use crate::cli_args::{self, FlagSpec, ParsedArgs};
 use crate::cli_error::{CliError, EXIT_OK};
 use crate::cli_help;
 use crate::cli_output::{self, OutputMode};
-use crate::cli_read::{CliIo, call_tool, emit, fail};
+use crate::cli_read::{CliIo, add_requested_limit, call_tool, emit, fail};
 use crate::sync_cli_render::render;
 use clio::Runtime;
 use clio_mcp::runtime::{McpOpenOptions, McpState};
@@ -188,7 +188,8 @@ fn run(
         };
     }
     match call_tool(&state, tool, &tool_args) {
-        Ok(payload) => {
+        Ok(mut payload) => {
+            add_requested_limit(&mut payload, &parsed);
             emit(io, mode, &payload, &render(&verb, &payload));
             ExitCode::from(EXIT_OK)
         }
@@ -280,11 +281,7 @@ fn status_args(parsed: &ParsedArgs) -> Result<Map<String, Value>, CliError> {
 /// `sync dead-letter list [--banks a,b] [--limit N] [--offset N]`.
 fn dead_letter_args(parsed: &ParsedArgs) -> Result<Map<String, Value>, CliError> {
     let mut args = status_args(parsed)?;
-    for bound in ["limit", "offset"] {
-        if let Some(raw) = parsed.value(bound) {
-            args.insert(bound.into(), crate::cli_read::parse_u64(bound, raw)?.into());
-        }
-    }
+    crate::cli_read::page_bounds(parsed, &mut args)?;
     Ok(args)
 }
 
