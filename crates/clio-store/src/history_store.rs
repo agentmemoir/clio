@@ -33,6 +33,7 @@ use clio_types::{
 #[path = "history_item.rs"]
 mod history_item;
 pub use history_item::{ItemEnd, ItemVersion};
+pub(crate) use history_item::{chain_ids, order_trail, postgres_links, sqlite_links};
 
 /// Repository for task and failure history.
 ///

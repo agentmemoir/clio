@@ -102,7 +102,7 @@ impl SqliteStore {
                     t.15,
                     t.16,
                 )?;
-                rec.context = open_context(self.kms().as_ref(), &t.2, t.17.as_deref());
+                rec.context = open_context(self.kms().as_ref(), &t.2, t.17.as_deref())?;
                 Ok(rec)
             })
             .transpose()
@@ -175,7 +175,7 @@ impl SqliteStore {
                     t.15,
                     t.16,
                 )?;
-                rec.context = open_context(self.kms().as_ref(), &t.2, t.17.as_deref());
+                rec.context = open_context(self.kms().as_ref(), &t.2, t.17.as_deref())?;
                 out.push(rec);
             }
             Ok(out)
@@ -249,7 +249,7 @@ impl SqliteStore {
                     t.15,
                     t.16,
                 )?;
-                rec.context = open_context(self.kms().as_ref(), &t.2, t.17.as_deref());
+                rec.context = open_context(self.kms().as_ref(), &t.2, t.17.as_deref())?;
                 out.push(rec);
             }
             Ok(out)

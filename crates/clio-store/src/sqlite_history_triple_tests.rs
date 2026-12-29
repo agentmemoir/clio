@@ -25,7 +25,7 @@ use crate::store::Store;
 use crate::test_unique::unique;
 use clio_types::{EpisodicType, EpistemicKind, TimeAxis, TripleRecord};
 
-fn edge(bank: &str, item_id: &str, subject: &str) -> TripleRecord {
+pub(crate) fn edge(bank: &str, item_id: &str, subject: &str) -> TripleRecord {
     TripleRecord {
         id: unique("triple-edge"),
         bank_id: bank.into(),

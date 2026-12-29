@@ -21,6 +21,7 @@
 //! Changes to Store trait surface should not require changes here.
 
 use crate::content_envelope::DualContent;
+use crate::content_read_errors::is_unreadable_content;
 use crate::dek::DekProvider;
 use clio_types::{AmError, ErrorCode, MemoryItem};
 
@@ -107,17 +108,24 @@ pub(crate) fn open_dual(
 ///
 /// `None` covers three states: no sealed body, no context in it, or an
 /// unreadable body (for example a crypto-shredded subject). Audit views must
-/// keep working after erasure, so decryption failures are not errors here; the
+/// keep working after erasure, so an unreadable body is not an error here; the
 /// erased subject's tombstone remains the erasure attestation.
+///
+/// # Errors
+/// The key store cannot be read.
 pub(crate) fn open_context(
     kms: &dyn DekProvider,
     row_id: &str,
     cipher_text: Option<&str>,
-) -> Option<String> {
-    let cipher_text = cipher_text.filter(|s| !s.is_empty())?;
-    open_dual(kms, row_id, cipher_text)
-        .ok()
-        .and_then(|dual| dual.context)
+) -> Result<Option<String>, AmError> {
+    let Some(cipher_text) = cipher_text.filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    match open_dual(kms, row_id, cipher_text) {
+        Ok(dual) => Ok(dual.context),
+        Err(error) if is_unreadable_content(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// SQL-facing category / episodic_type pair.
@@ -412,3 +420,7 @@ mod tests {
 #[cfg(test)]
 #[path = "item_persist_route_matrix_tests.rs"]
 mod item_persist_route_matrix_tests;
+
+#[cfg(test)]
+#[path = "item_persist_context_read_tests.rs"]
+mod item_persist_context_read_tests;

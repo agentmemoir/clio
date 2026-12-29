@@ -123,7 +123,7 @@ impl SqliteStore {
             evidence_ref: t.9,
             admission_score: t.10,
             created_at: t.11,
-            context: open_context(self.kms().as_ref(), &t.2, t.12.as_deref()),
+            context: open_context(self.kms().as_ref(), &t.2, t.12.as_deref())?,
         })
     }
 
@@ -142,7 +142,7 @@ impl SqliteStore {
             admission_score: f.10,
             epistemic_kind: clio_types::EpistemicKind::parse(&f.11)?,
             created_at: f.12,
-            context: open_context(self.kms().as_ref(), &f.2, f.13.as_deref()),
+            context: open_context(self.kms().as_ref(), &f.2, f.13.as_deref())?,
         })
     }
 

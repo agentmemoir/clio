@@ -15,7 +15,8 @@
 //!
 //! Test-only. Never compiled into production builds.
 
-use super::{ItemEnd, ItemLink, VersionRow, chain_ids, versions};
+use super::{ItemEnd, ItemLink, VersionRow, chain_ids, order_trail, versions};
+use crate::audit_model::ItemRevision;
 use crate::erase_test_support::local_kms;
 
 fn link(id: &str, corrects: Option<&str>, superseded_by: Option<&str>) -> ItemLink {
@@ -49,6 +50,37 @@ fn a_cycle_of_pointers_ends() {
         link("b", Some("a"), Some("a")),
     ];
     assert_eq!(chain_ids("a", &links).len(), 2);
+}
+
+fn revision(id: &str) -> ItemRevision {
+    ItemRevision {
+        item_id: id.into(),
+        corrects_item_id: None,
+        superseded_by_id: None,
+        valid_from: "2026-01-01T00:00:00Z".into(),
+        valid_until: None,
+        tx_from: "2026-01-01T00:00:00Z".into(),
+        tx_until: None,
+        discarded_at: None,
+        category: None,
+        epistemic_kind: "fact".into(),
+        confidence: None,
+        admission_score: None,
+        source_ref: None,
+        context: None,
+        created_at: "2026-01-01T00:00:00Z".into(),
+        updated_at: "2026-01-01T00:00:00Z".into(),
+    }
+}
+
+#[test]
+fn a_trail_keeps_an_id_that_has_no_row_after_the_revisions() {
+    // `gone` has no row left, yet `b` still names it.
+    let links = [link("b", Some("gone"), None), link("a", Some("b"), None)];
+    let chain = chain_ids("a", &links);
+    let (revisions, ids) = order_trail(vec![revision("a"), revision("b")], chain, &links);
+    assert_eq!(revisions[0].item_id, "b");
+    assert_eq!(ids, ["b", "a", "gone"]);
 }
 
 #[test]

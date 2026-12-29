@@ -38,7 +38,8 @@ use serde_json::{Value, json};
 pub struct AuditTrailView {
     /// Item id the caller queried.
     pub item_id: String,
-    /// Full lineage, ordered by transaction-time start.
+    /// Full lineage, oldest first: a version precedes the one that corrects or
+    /// replaces it.
     pub lineage_ids: Vec<String>,
     /// One revision row per lineage id (masked JSON).
     pub revisions: Vec<Value>,

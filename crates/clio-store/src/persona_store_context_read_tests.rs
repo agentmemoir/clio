@@ -48,16 +48,17 @@ const WHY: &str = "why recorded";
 const STABLE: &str = "communication_style";
 const PREFERENCE: &str = "brevity_affinity";
 
-/// While armed, every sealed context is unreadable. Values and propositions
-/// still open, as when one read of many fails.
+/// While armed, every sealed context is unreadable: the persona and belief
+/// columns and the carrier body of an item. Values and propositions still open,
+/// as when one read of many fails.
 #[derive(Debug, Default)]
-struct ContextLockedKms {
+pub(crate) struct ContextLockedKms {
     inner: LocalDevKms,
     locked: AtomicBool,
 }
 
 impl ContextLockedKms {
-    fn lock(&self, locked: bool) {
+    pub(crate) fn lock(&self, locked: bool) {
         self.locked.store(locked, Ordering::Relaxed);
     }
 }
@@ -99,7 +100,8 @@ impl DekProvider for ContextLockedKms {
         row_id: &str,
         envelope: &CiphertextEnvelope,
     ) -> Result<Vec<u8>, AmError> {
-        if self.locked.load(Ordering::Relaxed) && field.ends_with(".context") {
+        let context = field.ends_with(".context") || field == "item.content";
+        if self.locked.load(Ordering::Relaxed) && context {
             return Err(AmError::new(ErrorCode::Internal, "key store is locked"));
         }
         self.inner.decrypt(field, row_id, envelope)
@@ -158,7 +160,7 @@ fn seed(store: &(impl PersonaStore + BeliefStore)) -> (String, String) {
 }
 
 /// Every step must report the key store it could not read.
-fn assert_all_fail(steps: &[(&str, Result<(), AmError>)]) {
+pub(crate) fn assert_all_fail(steps: &[(&str, Result<(), AmError>)]) {
     let passed: Vec<&str> = steps
         .iter()
         .filter(|(_, r)| !matches!(r, Err(e) if e.code == ErrorCode::Internal))
@@ -252,13 +254,13 @@ fn check_writes<S>(
     assert_all_fail(&steps);
 }
 
-fn sqlite() -> (Arc<ContextLockedKms>, SqliteStore) {
+pub(crate) fn sqlite() -> (Arc<ContextLockedKms>, SqliteStore) {
     let kms = Arc::new(ContextLockedKms::default());
     let store = SqliteStore::open_in_memory(Arc::clone(&kms) as _).unwrap();
     (kms, store)
 }
 
-fn pg() -> (ScopedSchema, Arc<ContextLockedKms>, PostgresStore) {
+pub(crate) fn pg() -> (ScopedSchema, Arc<ContextLockedKms>, PostgresStore) {
     let schema = ScopedSchema::new(&postgres_url_from_env());
     let kms = Arc::new(ContextLockedKms::default());
     let store = PostgresStore::open(schema.url(), Arc::clone(&kms) as _).unwrap();

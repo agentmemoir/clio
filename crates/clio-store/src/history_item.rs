@@ -9,7 +9,7 @@
 //! ## Owns
 //! - The version shape both backends answer, and how a version ended
 //! - The walk over `corrects_item_id` and `superseded_by_id` in both directions
-//! - The order of a chain
+//! - The order of a chain, also for the audit trail
 //! - The text a version reports
 //!
 //! ## Does not own
@@ -25,6 +25,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::audit_model::ItemRevision;
 use crate::dek::DekProvider;
 use crate::item_persist::open_dual;
 use clio_types::AmError;
@@ -34,6 +35,9 @@ use serde::Serialize;
 mod postgres_history_item;
 #[path = "sqlite_history_item.rs"]
 mod sqlite_history_item;
+
+pub(crate) use postgres_history_item::links as postgres_links;
+pub(crate) use sqlite_history_item::links as sqlite_links;
 
 /// How one version of an item ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -110,24 +114,23 @@ pub(crate) fn chain_ids(anchor: &str, links: &[ItemLink]) -> BTreeSet<String> {
     found
 }
 
+/// The id, record time, and closing time of one chain member.
+type Stamp<T> = fn(&T) -> (&str, &str, Option<&str>);
+
 /// The members of one chain, oldest first: a version precedes the one that
 /// corrects or replaces it. Stamps are whole seconds and the caller may set
 /// them, so they order only versions that no pointer orders.
-fn chain_order(mut rows: Vec<VersionRow>, links: &[ItemLink]) -> Vec<VersionRow> {
+fn chain_order<T>(mut rows: Vec<T>, links: &[ItemLink], stamp: Stamp<T>) -> Vec<T> {
     // An open row sorts after a closed one recorded in the same instant.
     rows.sort_by(|a, b| {
-        (&a.tx_from, a.tx_until.is_none(), &a.tx_until, &a.id).cmp(&(
-            &b.tx_from,
-            b.tx_until.is_none(),
-            &b.tx_until,
-            &b.id,
-        ))
+        let ((a_id, a_from, a_until), (b_id, b_from, b_until)) = (stamp(a), stamp(b));
+        (a_from, a_until.is_none(), a_until, a_id).cmp(&(b_from, b_until.is_none(), b_until, b_id))
     });
     // (older, newer), as positions in the stamp order.
     let at: BTreeMap<&str, usize> = rows
         .iter()
         .enumerate()
-        .map(|(position, row)| (row.id.as_str(), position))
+        .map(|(position, row)| (stamp(row).0, position))
         .collect();
     let edges: BTreeSet<(usize, usize)> = links
         .iter()
@@ -159,11 +162,28 @@ fn chain_order(mut rows: Vec<VersionRow>, links: &[ItemLink]) -> Vec<VersionRow>
             waiting[new] = waiting[new].saturating_sub(1);
         }
     }
-    let mut slots: Vec<Option<VersionRow>> = rows.into_iter().map(Some).collect();
+    let mut slots: Vec<Option<T>> = rows.into_iter().map(Some).collect();
     order
         .into_iter()
         .filter_map(|position| slots[position].take())
         .collect()
+}
+
+/// The revisions of a trail in chain order, and every id of the chain in that
+/// order. An id that a pointer names and no row has comes last, so its events
+/// are still read.
+pub(crate) fn order_trail(
+    revisions: Vec<ItemRevision>,
+    chain: BTreeSet<String>,
+    links: &[ItemLink],
+) -> (Vec<ItemRevision>, Vec<String>) {
+    let revisions = chain_order(revisions, links, |r| {
+        (&r.item_id, &r.tx_from, r.tx_until.as_deref())
+    });
+    let mut ids: Vec<String> = revisions.iter().map(|r| r.item_id.clone()).collect();
+    let absent: Vec<String> = chain.into_iter().filter(|id| !ids.contains(id)).collect();
+    ids.extend(absent);
+    (revisions, ids)
 }
 
 /// Open the members of one chain, in chain order.
@@ -175,8 +195,10 @@ pub(crate) fn versions(
     rows: Vec<VersionRow>,
     links: &[ItemLink],
 ) -> Result<Vec<ItemVersion>, AmError> {
-    chain_order(rows, links)
-        .into_iter()
+    let rows = chain_order(rows, links, |row| {
+        (&row.id, &row.tx_from, row.tx_until.as_deref())
+    });
+    rows.into_iter()
         .map(|row| {
             let corrected = links
                 .iter()

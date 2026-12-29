@@ -48,7 +48,7 @@ impl SqliteStore {
 }
 
 /// Every row of the bank that points at another one.
-fn links(conn: &Connection, bank_id: &str) -> Result<Vec<ItemLink>, AmError> {
+pub(crate) fn links(conn: &Connection, bank_id: &str) -> Result<Vec<ItemLink>, AmError> {
     let mut stmt = conn
         .prepare(
             "SELECT id, corrects_item_id, superseded_by_id FROM items

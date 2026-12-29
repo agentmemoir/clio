@@ -397,7 +397,7 @@ fn postgres_history_erased_subject_fails_closed_and_hides_context() {
     // Context extraction tolerates the unreadable body: no error, no value.
     assert_eq!(
         crate::item_persist::open_context(kms.as_ref(), "row", Some(&raw)),
-        None
+        Ok(None)
     );
     // The record's own sealed columns still fail closed, exactly as before.
     assert_eq!(

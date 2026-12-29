@@ -308,10 +308,11 @@ impl PersistedSlot {
     }
 }
 
-/// Open an existing store; `None` when it is absent.
+/// Open an existing store; `None` when it is absent. A store that cannot be
+/// looked up, as in a directory that may not be searched, is an error.
 fn open_existing(path: &Path) -> Result<Option<Connection>, AmError> {
     crate::sqlite_path::refuse_uri(path)?;
-    if !path.exists() {
+    if !path.try_exists().am("look up the key store")? {
         return Ok(None);
     }
     Ok(Some(open_ready(path)?))
@@ -418,3 +419,7 @@ mod local_kms_db_bank_tag_tests;
 #[cfg(test)]
 #[path = "local_kms_db_format_tests.rs"]
 mod local_kms_db_format_tests;
+
+#[cfg(test)]
+#[path = "local_kms_db_lookup_tests.rs"]
+mod local_kms_db_lookup_tests;

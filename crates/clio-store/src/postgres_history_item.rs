@@ -24,7 +24,7 @@ use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::postgres_subject_slot::subject_is_shredded_postgres_tx;
 use clio_types::AmError;
-use postgres::Transaction;
+use postgres::{GenericClient, Transaction};
 
 impl PostgresStore {
     pub(crate) fn item_versions_impl(
@@ -50,8 +50,11 @@ impl PostgresStore {
 }
 
 /// Every row of the bank that points at another one.
-fn links(tx: &mut Transaction<'_>, bank_id: &str) -> Result<Vec<ItemLink>, AmError> {
-    let rows = tx
+pub(crate) fn links(
+    client: &mut impl GenericClient,
+    bank_id: &str,
+) -> Result<Vec<ItemLink>, AmError> {
+    let rows = client
         .query(
             "SELECT id, corrects_item_id, superseded_by_id FROM items
              WHERE bank_id = $1
