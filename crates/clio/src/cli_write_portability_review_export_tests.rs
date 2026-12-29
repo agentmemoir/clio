@@ -23,6 +23,8 @@
 use crate::cli_output::OutputMode;
 use crate::cli_read::CliIo;
 use crate::cli_read_test_support::tokens;
+use clio_mcp::runtime::{McpOpenOptions, McpState};
+use clio_store::LocalEventIntent;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -113,6 +115,51 @@ fn review_export_opens_the_store_and_names_the_destination() {
         "{payload}"
     );
     assert!(dest.exists(), "the review file is written");
+}
+
+/// Store `count` local events in the file store at `db`.
+fn seed_events(db: &Path, count: usize) {
+    let state = McpState::open_one_shot(&McpOpenOptions {
+        backend: "sqlite".into(),
+        database_url: db.display().to_string(),
+        ..McpOpenOptions::default()
+    })
+    .expect("open the store");
+    for n in 0..count {
+        state
+            .events
+            .record_intent(&LocalEventIntent {
+                action_id: &format!("action-{n}"),
+                actor: "harness",
+                scope: "bank:default",
+                kind: "test",
+                event_time: "2026-01-01T00:00:00Z",
+            })
+            .expect("record an event");
+    }
+}
+
+/// `review-export --limit` follows the shared page rule.
+#[test]
+fn review_export_follows_the_page_rule() {
+    let scratch = Scratch::new("limit");
+    let store = scratch.path().join("store.db");
+    seed_events(&store, 201);
+    let dest = scratch.path().join("review.txt");
+    let (out_arg, db_arg) = (dest.display().to_string(), store.display().to_string());
+    let base = [
+        "--out", &out_arg, "--actor", "harness", "--db", &db_arg, "--limit",
+    ];
+
+    let (code, out, err) = run(&[&base[..], &["0"]].concat());
+    assert_eq!(code, ExitCode::from(2), "{out}{err}");
+    assert!(!dest.exists(), "a refused limit writes nothing");
+
+    let (code, out, err) = run(&[&base[..], &["500", "-o", "text"]].concat());
+    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
+    let written = std::fs::read_to_string(&dest).expect("read the review file");
+    assert_eq!(written.lines().count(), 200, "the file holds one page");
+    assert!(out.contains("(limit 200, lowered from 500)"), "{out}");
 }
 
 /// `--out` is required, and the failure is a usage failure with exit 2.

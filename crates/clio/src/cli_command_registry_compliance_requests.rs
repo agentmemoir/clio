@@ -88,7 +88,7 @@ const REQUEST_REASON: Flag = Flag {
 const REQUEST_LIMIT: Flag = Flag::uint(
     "limit",
     "N",
-    "Bounds the review page; the tool default applies when omitted.",
+    "Bounds the review page; the tool default applies when omitted, a limit above 200 is lowered to 200, and `0` is refused.",
 );
 const REQUEST_CURSOR: Flag = Flag::text(
     "cursor",

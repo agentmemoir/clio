@@ -311,3 +311,29 @@ fn compliance_request_start_records_verification_and_deadline() {
         "{reported}"
     );
 }
+
+/// `request-events --limit` follows the shared page rule.
+#[test]
+fn request_events_follows_the_page_rule() {
+    let s = state();
+    let start = tokens(&["--request-id", "r1", "--kind", "copy", "--actor", "harness"]);
+    let (parsed, _) = super::parse_request("request-start", start, false).expect("parse");
+    let (tool, args) = super::build_request_call("request-start", &parsed).expect("build");
+    crate::cli_read::call_tool(&s, tool, &args).expect("start");
+
+    let read = ["--request-id", "r1", "--actor", "harness", "--limit"];
+    let (code, out, err) = run_injected("request-events", &[&read[..], &["0"]].concat(), &s);
+    assert_eq!(code, ExitCode::from(EXIT_USAGE), "{out}{err}");
+
+    let over = [&read[..], &["500"]].concat();
+    let (parsed, _) = super::parse_request("request-events", tokens(&over), false).expect("parse");
+    let (_, args) = super::build_request_call("request-events", &parsed).expect("build");
+    assert_eq!(args["limit"], 200, "{args}");
+    let json_view = [&over[..], &["-o", "json"]].concat();
+    let (code, out, err) = run_injected("request-events", &json_view, &s);
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert_eq!(json_of(&out)["requested_limit"], 500, "{out}");
+    let text_view = [&over[..], &["-o", "text"]].concat();
+    let (_, out, err) = run_injected("request-events", &text_view, &s);
+    assert!(out.contains("(limit 200, lowered from 500)"), "{out}{err}");
+}

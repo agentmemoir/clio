@@ -195,7 +195,7 @@ pub(crate) const BACKUP_LIST: CommandSpec = CommandSpec {
         Flag::uint(
             "limit",
             "N",
-            "Caps the rows returned; `backup_list_cli::limit` refuses a value that is not a count.",
+            "Caps the rows returned, and every snapshot is listed when omitted; a limit above 200 is lowered to 200, and `backup_list_cli::limit` refuses `0` or a value that is not a count.",
         ),
         GLOBAL_OUTPUT,
     ],
