@@ -302,6 +302,24 @@ fn batch_json_output_passes_the_payload_through() {
 }
 
 #[test]
+fn batch_text_view_prints_the_warnings_of_each_operation() {
+    let s = state();
+    let mut op = store_op("itm-w1", "prefers terse answers");
+    op["params"]["item"]["mood"] = json!("calm");
+    let document = json!({"operations": [store_op("itm-w0", "prefers aisle seats"), op]});
+    let path = ops_file("warnings", &document.to_string());
+    let arg = format!("--file={}", path.display());
+    let warning = "operation 1: `item.mood` was ignored: it is not a member of `item`";
+    for extra in [&["--dry-run"][..], &[]] {
+        let args = [&[arg.as_str()][..], extra].concat();
+        let (code, out, err) = run_write_state("batch", &args, &s, true);
+        assert_eq!(code, ExitCode::SUCCESS, "{err}");
+        assert!(out.lines().any(|line| line == warning), "{out}");
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
 fn batch_help_exits_zero_before_opening_a_store() {
     let (code, out, err) = run_write_resolved("batch", &["--help"]);
     assert_eq!(code, ExitCode::SUCCESS, "{err}");

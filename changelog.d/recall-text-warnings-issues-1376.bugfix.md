@@ -1,0 +1,1 @@
+The text output of `clio recall` and `clio shared retrieve` now prints every retrieval warning, on a page with results and on an empty one, so a degraded answer says so in a terminal. The text output of `clio batch` now prints the warnings of each operation.
