@@ -301,6 +301,8 @@ fn t04c_successful_retrieve_emits_reinforce_telemetry() {
 
 impl clio_store::TripleAssertion for FaultyStore {}
 
+impl clio_store::ItemTaskStore for FaultyStore {}
+
 impl clio_store::MemTreeErasureStore for FaultyStore {
     fn memtree_erasures(
         &self,

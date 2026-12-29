@@ -154,6 +154,10 @@ pub(crate) fn collect_items(
         }
         offset += PAGE;
     }
+    let ids: Vec<String> = emitted.iter().cloned().collect();
+    entities
+        .item_tasks
+        .extend(args.store.item_task_ids(bank, &ids)?);
     Ok((emitted, purged))
 }
 

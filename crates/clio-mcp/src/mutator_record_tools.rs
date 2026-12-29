@@ -23,6 +23,7 @@
 //!
 //! Keep this module focused on MCP persona/history record dispatch.
 
+use crate::leaf_attach::attach_record_leaf;
 use crate::runtime::{McpState, StderrSinks, StoreSignals};
 use crate::write_tools::{admission_policy, opt_bool, opt_context, opt_num, opt_str, req_str};
 use clio_types::{AmError, ErrorCode, MemoryItem};
@@ -234,11 +235,14 @@ pub(crate) fn task_upsert(state: &McpState, args: &Value) -> Result<Value, AmErr
         dry_run: opt_bool(args, "dry_run", false)?,
     };
     match clio_history::task_upsert(&t_args)? {
-        clio_history::TaskUpsertOutcome::Stored { record, decision } => Ok(json!({
-            "outcome": "stored",
-            "record": serde_json::to_value(&record).expect("serialize tool payload"),
-            "decision": serde_json::to_value(&decision).expect("serialize tool payload")
-        })),
+        clio_history::TaskUpsertOutcome::Stored { record, decision } => {
+            attach_record_leaf(state, &record.bank_id, &record.item_id);
+            Ok(json!({
+                "outcome": "stored",
+                "record": serde_json::to_value(&record).expect("serialize tool payload"),
+                "decision": serde_json::to_value(&decision).expect("serialize tool payload")
+            }))
+        }
         clio_history::TaskUpsertOutcome::Rejected { decision } => Ok(json!({
             "outcome": "rejected",
             "decision": serde_json::to_value(&decision).expect("serialize tool payload")
@@ -285,11 +289,14 @@ pub(crate) fn failure_record(state: &McpState, args: &Value) -> Result<Value, Am
         dry_run: opt_bool(args, "dry_run", false)?,
     };
     match clio_history::failure_record(&f_args)? {
-        clio_history::FailureRecordOutcome::Stored { record, decision } => Ok(json!({
-            "outcome": "stored",
-            "record": serde_json::to_value(&record).expect("serialize tool payload"),
-            "decision": serde_json::to_value(&decision).expect("serialize tool payload")
-        })),
+        clio_history::FailureRecordOutcome::Stored { record, decision } => {
+            attach_record_leaf(state, &record.bank_id, &record.item_id);
+            Ok(json!({
+                "outcome": "stored",
+                "record": serde_json::to_value(&record).expect("serialize tool payload"),
+                "decision": serde_json::to_value(&decision).expect("serialize tool payload")
+            }))
+        }
         clio_history::FailureRecordOutcome::Rejected { decision } => Ok(json!({
             "outcome": "rejected",
             "decision": serde_json::to_value(&decision).expect("serialize tool payload")

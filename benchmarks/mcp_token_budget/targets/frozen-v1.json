@@ -238,16 +238,16 @@
         }
       },
       "final_target": {
-        "tokens": 32413,
-        "bytes": 150855
+        "tokens": 32468,
+        "bytes": 151112
       },
       "measured_candidate": {
         "path": "crates/clio-mcp/tests/fixtures/schema_pack.json",
-        "sha256": "547c4f382c13c0ec7cdf1da2ea229f2a042b8d4da880d5ecb046c6193832c87e",
-        "bytes": 150855,
-        "tokens": 32413
+        "sha256": "fe9e5a3b8550d52431b0d74f039c2d9312573d391da9405c04d9273e00cc6cde",
+        "bytes": 151112,
+        "tokens": 32468
       },
-      "reason": "The two tools that confirm an erasure take an optional allow_unknown_subject argument and publish bank_values_kept. Later on the same date the all preset gained the list tools for subject requests, erasures, data subjects and their banks, tasks and failures, and this record was updated to the new measurement. Later again on the same date temporal_history gained the item:ID target, and this record was updated to the new measurement. The all preset keeps its record of the initial row, factor, and target. The final ceilings are the live measurement of clio mcp schema-export --tools all at this change: 32413 tokens and 150855 bytes, sha256 547c4f382c13c0ec7cdf1da2ea229f2a042b8d4da880d5ecb046c6193832c87e. No later run recomputes or replaces the final ceilings, and the preset is still checked. The open sync dead letter list tool, added on the same date, raises the all preset to the measured candidate. Later again on the same date a retrieve hit gained its matched words, and this record was updated to the new measurement. On 2026-12-30 task_upsert gained the source memory id argument, and this record was updated to the new measurement."
+      "reason": "The two tools that confirm an erasure take an optional allow_unknown_subject argument and publish bank_values_kept. Later on the same date the all preset gained the list tools for subject requests, erasures, data subjects and their banks, tasks and failures, and this record was updated to the new measurement. Later again on the same date temporal_history gained the item:ID target, and this record was updated to the new measurement. The all preset keeps its record of the initial row, factor, and target. The final ceilings are the live measurement of clio mcp schema-export --tools all at this change: 32468 tokens and 151112 bytes, sha256 fe9e5a3b8550d52431b0d74f039c2d9312573d391da9405c04d9273e00cc6cde. No later run recomputes or replaces the final ceilings, and the preset is still checked. The open sync dead letter list tool, added on the same date, raises the all preset to the measured candidate. Later again on the same date a retrieve hit gained its matched words, and this record was updated to the new measurement. On 2026-12-30 task_upsert gained the source memory id argument, and this record was updated to the new measurement. Later on the same date store and canonical_put gained the optional task id, and this record was updated to the new measurement."
     }
   ],
   "targets": [
@@ -324,8 +324,8 @@
       "baseline_row": "client/synthetic-eager-client/turn/1/tokens",
       "baseline_value": 21691,
       "factor": 70,
-      "target": 32413,
-      "headroom": -10722,
+      "target": 32468,
+      "headroom": -10777,
       "label": "Decision"
     },
     {
@@ -335,8 +335,8 @@
       "baseline_row": "client/synthetic-eager-client/turn/1/bytes",
       "baseline_value": 105632,
       "factor": 80,
-      "target": 150855,
-      "headroom": -45223,
+      "target": 151112,
+      "headroom": -45480,
       "label": "Decision"
     }
   ]

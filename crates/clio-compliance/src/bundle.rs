@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 use clio_store::{AssocEdgeRecord, ComplianceTombstoneView};
 use clio_types::{
@@ -160,6 +161,10 @@ pub struct ExportEntities {
     /// Compliance tombstone metadata for erased subjects (content-free).
     #[serde(default)]
     pub tombstones: Vec<ComplianceTombstoneView>,
+    /// The task id of each exported item that has one, by item id. A bundle
+    /// without one carries no key, so its checksum is as before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub item_tasks: BTreeMap<String, String>,
 }
 
 impl ExportEntities {

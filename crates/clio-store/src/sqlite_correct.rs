@@ -165,11 +165,12 @@ impl SqliteStore {
                         id, bank_id, kind, category, episodic_type, epistemic_kind, source_type,
                         confidence, admission_score, source_ref, content_ciphertext, subject_id,
                         valid_from, valid_until, tx_from, tx_until, corrects_item_id,
-                        created_at, updated_at
+                        created_at, updated_at, task_id
                      ) VALUES (
                         ?1, ?2, ?3, ?4, ?5, ?6, ?7,
                         ?8, ?9, ?10, ?11, ?12,
-                        ?13, ?14, ?15, ?16, ?17, ?18, ?19
+                        ?13, ?14, ?15, ?16, ?17, ?18, ?19,
+                        (SELECT task_id FROM items WHERE id = ?17 AND bank_id = ?2)
                      )",
                     params![
                         spec.new_item.id,

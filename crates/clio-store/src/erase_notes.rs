@@ -112,19 +112,20 @@ pub(crate) const LOST_BELIEF_ROWS: &str = "SELECT id, bank_id, detail_json FROM 
 const REQUEST_OPERATIONS: &str = "subject_request_";
 
 /// Blanks the source reference, the discard reason and the hygiene flag note of the
-/// erased items of a bank (`$1`). An erased item can keep its ciphertext, which no
-/// key opens.
+/// erased items of a bank (`$1`), and clears their task id. An erased item can keep
+/// its ciphertext, which no key opens.
 pub(crate) fn blank_erased_item_notes() -> String {
     let erased = erased_items(&format!(
         "IN (SELECT id FROM items WHERE bank_id = $1
            AND (source_ref <> '{ERASED_NOTE}' OR discard_reason <> '{ERASED_NOTE}'
-             OR hygiene_flag <> '{ERASED_NOTE}'))"
+             OR hygiene_flag <> '{ERASED_NOTE}' OR task_id IS NOT NULL))"
     ));
     format!(
         "UPDATE items SET
            source_ref = CASE WHEN source_ref IS NOT NULL THEN '{ERASED_NOTE}' END,
            discard_reason = CASE WHEN discard_reason IS NOT NULL THEN '{ERASED_NOTE}' END,
-           hygiene_flag = CASE WHEN hygiene_flag IS NOT NULL THEN '{ERASED_NOTE}' END
+           hygiene_flag = CASE WHEN hygiene_flag IS NOT NULL THEN '{ERASED_NOTE}' END,
+           task_id = NULL
          WHERE bank_id = $1 AND id IN ({erased})"
     )
 }

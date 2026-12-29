@@ -29,6 +29,8 @@
 
 #[path = "import_apply.rs"]
 mod import_apply;
+#[path = "import_item_tasks.rs"]
+mod import_item_tasks;
 #[path = "import_rows.rs"]
 mod import_rows;
 
@@ -173,6 +175,9 @@ pub fn import(args: &ImportArgs<'_>) -> Result<ImportReport, AmError> {
              {invalid} skipped as invalid"
         ));
     }
+    let staged = std::mem::take(&mut planner.staged);
+    let bank = args.ctx.bank.as_str();
+    planner.staged = import_item_tasks::with_item_tasks(bank, &parsed.envelope.entities, staged);
     let staged_len = planner.staged.len();
     let applied = if args.dry_run {
         false

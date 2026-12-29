@@ -21,9 +21,10 @@
 //!
 //! Keep this module focused on the store-path scoring and write core.
 
+use crate::leaf_attach::attach_leaf;
 use crate::runtime::{McpState, StderrSinks, StoreSignals};
 use crate::write_tools::{
-    admission_policy, attach_leaf, build_candidate, build_item, opt_bool, opt_str, tool_result,
+    admission_policy, build_candidate, build_item, opt_bool, opt_str, strict_opt_str, tool_result,
 };
 use clio_admission::is_exact_duplicate_reason;
 use clio_admission::policy::AdmissionPolicy;
@@ -134,6 +135,7 @@ pub(crate) fn store_path(
         timestamp: &ts,
     };
     let dry_run = opt_bool(args, "dry_run", false)? || !allow_write;
+    let task_id = strict_opt_str(args, "task_id")?;
     let mut stored_id: Option<String> = None;
     let signals = StoreSignals::new(Arc::clone(&state.store), Arc::clone(&state.index));
     let decision = gated_store_verified(
@@ -144,9 +146,15 @@ pub(crate) fn store_path(
             if dry_run {
                 return Ok(());
             }
-            state
-                .store
-                .create_memory_item(written, ctx.actor.as_str())?;
+            let actor = ctx.actor.as_str();
+            match task_id {
+                Some(task_id) => {
+                    state
+                        .store
+                        .create_memory_item_in_task(written, actor, task_id)?;
+                }
+                None => state.store.create_memory_item(written, actor)?,
+            }
             let signal = attach_leaf(state, written)?;
             stored_id = Some(written.id.clone());
             state.dispatch_maintenance(vec![signal]);

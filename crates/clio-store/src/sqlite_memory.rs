@@ -256,6 +256,16 @@ impl SqliteStore {
         item: &MemoryItem,
         actor: &str,
     ) -> Result<(), AmError> {
+        self.create_memory_item_in(item, actor, None)
+    }
+
+    /// The create of [`Self::create_memory_item_impl`], under `task_id` when one is named.
+    pub(crate) fn create_memory_item_in(
+        &self,
+        item: &MemoryItem,
+        actor: &str,
+        task_id: Option<&str>,
+    ) -> Result<(), AmError> {
         item.validate()?;
         require_actor(actor)?;
         self.with_conn(|conn| {
@@ -263,6 +273,10 @@ impl SqliteStore {
             let key = self.subject_key(&tx, &item.bank_id, &item.subject_id)?;
             let cipher = seal_dual(self.kms().as_ref(), &item.id, &key.slot, item)?;
             create_memory_item_tx(&tx, item, &cipher, &key.dek_ref, actor)?;
+            if let Some(task_id) = task_id {
+                let target = (item.bank_id.as_str(), item.id.as_str());
+                crate::memtree_erasures::item_task::set_sqlite(&tx, target, task_id)?;
+            }
             tx.commit().am("item create commit")?;
             Ok(())
         })

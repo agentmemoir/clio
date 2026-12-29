@@ -6,7 +6,7 @@ apply a list of operations in one transaction
 ## Usage
 
 ```
-clio batch --file ops.json [--dry-run] [--bank BANK] [--actor ACTOR] [--output json|text]
+clio batch --file ops.json [--dry-run] [--bank BANK] [--actor ACTOR] [--task-id ID] [--output json|text]
 clio batch --file - (reads operations JSON from stdin)
 ```
 
@@ -18,6 +18,7 @@ clio batch --file - (reads operations JSON from stdin)
 | `--dry-run` |  |  | Reports the batch plan without writing; `cli_write_batch::batch_call` sets the `batch` tool's `dry_run` argument. |
 | `--bank BANK` | text |  | Scopes the batch to one bank; `cli_read_args::base_args` passes it to the `batch` tool, not to individual operations. |
 | `--actor ACTOR` | text |  | Names the acting identity; `cli_read_args::base_args` passes it to the `batch` tool. |
+| `--task-id ID` | text |  | Records the written memory under this task; the write tool takes it as `task_id`. |
 | `--output json\|text` | enum: json, text |  | Selects the output mode that `cli_output::resolve_output` returns; the terminal decides it when absent. |
 
 ## Global options
