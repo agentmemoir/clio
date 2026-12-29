@@ -261,7 +261,9 @@ fn a_forced_wave_rebuilds_the_summaries_an_open_after_an_upgrade_cleared() {
 
     engine
         .store
-        .test_execute("DELETE FROM schema_settings WHERE key = 'earlier_memtree_summaries_cleared'")
+        .test_execute(
+            "DELETE FROM schema_settings WHERE key = 'earlier_memtree_summaries_cleared_2'",
+        )
         .expect("the shape an earlier release left");
     drop(open());
     let cleared = engine.stored().0;

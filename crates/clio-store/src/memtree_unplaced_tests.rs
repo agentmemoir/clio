@@ -7,7 +7,8 @@
 //! SQLite and Postgres.
 //!
 //! ## Owns
-//! - A discarded item, an older revision built from one, and the current one
+//! - A discarded item, both revisions of an item built from one, and a correction
+//!   of one
 //! - A discard raising the count a commit of leaves is checked against, also
 //!   while a commit or the discard is in progress
 //!
@@ -37,7 +38,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// Close `prior` with a new revision that has its content, and give its id.
-fn revise(store: &dyn Store, bank: &str, prior: &str) -> String {
+pub(crate) fn revise(store: &dyn Store, bank: &str, prior: &str) -> String {
     let mut new_item = store.get_memory_item(bank, prior).unwrap().unwrap();
     new_item.id = unique("item-revision");
     let id = new_item.id.clone();
@@ -53,7 +54,7 @@ fn revise(store: &dyn Store, bank: &str, prior: &str) -> String {
     id
 }
 
-fn discard(store: &dyn Store, bank: &str, id: &str) {
+pub(crate) fn discard(store: &dyn Store, bank: &str, id: &str) {
     store
         .discard_item(bank, id, "wrong", LATER, "agent")
         .unwrap();
@@ -97,6 +98,7 @@ fn check_eligibility(store: &impl Store) {
     let (source, older, kept, gone) = (seed(), seed(), seed(), seed());
     link_hub(store, &bank, &older, &source);
     let current = revise(store, &bank, &older);
+    let fixed = revise(store, &bank, &gone);
     let found = || {
         let mut found = store.memtree_unplaced(&bank, "", 100).unwrap();
         found.sort();
@@ -106,7 +108,7 @@ fn check_eligibility(store: &impl Store) {
         ids.sort();
         ids
     };
-    let all = [&source, &older, &kept, &gone, &current].map(Clone::clone);
+    let all = [&source, &older, &kept, &gone, &current, &fixed].map(Clone::clone);
     assert_eq!(found(), sorted(all.to_vec()));
 
     // A source of the older revision is discarded after the search named it.
@@ -124,11 +126,11 @@ fn check_eligibility(store: &impl Store) {
     );
     assert_eq!(store.memtree_rows(&bank).unwrap().1.len(), 0);
 
-    let left = [&kept, &current].map(Clone::clone);
+    let left = [&kept, &fixed].map(Clone::clone);
     assert_eq!(
         found(),
         sorted(left.to_vec()),
-        "the older revision quotes it"
+        "both revisions quote the source, and a correction replaces its text"
     );
     assert!(store_leaf(store, &bank, &kept, count(store, &bank)));
 }

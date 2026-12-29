@@ -9,8 +9,8 @@
 //! ## Owns
 //! - The candidate-by-candidate store read loop for every retrieval arm
 //! - The unreadable-content skip policy and the archive/probe handling
-//! - The domain, `as_of`/`time_axis`, archive, and provenance-floor filters
-//!   applied at fetch time
+//! - The domain, `as_of`/`time_axis`, archive, discard, and provenance-floor
+//!   filters applied at fetch time
 //!
 //! ## Does not own
 //! - Which ids become candidates (the arms: `hybrid_legs`, `hybrid`)
@@ -39,9 +39,9 @@ use std::collections::BTreeMap;
 /// Fetch the candidate items for one query, preserving the arms' order.
 ///
 /// Each id is resolved by bank; a missing item, an item outside the requested
-/// domains, an item not visible at `as_of` on `time_axis`, an archived item,
-/// and an item below the request's provenance floor are all dropped from the
-/// map. Without `as_of`, a closed row is not visible either: only the current
+/// domains, an item not visible at `as_of` on `time_axis`, an archived item, a
+/// discarded item, and an item below the request's provenance floor are all
+/// dropped from the map. Without `as_of`, a closed row is not visible either: only the current
 /// transaction belief (`tx_until IS NULL`) may re-enter the page, the same rule
 /// the search legs and the store's KNN apply. The arms then keep only the stage
 /// hits whose ids survived, so all filtering happens in one place: one prune
@@ -87,6 +87,9 @@ pub(crate) fn fetch_items(
                 && !archived
                 && item_in_domains(&item, domains)
                 && provenance_floor_keeps(&item, req.provenance_floor)
+                // `get_memory_item` also reads a discarded row. The identity
+                // lookup gives none for it.
+                && store.get_item_identity(bank, id)?.is_some()
             {
                 items.insert(id.clone(), item);
             }

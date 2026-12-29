@@ -45,7 +45,7 @@ pub const RELEASED_SCHEMA: &str = "DROP TABLE subject_bank_keys;
          last_error, updated_at FROM released_letters;
      DROP TABLE released_letters;
      DELETE FROM schema_settings
-       WHERE key IN ('dead_letters_keyed_by_bank', 'earlier_memtree_summaries_cleared',
+       WHERE key IN ('dead_letters_keyed_by_bank', 'earlier_memtree_summaries_cleared_2',
          'purged_items_cleared', 'postgres_bootstrap_version');";
 
 /// The statement that takes back the key rows `on_shared_slot` made, after the

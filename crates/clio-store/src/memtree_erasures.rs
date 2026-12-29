@@ -3,8 +3,8 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for keeping what an erasure cleared out of the stored
-//! MemTree, whose rows hold text built from the items of a bank.
+//! This module is responsible for keeping what an erasure or a discard removed out
+//! of the stored MemTree, whose rows hold text built from the items of a bank.
 //!
 //! A process keeps its own tree in memory, and a row does not tell which items its
 //! summary was built from. So every erasure raises a count of its bank, as every
@@ -15,7 +15,7 @@
 //! ## Owns
 //! - The count of erasures of a bank, and the read of the erased items of a tree
 //! - The node write that compares the count, for SQLite and Postgres
-//! - The clearing of the stored MemTree of a bank by an erasure
+//! - The clearing of the stored MemTree of a bank by an erasure or a discard
 //! - The pass the first open runs once over the nodes an earlier release stored
 //!
 //! ## Does not own
@@ -39,6 +39,13 @@ use clio_types::AmError;
 use rusqlite::{OptionalExtension, params};
 use std::collections::BTreeSet;
 
+#[path = "memtree_discarded.rs"]
+pub(crate) mod memtree_discarded;
+use memtree_discarded::{
+    built_from_discarded_postgres, built_from_discarded_sqlite, removed_items, removed_postgres,
+    removed_sqlite,
+};
+
 /// What a tree in memory has to know of the erasures of its bank.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemTreeErasures {
@@ -46,15 +53,16 @@ pub struct MemTreeErasures {
     /// changes. A tree passes it to
     /// [`MemTreeErasureStore::commit_memtree_rows`].
     pub count: i64,
-    /// The items asked for whose content an erasure cleared.
+    /// The items asked for that a tree must not hold: an erasure cleared their
+    /// content, they are discarded, or they hold text of a discarded item.
     pub erased_items: Vec<String>,
 }
 
 /// The erasures and the stored tree of a bank, for a tree that holds text of its
 /// items in memory.
 pub trait MemTreeErasureStore {
-    /// The count of `bank_id`, and which of `item_ids` are erased. An item
-    /// without a row is not. The count is never newer than the items.
+    /// The count of `bank_id`, and which of `item_ids` a tree must not hold.
+    /// An item without a row is not named. The count is never newer than the items.
     ///
     /// # Errors
     /// Storage failures.
@@ -73,7 +81,8 @@ pub trait MemTreeErasureStore {
 
     /// Up to `limit` items of `bank_id` with an id after `after` that no stored
     /// node names, in id order. An erased item and a discarded one are not among
-    /// them, nor a closed one that was built from a discarded item.
+    /// them, nor one that holds text of a discarded item, nor a closed one built from
+    /// a discarded item.
     ///
     /// # Errors
     /// Storage failures.
@@ -117,8 +126,9 @@ const NODE_BANKS: &str = "SELECT DISTINCT bank_id FROM memtree_nodes";
 
 /// The setting that says whether the nodes of earlier releases are cleared:
 /// `pending` or `done`. A backup of an earlier release has no such row, so the
-/// first open after its restore clears the restored ones.
-const EARLIER_CLEARED: &str = "earlier_memtree_summaries_cleared";
+/// first open after its restore clears the restored ones. The number goes up when
+/// the nodes must be cleared once more.
+const EARLIER_CLEARED: &str = "earlier_memtree_summaries_cleared_2";
 
 /// Write the value `$2` of the setting `$1` at the time `$3`, unless it has one.
 pub(crate) const START_CLEARING: &str =
@@ -149,12 +159,12 @@ pub(crate) fn erased_items(among: &str) -> String {
     )
 }
 
-/// Delete the leaves of the bank `$1` whose item is erased or has no row.
+/// Delete the leaves of the bank `$1` whose item is erased, discarded or has no row.
 fn delete_dead_leaves() -> String {
-    let erased = erased_items("IN (SELECT item_id FROM memtree_nodes WHERE bank_id = $1)");
+    let removed = removed_items("IN (SELECT item_id FROM memtree_nodes WHERE bank_id = $1)");
     format!(
         "DELETE FROM memtree_nodes WHERE bank_id = $1 AND item_id IS NOT NULL
-           AND (item_id IN ({erased}) OR NOT EXISTS (
+           AND (item_id IN ({removed}) OR NOT EXISTS (
              SELECT 1 FROM items WHERE items.bank_id = $1 AND items.id = memtree_nodes.item_id))"
     )
 }
@@ -183,19 +193,10 @@ impl MemTreeErasureStore for SqliteStore {
         bank_id: &str,
         item_ids: &[String],
     ) -> Result<MemTreeErasures, AmError> {
-        let ids = serde_json::to_string(item_ids).expect("item ids serialize");
         self.with_conn(|conn| {
-            let count = count_sqlite(conn, bank_id)?;
-            let erased_items = conn
-                .prepare(&erased_items("IN (SELECT value FROM json_each($2))"))
-                .am("memtree erased items prepare")?
-                .query_map([bank_id, &ids], |row| row.get(0))
-                .am("memtree erased items")?
-                .collect::<Result<_, _>>()
-                .am("memtree erased item")?;
             Ok(MemTreeErasures {
-                count,
-                erased_items,
+                count: count_sqlite(conn, bank_id)?,
+                erased_items: removed_sqlite(conn, bank_id, item_ids)?,
             })
         })
     }
@@ -236,13 +237,9 @@ impl MemTreeErasureStore for PostgresStore {
         item_ids: &[String],
     ) -> Result<MemTreeErasures, AmError> {
         self.with_client(|client| {
-            let count = count_postgres(client, bank_id)?;
-            let rows = client
-                .query(&erased_items("= ANY($2)"), &[&bank_id, &item_ids])
-                .am("memtree erased items")?;
             Ok(MemTreeErasures {
-                count,
-                erased_items: rows.iter().map(|row| row.get(0)).collect(),
+                count: count_postgres(client, bank_id)?,
+                erased_items: removed_postgres(client, bank_id, item_ids)?,
             })
         })
     }
@@ -317,8 +314,8 @@ pub(crate) fn upsert_postgres(
     Ok(true)
 }
 
-/// Record an erasure of `bank_id`, delete the leaves of `item_ids`, and clear every
-/// summary of the bank. Returns the rows deleted and cleared.
+/// Record an erasure or a discard in `bank_id`, delete the leaves of `item_ids`,
+/// and clear every summary of the bank. Returns the rows deleted and cleared.
 ///
 /// # Errors
 /// Storage failures.
@@ -370,7 +367,7 @@ pub(crate) fn purge_postgres(
 
 /// Clear the MemTree an earlier release stored, once for each database: every
 /// summary, the way an erasure clears those of its bank, and each leaf whose item
-/// is erased or has no row.
+/// is erased, is discarded, holds text of a discarded item, or has no row.
 ///
 /// A process that holds the tree of a bank builds the cleared summaries again. So
 /// does one that starts later, after it reads the stored nodes back.
@@ -389,7 +386,8 @@ pub(crate) fn clear_earlier_sqlite(tx: &rusqlite::Transaction<'_>) -> Result<(),
         .and_then(|mut rows| rows.query_map([], |row| row.get(0))?.collect())
         .am("earlier memtree banks")?;
     for bank in &banks {
-        purge_sqlite(tx, bank, std::iter::empty())?;
+        let quoting = built_from_discarded_sqlite(tx, bank)?.quoting;
+        purge_sqlite(tx, bank, quoting.iter())?;
         tx.execute(&delete_dead_leaves(), [bank])
             .am("earlier memtree leaves")?;
     }
@@ -422,7 +420,8 @@ pub(crate) fn clear_earlier_postgres(client: &mut postgres::Client) -> Result<()
         let bank: &str = row.get(0);
         let mut tx = client.transaction().am("earlier memtree begin")?;
         lock_unit_writes(&mut tx, &BTreeSet::from([bank]))?;
-        purge_postgres(&mut tx, bank, &[])?;
+        let quoting = built_from_discarded_postgres(&mut tx, bank)?.quoting;
+        purge_postgres(&mut tx, bank, &quoting.iter().collect::<Vec<_>>())?;
         tx.execute(&delete_dead_leaves(), &[&bank])
             .am("earlier memtree leaves")?;
         tx.commit().am("earlier memtree commit")?;

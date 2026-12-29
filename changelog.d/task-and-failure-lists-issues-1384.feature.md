@@ -1,1 +1,0 @@
-Two new read tools page a bank's history: `clio task list` (`task_list`) answers the latest version of every task, newest first, and `clio failure list` without a task id (`failure_list`) answers every failure, both with `total`, `--limit` and `--offset`. `clio inspect` also filters by `--episodic-type` and `--subject-id`, and its task and failure rows name their `task_id`.

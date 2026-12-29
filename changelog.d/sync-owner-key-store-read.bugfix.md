@@ -1,1 +1,0 @@
-A key store that cannot be read while Clio looks up whose content a stored sync change holds is now reported as an error, for example at the start of a sync server. A change that is damaged, or sealed under a key this machine does not hold, is still passed over.

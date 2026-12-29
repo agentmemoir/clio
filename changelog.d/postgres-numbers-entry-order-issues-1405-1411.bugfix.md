@@ -1,1 +1,0 @@
-A PostgreSQL node stores a belief confidence, the numbers of a persona record and an item admission score exactly as received instead of rounding them to 15 digits, so sync compares the values the sender holds; confidence entries of one `as_of` that are created together also read in the order they were written. Rows stored before this change keep their values and order.
