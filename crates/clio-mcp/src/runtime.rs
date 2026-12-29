@@ -142,6 +142,36 @@ impl McpState {
         scoped
     }
 
+    /// A shallow copy of this state carrying the name in `client_info`, the
+    /// client's own description of itself, for one request.
+    #[must_use]
+    pub(crate) fn with_client(&self, client_info: Option<&Value>) -> McpState {
+        let mut scoped = self.clone();
+        scoped.client_name = client_info
+            .and_then(|info| info.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(Arc::from);
+        scoped
+    }
+
+    /// [`Self::with_client`] over the `clientInfo` a request carries in its own
+    /// metadata, as the stateless revision sends it.
+    #[must_use]
+    pub(crate) fn with_request_client(&self, msg: &Value) -> McpState {
+        self.with_client(msg.pointer("/params/_meta/io.modelcontextprotocol~1clientInfo"))
+    }
+
+    /// The assistant a task version written now records: the label of the
+    /// token, else the name of the MCP client.
+    pub(crate) fn assistant(&self) -> Option<&str> {
+        self.principal
+            .as_deref()
+            .map(|principal| principal.label.as_str())
+            .or(self.client_name.as_deref())
+    }
+
     /// Refuse an administrative mutation when the bound credential is not an
     /// administrator.
     ///

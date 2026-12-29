@@ -33,10 +33,13 @@ fn history_sync_feeds_open_task_and_failure_rows() {
     let bank = unique("sqlite-sync-history");
 
     let task_item = unique("sqlite-sync-task-item");
+    let mut draft = task_draft(&bank, &task_item);
+    draft.assistant = Some("writer".into());
+    draft.source_memory_id = Some("source-memory".into());
     store
         .commit_task_upsert(
             &item(&task_item, &bank, EpisodicType::Task, false),
-            &task_draft(&bank, &task_item),
+            &draft,
             "agent",
         )
         .unwrap();
@@ -47,6 +50,11 @@ fn history_sync_feeds_open_task_and_failure_rows() {
     assert_eq!(tasks[0].1.steps, vec!["run tests".to_owned()]);
     assert_eq!(tasks[0].1.bank_id, bank);
     assert_eq!(tasks[0].1.context, None);
+    assert_eq!(tasks[0].1.assistant.as_deref(), Some("writer"));
+    assert_eq!(
+        tasks[0].1.source_memory_id.as_deref(),
+        Some("source-memory")
+    );
     assert!(
         super::feed_tasks_sqlite(&store, &bank, LATER, 10)
             .unwrap()

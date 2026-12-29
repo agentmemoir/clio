@@ -166,6 +166,8 @@ pub(crate) fn record_shaped_writes(bank: &str) -> Vec<BatchWrite> {
         steps: vec!["edit".into(), "test".into()],
         status: "in_progress".into(),
         evidence_ref: Some("turn_1".into()),
+        assistant: None,
+        source_memory_id: None,
         admission_score: 0.0,
         created_at: "2026-01-01T00:00:00Z".into(),
     };

@@ -154,7 +154,7 @@ fn observe_call(verb: &str, parsed: &ParsedArgs) -> Result<WriteCall, CliError> 
 }
 
 /// `task upsert TASK_ID --definition D --status S [--steps a,b]
-/// [--evidence-ref E] [--dry-run]` → `task_upsert`.
+/// [--evidence-ref E] [--source-memory-id ID] [--dry-run]` → `task_upsert`.
 fn task_upsert_call(verb: &str, parsed: &ParsedArgs) -> Result<WriteCall, CliError> {
     let task_id = one_positional(parsed, verb, "TASK_ID")?;
     require_flags(parsed, verb, required_flags(verb))?;
@@ -173,6 +173,9 @@ fn task_upsert_call(verb: &str, parsed: &ParsedArgs) -> Result<WriteCall, CliErr
     }
     if let Some(evidence) = parsed.value("evidence-ref") {
         args.insert("evidence_ref".into(), Value::from(evidence));
+    }
+    if let Some(source) = parsed.value("source-memory-id") {
+        args.insert("source_memory_id".into(), Value::from(source));
     }
     if let Some(context) = parsed.value("context") {
         args.insert("context".into(), Value::from(context));

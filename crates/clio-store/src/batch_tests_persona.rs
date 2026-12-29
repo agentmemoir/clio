@@ -132,6 +132,8 @@ fn sqlite_batch_task_record_context_fails_closed_before_any_write() {
         steps: vec!["edit".into()],
         status: "in_progress".into(),
         evidence_ref: None,
+        assistant: None,
+        source_memory_id: None,
         context: Some("x".repeat(4097)),
         admission_score: 0.7,
         created_at: "2026-01-01T00:00:00Z".into(),

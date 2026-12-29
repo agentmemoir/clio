@@ -100,12 +100,12 @@ fn task_upsert_matches_the_registered_usage_and_parser() {
     let spec = record("task upsert");
     assert_eq!(
         spec.full_usage(),
-        "usage: clio task upsert TASK_ID --definition D --status S [--steps a,b] [--evidence-ref E] [--context TEXT] [--dry-run] [--bank BANK] [--output json|text]",
+        "usage: clio task upsert TASK_ID --definition D --status S [--steps a,b] [--evidence-ref E] [--source-memory-id ID] [--context TEXT] [--dry-run] [--bank BANK] [--output json|text]",
         "task upsert full usage"
     );
     assert_eq!(
         spec.usage_line(),
-        "clio task upsert TASK_ID --definition D --status S [--steps a,b] [--evidence-ref E] [--context TEXT] [--dry-run] [--bank BANK] [--output json|text]",
+        "clio task upsert TASK_ID --definition D --status S [--steps a,b] [--evidence-ref E] [--source-memory-id ID] [--context TEXT] [--dry-run] [--bank BANK] [--output json|text]",
         "task upsert usage line"
     );
     assert_eq!(
@@ -120,6 +120,7 @@ fn task_upsert_matches_the_registered_usage_and_parser() {
             "status",
             "steps",
             "evidence-ref",
+            "source-memory-id",
             "context"
         ]
     );

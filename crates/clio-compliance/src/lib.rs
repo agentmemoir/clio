@@ -192,6 +192,8 @@ pub(crate) use export_subject::export_subject_scenarios_tests;
 #[cfg(test)]
 mod export_dest_fixtures;
 #[cfg(test)]
+mod export_history_fixtures;
+#[cfg(test)]
 mod export_tests;
 #[cfg(test)]
 mod import_apply_seam;
@@ -199,6 +201,8 @@ mod import_apply_seam;
 mod import_fixture;
 #[cfg(test)]
 mod import_fixture_signals;
+#[cfg(test)]
+mod inventory_direct_fixtures;
 #[cfg(test)]
 // Renamed from `inventory_fixture.rs` so the gate-boundary naming exemption
 // (`*_fixtures.rs`) applies; the module keeps its old name because the test

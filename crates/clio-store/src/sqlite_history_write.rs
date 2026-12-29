@@ -131,8 +131,9 @@ pub(crate) fn commit_task_upsert_tx(
         tx.execute(
             "INSERT INTO task_records (
                 id, bank_id, item_id, task_id, subject_id, version, status,
-                definition_cipher, steps_cipher, evidence_ref, admission_score, created_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                definition_cipher, steps_cipher, evidence_ref, admission_score, created_at,
+                assistant, source_memory_id
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 draft.id,
                 item.bank_id,
@@ -146,6 +147,8 @@ pub(crate) fn commit_task_upsert_tx(
                 draft.evidence_ref,
                 item.admission_score.unwrap_or(0.0),
                 item.created_at,
+                draft.assistant,
+                draft.source_memory_id,
             ],
         )
         .map(|n| n as u64),

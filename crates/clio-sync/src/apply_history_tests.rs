@@ -92,6 +92,8 @@ fn task_payload(bank: &str, item_id: &str, task_id: &str, version: i64) -> Value
         steps: vec!["step".into()],
         status: "open".into(),
         evidence_ref: None,
+        assistant: None,
+        source_memory_id: None,
         context: None,
         admission_score: 0.5,
         created_at: "2026-01-01T00:00:00Z".into(),
@@ -124,6 +126,40 @@ fn failure_payload(bank: &str, item_id: &str, failure_id: &str, task_id: &str) -
         "item": serde_json::to_value(item).expect("item"),
         "failure": serde_json::to_value(failure).expect("failure"),
     })
+}
+
+/// The same version with another assistant or source memory is a divergence;
+/// one that carries neither, as an earlier release sends, is not.
+#[test]
+fn an_equal_task_version_with_another_origin_is_a_conflict_loser() {
+    let (store, _kms) = fixture();
+    let send = |mid: &str, origin: Option<(&str, &str)>| {
+        let mut payload = task_payload("b-hist", "car-o", "task-o", 1);
+        if let Some((assistant, source)) = origin {
+            payload["task"]["assistant"] = assistant.into();
+            payload["task"]["source_memory_id"] = source.into();
+        }
+        let stamp = "2026-01-01T00:00:00Z";
+        apply(
+            &store,
+            None,
+            &mut_for(mid, "task", "task-o", stamp, payload),
+        )
+    };
+    assert_eq!(send("m1", Some(("writer", "a"))), ApplyOutcome::Applied);
+    assert_eq!(send("m2", None), ApplyOutcome::Applied);
+    assert_eq!(
+        send("m3", Some(("writer", "b"))),
+        ApplyOutcome::ConflictLoser
+    );
+    assert_eq!(
+        send("m4", Some(("other", "a"))),
+        ApplyOutcome::ConflictLoser
+    );
+    let stored = store.get_task("b-hist", "task-o").unwrap().expect("task");
+    let stored = serde_json::to_value(stored).expect("task");
+    assert_eq!(stored["assistant"], "writer", "{stored}");
+    assert_eq!(stored["source_memory_id"], "a");
 }
 
 #[test]
@@ -268,6 +304,8 @@ fn task_and_failure_apply_bind_record_context_to_carrier() {
         steps: vec!["step".into()],
         status: "open".into(),
         evidence_ref: None,
+        assistant: None,
+        source_memory_id: None,
         context: Some("record ctx".into()),
         admission_score: 0.5,
         created_at: "2026-01-01T00:00:00Z".into(),

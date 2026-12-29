@@ -150,8 +150,9 @@ pub(crate) fn commit_task_upsert_tx(
     map_history_insert(tx.execute(
         "INSERT INTO task_records (
                 id, bank_id, item_id, task_id, subject_id, version, status,
-                definition_cipher, steps_cipher, evidence_ref, admission_score, created_at
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::float8, $12)",
+                definition_cipher, steps_cipher, evidence_ref, admission_score, created_at,
+                assistant, source_memory_id
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::float8, $12, $13, $14)",
         &[
             &draft.id,
             &item.bank_id,
@@ -165,6 +166,8 @@ pub(crate) fn commit_task_upsert_tx(
             &draft.evidence_ref,
             &score,
             &item.created_at,
+            &draft.assistant,
+            &draft.source_memory_id,
         ],
     ))?;
     let detail = history_audit_detail(item, "task", &draft.task_id, version, draft.steps.len());

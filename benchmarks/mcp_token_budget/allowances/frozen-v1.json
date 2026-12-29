@@ -239,6 +239,15 @@
       "candidate_sha256": "1a154d8bb72a0b4d4c015b0f96307cf76dd5ea05e86b9f81e59f4c910e5f97b2",
       "max_bytes": 150747,
       "max_tokens": 32392
+    },
+    {
+      "decision_id": "mcp-task-source-memory-2026-12-30",
+      "date": "2026-12-30",
+      "reason": "Decision: task_upsert takes the id of the bank memory a task version came from, and the schema token allowance is raised for it. The canonical tools array measures 150855 bytes and 32413 cl100k_base tokens: 108 bytes and 21 tokens above the 150747 bytes and 32392 tokens before it. This record covers the new candidate digest at exactly the measured size.",
+      "base_commit": "dfde2e264662b5c303395e33691418b94548a0c3",
+      "candidate_sha256": "547c4f382c13c0ec7cdf1da2ea229f2a042b8d4da880d5ecb046c6193832c87e",
+      "max_bytes": 150855,
+      "max_tokens": 32413
     }
   ]
 }

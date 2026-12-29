@@ -66,8 +66,8 @@ pub(crate) const UNAUTHENTICATED_TRANSPORT_REFUSAL: &str = "this request did not
 /// `Clone` is a shallow copy, and every field that must stay single and
 /// unforked sits behind an `Arc`: the store engines, the index drain, the
 /// retention store, and the config runtime. A clone therefore shares one
-/// instance of each and can differ only in [`Self::principal`], which is what
-/// makes a per-request principal cheap and safe to attach.
+/// instance of each and can differ only in who the request is from:
+/// [`Self::principal`] and [`Self::client_name`].
 #[derive(Clone)]
 #[expect(clippy::struct_excessive_bools, reason = "deployment flags")]
 pub struct McpState {
@@ -231,6 +231,10 @@ pub struct McpState {
     /// what the local transports use, because a local process has no credential
     /// edge — the process owner already holds the store.
     pub(crate) principal: Option<Arc<Principal>>,
+    /// The name the MCP client of this request gave for itself. It is
+    /// self-reported, so it labels records and decides nothing. `None` on the
+    /// command line and for a client that gives no name.
+    pub(crate) client_name: Option<Arc<str>>,
     /// Whether this state is served for a caller the transport cannot vouch for:
     /// an unbound one that the transport did not show to be local.
     ///

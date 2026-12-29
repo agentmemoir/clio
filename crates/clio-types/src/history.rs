@@ -161,6 +161,12 @@ pub struct TaskRecord {
     pub status: String,
     /// Optional evidence reference (turn id / tool call id).
     pub evidence_ref: Option<String>,
+    /// The assistant that wrote this version: the token label over HTTP, else
+    /// the name the MCP client gave. `None` when neither is known, as for a
+    /// command-line write and for a version written before it was recorded.
+    pub assistant: Option<String>,
+    /// The memory of the bank this version came from, when the writer named one.
+    pub source_memory_id: Option<String>,
     /// Optional bounded task context.
     ///
     /// Sealed inside the backing carrier item's dual-content ciphertext; the

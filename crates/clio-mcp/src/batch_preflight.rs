@@ -58,6 +58,10 @@ pub(crate) fn preflight(
         "canonical_put" => canonical_preflight(state, &ctx, &ts, params, &signals),
         "triple_add" => triple_preflight(state, &ctx, &ts, params, &signals),
         "persona_put_stable" | "task_upsert" | "failure_record" => {
+            if tool == "task_upsert" {
+                let bank = ctx.bank.as_str();
+                crate::mutator_record_tools::source_memory_arg(state, bank, params, staged)?;
+            }
             crate::batch_preflight_records::records_preflight(
                 state, tool, &ctx, &ts, params, &signals,
             )
