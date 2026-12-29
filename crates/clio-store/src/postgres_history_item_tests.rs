@@ -16,8 +16,8 @@
 //!
 //! Test-only. Never compiled into production builds.
 
+use super::super::sqlite_history_item::sqlite_history_item_tests::assert_item_chains;
 use crate::postgres_belief::postgres_belief_context_tests::open_pg;
-use crate::sqlite_history_item::sqlite_history_item_tests::assert_item_chains;
 
 #[test]
 fn postgres_reads_the_chain_of_one_item() {

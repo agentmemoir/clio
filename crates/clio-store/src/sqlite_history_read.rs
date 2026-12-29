@@ -19,7 +19,7 @@
 //! Changes to SQLite history read SQL should normally require changes here.
 //! Changes to history writes should not require changes here.
 
-use crate::history_item::ItemVersion;
+use crate::ItemVersion;
 use crate::history_store::{HistoryStore, open_history_text, open_steps};
 use crate::item_persist::open_context;
 use crate::migrate::IntoAmError;

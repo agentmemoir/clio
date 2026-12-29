@@ -19,7 +19,7 @@
 //!
 //! Keep this module focused on the SQLite chain read.
 
-use crate::history_item::{ItemLink, ItemVersion, VersionRow, chain_ids, versions};
+use super::{ItemLink, ItemVersion, VersionRow, chain_ids, versions};
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::subject_is_shredded_sqlite;

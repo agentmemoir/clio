@@ -16,8 +16,8 @@
 //!
 //! Test-only. Never compiled into production builds.
 
+use crate::ItemEnd;
 use crate::erase_test_support::{local_kms, memory_item, spec, unique};
-use crate::history_item::ItemEnd;
 use crate::sqlite::SqliteStore;
 use crate::{ComplianceStore, CorrectionSpec, HistoryStore, Store};
 

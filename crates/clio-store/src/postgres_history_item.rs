@@ -19,7 +19,7 @@
 //!
 //! Keep this module focused on the Postgres chain read.
 
-use crate::history_item::{ItemLink, ItemVersion, VersionRow, chain_ids, versions};
+use super::{ItemLink, ItemVersion, VersionRow, chain_ids, versions};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::postgres_subject_slot::subject_is_shredded_postgres_tx;

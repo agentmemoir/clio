@@ -12,6 +12,7 @@
 //! - Collision-resistant history row ids and DEK seal/open helpers
 //! - The shared task/failure/triple audit-detail builders with PII-safe
 //!   context statistics (`history_audit_detail` / `triple_audit_detail`)
+//! - The item chain module (`history_item`) and the shapes it answers
 //!
 //! ## Does not own
 //! - SQL for either backend (see `sqlite_history`, `postgres_history`)
@@ -25,10 +26,13 @@
 //! Keep this module focused on the history repository contract and helpers.
 
 use crate::dek::{CiphertextEnvelope, DekProvider};
-use crate::history_item::ItemVersion;
 use clio_types::{
     AmError, EpisodicType, ErrorCode, FailureRecord, MemoryItem, TaskRecord, TimeAxis, TripleRecord,
 };
+
+#[path = "history_item.rs"]
+mod history_item;
+pub use history_item::{ItemEnd, ItemVersion};
 
 /// Repository for task and failure history.
 ///

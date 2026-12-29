@@ -30,6 +30,11 @@ use crate::item_persist::open_dual;
 use clio_types::AmError;
 use serde::Serialize;
 
+#[path = "postgres_history_item.rs"]
+mod postgres_history_item;
+#[path = "sqlite_history_item.rs"]
+mod sqlite_history_item;
+
 /// How one version of an item ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
