@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -24,6 +25,8 @@ ROOT = Path(__file__).resolve().parent.parent
 GROUPS = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]["SessionStart"]
 # Claude Code cancels a hook at this many seconds and drops all it printed.
 LIMIT = GROUPS[0]["hooks"][0]["timeout"]
+# The script gives clio this many seconds; its note states the same number.
+DEADLINE = int(re.search(r"^deadline=(\d+)$", (ROOT / "hooks" / "session-start.sh").read_text(encoding="utf-8"), re.MULTILINE).group(1))
 SYSTEM_PATH = os.pathsep.join(("/usr/bin", "/bin"))
 HEADING = "Memory recalled from Clio at session start"
 PACK = '{"ok":true,"sections":[{"item_ids":["itm-1"],"text":"<memory>Run make check.</memory>"}],"warnings":[]}'
@@ -76,7 +79,8 @@ class SessionStartHookTests(unittest.TestCase):
         self.assertEqual(len(GROUPS), 1)
         self.assertEqual(GROUPS[0]["matcher"], "startup|clear|compact")
         hook = GROUPS[0]["hooks"][0]
-        self.assertLessEqual(hook["timeout"], 5, "the first prompt waits for this hook")
+        self.assertLessEqual(hook["timeout"], 10, "the first prompt waits for this hook")
+        self.assertLess(DEADLINE, hook["timeout"], "the script must answer before Claude Code cancels the hook and drops its note")
         self.assertNotIn("async", hook, "an async result can miss the first prompt")
 
     def test_recalled_memory_is_printed_as_plain_text(self) -> None:
@@ -115,7 +119,7 @@ class SessionStartHookTests(unittest.TestCase):
 
         printed = self.run_hook()
 
-        self.assertIn("did not answer within", printed)
+        self.assertIn(f"did not answer within {DEADLINE} seconds", printed)
         self.assertEqual(len(printed.splitlines()), 1, printed)
 
     def test_the_answer_of_clio_is_not_staged_in_a_file(self) -> None:

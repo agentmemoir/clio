@@ -4,7 +4,7 @@
 
 query="user preferences, project conventions and decisions for $(basename "${CLAUDE_PROJECT_DIR:-$PWD}")"
 # Claude Code drops all a hook printed when it cancels it at the limit in hooks.json, a note included, so the recall gets less time than that limit.
-deadline=3
+deadline=6
 
 # Stop a process and its children, such as the program a wrapper script around clio started. The process is paused first, or it could carry on and report success once its child is gone.
 stop() {
