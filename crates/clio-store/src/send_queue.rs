@@ -197,17 +197,15 @@ pub(crate) fn feed_kind(kind: &str) -> Option<&'static FeedKind> {
 impl FeedKind {
     /// Whether the feed selects a row past the position bound to `stamp` and `id`.
     fn selects(&self, stamp: &str, id: &str) -> String {
-        let later: String = self
-            .also
-            .iter()
-            .map(|column| format!("COALESCE({column}, '') > {stamp} OR "))
-            .collect();
-        format!(
-            "({stamp} = '{FEED_START}' OR {later}{own} > {stamp} \
-             OR ({own} = {stamp} AND {key} > {id}))",
-            own = self.stamp,
-            key = self.id,
-        )
+        let (own, key) = (self.stamp, self.id);
+        let mut any = vec![
+            format!("{stamp} = '{FEED_START}'"),
+            format!("{own} > {stamp}"),
+            format!("({own} = {stamp} AND {key} > {id})"),
+        ];
+        let later = |column: &&str| format!("COALESCE({column}, '') > {stamp}");
+        any.extend(self.also.iter().map(later));
+        format!("({})", any.join(" OR "))
     }
 
     /// Queue record `?3` of bank `?1` when the feed does not select it past the

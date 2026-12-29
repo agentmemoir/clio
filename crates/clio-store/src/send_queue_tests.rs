@@ -31,6 +31,8 @@ use crate::test_unique::unique;
 const POSITION: &str = "2026-03-01T00:00:00Z";
 const BEFORE: &str = "2026-01-01T00:00:00Z";
 const AFTER: &str = "2026-04-01T00:00:00Z";
+/// No queued record.
+const NONE: [String; 0] = [];
 const START: &str = "1970-01-01T00:00:00Z\u{1f}";
 
 /// Write item `id` with every time at `stamp`, and return its row id.
@@ -155,7 +157,7 @@ pub(crate) fn an_answer_to_an_earlier_send_keeps_a_later_change(store: &impl Slo
 
     let now = store.send_queue_page(&bank, 1).unwrap();
     settle(now, Vec::new());
-    assert!(queued(store, &bank).is_empty());
+    assert_eq!(queued(store, &bank), NONE);
 }
 
 /// Records a push held go after the others, and one that is gone is not kept.
@@ -188,7 +190,7 @@ pub(crate) fn an_erased_subject_is_not_queued(store: &impl SlotStore) {
         ..PushSettlement::default()
     };
     store.push_settle(&bank, &settlement).unwrap();
-    assert!(queued(store, &bank).is_empty());
+    assert_eq!(queued(store, &bank), NONE);
 }
 
 /// A database of a release without the table gets it on open and keeps its position,
@@ -202,7 +204,7 @@ pub(crate) fn a_database_without_the_table_gets_it_on_open<S: SlotStore>(open: &
     drop(before);
 
     let after = open();
-    assert!(queued(&after, &bank).is_empty());
+    assert_eq!(queued(&after, &bank), NONE);
     let older = write(&after, &bank, "older", BEFORE);
     assert_eq!(queued(&after, &bank), [older]);
     assert_eq!(

@@ -168,7 +168,11 @@ fn a_refused_row_stays_queued_and_holds_nothing_back<S: Records>(device: &Device
         "a server without the limit"
     );
     assert_eq!((accepted.pending_push, device.queued()), (0, 0));
-    assert!(accepted.refused_rows.is_empty());
+    assert!(
+        accepted.refused_rows.is_empty(),
+        "{:?}",
+        accepted.refused_rows
+    );
     server.stop();
 }
 
