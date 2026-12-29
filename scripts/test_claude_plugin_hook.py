@@ -6,10 +6,13 @@ Each case runs the command that hooks/hooks.json registers, the way Claude Code 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import signal
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -19,6 +22,8 @@ from exec_tempdir import exec_tempdir  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 GROUPS = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]["SessionStart"]
+# Claude Code cancels a hook at this many seconds and drops all it printed.
+LIMIT = GROUPS[0]["hooks"][0]["timeout"]
 SYSTEM_PATH = os.pathsep.join(("/usr/bin", "/bin"))
 HEADING = "Memory recalled from Clio at session start"
 PACK = '{"ok":true,"sections":[{"item_ids":["itm-1"],"text":"<memory>Run make check.</memory>"}],"warnings":[]}'
@@ -39,26 +44,23 @@ class SessionStartHookTests(unittest.TestCase):
         """A stand-in `clio` that records its arguments, one per line, and prints `stdout`."""
         output = self.root / "stdout.txt"
         output.write_text(stdout, encoding="utf-8")
+        self.script(f"printf '%s\\n' \"$@\" > '{self.args_file}'\ncat '{output}'\ncat '{output}' >&2\nexit {exit_code}\n")
+
+    def script(self, body: str) -> None:
+        """A stand-in `clio` that runs `body`."""
         stub = self.bin / "clio"
-        stub.write_text(
-            "#!/bin/sh\n"
-            f"printf '%s\\n' \"$@\" > '{self.args_file}'\n"
-            f"cat '{output}'\n"
-            f"cat '{output}' >&2\n"
-            f"exit {exit_code}\n",
-            encoding="utf-8",
-        )
+        stub.write_text("#!/bin/sh\n" + body, encoding="utf-8")
         stub.chmod(0o755)
 
     def run_hook(self) -> str:
-        """Run the registered command and return what Claude Code would add to the context."""
+        """Run the registered command under the hook limit and return what Claude Code would add to the context."""
         done = subprocess.run(  # noqa: S603
             ["/bin/sh", "-c", GROUPS[0]["hooks"][0]["command"]],
             input='{"hook_event_name":"SessionStart","source":"startup"}',
             capture_output=True,
             text=True,
             check=False,
-            timeout=30,
+            timeout=LIMIT,
             cwd=self.project,
             env={
                 "PATH": f"{self.bin}{os.pathsep}{SYSTEM_PATH}",
@@ -79,9 +81,11 @@ class SessionStartHookTests(unittest.TestCase):
 
     def test_recalled_memory_is_printed_as_plain_text(self) -> None:
         self.stub(PACK)
+        start = time.monotonic()
 
         printed = self.run_hook()
 
+        self.assertLess(time.monotonic() - start, 2, "a fast recall must not wait for the deadline")
         self.assertTrue(printed.startswith(HEADING), printed)
         self.assertIn(PACK, printed)
         args = self.args_file.read_text(encoding="utf-8").splitlines()
@@ -97,6 +101,30 @@ class SessionStartHookTests(unittest.TestCase):
         self.assertIn("could not recall stored memory", printed)
         self.assertIn("exit status 1", printed)
         self.assertNotIn("hunter2", printed)
+
+    def test_a_recall_past_the_deadline_is_named_within_the_hook_limit(self) -> None:
+        # The stand-in leaves a child behind when it is killed, as a wrapper script around `clio` can.
+        child = self.root / "child.pid"
+        self.script(f"sleep 30 &\necho $! > '{child}'\nwait\n")
+
+        def stop_child() -> None:
+            with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+                os.kill(int(child.read_text(encoding="utf-8")), signal.SIGKILL)
+
+        self.addCleanup(stop_child)
+
+        printed = self.run_hook()
+
+        self.assertIn("did not answer within", printed)
+        self.assertEqual(len(printed.splitlines()), 1, printed)
+
+    def test_the_answer_of_clio_is_not_staged_in_a_file(self) -> None:
+        # A released `clio` drops a failed write and exits 0, so on a full disk a file would hold nothing and read as an empty memory.
+        self.script(f"[ -f /dev/fd/1 ] && exit 0\necho '{PACK}'\n")
+
+        printed = self.run_hook()
+
+        self.assertIn(PACK, printed)
 
     def test_a_missing_clio_still_lets_the_session_start(self) -> None:
         printed = self.run_hook()
