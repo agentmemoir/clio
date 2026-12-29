@@ -326,6 +326,21 @@ pub(crate) fn began_after_close(
     after(valid_from) && (!has_readable_end(stored) || after(tx_from))
 }
 
+/// The first whole second after `stamp`, written as `stamp` is, or `stamp` itself
+/// when it names no instant. A peer takes new content only under a later stamp,
+/// and a sync record carries whole seconds.
+pub(crate) fn next_second_stamp(stamp: &str) -> String {
+    let Some(at) = valid_instant(stamp) else {
+        return stamp.to_owned();
+    };
+    let next = at.saturating_add(1_000 - at.rem_euclid(1_000));
+    if is_epoch_stamp(stamp) {
+        next.to_string()
+    } else {
+        millis_to_rfc3339(next)
+    }
+}
+
 /// [`stamp_instant`], or [`stamp_millis`] for what a released row may hold
 /// without a zone, read as UTC: a date-time or a bare date.
 fn valid_instant(raw: &str) -> Option<i64> {

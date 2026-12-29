@@ -59,6 +59,7 @@ items subject_slot: item_update opaque_item_persist postgres_correct
 items subject_slot: postgres_distilled_unit postgres_history_write postgres_memory
 items subject_slot: postgres_triple sqlite_correct sqlite_distilled_unit
 items subject_slot: sqlite_history_write sqlite_memory sqlite_triple
+items subject_slot: sqlite_distilled_unit/projection
 items holds_live_item: postgres_index
 items item_is_erased: postgres_discard postgres_hygiene sqlite_discard sqlite_hygiene
 items none: migrate_ts_backfill postgres_triple_read sqlite_triple_invalidate
@@ -189,46 +190,156 @@ const SENT: [&str; 9] = [
     "triples",
 ];
 
-/// The files that write a sent table and queue nothing, each with the reason.
+/// The functions and constants that write a sent table and queue nothing, each with the
+/// reason. `queued by <name>` names the function of the same file that queues for it, or
+/// that is queued for so in turn. One of the two calls the other.
 const NOT_QUEUED: &str = "
-belief_entry_insert: the one caller queues the belief
-belief_key: a derived key that is not sent
-belief_subject: the same content under another subject name
-erase_notes: takes content out
-migrate_ts_backfill: writes the form of a time and no other time
-postgres_erase/derived_purge: takes content out
-postgres_erase/note_purge: takes content out
-postgres_index: a derived index that is not sent
-sealed_copies: takes content out
-sqlite_erase_notes: takes content out
-sqlite_erase_purge: takes content out
+belief_entry_insert::insert_entry_pg: each caller in belief_tx queues the belief
+belief_entry_insert::insert_entry_sqlite: each caller in belief_tx queues the belief
+belief_key::REWRITE_POSTGRES: a derived key that is not sent
+belief_key::REWRITE_SQLITE: a derived key that is not sent
+belief_subject::MOVE_POSTGRES: the same content under another subject name
+belief_subject::MOVE_SQLITE: the same content under another subject name
+erase_notes::blank_erased_item_notes: takes content out
+migrate_ts_backfill::backfill_sqlite: writes the form of a time and no other time
+migrate_ts_backfill::rewrite_postgres: writes the form of a time and no other time
+postgres_erase/derived_purge::purge_bank: takes content out
+postgres_erase/derived_purge::purge_derived_item: takes content out
+postgres_erase/note_purge::purge_notes: takes content out
+postgres_history_write::insert_carrier: the item of a task or failure, sent as that record
+postgres_hygiene::archive_item_impl: queued by hygiene_item_tx
+postgres_hygiene::set_hygiene_flag_impl: queued by hygiene_item_tx
+postgres_hygiene::unarchive_item_impl: queued by hygiene_item_tx
+postgres_index::delete_lexical_doc: a derived index that is not sent
+postgres_index::put_lexical_doc: a derived index that is not sent
+postgres_persona/tx_write::close_open_stable: queued by put_stable_entry_tx
+postgres_persona/tx_write::put_preference_state_postgres_tx: queued by put_preference_state_tx_audited
+postgres_persona/tx_write::put_stable_entry_tx: queued by put_stable_entry_tx_audited
+sealed_copies::CLEAR_OTHER_KEYS: takes content out
+sqlite_erase_notes::purge_notes: takes content out
+sqlite_erase_purge::purge_derived_item: takes content out
+sqlite_history_write::insert_carrier: the item of a task or failure, sent as that record
+sqlite_hygiene::archive_item_impl: queued by hygiene_item_tx
+sqlite_hygiene::set_hygiene_flag_impl: queued by hygiene_item_tx
+sqlite_hygiene::unarchive_item_impl: queued by hygiene_item_tx
+sqlite_persona/tx_write::close_open_stable: queued by put_stable_entry_tx
+sqlite_persona/tx_write::put_preference_state_tx: queued by put_preference_state_tx_audited
+sqlite_persona/tx_write::put_stable_entry_tx: queued by put_stable_entry_tx_audited
 ";
+
+/// The name `line` declares a function or a constant under.
+fn declared(line: &str) -> Option<&str> {
+    let mut words = line
+        .split_whitespace()
+        .skip_while(|word| word.starts_with("pub") || ["async", "unsafe"].contains(word));
+    if !["fn", "const", "static"].contains(&words.next()?) {
+        return None;
+    }
+    words
+        .find(|word| *word != "fn")?
+        .split(['(', '<', ':'])
+        .next()
+}
+
+/// Each function and constant of `code`, by name, with its text. What stands before the
+/// first of them has no name.
+fn declarations(code: &str) -> Vec<(String, String)> {
+    let mut found = vec![(String::new(), String::new())];
+    for line in code.lines() {
+        if let Some(name) = declared(line) {
+            found.push((name.to_owned(), String::new()));
+        }
+        let (_, text) = found.last_mut().unwrap();
+        text.push_str(line);
+        text.push('\n');
+    }
+    found
+}
+
+/// Whether `text` calls the send queue, or names the call it will make.
+fn queues(text: &str) -> bool {
+    text.contains("queue_if_passed") || text.contains("queue_unmoved")
+}
+
+/// The functions and constants of `code` that write a sent table and do not queue.
+fn quiet(code: &str) -> Vec<String> {
+    let sends = |text: &str| {
+        written_tables(text)
+            .iter()
+            .any(|table| SENT.contains(&table.as_str()))
+    };
+    let found = declarations(code).into_iter();
+    found
+        .filter(|(_, text)| sends(text) && !queues(text))
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// Whether the reason of `file::name` holds in `code`: the function it names is there, one
+/// of the two calls the other, and it queues or is itself queued for.
+fn queued_by(code: &str, file: &str, name: &str, by: &str) -> bool {
+    let found = declarations(code);
+    let text = |wanted: &str| found.iter().find(|(name, _)| name == wanted);
+    let calls =
+        |from: &str, to: &str| text(from).is_some_and(|(_, body)| body.contains(&format!("{to}(")));
+    let linked = calls(by, name) || calls(name, by);
+    let next = reason(&format!("{file}::{by}")).and_then(|why| why.strip_prefix("queued by "));
+    linked
+        && (text(by).is_some_and(|(_, body)| queues(body))
+            || next.is_some_and(|last| {
+                calls(last, by) && text(last).is_some_and(|(_, body)| queues(body))
+            }))
+}
+
+/// The reason [`NOT_QUEUED`] gives for `writer`.
+fn reason(writer: &str) -> Option<&'static str> {
+    NOT_QUEUED
+        .lines()
+        .filter_map(|line| line.split_once(": "))
+        .find(|(listed, _)| *listed == writer)
+        .map(|(_, why)| why)
+}
 
 #[test]
 fn every_writer_of_a_sent_record_queues_it() {
     let store = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     sources(&store, &mut files);
-    let mut quiet = BTreeSet::new();
+    let mut found = BTreeSet::new();
+    let mut unfounded = Vec::new();
     for path in &files {
         let code = code(&std::fs::read_to_string(path).unwrap());
-        let sent = written_tables(&code)
-            .iter()
-            .any(|table| SENT.contains(&table.as_str()));
-        if sent && !code.contains("queue_if_passed(") && !code.contains("queue_unmoved(") {
-            let file = path.strip_prefix(&store).unwrap().with_extension("");
-            quiet.insert(file.to_str().unwrap().replace('\\', "/"));
+        let file = path.strip_prefix(&store).unwrap().with_extension("");
+        let file = file.to_str().unwrap().replace('\\', "/");
+        for name in quiet(&code) {
+            let writer = format!("{file}::{name}");
+            if let Some(by) = reason(&writer).and_then(|why| why.strip_prefix("queued by "))
+                && !queued_by(&code, &file, &name, by)
+            {
+                unfounded.push(format!("{writer} is not queued by {by}"));
+            }
+            found.insert(writer);
         }
     }
     let listed: BTreeSet<String> = NOT_QUEUED
         .lines()
         .filter_map(|line| line.split_once(": "))
-        .map(|(file, _)| file.to_owned())
+        .map(|(writer, _)| writer.to_owned())
         .collect();
     assert_eq!(
-        quiet, listed,
+        found, listed,
         "a new writer calls the send queue or is listed"
     );
+    assert!(unfounded.is_empty(), "{unfounded:?}");
+}
+
+#[test]
+fn the_scan_judges_each_function_on_its_own() {
+    let code = "const CLOSE: &str = \"UPDATE triples SET a\";
+pub(crate) fn sends() { \"UPDATE items SET a\" queue_if_passed(tx) }
+pub fn silent<T>() { \"UPDATE items SET a\" }
+fn reads() { \"SELECT 1 FROM items\" }";
+    assert_eq!(quiet(code), ["CLOSE", "silent"]);
 }
 
 #[test]

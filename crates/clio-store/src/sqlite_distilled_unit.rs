@@ -29,19 +29,22 @@
 use crate::distilled_evidence::{decode_evidence, encode_evidence};
 use crate::distilled_referrer_rows::units_claiming_sqlite;
 use crate::distilled_referrers::removed_detail;
-use crate::distilled_revision::{revision_prior_id, snapshot_projection, validate_revision};
+use crate::distilled_revision::{revision_prior_id, validate_revision};
 use crate::distilled_unit::{
     DistilledUnitRecord, decode_source_ids, encode_source_ids, record_version_from_i64,
     revision_from_i64,
 };
-use crate::item_persist::{open_dual, require_actor, seal_dual, seal_dual_content};
+use crate::item_persist::{require_actor, seal_dual};
 use crate::migrate::{IntoAmError, close_stamp, closed_valid_until, refuse_close_before_start};
 use crate::sqlite::SqliteStore;
 use crate::sqlite_memory::create_memory_item_tx;
-use crate::subject_slot::{begin_subject_write, subject_is_shredded_sqlite, subject_slot_sqlite};
+use crate::subject_slot::begin_subject_write;
 use clio_types::{AmError, ErrorCode, MemoryItem};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+mod projection;
+pub(crate) use projection::reproject_snapshot_tx;
 
 /// Shared column projection for the `distilled_units` table.
 const SELECT_COLS: &str = "bank_id, item_id, hub_id, source_ids_json, marker, record_version,
@@ -181,79 +184,6 @@ pub(crate) fn list(bank_id: &str, conn: &Connection) -> Result<Vec<DistilledUnit
         out.push(row.am("distilled unit list row")?);
     }
     Ok(out)
-}
-
-/// The current revision item's ciphertext and stored subject; `None` when the
-/// row's content is unreadable for erasure reasons (purged or shredded), which
-/// callers must treat as a dead unit and leave untouched.
-fn load_current_item_tx(
-    tx: &Transaction<'_>,
-    bank_id: &str,
-    item_id: &str,
-) -> Result<Option<(Option<String>, Option<String>, Option<String>)>, AmError> {
-    tx.query_row(
-        "SELECT content_ciphertext, subject_id, tx_until FROM items WHERE id = ?1 AND bank_id = ?2",
-        params![item_id, bank_id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )
-    .optional()
-    .am("distilled unit current item load")
-}
-
-/// Re-project the current revision item's snapshot from `record` and re-seal
-/// the content inside the caller's transaction. The gist and context halves
-/// are preserved byte for byte; only the snapshot projection moves.
-///
-/// Returns `Ok(false)` when the row is unreadable — no ciphertext, no subject,
-/// a closed row, an erased subject, or a body that will not decrypt: the unit
-/// is dead and its record must stay untouched.
-pub(crate) fn reproject_snapshot_tx(
-    tx: &Transaction<'_>,
-    kms: &dyn crate::dek::DekProvider,
-    record: &DistilledUnitRecord,
-) -> Result<bool, AmError> {
-    let item_id = record.current_revision_item_id();
-    let Some((cipher, subject, tx_until)) = load_current_item_tx(tx, &record.bank_id, &item_id)?
-    else {
-        return Ok(false);
-    };
-    let Some(cipher) = cipher.filter(|c| !c.is_empty()) else {
-        return Ok(false);
-    };
-    let Some(subject) = subject else {
-        return Ok(false);
-    };
-    // A row closed outside reconciliation (an operator correction) is history,
-    // and an erased subject seals nothing more: neither is rewritten.
-    if tx_until.is_some() || subject_is_shredded_sqlite(tx, &record.bank_id, &subject)? {
-        return Ok(false);
-    }
-    // An unreadable body is a dead unit, exactly like a purged or shredded
-    // row: the operator is discarding an unrelated item, and one damaged
-    // derived row must not reject that discard. `is_unreadable_content` is the
-    // workspace predicate covering a malformed envelope, a shredded subject,
-    // and a missing or mismatched key. Any other failure — a backend that is
-    // down, say — still propagates and rolls the discard back.
-    let dual = match open_dual(kms, &item_id, &cipher) {
-        Ok(dual) => dual,
-        Err(err) if crate::content_read_errors::is_unreadable_content(&err) => return Ok(false),
-        Err(err) => return Err(err),
-    };
-    let slot = subject_slot_sqlite(tx, &record.bank_id, &subject)?;
-    let sealed = seal_dual_content(
-        kms,
-        &item_id,
-        &slot,
-        Some(snapshot_projection(record)),
-        dual.gist,
-        dual.context,
-    )?;
-    tx.execute(
-        "UPDATE items SET content_ciphertext = ?1 WHERE id = ?2 AND bank_id = ?3",
-        params![sealed, item_id, record.bank_id],
-    )
-    .am("distilled unit snapshot reprojection")?;
-    Ok(true)
 }
 
 impl SqliteStore {
