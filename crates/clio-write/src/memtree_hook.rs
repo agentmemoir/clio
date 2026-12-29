@@ -148,13 +148,7 @@ impl MemTreeMaint {
     ) -> Result<(), AmError> {
         let stored = self
             .try_store_rows(store, bank_id, node_ids)
-            .and_then(|()| self.attach_unplaced(store, bank_id))
-            .and_then(|added| {
-                if added.is_empty() {
-                    return Ok(());
-                }
-                self.try_store_rows(store, bank_id, added)
-            });
+            .and_then(|_| self.store_unplaced(store, bank_id));
         if stored.is_err() {
             let mut forest = self.forest.lock().expect("forest");
             if forest.tree(bank_id).is_some() {
@@ -164,18 +158,20 @@ impl MemTreeMaint {
         stored
     }
 
+    /// Returns whether the tree of the bank was read again on the way.
     fn try_store_rows(
         &self,
         store: &dyn Store,
         bank_id: &str,
         mut node_ids: HashSet<String>,
-    ) -> Result<(), AmError> {
+    ) -> Result<bool, AmError> {
         let now = now_stamp();
+        let mut read_again = false;
         for _ in 0..STORE_ATTEMPTS {
-            let (records, seen, asked, backfilled) = {
+            let (records, seen, asked) = {
                 let forest = self.forest.lock().expect("forest");
                 let Some(tree) = forest.tree(bank_id) else {
-                    return Ok(());
+                    return Ok(read_again);
                 };
                 let records: Vec<MemTreeNodeRecord> = node_ids
                     .iter()
@@ -184,14 +180,12 @@ impl MemTreeMaint {
                     .collect();
                 let asked: Vec<String> = tree.unchecked.iter().cloned().collect();
                 let seen = tree.seen_erasures.filter(|_| !tree.unstored);
-                let items = records.iter().filter_map(|record| record.item_id.clone());
-                let backfilled: Vec<String> =
-                    items.filter(|id| tree.backfilled.contains(id)).collect();
-                (records, seen, asked, backfilled)
+                (records, seen, asked)
             };
             let erasures = store.memtree_erasures(bank_id, &asked)?;
             if seen != Some(erasures.count) {
                 node_ids = self.reload(store, bank_id)?;
+                read_again = true;
                 continue;
             }
             self.detach_erased(bank_id, &erasures.erased_items);
@@ -206,19 +200,16 @@ impl MemTreeMaint {
                 continue;
             }
             if records.is_empty() {
-                return Ok(());
+                return Ok(read_again);
             }
-            if self.drop_ineligible(store, bank_id)? {
-                continue;
-            }
-            if store.commit_memtree_rows(bank_id, &records, erasures.count, &backfilled)? {
+            if store.commit_memtree_rows(bank_id, &records, erasures.count)? {
                 let mut forest = self.forest.lock().expect("forest");
                 let tree = forest.tree_mut(bank_id);
                 tree.seen_erasures = Some(erasures.count + 1);
-                for item_id in &backfilled {
+                for item_id in records.iter().filter_map(|record| record.item_id.as_ref()) {
                     tree.backfilled.remove(item_id);
                 }
-                return Ok(());
+                return Ok(read_again);
             }
         }
         Err(AmError::new(
@@ -228,9 +219,12 @@ impl MemTreeMaint {
     }
 
     /// Read the tree of the bank again from its stored rows, and place again the
-    /// leaves not stored yet. Returns the ids of the nodes to store.
+    /// leaves not stored yet, apart from those the search for missing leaves
+    /// added: the search runs again for them. Returns the ids of the nodes to
+    /// store.
     fn reload(&self, store: &dyn Store, bank_id: &str) -> Result<HashSet<String>, AmError> {
         let (count, rows) = store.memtree_rows(bank_id)?;
+        self.detach_backfilled(bank_id);
         let asked: Vec<String> = {
             let forest = self.forest.lock().expect("forest");
             let placed = forest.tree(bank_id).map(|tree| tree.placement.keys());
@@ -244,16 +238,6 @@ impl MemTreeMaint {
         };
         let erased = store.memtree_erasures(bank_id, &asked)?.erased_items;
         self.detach_erased(bank_id, &erased);
-        {
-            let mut forest = self.forest.lock().expect("forest");
-            let tree = forest.tree_mut(bank_id);
-            for item_id in rows.iter().filter_map(|row| row.item_id.as_ref()) {
-                tree.backfilled.remove(item_id);
-            }
-        }
-        // A leaf only this tree holds is placed again below, unless its item may
-        // not get one now.
-        self.drop_ineligible(store, bank_id)?;
         let stored = rows
             .into_iter()
             .filter(|row| row.item_id.as_ref().is_none_or(|id| !erased.contains(id)))

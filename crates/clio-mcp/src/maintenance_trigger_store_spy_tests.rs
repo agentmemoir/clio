@@ -138,8 +138,7 @@ impl clio_store::MemTreeErasureStore for CountingStore {
     delegate_every_call! {
         memtree_rows(bank_id: &str) -> Result<(i64, Vec<MemTreeNodeRecord>), AmError>;
         memtree_unplaced(bank_id: &str, after: &str, limit: usize) -> Result<Vec<String>, AmError>;
-        memtree_ineligible(bank_id: &str, item_ids: &[String]) -> Result<Vec<String>, AmError>;
-        commit_memtree_rows(bank_id: &str, nodes: &[MemTreeNodeRecord], seen: i64, backfilled: &[String]) -> Result<bool, AmError>;
+        commit_memtree_rows(bank_id: &str, nodes: &[MemTreeNodeRecord], seen: i64) -> Result<bool, AmError>;
     }
 }
 

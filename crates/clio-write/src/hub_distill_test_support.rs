@@ -440,7 +440,6 @@ impl clio_store::MemTreeErasureStore for CrashSeam {
     }
     forward_store! {
         memtree_rows(bank_id: &str) -> Result<(i64, Vec<MemTreeNodeRecord>), AmError>;
-        memtree_ineligible(bank_id: &str, item_ids: &[String]) -> Result<Vec<String>, AmError>;
-        commit_memtree_rows(bank_id: &str, nodes: &[MemTreeNodeRecord], seen: i64, backfilled: &[String]) -> Result<bool, AmError>;
+        commit_memtree_rows(bank_id: &str, nodes: &[MemTreeNodeRecord], seen: i64) -> Result<bool, AmError>;
     }
 }

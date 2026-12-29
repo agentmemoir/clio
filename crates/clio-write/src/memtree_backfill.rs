@@ -9,7 +9,7 @@
 //! ## Owns
 //! - When missing leaves are looked for, and how many a pass takes
 //! - The leaf a stored item gets
-//! - Taking out such a leaf, not stored yet, whose item may get none by now
+//! - Taking out such a leaf, not stored yet, when the tree is read again
 //!
 //! ## Does not own
 //! - Which items the store names as lacking a leaf (`clio-store`)
@@ -30,11 +30,14 @@ use std::collections::HashSet;
 /// How many items one pass looks at, so a write stays short on a large bank.
 pub(super) const BACKFILL_BATCH: usize = 64;
 
+/// How many times a pass searches while other changes of the bank come between.
+const BACKFILL_ATTEMPTS: usize = 4;
+
 impl MemTreeMaint {
     /// Attach a leaf for each of the next stored items of the bank that have none,
     /// when the stored tree was read and not every item was looked at since.
     /// Returns the ids of the nodes to store.
-    pub(super) fn attach_unplaced(
+    fn attach_unplaced(
         &self,
         store: &dyn Store,
         bank_id: &str,
@@ -86,33 +89,35 @@ impl MemTreeMaint {
         Ok(dirty.into_iter().chain(moved).chain(added).collect())
     }
 
-    /// Take out each backfilled leaf not stored yet whose item may get none now,
-    /// as a discard since the search leaves it. Returns whether one was.
-    pub(super) fn drop_ineligible(
-        &self,
-        store: &dyn Store,
-        bank_id: &str,
-    ) -> Result<bool, AmError> {
-        let pending: Vec<String> = {
-            let forest = self.forest.lock().expect("forest");
-            let tree = forest.tree(bank_id);
-            tree.map_or_else(Vec::new, |tree| tree.backfilled.iter().cloned().collect())
+    /// Store a leaf for each of the next stored items of the bank that have none.
+    /// A change of the bank can come between the search and the store, and it can
+    /// be a discard: the tree is then read again, which takes the leaves out, and
+    /// the search runs again, a bounded number of times. A later pass takes what
+    /// is left.
+    pub(super) fn store_unplaced(&self, store: &dyn Store, bank_id: &str) -> Result<(), AmError> {
+        for _ in 0..BACKFILL_ATTEMPTS {
+            let added = self.attach_unplaced(store, bank_id)?;
+            if added.is_empty() || !self.try_store_rows(store, bank_id, added)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Take out every leaf the search added that is not stored yet, before the
+    /// tree is read again: its item can be discarded by now.
+    pub(super) fn detach_backfilled(&self, bank_id: &str) {
+        let dirty: Vec<String> = {
+            let mut forest = self.forest.lock().expect("forest");
+            let tree = forest.tree_mut(bank_id);
+            let pending = std::mem::take(&mut tree.backfilled);
+            let detach = |item_id: &String| {
+                tree.unchecked.remove(item_id);
+                tree.detach(item_id)
+            };
+            pending.iter().flat_map(detach).collect()
         };
-        if pending.is_empty() {
-            return Ok(false);
-        }
-        let gone = store.memtree_ineligible(bank_id, &pending)?;
-        if gone.is_empty() {
-            return Ok(false);
-        }
-        self.detach_erased(bank_id, &gone);
-        let mut forest = self.forest.lock().expect("forest");
-        let tree = forest.tree_mut(bank_id);
-        for item_id in &gone {
-            tree.backfilled.remove(item_id);
-            tree.unchecked.remove(item_id);
-        }
-        Ok(true)
+        self.enqueue_dirty(bank_id, &dirty);
     }
 }
 

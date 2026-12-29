@@ -28,8 +28,9 @@ use crate::memtree_maint::MemTreeMaint;
 use crate::memtree_tools::consolidate_tool;
 use clio_config::retention::ResolvedRetention;
 use clio_store::{
-    ComplianceStore, LocalDevKms, MemTreeNodeRecord, MemTreeQuery, PostgresStore, ScopedSchema,
-    SqliteStore, Store, SubjectEraseSpec, lock_pg_test,
+    AssocEdgeRecord, AssocKind, ComplianceStore, CorrectionSpec, HUB_DISTILL_EDGE_RELATIONSHIP,
+    LocalDevKms, MemTreeNodeRecord, MemTreeQuery, PostgresStore, ScopedSchema, SqliteStore, Store,
+    SubjectEraseSpec, lock_pg_test,
 };
 use clio_types::{AmError, EpisodicType, EpistemicKind, ItemKind, MemoryItem, ToolResult};
 use std::sync::{Arc, Mutex};
@@ -275,6 +276,57 @@ fn a_discard_before_a_later_store_gets_no_leaf<S: Backend>(store: &Arc<S>, bank:
     assert_eq!(leaf_items(store.as_ref(), bank), [kept, new, next]);
 }
 
+/// A source of an older revision is discarded after the search named that
+/// revision and before its leaf is stored. The current revision gets its leaf.
+fn a_source_discarded_before_the_commit_leaves_the_older_revision_out<S: Backend>(
+    store: &Arc<S>,
+    bank: &str,
+) {
+    let [source, older, current, kept, new] =
+        named(bank, ["source", "older", "current", "kept", "new"]);
+    stored(store.as_ref(), bank, &source);
+    stored(store.as_ref(), bank, &kept);
+    let unit = stored(store.as_ref(), bank, &older);
+    let quotes = AssocEdgeRecord {
+        id: format!("{bank}-edge"),
+        bank_id: bank.into(),
+        source_id: older.clone(),
+        target_id: source.clone(),
+        assoc_kind: AssocKind::Explicit,
+        relationship: Some(HUB_DISTILL_EDGE_RELATIONSHIP.into()),
+        weight: 0.5,
+        last_updated_at: STAMP.into(),
+    };
+    store.put_assoc_edge(&quotes).expect("edge");
+    let revision = MemoryItem {
+        id: current.clone(),
+        gist: Some(format!("text of {current}")),
+        ..unit
+    };
+    let correction = CorrectionSpec {
+        bank_id: bank.into(),
+        prior_item_id: older,
+        new_item: revision,
+        reason: "wording".into(),
+        actor: "agent".into(),
+        timestamp: "2026-06-02T00:00:00Z".into(),
+    };
+    store.correct_item(&correction).expect("correct");
+
+    let (seam, process) = through(store);
+    let (later, other, gone, at) = (
+        Arc::clone(&seam),
+        Arc::clone(store),
+        source,
+        bank.to_owned(),
+    );
+    seam.after_next_unplaced_search(move || {
+        later.after_next_erasure_read(move || discard(other.as_ref(), &at, &gone));
+    });
+    process.write(bank, &new);
+    assert_eq!(leaf_items(store.as_ref(), bank), [current, kept, new]);
+}
+
 fn sqlite() -> Arc<SqliteStore> {
     let kms = Arc::new(LocalDevKms::new());
     Arc::new(SqliteStore::open_in_memory(kms).expect("store"))
@@ -316,6 +368,11 @@ fn a_discard_before_a_later_store_gets_no_leaf_on_sqlite() {
 }
 
 #[test]
+fn a_source_discarded_before_the_commit_leaves_the_older_revision_out_on_sqlite() {
+    a_source_discarded_before_the_commit_leaves_the_older_revision_out(&sqlite(), "lost-quoted");
+}
+
+#[test]
 fn missing_leaves_are_added_over_postgres() {
     let Some(url) = clio_store::pg_skip::pg_url_or_skip("the memtree backfill test") else {
         return;
@@ -331,4 +388,5 @@ fn missing_leaves_are_added_over_postgres() {
     a_forced_consolidate_adds_the_missing_leaves(&store, "lost-force");
     a_discard_before_the_commit_gets_no_leaf(&store, "lost-racing");
     a_discard_before_a_later_store_gets_no_leaf(&store, "lost-retried");
+    a_source_discarded_before_the_commit_leaves_the_older_revision_out(&store, "lost-quoted");
 }

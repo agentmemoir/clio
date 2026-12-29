@@ -8,13 +8,14 @@
 //!
 //! ## Owns
 //! - The items a search for missing leaves names
-//! - The items that may get none: discarded ones, and ones a later revision
-//!   closed that were built from a discarded item
+//! - The items that get none: discarded ones, and ones a later revision closed
+//!   that were built from a discarded item
 //!
 //! ## Does not own
 //! - What one item is built from another (`distilled_referrers`)
-//! - Which items are erased (`memtree_erasures`), and the commit that asks here
-//!   (`memtree_bank`)
+//! - Which items are erased (`memtree_erasures`)
+//! - Refusing to store a leaf whose item was discarded after the search: a discard
+//!   raises the count the commit compares (`sqlite_discard`, `postgres_discard`)
 //!
 //! ## Boundary
 //!
@@ -26,15 +27,9 @@ use crate::distilled_referrer_rows::{distilled_referrers_postgres, distilled_ref
 use crate::memtree_erasures::erased_items;
 use crate::migrate::IntoAmError;
 use clio_types::AmError;
-use std::collections::{HashMap, HashSet};
 
 /// The discarded items of the bank `$1`.
 const DISCARDED: &str = "SELECT id FROM items WHERE bank_id = $1 AND discarded_at IS NOT NULL";
-
-/// Each asked item of the bank `$1`: whether it is discarded, and whether a later
-/// revision or an invalidation closed it.
-const STATE: &str = "SELECT id, discarded_at IS NOT NULL, tx_until IS NOT NULL FROM items
-    WHERE bank_id = $1 AND id";
 
 /// The items of the bank `$1` after the id `$2` that no stored node names, in id
 /// order and at most `$4`, and whether each is closed. An erased item, a discarded
@@ -142,88 +137,6 @@ pub(crate) fn unplaced_postgres(
             .am("memtree unplaced items")?;
     }
     Ok(items.iter().map(|row| row.get(0)).collect())
-}
-
-/// The ids of `item_ids` that may get no leaf, from the state of each and what
-/// quotes a discarded item.
-fn refused(
-    item_ids: &[String],
-    states: &HashMap<String, (bool, bool)>,
-    quoting: Vec<String>,
-) -> Vec<String> {
-    let quoting: HashSet<String> = quoting.into_iter().collect();
-    let none = |id: &&String| {
-        states
-            .get(*id)
-            .is_none_or(|(discarded, closed)| *discarded || (*closed && quoting.contains(*id)))
-    };
-    item_ids.iter().filter(none).cloned().collect()
-}
-
-/// Which of `item_ids` may get no missing leaf, as `tx` sees the bank.
-///
-/// # Errors
-/// Storage failures.
-pub(crate) fn ineligible_sqlite(
-    tx: &rusqlite::Transaction<'_>,
-    bank_id: &str,
-    item_ids: &[String],
-) -> Result<Vec<String>, AmError> {
-    if item_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let ids = serde_json::to_string(item_ids).expect("item ids serialize");
-    let states: HashMap<String, (bool, bool)> = tx
-        .prepare(&format!("{STATE} IN (SELECT value FROM json_each($2))"))
-        .am("memtree item states prepare")?
-        .query_map([bank_id, &ids], |row| {
-            Ok((row.get(0)?, (row.get(1)?, row.get(2)?)))
-        })
-        .am("memtree item states")?
-        .collect::<Result<_, _>>()
-        .am("memtree item state")?;
-    let closed = states
-        .values()
-        .any(|(discarded, closed)| *closed && !discarded);
-    let quoting = if closed {
-        quoting_discarded_sqlite(tx, bank_id)?
-    } else {
-        Vec::new()
-    };
-    Ok(refused(item_ids, &states, quoting))
-}
-
-/// The Postgres twin of [`ineligible_sqlite`]. It locks the rows it reads until
-/// `tx` ends: a discard of one waits for that, or this read waits for the discard
-/// and sees it.
-///
-/// # Errors
-/// Storage failures.
-pub(crate) fn ineligible_postgres(
-    tx: &mut postgres::Transaction<'_>,
-    bank_id: &str,
-    item_ids: &[String],
-) -> Result<Vec<String>, AmError> {
-    if item_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let sql = format!("{STATE} = ANY($2) FOR SHARE");
-    let rows = tx
-        .query(&sql, &[&bank_id, &item_ids])
-        .am("memtree item states")?;
-    let states: HashMap<String, (bool, bool)> = rows
-        .iter()
-        .map(|row| (row.get(0), (row.get(1), row.get(2))))
-        .collect();
-    let closed = states
-        .values()
-        .any(|(discarded, closed)| *closed && !discarded);
-    let quoting = if closed {
-        quoting_discarded_postgres(tx, bank_id)?
-    } else {
-        Vec::new()
-    };
-    Ok(refused(item_ids, &states, quoting))
 }
 
 #[cfg(test)]

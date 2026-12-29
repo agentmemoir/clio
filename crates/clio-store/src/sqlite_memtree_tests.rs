@@ -137,7 +137,7 @@ fn every_node_of_a_bank_is_read() {
     let nodes: Vec<_> = (0..1001)
         .map(|n| sample_node("bank-a", &format!("n{n}")))
         .collect();
-    assert!(store.commit_memtree_rows("bank-a", &nodes, 0, &[]).unwrap());
+    assert!(store.commit_memtree_rows("bank-a", &nodes, 0).unwrap());
     store
         .upsert_memtree_node(&sample_node("bank-b", "other"), 0)
         .unwrap();

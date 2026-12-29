@@ -220,6 +220,10 @@ pub(crate) fn apply_item_discard(
 }
 
 #[cfg(test)]
+#[path = "apply_items_discard_tree_tests.rs"]
+mod apply_items_discard_tree_tests;
+
+#[cfg(test)]
 #[path = "apply_items_erased_tests.rs"]
 mod apply_items_erased_tests;
 

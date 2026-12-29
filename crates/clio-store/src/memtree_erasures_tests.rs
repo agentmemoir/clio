@@ -132,7 +132,7 @@ fn check_erasure(store: &(impl Store + ComplianceStore)) {
         assert!(!store.upsert_memtree_node(row, 0).unwrap(), "{}", row.id);
     }
     let older = [rows[0].clone(), rows[4].clone()];
-    assert!(!store.commit_memtree_rows(&bank, &older, 0, &[]).unwrap());
+    assert!(!store.commit_memtree_rows(&bank, &older, 0).unwrap());
     assert_eq!(stored(store, &bank), after, "a refused node stores nothing");
     assert!(store.upsert_memtree_node(&rows[4], 1).unwrap());
     assert_eq!(stored(store, &bank).0, [id("4-kept"), id("5-summary")]);
