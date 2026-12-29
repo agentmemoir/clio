@@ -101,8 +101,8 @@ pub(crate) fn assert_item_chains(store: &(impl Store + HistoryStore + Compliance
     assert_eq!(versions[2].text.as_deref(), Some(r#"{"entity":"new"}"#));
     assert_eq!(versions[2].valid_until, None);
 
-    assert!(chain(store, &unique("chain-other"), &first).is_empty());
-    assert!(chain(store, &bank, &unique("unknown")).is_empty());
+    assert_eq!(chain(store, &unique("chain-other"), &first), Vec::new());
+    assert_eq!(chain(store, &bank, &unique("unknown")), Vec::new());
 
     store
         .erase_subject(&spec(&bank, &subject, &unique("req")))
