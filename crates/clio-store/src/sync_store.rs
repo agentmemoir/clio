@@ -25,6 +25,7 @@
 //!
 //! Keep this module focused on the sync persistence contract.
 
+pub use crate::feed_page::FeedRecord;
 pub use crate::sync_store_rows::dead_letter_page::{DeadLetterPageStore, OpenDeadLetter};
 pub(crate) use crate::sync_store_rows::{CONFLICT_COLS, DLQ_COLS, JOURNAL_COLS};
 pub use crate::sync_store_rows::{
@@ -277,7 +278,7 @@ pub trait SyncStore:
     ) -> Result<Vec<SyncFeedRow>, AmError>;
 
     /// Change feed: persona stable-entry versions changed past `since` as
-    /// `(change stamp, opened plaintext entry)` with compound
+    /// `(change stamp, opened entry or key of an unopenable row)` with compound
     /// `(change stamp, attr_key)` resume. Only the latest version per
     /// `(bank, attr_key)` is emitted; the open-row write feeds the closure of
     /// the prior version implicitly (same key, append semantics).
@@ -289,7 +290,7 @@ pub trait SyncStore:
         bank_id: &str,
         since: &str,
         limit: usize,
-    ) -> Result<Vec<(String, PersonaStableEntry)>, AmError>;
+    ) -> Result<Vec<(String, FeedRecord<PersonaStableEntry>)>, AmError>;
 
     /// Change feed: persona preference rows changed past `since` as
     /// `(change stamp, opened row)` with compound
@@ -302,7 +303,7 @@ pub trait SyncStore:
         bank_id: &str,
         since: &str,
         limit: usize,
-    ) -> Result<Vec<(String, PersonaPreference)>, AmError>;
+    ) -> Result<Vec<(String, FeedRecord<PersonaPreference>)>, AmError>;
 
     /// Change feed: belief objects changed past `since` as
     /// `(change stamp, opened belief with full trajectory)` with compound
@@ -315,7 +316,7 @@ pub trait SyncStore:
         bank_id: &str,
         since: &str,
         limit: usize,
-    ) -> Result<Vec<(String, BeliefObject)>, AmError>;
+    ) -> Result<Vec<(String, FeedRecord<BeliefObject>)>, AmError>;
 
     /// Change feed: task-record versions changed past `since` as
     /// `(change stamp, opened record)` with compound

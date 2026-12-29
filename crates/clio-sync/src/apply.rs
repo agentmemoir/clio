@@ -71,8 +71,8 @@ use apply_items::{
 pub use apply_dead_letter::quarantine;
 
 pub(crate) use apply_dead_letter::{
-    dead_letter, last_stale_refusal, malformed_payload_stamp, quarantine_stale, record_refusal,
-    stale_refused,
+    dead_letter, dead_letter_unopenable_row, last_stale_refusal, malformed_payload_stamp,
+    meets_unopenable_row, quarantine_stale, record_refusal, stale_refused,
 };
 
 /// Outcome of applying one sync mutation (transitions).
@@ -358,8 +358,11 @@ fn guarded(
         return Ok(ApplyResult::plain(skipped));
     }
     let outcome = match run_effect(engine, m, envelope_json) {
-        // A payload the store refuses stays refused on every retry: an error here would
-        // stop the whole push or pull at this record.
+        // An error here would stop the whole push or pull at this record.
+        Err(err) if meets_unopenable_row(m, &err) => {
+            dead_letter_unopenable_row(engine, m, envelope_json, &err)?
+        }
+        // A payload the store refuses stays refused on every retry.
         Err(err) if matches!(err.code, ErrorCode::InvalidArgument | ErrorCode::OutOfRange) => {
             dead_letter(engine, m, envelope_json, &err)?
         }

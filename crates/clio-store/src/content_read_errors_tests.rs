@@ -23,7 +23,33 @@
 //! human to say which side it belongs to instead of inheriting one.
 
 use super::*;
+use crate::dek::{DekProvider, LocalDevKms};
+use crate::kms_migrate::install_test_key;
+use crate::test_unique::scratch_dir;
 use clio_types::{AmError, ErrorCode};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// Key stores that lack the key of every row another store sealed: one whose
+/// file is absent, with its path, and one that exists.
+pub(crate) fn stores_without_the_key() -> [(Arc<dyn DekProvider>, Option<PathBuf>); 2] {
+    install_test_key();
+    let path = scratch_dir("carried-text").join("kms.db");
+    let absent = LocalDevKms::open_persistent(&path).expect("absent key store");
+    let other = LocalDevKms::new();
+    other.ensure_bank_slot_tag().expect("bank tag");
+    [(Arc::new(absent), Some(path)), (Arc::new(other), None)]
+}
+
+#[test]
+fn a_damaged_envelope_is_no_text_for_a_read_and_an_error_for_a_write() {
+    let kms = LocalDevKms::new();
+    let stored = Some("damaged");
+    let carried = open_carried_text(&kms, "belief.context", "row", stored);
+    assert_eq!(carried.unwrap_err().code, ErrorCode::UnreadableContent);
+    let read = open_optional_text(&kms, "belief.context", "row", stored);
+    assert_eq!(read.unwrap(), None);
+}
 
 #[test]
 fn skippable_codes_are_exactly_the_three_content_shapes() {

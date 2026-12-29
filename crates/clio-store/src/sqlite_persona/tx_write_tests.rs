@@ -16,12 +16,52 @@
 //!
 //! Test-only. Never compiled into production builds.
 
+use crate::batch_model::{BatchStore, BatchWrite};
+use crate::content_read_errors::content_read_errors_tests::stores_without_the_key;
+use crate::dek::LocalDevKms;
 use crate::migrate::IntoAmError;
 use crate::persona_store::PersonaStore;
 use crate::persona_store::persona_store_persona_tests::{pref, stable};
+use crate::sqlite::SqliteStore;
 use crate::sqlite::sqlite_history_tests::store;
-use crate::test_unique::unique;
+use crate::test_unique::{scratch_dir, unique};
 use clio_types::ErrorCode;
+use std::sync::Arc;
+
+#[test]
+fn a_version_that_carries_context_needs_the_key_of_the_row() {
+    let db = scratch_dir("carried-version").join("clio.db");
+    let held = SqliteStore::open(&db, Arc::new(LocalDevKms::new())).unwrap();
+    let bank = unique("carried-version");
+    let mut first = stable(&bank, "style", "terse", 0.9, "2026-09-10");
+    first.context = Some("why".into());
+    held.put_stable_entry(&first, "agent").unwrap();
+    let carrying = stable(&bank, "style", "detailed", 0.7, "2026-09-11");
+
+    for (kms, absent) in stores_without_the_key() {
+        let other = SqliteStore::open(&db, kms).unwrap();
+        let single = other.put_stable_entry(&carrying, "agent");
+        let batched = other.apply_batch(&[BatchWrite::PutStableEntry {
+            entry: carrying.clone(),
+            actor: "agent".into(),
+        }]);
+        assert_eq!(single.unwrap_err().code, ErrorCode::Forbidden);
+        assert_eq!(batched.unwrap_err().code, ErrorCode::Forbidden);
+        assert!(!absent.is_some_and(|path| path.exists()));
+        let history = held.stable_history(&bank, "style").unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].context.as_deref(), Some("why"));
+    }
+
+    // Writes that carry nothing: a new key, and a context the caller supplies.
+    let [(kms, _), _] = stores_without_the_key();
+    let other = SqliteStore::open(&db, kms).unwrap();
+    let new_key = stable(&bank, "tone", "calm", 0.9, "2026-09-11");
+    other.put_stable_entry(&new_key, "agent").unwrap();
+    let mut replacing = carrying.clone();
+    replacing.context = Some("new why".into());
+    other.put_stable_entry(&replacing, "agent").unwrap();
+}
 
 fn audit_detail(
     store: &crate::sqlite::SqliteStore,

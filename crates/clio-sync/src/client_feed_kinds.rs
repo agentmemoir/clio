@@ -31,7 +31,7 @@ use crate::apply::{apply_freshness::unplaceable_stamp_value, record_refusal};
 use crate::client::SyncClientConfig;
 use crate::clock::now_utc;
 use crate::protocol::{REASON_MALFORMED_STAMP as MALFORMED, SyncMutation};
-use clio_store::{SyncFeedRow, is_unreadable_content};
+use clio_store::{FeedRecord, SyncFeedRow, is_unreadable_content};
 use clio_types::{AmError, ErrorCode, MemoryItem};
 
 /// What becomes of one feed row.
@@ -114,34 +114,28 @@ pub(crate) fn feed_page(
         }
         "persona_stable" => {
             let rows = feed.feed_persona_stable(bank, since, limit)?;
-            rows.iter()
-                .map(|(at, entry)| {
-                    let packed = persona_stable_mutation(cfg, bank, at, entry);
-                    row(&entry.key, at, packed.map(Some))
-                })
-                .collect()
+            record_rows(&rows, |at, entry| {
+                let packed = persona_stable_mutation(cfg, bank, at, entry);
+                row(&entry.key, at, packed.map(Some))
+            })
         }
         "persona_preference" => {
             let rows = feed.feed_persona_preferences(bank, since, limit)?;
-            rows.iter()
-                .map(|(at, pref)| {
-                    let packed = persona_pref_mutation(cfg, bank, at, pref);
-                    row(&pref.key, at, packed.map(Some))
-                })
-                .collect()
+            record_rows(&rows, |at, pref| {
+                let packed = persona_pref_mutation(cfg, bank, at, pref);
+                row(&pref.key, at, packed.map(Some))
+            })
         }
         "belief" => {
             let rows = feed.feed_beliefs(bank, since, limit)?;
-            rows.iter()
-                .map(|(at, belief)| {
-                    let packed = if changed(&belief.id) {
-                        changed_belief_mutation(cfg, bank, at, belief)
-                    } else {
-                        belief_mutation(cfg, bank, at, belief)
-                    };
-                    row(&belief.id, at, packed.map(Some))
-                })
-                .collect()
+            record_rows(&rows, |at, belief| {
+                let packed = if changed(&belief.id) {
+                    changed_belief_mutation(cfg, bank, at, belief)
+                } else {
+                    belief_mutation(cfg, bank, at, belief)
+                };
+                row(&belief.id, at, packed.map(Some))
+            })
         }
         "task" => {
             let rows = feed.feed_tasks(bank, since, limit)?;
@@ -167,6 +161,25 @@ pub(crate) fn feed_page(
         }
         _ => Ok(Vec::new()),
     }
+}
+
+/// Package each row of a record feed. A row the store cannot open has nothing to
+/// package.
+fn record_rows<T>(
+    rows: &[(String, FeedRecord<T>)],
+    pack: impl Fn(&str, &T) -> Result<FeedRow, AmError>,
+) -> Result<Vec<FeedRow>, AmError> {
+    rows.iter()
+        .map(|(at, record)| match record {
+            Ok(record) => pack(at, record),
+            Err(id) => Ok(FeedRow {
+                id: id.clone(),
+                stamp: at.clone(),
+                mark: at.clone(),
+                packed: Packed::Unopened,
+            }),
+        })
+        .collect()
 }
 
 /// Package one item row. A missing local item is held, never jumped over.

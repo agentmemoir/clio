@@ -214,6 +214,7 @@ fn pg_sync_feed_beliefs_maps_rows_with_history_and_stamp() {
         .expect("feed");
     assert_eq!(rows.len(), 1);
     let (stamp, got) = &rows[0];
+    let got = got.as_ref().expect("opened");
     assert_eq!(got.id, belief.id);
     assert_eq!(got.bank_id, bank);
     assert_eq!(got.proposition, belief.proposition);
@@ -275,5 +276,6 @@ fn pg_belief_context_correction_is_visible_to_the_change_feed() {
         1,
         "the correction must be fed to peers: {feed:?}"
     );
-    assert_eq!(feed[0].1.context.as_deref(), Some("corrected"));
+    let row = feed[0].1.as_ref().expect("opened");
+    assert_eq!(row.context.as_deref(), Some("corrected"));
 }

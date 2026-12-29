@@ -31,9 +31,7 @@ use crate::item_update::update_memory_item_sqlite_tx;
 use crate::memtree_erasures::item_task;
 use crate::migrate::IntoAmError;
 use crate::opaque_item_persist::put_opaque_item_sqlite_tx;
-use crate::persona_store::{
-    preference_row_id, seal_persona_context, seal_persona_value, stable_row_id, unique_persona_id,
-};
+use crate::persona_store::{preference_row_id, seal_persona_context};
 use crate::sqlite::SqliteStore;
 use crate::sqlite_assoc::{put_assoc_edge_tx, record_audit_event_tx};
 use crate::sqlite_history_write::{commit_failure_record_tx, commit_task_upsert_tx};
@@ -243,28 +241,7 @@ fn apply_one(
         BatchWrite::PutStableEntry { entry, actor } => {
             entry.validate()?;
             require_actor(actor)?;
-            let slot = crate::bank_slot::bank_slot(store.kms().as_ref(), &entry.bank_id)?;
-            let dek_ref = store.kms().ensure_dek(&slot)?;
-            let id = unique_persona_id("pse", &entry.bank_id, &entry.key);
-            let row_id = stable_row_id(&entry.bank_id, &entry.key, &entry.as_of, &id);
-            let cipher =
-                seal_persona_value(store.kms().as_ref(), &row_id, &entry.bank_id, &entry.value)?;
-            let context_cipher = seal_persona_context(
-                store.kms().as_ref(),
-                &row_id,
-                &entry.bank_id,
-                entry.context.as_deref(),
-            )?;
-            put_stable_entry_tx_audited(
-                tx,
-                store.kms().as_ref(),
-                entry,
-                &id,
-                &cipher,
-                &dek_ref,
-                context_cipher.as_deref(),
-                actor,
-            )
+            put_stable_entry_tx_audited(tx, store.kms().as_ref(), entry, actor)
         }
         BatchWrite::PutAssocEdge { edge, .. } => {
             if edge.id.is_empty() || edge.bank_id.is_empty() {

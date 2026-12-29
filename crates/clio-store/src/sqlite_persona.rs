@@ -30,7 +30,7 @@ use crate::item_persist::require_actor;
 use crate::migrate::{IntoAmError, now_iso};
 use crate::persona_store::{
     PersonaStore, open_persona_context, open_persona_value, persona_require_nonempty,
-    preference_row_id, seal_persona_context, seal_persona_value, stable_row_id, unique_persona_id,
+    preference_row_id, seal_persona_context, stable_row_id, unique_persona_id,
 };
 use crate::sqlite::SqliteStore;
 pub(crate) use crate::sqlite_persona::tx_write::{
@@ -80,32 +80,11 @@ impl PersonaStore for SqliteStore {
         entry.validate()?;
         require_actor(actor)?;
         persona_require_nonempty(&entry.bank_id, "bank_id")?;
-        let slot = crate::bank_slot::bank_slot(self.kms().as_ref(), &entry.bank_id)?;
-        let dek_ref = self.kms().ensure_dek(&slot)?;
-        let id = unique_persona_id("pse", &entry.bank_id, &entry.key);
-        let row_id = stable_row_id(&entry.bank_id, &entry.key, &entry.as_of, &id);
-        let cipher =
-            seal_persona_value(self.kms().as_ref(), &row_id, &entry.bank_id, &entry.value)?;
-        let context_cipher = seal_persona_context(
-            self.kms().as_ref(),
-            &row_id,
-            &entry.bank_id,
-            entry.context.as_deref(),
-        )?;
         self.with_conn(|conn| {
             let tx = begin_subject_write(conn, "persona stable begin")?;
             // The shared tx helper emits the audit row with the same
             // stats the batch executor records.
-            put_stable_entry_tx_audited(
-                &tx,
-                self.kms().as_ref(),
-                entry,
-                &id,
-                &cipher,
-                &dek_ref,
-                context_cipher.as_deref(),
-                actor,
-            )?;
+            put_stable_entry_tx_audited(&tx, self.kms().as_ref(), entry, actor)?;
             tx.commit().am("persona stable commit")?;
             Ok(())
         })

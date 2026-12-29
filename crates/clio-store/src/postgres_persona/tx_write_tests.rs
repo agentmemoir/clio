@@ -16,9 +16,13 @@
 //!
 //! Test-only. Never compiled into production builds.
 
+use crate::batch_model::{BatchStore, BatchWrite};
+use crate::content_read_errors::content_read_errors_tests::stores_without_the_key;
+use crate::db_url::postgres_url_from_env;
 use crate::migrate::IntoAmError;
 use crate::persona_store::PersonaStore;
 use crate::persona_store::persona_store_persona_tests::{pref, stable};
+use crate::postgres::PostgresStore;
 use crate::postgres_belief::postgres_belief_context_tests::open_pg;
 use crate::test_unique::unique;
 use clio_types::ErrorCode;
@@ -143,4 +147,29 @@ fn postgres_erased_bank_refuses_a_persona_write() {
         .put_preference_state(&pref(&bank, "verbosity", 0.4, 0.1, 0.6), "agent")
         .unwrap_err();
     assert_eq!(pref_err.code, ErrorCode::ErasedSubject);
+}
+
+#[test]
+fn a_postgres_version_that_carries_context_needs_the_key_of_the_row() {
+    let (_guard, held, _kms) = open_pg();
+    let bank = unique("pg-carried-version");
+    let mut first = stable(&bank, "style", "terse", 0.9, "2026-09-10");
+    first.context = Some("why".into());
+    held.put_stable_entry(&first, "agent").unwrap();
+    let carrying = stable(&bank, "style", "detailed", 0.7, "2026-09-11");
+
+    for (kms, absent) in stores_without_the_key() {
+        let other = PostgresStore::open(&postgres_url_from_env(), kms).unwrap();
+        let single = other.put_stable_entry(&carrying, "agent");
+        let batched = other.apply_batch(&[BatchWrite::PutStableEntry {
+            entry: carrying.clone(),
+            actor: "agent".into(),
+        }]);
+        assert_eq!(single.unwrap_err().code, ErrorCode::Forbidden);
+        assert_eq!(batched.unwrap_err().code, ErrorCode::Forbidden);
+        assert!(!absent.is_some_and(|path| path.exists()));
+        let history = held.stable_history(&bank, "style").unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].context.as_deref(), Some("why"));
+    }
 }

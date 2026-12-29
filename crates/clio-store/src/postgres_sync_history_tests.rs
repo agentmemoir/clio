@@ -216,10 +216,10 @@ fn pg_sync_history_apply_primitives_roundtrip() {
         .expect("row");
     assert_eq!(got.context.as_deref(), Some("corrected"));
     let feed = SyncStore::feed_beliefs(&s, &bank, SENTINEL, 200).expect("feed beliefs");
-    assert!(
-        feed.iter()
-            .any(|(_, b)| b.id == belief.id && b.context.as_deref() == Some("corrected"))
-    );
+    assert!(feed.iter().any(|(_, row)| {
+        row.as_ref()
+            .is_ok_and(|b| b.id == belief.id && b.context.as_deref() == Some("corrected"))
+    }));
 }
 
 /// The task/failure change feeds return a committed row with its change stamp

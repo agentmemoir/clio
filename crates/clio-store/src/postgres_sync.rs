@@ -34,7 +34,7 @@ use crate::sync_store::{
     DeadLetterStatus, JournalAppendOutcome, SyncConflictRow, SyncDeadLetterRow, SyncFeedRow,
     SyncJournalRow, SyncStore,
 };
-use crate::{BeliefStore, HistoryStore, PersonaStore};
+use crate::{BeliefStore, FeedRecord, HistoryStore, PersonaStore};
 use clio_types::{
     AmError, BeliefObject, ConfidenceEntry, FailureRecord, MemoryItem, PeerClose,
     PersonaPreference, PersonaStableEntry, TaskRecord, TripleEndOutcome,
@@ -194,7 +194,7 @@ impl SyncStore for PostgresStore {
         bank_id: &str,
         since: &str,
         limit: usize,
-    ) -> Result<Vec<(String, PersonaStableEntry)>, AmError> {
+    ) -> Result<Vec<(String, FeedRecord<PersonaStableEntry>)>, AmError> {
         crate::postgres_sync_records::feed_persona_stable_pg(self, bank_id, since, limit)
     }
 
@@ -203,7 +203,7 @@ impl SyncStore for PostgresStore {
         bank_id: &str,
         since: &str,
         limit: usize,
-    ) -> Result<Vec<(String, PersonaPreference)>, AmError> {
+    ) -> Result<Vec<(String, FeedRecord<PersonaPreference>)>, AmError> {
         crate::postgres_sync_records::feed_persona_prefs_pg(self, bank_id, since, limit)
     }
 
@@ -212,7 +212,7 @@ impl SyncStore for PostgresStore {
         bank_id: &str,
         since: &str,
         limit: usize,
-    ) -> Result<Vec<(String, BeliefObject)>, AmError> {
+    ) -> Result<Vec<(String, FeedRecord<BeliefObject>)>, AmError> {
         crate::postgres_sync_records::feed_beliefs_pg(self, bank_id, since, limit)
     }
 

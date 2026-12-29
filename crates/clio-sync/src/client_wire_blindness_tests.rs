@@ -286,8 +286,10 @@ fn plaintext_mode_stores_the_plain_idempotency_key() {
         "one of each shape"
     );
     let (stamp, entry) = &stable[0];
+    let entry = entry.as_ref().expect("opened");
     let wire_stable = persona_stable_mutation(&cfg_a, "bp", stamp, entry).expect("package");
     let (stamp, pref) = &preference[0];
+    let pref = pref.as_ref().expect("opened");
     let wire_pref = persona_pref_mutation(&cfg_a, "bp", stamp, pref).expect("package");
     let mut expected = Vec::new();
     for (wire, name) in [(wire_stable, ATTR_NAME), (wire_pref, PREF_NAME)] {

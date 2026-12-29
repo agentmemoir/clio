@@ -19,12 +19,15 @@
 
 use crate::belief_store::belief_store_belief_tests::mk_belief;
 use crate::belief_store::{BeliefStore, ContextMerge, context_corrected_at};
+use crate::content_read_errors::content_read_errors_tests::stores_without_the_key;
+use crate::db_url::postgres_url_from_env;
 use crate::dek::LocalDevKms;
 use crate::migrate::{IntoAmError, now_iso8601};
+use crate::postgres::PostgresStore;
 use crate::postgres_belief::postgres_belief_context_tests::open_pg;
 use crate::sqlite::SqliteStore;
 use crate::sync_store::SyncStore;
-use crate::test_unique::unique;
+use crate::test_unique::{scratch_dir, unique};
 use clio_types::ErrorCode;
 use std::sync::Arc;
 
@@ -239,4 +242,39 @@ fn postgres_context_corrections_in_one_second_keep_their_order() {
             .correct_belief_context(bank, id, context, "fix", "agent")
             .unwrap();
     });
+}
+
+#[test]
+fn a_peer_context_does_not_replace_one_the_key_store_cannot_open() {
+    let db = scratch_dir("carried-merge").join("clio.db");
+    let held = SqliteStore::open(&db, Arc::new(LocalDevKms::new())).unwrap();
+    let (bank, id) = (unique("carried-merge"), unique("carried-belief"));
+    let mut belief = mk_belief(&id, &bank, &unique("carried-subject"));
+    belief.context = Some("why".into());
+    held.create_belief(&belief, "agent").unwrap();
+
+    for (kms, _) in stores_without_the_key() {
+        let other = SqliteStore::open(&db, kms).unwrap();
+        let merged = other.belief_merge_context(&bank, &id, "peer", None, "sync-apply");
+        assert_eq!(merged.unwrap_err().code, ErrorCode::Forbidden);
+        let kept = held.get_belief(&bank, &id).unwrap().unwrap().context;
+        assert_eq!(kept.as_deref(), Some("why"));
+    }
+}
+
+#[test]
+fn a_postgres_peer_context_does_not_replace_one_the_key_store_cannot_open() {
+    let (_guard, held, _kms) = open_pg();
+    let (bank, id) = (unique("pg-carried-merge"), unique("pg-carried-belief"));
+    let mut belief = mk_belief(&id, &bank, &unique("pg-carried-subject"));
+    belief.context = Some("why".into());
+    held.create_belief(&belief, "agent").unwrap();
+
+    for (kms, _) in stores_without_the_key() {
+        let other = PostgresStore::open(&postgres_url_from_env(), kms).unwrap();
+        let merged = other.belief_merge_context(&bank, &id, "peer", None, "sync-apply");
+        assert_eq!(merged.unwrap_err().code, ErrorCode::Forbidden);
+        let kept = held.get_belief(&bank, &id).unwrap().unwrap().context;
+        assert_eq!(kept.as_deref(), Some("why"));
+    }
 }

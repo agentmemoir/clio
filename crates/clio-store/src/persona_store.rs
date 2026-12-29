@@ -27,7 +27,7 @@
 //!
 //! Keep this module focused on the persona repository contract and id/crypto helpers.
 
-use crate::content_read_errors::open_optional_text;
+use crate::content_read_errors::{open_carried_text, open_optional_text};
 use crate::dek::{CiphertextEnvelope, DekProvider};
 use clio_types::{
     AmError, ErrorCode, PersonaDocument, PersonaPreference, PersonaStableEntry, validate_context,
@@ -201,6 +201,15 @@ pub(crate) fn open_persona_context(
     cipher: Option<&str>,
 ) -> Result<Option<String>, AmError> {
     open_optional_text(kms, "persona.context", row_id, cipher)
+}
+
+/// [`open_persona_context`] for a write, as [`open_carried_text`].
+pub(crate) fn carried_persona_context(
+    kms: &dyn DekProvider,
+    row_id: &str,
+    cipher: Option<&str>,
+) -> Result<Option<String>, AmError> {
+    open_carried_text(kms, "persona.context", row_id, cipher)
 }
 
 /// Open persona value ciphertext back into plaintext.

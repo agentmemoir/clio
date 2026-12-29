@@ -309,5 +309,6 @@ fn belief_context_correction_is_visible_to_the_change_feed() {
         1,
         "the correction must be fed to peers: {feed:?}"
     );
-    assert_eq!(feed[0].1.context.as_deref(), Some("corrected"));
+    let row = feed[0].1.as_ref().expect("opened");
+    assert_eq!(row.context.as_deref(), Some("corrected"));
 }

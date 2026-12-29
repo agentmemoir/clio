@@ -91,7 +91,8 @@ fn sqlite_belief_change_stamp_never_regresses_past_older_appends() {
         .unwrap();
     assert_eq!(feed.len(), 1, "the row must stay selected: {feed:?}");
     assert_eq!(feed[0].0, stamp_after_correct);
-    assert_eq!(feed[0].1.context.as_deref(), Some("corrected context"));
+    let row = feed[0].1.as_ref().expect("opened");
+    assert_eq!(row.context.as_deref(), Some("corrected context"));
 }
 
 /// `context_as_of` is `created_at` at create, unless a restore or sync states

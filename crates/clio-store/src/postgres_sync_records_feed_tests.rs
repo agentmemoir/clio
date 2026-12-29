@@ -18,7 +18,12 @@
 
 #![allow(clippy::assert_is_empty)]
 
+use crate::belief_store::BeliefStore;
+use crate::belief_store::belief_store_belief_tests::mk_belief;
+use crate::content_read_errors::content_read_errors_tests::stores_without_the_key;
 use crate::db_url::postgres_url_from_env;
+use crate::persona_store::PersonaStore;
+use crate::persona_store::persona_store_persona_tests::pref;
 use crate::pg_lock::lock_pg_test;
 use crate::pg_scoped_schema::ScopedSchema;
 use crate::sync_store::SyncStore;
@@ -182,8 +187,9 @@ fn pg_sync_record_feeds_and_journal_cover_every_body() {
     let stable_feed =
         super::feed_persona_stable_pg(&s, &bank, "1970-01-01T00:00:00Z", 200).expect("stable feed");
     assert_eq!(stable_feed.len(), 1);
-    assert_eq!(stable_feed[0].1.value, "terse");
-    assert_eq!(stable_feed[0].1.context.as_deref(), Some("stable ctx"));
+    let entry_row = stable_feed[0].1.as_ref().expect("opened");
+    assert_eq!(entry_row.value, "terse");
+    assert_eq!(entry_row.context.as_deref(), Some("stable ctx"));
     assert!(
         super::feed_persona_stable_pg(&s, &bank, "9999-01-01T00:00:00Z", 200)
             .expect("stable feed")
@@ -207,8 +213,9 @@ fn pg_sync_record_feeds_and_journal_cover_every_body() {
     let pref_feed =
         super::feed_persona_prefs_pg(&s, &bank, "1970-01-01T00:00:00Z", 200).expect("pref feed");
     assert_eq!(pref_feed.len(), 1);
-    assert!((pref_feed[0].1.value - 0.4).abs() < 1e-12);
-    assert_eq!(pref_feed[0].1.context.as_deref(), Some("pref ctx"));
+    let pref_row = pref_feed[0].1.as_ref().expect("opened");
+    assert!((pref_row.value - 0.4).abs() < 1e-12);
+    assert_eq!(pref_row.context.as_deref(), Some("pref ctx"));
 
     let empty_bank = unique("pg-feed-empty");
     assert!(
@@ -259,4 +266,41 @@ fn pg_preference_feed_reports_a_null_trend_and_the_store_keeps_working() {
         .execute("UPDATE persona_preferences SET trend = 0")
         .expect("repair");
     assert_eq!(feed().expect("the next call").len(), 1);
+}
+
+#[test]
+fn a_postgres_preference_push_needs_the_key_of_the_row() {
+    let _guard = lock_pg_test();
+    let held = open_pg();
+    let bank = unique("pg-carried-push");
+    let mut preference = pref(&bank, "verbosity", 0.4, 0.1, 0.6);
+    preference.context = Some("why".into());
+    held.put_preference_state(&preference, "agent").unwrap();
+
+    for (kms, _) in stores_without_the_key() {
+        let other = PostgresStore::open(&postgres_url_from_env(), kms).unwrap();
+        let sent = other.feed_persona_preferences(&bank, "", 10).unwrap();
+        assert_eq!(sent[0].1.as_ref().unwrap_err(), "verbosity");
+        let read = other.get_preference(&bank, "verbosity").unwrap().unwrap();
+        assert_eq!(read.context, None);
+    }
+}
+
+#[test]
+fn a_postgres_belief_push_needs_the_key_of_its_context() {
+    let _guard = lock_pg_test();
+    let held = open_pg();
+    let (bank, id) = (
+        unique("pg-carried-belief-push"),
+        unique("pg-carried-belief"),
+    );
+    let belief = mk_belief(&id, &bank, &unique("pg-carried-subject"));
+    held.create_belief(&belief, "agent").unwrap();
+    // The context is sealed under a key that the first store does not hold.
+    open_pg()
+        .correct_belief_context(&bank, &id, "why", "reason", "agent")
+        .unwrap();
+
+    let sent = held.feed_beliefs(&bank, "", 10).unwrap();
+    assert_eq!(sent[0].1.as_ref().unwrap_err(), &id);
 }

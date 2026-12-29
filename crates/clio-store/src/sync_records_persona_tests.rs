@@ -20,12 +20,16 @@
 
 use crate::belief_store::BeliefStore;
 use crate::belief_store::belief_store_belief_tests::mk_belief;
+use crate::content_read_errors::content_read_errors_tests::stores_without_the_key;
+use crate::dek::LocalDevKms;
 use crate::migrate::IntoAmError;
 use crate::persona_store::PersonaStore;
 use crate::persona_store::persona_store_persona_tests::{pref, stable};
+use crate::sqlite::SqliteStore;
 use crate::sqlite::sqlite_history_tests::store;
-use crate::test_unique::unique;
+use crate::test_unique::{scratch_dir, unique};
 use clio_types::{ConfidenceEntry, ErrorCode, SourceType};
+use std::sync::Arc;
 
 const EPOCH: &str = "1970-01-01T00:00:00Z";
 const LATER: &str = "9999-01-01T00:00:00Z";
@@ -46,8 +50,9 @@ fn persona_and_belief_feeds_open_their_rows() {
     let stable_feed = super::feed_persona_stable_sqlite(&store, &bank, EPOCH, 10).unwrap();
     assert_eq!(stable_feed.len(), 1);
     assert!(!stable_feed[0].0.is_empty());
-    assert_eq!(stable_feed[0].1.value, "terse");
-    assert_eq!(stable_feed[0].1.context.as_deref(), Some("stable ctx"));
+    let entry_row = stable_feed[0].1.as_ref().unwrap();
+    assert_eq!(entry_row.value, "terse");
+    assert_eq!(entry_row.context.as_deref(), Some("stable ctx"));
     assert!(
         super::feed_persona_stable_sqlite(&store, &bank, LATER, 10)
             .unwrap()
@@ -59,8 +64,9 @@ fn persona_and_belief_feeds_open_their_rows() {
     store.put_preference_state(&preference, "agent").unwrap();
     let pref_feed = super::feed_persona_prefs_sqlite(&store, &bank, EPOCH, 10).unwrap();
     assert_eq!(pref_feed.len(), 1);
-    assert!((pref_feed[0].1.value - 0.4).abs() < 1e-12);
-    assert_eq!(pref_feed[0].1.context.as_deref(), Some("pref ctx"));
+    let pref_row = pref_feed[0].1.as_ref().unwrap();
+    assert!((pref_row.value - 0.4).abs() < 1e-12);
+    assert_eq!(pref_row.context.as_deref(), Some("pref ctx"));
 
     let belief_id = unique("sync-belief");
     let belief_subject = unique("sync-belief-subject");
@@ -73,10 +79,11 @@ fn persona_and_belief_feeds_open_their_rows() {
 
     let belief_feed = super::feed_beliefs_sqlite(&store, &bank, EPOCH, 10).unwrap();
     assert_eq!(belief_feed.len(), 1);
-    assert_eq!(belief_feed[0].1.proposition, belief.proposition);
-    assert_eq!(belief_feed[0].1.context.as_deref(), Some("belief ctx"));
-    assert_eq!(belief_feed[0].1.confidence_history.len(), 2);
-    assert_eq!(belief_feed[0].1.updated_at, "2026-06-02");
+    let belief_row = belief_feed[0].1.as_ref().unwrap();
+    assert_eq!(belief_row.proposition, belief.proposition);
+    assert_eq!(belief_row.context.as_deref(), Some("belief ctx"));
+    assert_eq!(belief_row.confidence_history.len(), 2);
+    assert_eq!(belief_row.updated_at, "2026-06-02");
 
     let empty = unique("sync-persona-empty");
     assert!(
@@ -132,7 +139,7 @@ fn an_older_version_cipher_does_not_open_in_the_open_row() {
 }
 
 #[test]
-fn feeds_fail_closed_on_a_swapped_cipher() {
+fn feeds_hold_a_swapped_cipher() {
     let store = store();
     let bank = unique("sync-feed-binding");
     let first = stable(&bank, "style", "terse", 0.9, "2026-06-01");
@@ -156,12 +163,10 @@ fn feeds_fail_closed_on_a_swapped_cipher() {
              WHERE bank_id = '{bank}' AND attr_key = 'plain'"
         ))
         .unwrap();
-    assert_eq!(
-        super::feed_persona_stable_sqlite(&store, &bank, EPOCH, 10)
-            .unwrap_err()
-            .code,
-        ErrorCode::Forbidden
-    );
+    let rows = super::feed_persona_stable_sqlite(&store, &bank, EPOCH, 10).unwrap();
+    let held: Vec<_> = rows.iter().filter_map(|(_, r)| r.as_ref().err()).collect();
+    assert_eq!(held, ["plain"]);
+    assert_eq!(rows.len(), 2, "the other row is still fed");
 
     let belief_bank = unique("sync-feed-belief-binding");
     let first_id = unique("sync-feed-belief-a");
@@ -190,10 +195,43 @@ fn feeds_fail_closed_on_a_swapped_cipher() {
             "UPDATE beliefs SET proposition_ciphertext = '{proposition}' WHERE id = '{second_id}'"
         ))
         .unwrap();
-    assert_eq!(
-        super::feed_beliefs_sqlite(&store, &belief_bank, EPOCH, 10)
-            .unwrap_err()
-            .code,
-        ErrorCode::Forbidden
-    );
+    let rows = super::feed_beliefs_sqlite(&store, &belief_bank, EPOCH, 10).unwrap();
+    let held: Vec<_> = rows.iter().filter_map(|(_, r)| r.as_ref().err()).collect();
+    assert_eq!(held, [&second_id]);
+    assert_eq!(rows.len(), 2, "the other row is still fed");
+}
+
+#[test]
+fn a_belief_push_needs_the_key_of_its_context() {
+    let db = scratch_dir("carried-belief-push").join("clio.db");
+    let held = SqliteStore::open(&db, Arc::new(LocalDevKms::new())).unwrap();
+    let (bank, id) = (unique("carried-belief-push"), unique("carried-belief"));
+    let belief = mk_belief(&id, &bank, &unique("carried-subject"));
+    held.create_belief(&belief, "agent").unwrap();
+    // The context is sealed under a key that the first store does not hold.
+    let other = SqliteStore::open(&db, Arc::new(LocalDevKms::new())).unwrap();
+    other
+        .correct_belief_context(&bank, &id, "why", "reason", "agent")
+        .unwrap();
+
+    let sent = super::feed_beliefs_sqlite(&held, &bank, EPOCH, 10).unwrap();
+    assert_eq!(sent[0].1.as_ref().unwrap_err(), &id);
+}
+
+#[test]
+fn a_preference_push_needs_the_key_of_the_row() {
+    let db = scratch_dir("carried-push").join("clio.db");
+    let held = SqliteStore::open(&db, Arc::new(LocalDevKms::new())).unwrap();
+    let bank = unique("carried-push");
+    let mut preference = pref(&bank, "verbosity", 0.4, 0.1, 0.6);
+    preference.context = Some("why".into());
+    held.put_preference_state(&preference, "agent").unwrap();
+
+    for (kms, _) in stores_without_the_key() {
+        let other = SqliteStore::open(&db, kms).unwrap();
+        let sent = super::feed_persona_prefs_sqlite(&other, &bank, EPOCH, 10).unwrap();
+        assert_eq!(sent[0].1.as_ref().unwrap_err(), "verbosity");
+        let read = other.get_preference(&bank, "verbosity").unwrap().unwrap();
+        assert_eq!(read.context, None);
+    }
 }

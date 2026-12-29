@@ -38,11 +38,11 @@ use crate::apply_history::purged_item;
 use crate::clock::now_utc;
 use crate::copy_owner::{copy_owner, opened_unnamed};
 use crate::protocol::{
-    REASON_ERASED_SUBJECT, REASON_MALFORMED_STAMP, REASON_STALE_ENVELOPE, SyncMutation,
-    reason_code_for,
+    ENTITY_KIND_BELIEF, ENTITY_KIND_PERSONA, REASON_ERASED_SUBJECT, REASON_HELD_ROW_UNOPENABLE,
+    REASON_MALFORMED_STAMP, REASON_STALE_ENVELOPE, SyncMutation, reason_code_for,
 };
-use clio_store::{DeadLetterStatus, SyncDeadLetterRow, SyncStore};
-use clio_types::AmError;
+use clio_store::{DeadLetterStatus, SyncDeadLetterRow, SyncStore, is_unreadable_content};
+use clio_types::{AmError, ErrorCode};
 
 /// The per-bank cursor label that holds the monotonic stale-refusal count.
 pub(crate) const STALE_REFUSED_KEY: &str = "stale_refused";
@@ -183,7 +183,38 @@ pub(crate) fn dead_letter(
     envelope_json: &str,
     err: &AmError,
 ) -> Result<ApplyOutcome, AmError> {
-    let reason = reason_code_for(err);
+    dead_letter_as(engine, m, envelope_json, reason_code_for(err), err)
+}
+
+/// Whether `err` says that the persona or belief row this node holds cannot be
+/// opened, so the record is not applied over it.
+pub(crate) fn meets_unopenable_row(m: &SyncMutation, err: &AmError) -> bool {
+    matches!(
+        m.entity_kind.as_str(),
+        ENTITY_KIND_PERSONA | ENTITY_KIND_BELIEF
+    ) && err.code != ErrorCode::ErasedSubject
+        && is_unreadable_content(err)
+}
+
+/// Dead-letter a record that [`meets_unopenable_row`]. The error code alone
+/// would name another reason.
+pub(crate) fn dead_letter_unopenable_row(
+    engine: &ApplyEngine<'_>,
+    m: &SyncMutation,
+    envelope_json: &str,
+    err: &AmError,
+) -> Result<ApplyOutcome, AmError> {
+    dead_letter_as(engine, m, envelope_json, REASON_HELD_ROW_UNOPENABLE, err)
+}
+
+/// [`dead_letter`] under a reason the caller names.
+fn dead_letter_as(
+    engine: &ApplyEngine<'_>,
+    m: &SyncMutation,
+    envelope_json: &str,
+    reason: &'static str,
+    err: &AmError,
+) -> Result<ApplyOutcome, AmError> {
     let detail = if is_refused_push(envelope_json) {
         REFUSED_PUSH_DETAIL
     } else {

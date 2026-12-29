@@ -9,7 +9,8 @@
 //!
 //! ## Owns
 //! - `is_unreadable_content`, the single classification every optional-row reader uses
-//! - `open_optional_text`, the sealed optional text that rule applies to
+//! - `open_optional_text`, the sealed optional text that rule applies to, and
+//!   `open_carried_text`, its stricter form for a write
 //! - `is_purged_content`, the single rule that tells purged content from damaged content
 //! - `is_erased_content`, the rule for content that an erasure took in either way
 //! - The documented `Internal` exclusion that keeps backend failures fail-closed
@@ -104,15 +105,32 @@ pub(crate) fn open_optional_text(
     row_id: &str,
     stored: Option<&str>,
 ) -> Result<Option<String>, AmError> {
-    let Some(envelope) = stored
-        .filter(|s| !s.is_empty())
-        .and_then(|s| CiphertextEnvelope::from_storage_string(s).ok())
-    else {
+    match open_carried_text(kms, field, row_id, stored) {
+        Err(error) if is_unreadable_content(&error) => Ok(None),
+        opened => opened,
+    }
+}
+
+/// [`open_optional_text`] for a write that stores the text again, sends it, or
+/// may replace it. `None` only when there is none or its key is destroyed.
+///
+/// # Errors
+/// The text is damaged, the key store does not hold the key of the row, or the
+/// key store cannot be read: a write that went on would lose the text.
+pub(crate) fn open_carried_text(
+    kms: &dyn DekProvider,
+    field: &str,
+    row_id: &str,
+    stored: Option<&str>,
+) -> Result<Option<String>, AmError> {
+    let Some(stored) = stored.filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
-    match kms.decrypt(field, row_id, &envelope) {
+    let opened = CiphertextEnvelope::from_storage_string(stored)
+        .and_then(|envelope| kms.decrypt(field, row_id, &envelope));
+    match opened {
         Ok(bytes) => Ok(String::from_utf8(bytes).ok()),
-        Err(error) if is_unreadable_content(&error) => Ok(None),
+        Err(error) if error.code == ErrorCode::ErasedSubject => Ok(None),
         Err(error) => Err(error),
     }
 }
@@ -164,7 +182,7 @@ mod content_read_errors_purged_tests;
 
 #[cfg(test)]
 #[path = "content_read_errors_tests.rs"]
-mod content_read_errors_tests;
+pub(crate) mod content_read_errors_tests;
 
 #[cfg(test)]
 #[path = "content_read_errors_damage_tests.rs"]

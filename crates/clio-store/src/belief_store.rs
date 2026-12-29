@@ -27,7 +27,7 @@
 //!
 //! Keep this module focused on the belief repository contract and id/validation helpers.
 
-use crate::content_read_errors::open_optional_text;
+use crate::content_read_errors::{open_carried_text, open_optional_text};
 use crate::dek::{CiphertextEnvelope, DekProvider};
 use clio_types::{AmError, BeliefObject, ConfidenceEntry, ErrorCode};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -216,6 +216,15 @@ pub(crate) fn open_belief_context(
     cipher: Option<&str>,
 ) -> Result<Option<String>, AmError> {
     open_optional_text(kms, "belief.context", row_id, cipher)
+}
+
+/// [`open_belief_context`] for a write, as [`open_carried_text`].
+pub(crate) fn carried_belief_context(
+    kms: &dyn DekProvider,
+    row_id: &str,
+    cipher: Option<&str>,
+) -> Result<Option<String>, AmError> {
+    open_carried_text(kms, "belief.context", row_id, cipher)
 }
 
 /// Fixed domain-separation salt for the belief context change-detection hash.
