@@ -23,7 +23,22 @@ use crate::subject_request::{
     RequestActionState, RequestKind, RequestScope, RequestState, SubjectRequestLedger,
     SubjectRequestRecord, VerificationResult,
 };
+use crate::subject_request_store_wiring::record_to_row;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The record text release 0.4.1 stores for an open erasure request.
+const RELEASED_RECORD: &str = r#"{"request_id":"rq-041","kind":"erasure","scope":{"Subject":{"bank_id":"default","subject_id":"s1"}},"state":"InProgress","verification":null,"deadline":null,"actions":{},"paths":{},"peers":{},"peer_enablement":"not_applicable","peer_banks":[],"exception":null}"#;
+
+/// Release 0.4.1 changes a request only while its own encoding of the record
+/// equals the stored text, so that text holds no field the release lacks.
+#[test]
+fn a_timed_request_stores_the_record_text_of_the_released_shape() {
+    let mut record: SubjectRequestRecord =
+        serde_json::from_str(RELEASED_RECORD).expect("a released record loads");
+    record.opened_at = Some("2026-01-01T00:00:00Z".to_owned());
+    record.finished_at = Some("2026-01-02T00:00:00Z".to_owned());
+    assert_eq!(record_to_row(&record).record, RELEASED_RECORD);
+}
 
 fn sample_record() -> SubjectRequestRecord {
     let mut paths = BTreeMap::new();
@@ -86,7 +101,7 @@ fn sample_record() -> SubjectRequestRecord {
         peer_enablement: PeerEnablement::Required,
         peer_banks: BTreeSet::from(["bank-b".to_owned()]),
         exception: Some("approved archival hold".to_owned()),
-        opened_at: Some("2026-01-01T00:00:00Z".to_owned()),
+        opened_at: None,
         finished_at: None,
     }
 }

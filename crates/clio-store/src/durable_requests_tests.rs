@@ -48,6 +48,8 @@ fn row(request_id: &str, scope: &str) -> DurableRequestRow {
         scope: scope.to_owned(),
         deadline: None,
         record: format!(r#"{{"request_id":"{request_id}","scope":{scope}}}"#),
+        opened_at: None,
+        finished_at: None,
     }
 }
 
@@ -276,11 +278,11 @@ fn two_writers_racing_on_one_id_leave_one_winner() {
     );
 }
 
-/// The six request columns a converged table holds, in DDL order.
+/// The request columns a converged table holds, in DDL order.
 fn expected_columns() -> Vec<String> {
-    ["request_id", "kind", "state", "scope", "deadline", "record"]
-        .iter()
-        .map(|column| (*column).to_owned())
+    "request_id kind state scope deadline record opened_at finished_at"
+        .split(' ')
+        .map(str::to_owned)
         .collect()
 }
 
@@ -395,7 +397,7 @@ fn a_pre_existing_placeholder_table_converges_on_first_use() {
     );
 }
 
-/// Only a row whose six request columns are all NULL is removed. A row that
+/// Only a row whose request columns are all NULL is removed. A row that
 /// already holds a request value is copied, so the repair never deletes one.
 #[test]
 fn a_placeholder_row_with_a_request_value_is_kept() {
