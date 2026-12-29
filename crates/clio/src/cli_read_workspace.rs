@@ -192,9 +192,7 @@ fn render_compose(payload: &Value) -> String {
     )];
     // Every pack warning stays on the page: a view that hid one would show an
     // unfinished index as an empty memory section.
-    if let Some(warnings) = payload.get("warnings").and_then(Value::as_array) {
-        lines.extend(warnings.iter().filter_map(Value::as_str).map(str::to_owned));
-    }
+    lines.extend(crate::cli_read_render::warning_lines(payload));
     lines.join("\n")
 }
 

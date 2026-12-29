@@ -32,9 +32,9 @@ use crate::http::get_ok;
 use clio_types::AmError;
 use std::time::Duration;
 
-/// How long the setup check waits for one answer.
+/// How long the setup check or a sidecar health probe waits for one answer.
 ///
-/// Setup is a person watching a screen, so this is short: long enough for a
+/// A person is waiting on either, so this is short: long enough for a
 /// sidecar that is already running, short enough that a wrong address is
 /// reported rather than waited out.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);

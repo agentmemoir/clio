@@ -75,15 +75,18 @@ impl WriteGroup for BatchWriteGroup {
     }
 
     fn render(&self, _verb: &str, payload: &Value, _palette: crate::cli_style::Palette) -> String {
-        let count = payload
-            .get("operations")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
-        if payload.get("dry_run") == Some(&Value::Bool(true)) {
+        let operations = payload.get("operations").and_then(Value::as_array);
+        let count = operations.map_or(0, Vec::len);
+        let mut lines = vec![if payload.get("dry_run") == Some(&Value::Bool(true)) {
             format!("batch dry-run: {count} operations would commit (zero writes)")
         } else {
             format!("batch: {count} operations committed")
+        }];
+        for (index, operation) in operations.into_iter().flatten().enumerate() {
+            let warnings = crate::cli_read_render::warning_lines(operation);
+            lines.extend(warnings.map(|warning| format!("operation {index}: {warning}")));
         }
+        lines.join("\n")
     }
 
     fn mutates(&self, _verb: &str) -> bool {

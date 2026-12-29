@@ -11,7 +11,7 @@
 //! ## Owns
 //! - The per-verb text views over MCP success payloads for recall/get/show
 //! - The per-hit score breakdown and the derived entity-match reason line
-//! - The `recall` limit line and the binding-floor reason under an empty page
+//! - The `recall` limit line, and the payload warnings on every recall page
 //! - The empty-recall and missing-field fallbacks
 //!
 //! ## Does not own
@@ -80,6 +80,18 @@ pub(crate) fn render_text(verb: &str, payload: &Value, palette: Palette) -> Stri
     }
 }
 
+/// Every warning of a payload, in the words it arrived in. A text view prints
+/// all of them: one left out shows a degraded answer as a complete one.
+pub(crate) fn warning_lines(payload: &Value) -> impl Iterator<Item = String> + '_ {
+    payload
+        .get("warnings")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+}
+
 fn render_recall(payload: &Value, palette: Palette) -> String {
     let query = payload
         .get("query")
@@ -116,6 +128,7 @@ fn render_recall(payload: &Value, palette: Palette) -> String {
     if hits.iter().any(hit_reranked) {
         lines.push(RERANK_ORDER_NOTE.to_owned());
     }
+    lines.extend(warning_lines(payload));
     lines.push(String::new());
     let last = total - 1;
     for (index, hit) in hits.iter().enumerate() {
@@ -152,13 +165,8 @@ fn render_recall(payload: &Value, palette: Palette) -> String {
     lines.join("\n")
 }
 
-/// The text for a recall that matched nothing: `no results`, plus each floor
-/// warning that names the floor that emptied the page, and the warning that the
-/// index queue may hold the missing item.
-///
-/// The floor warnings are identified by the suffix their owner,
-/// `clio_retrieve::floors`, builds them with, so the two crates share one
-/// wording instead of a copied string.
+/// The text for a recall that matched nothing: `no results`, plus every warning,
+/// which can name what emptied the page or why it may be incomplete.
 fn empty_recall_text(payload: &Value) -> String {
     let mut lines = vec!["no results".to_owned()];
     // A clamped request is named even on an empty page, so a caller who asked
@@ -169,18 +177,7 @@ fn empty_recall_text(payload: &Value) -> String {
     ) {
         lines.push(format!("limit: {limit} (lowered from {requested})"));
     }
-    if let Some(warnings) = payload.get("warnings").and_then(Value::as_array) {
-        lines.extend(
-            warnings
-                .iter()
-                .filter_map(Value::as_str)
-                .filter(|warning| {
-                    warning.contains(clio_retrieve::FLOOR_BINDING_WARNING_SUFFIX)
-                        || warning.starts_with(clio_mcp::QUEUE_WARNING_PREFIX)
-                })
-                .map(str::to_owned),
-        );
-    }
+    lines.extend(warning_lines(payload));
     lines.join("\n")
 }
 
@@ -363,3 +360,7 @@ mod cli_read_render_get_tests;
 #[cfg(test)]
 #[path = "cli_read_render_scores_tests.rs"]
 mod cli_read_render_scores_tests;
+
+#[cfg(test)]
+#[path = "cli_read_render_warnings_tests.rs"]
+mod cli_read_render_warnings_tests;

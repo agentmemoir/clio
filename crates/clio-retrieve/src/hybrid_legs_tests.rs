@@ -20,10 +20,13 @@
 use crate::fixtures_tests as fx;
 use crate::hybrid::HybridRetriever;
 use crate::types::{RetrieveOutcome, RetrieveRequest};
+use clio_index::{Embedder, OpenAiEmbedder, TeiEmbedder};
 use clio_store::{CorrectionSpec, IndexStore, ScopedSchema, Store, VectorSlot, lock_pg_test};
 use clio_types::{MemoryItem, TimeAxis};
+use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 const BEFORE_CLOSE: &str = "2026-03-15T12:00:00Z";
 const CLOSED_AT: &str = "2026-06-01T00:00:00Z";
@@ -225,4 +228,53 @@ fn postgres_recall_as_of_finds_closed_rows() {
     invalidated_item_is_recalled_only_as_of_its_validity(&store);
     corrected_item_is_recalled_as_of_before_the_correction(&store);
     hidden_rows_do_not_fill_the_limit(store.as_ref());
+}
+
+/// A peer that takes the connection and never answers costs a recall its read
+/// deadline, not the indexing one: the lexical leg answers and the page says so.
+fn silent_peer_degrades_to_lexical(embedder: impl FnOnce(String) -> Arc<dyn Embedder>) {
+    // Never accepted from: the kernel completes the handshake and nothing replies.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind silent peer");
+    let url = format!("http://{}", listener.local_addr().expect("addr"));
+    let store = fx::store();
+    let id = seed(store.as_ref(), "bank-a").id;
+    let mut retriever = HybridRetriever::new(
+        Arc::clone(&store) as Arc<dyn Store>,
+        store as Arc<dyn IndexStore>,
+    );
+    retriever.set_embedder(embedder(url));
+
+    let started = Instant::now();
+    let out = retriever
+        .retrieve(&RetrieveRequest::new("bank-a", "zebra"))
+        .expect("retrieve");
+    let took = started.elapsed();
+
+    assert!(took < Duration::from_secs(10), "recall took {took:?}");
+    assert_eq!(fx_ids(&out), [id.as_str()], "{:?}", out.warnings);
+    assert!(
+        out.warnings.iter().any(|w| {
+            w.starts_with("dense leg unavailable (embed failed)") && w.contains("timed out")
+        }),
+        "{:?}",
+        out.warnings
+    );
+}
+
+#[test]
+fn hung_tei_embedder_degrades_to_lexical_within_the_read_deadline() {
+    silent_peer_degrades_to_lexical(|url| {
+        let model = clio_store::DEFAULT_EMBEDDING_MODEL;
+        let dims = clio_store::EMBEDDING_DIMS;
+        Arc::new(TeiEmbedder::new(url, model, dims, None).expect("tei"))
+    });
+}
+
+#[test]
+fn hung_openai_embedder_degrades_to_lexical_within_the_read_deadline() {
+    silent_peer_degrades_to_lexical(|url| {
+        let model = clio_store::DEFAULT_EMBEDDING_MODEL;
+        let dims = clio_store::EMBEDDING_DIMS;
+        Arc::new(OpenAiEmbedder::new(url, model, dims, None).expect("openai"))
+    });
 }

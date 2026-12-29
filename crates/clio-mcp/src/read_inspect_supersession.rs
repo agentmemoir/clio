@@ -246,6 +246,9 @@ fn page_report(pair: &Pair, item_id: &str, limit: usize, outcome: &RetrieveOutco
     report.insert("page_limit".into(), json!(limit));
     report.insert("reads".into(), json!(["audit_trail", "retrieve"]));
     report.insert("reranked".into(), json!(outcome.reranked));
+    if !outcome.warnings.is_empty() {
+        report.insert("warnings".into(), json!(outcome.warnings));
+    }
     Value::Object(report)
 }
 

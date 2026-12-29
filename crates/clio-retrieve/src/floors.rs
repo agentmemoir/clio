@@ -237,10 +237,7 @@ pub fn final_floor_keeps(score: f64, floor: Option<f64>) -> bool {
 }
 
 /// The tail shared by every binding-floor warning.
-///
-/// Exported so the CLI, which shows only these warnings on an empty page, keys
-/// on one wording rather than a copy of it.
-pub const FLOOR_BINDING_WARNING_SUFFIX: &str = "removed every retrieval candidate.";
+const FLOOR_BINDING_WARNING_SUFFIX: &str = "removed every retrieval candidate.";
 
 /// One warning per candidate floor named in `binding`, naming the floor by its
 /// wire name.

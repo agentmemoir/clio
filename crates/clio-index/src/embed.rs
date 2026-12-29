@@ -23,6 +23,7 @@
 //! Changes to HTTP mechanics should not require changes here.
 
 use crate::http::{get_ok, post_json};
+use crate::probe::PROBE_TIMEOUT;
 use clio_types::{AmError, ErrorCode, MemoryItem};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -33,6 +34,9 @@ pub const DEFAULT_EMBED_TIMEOUT: Duration = Duration::from_secs(30);
 pub const DEFAULT_EMBED_RETRIES: u32 = 2;
 /// Base delay for exponential retry backoff (attempt n sleeps base × 2^n).
 pub const RETRY_BASE_DELAY_MS: u64 = 200;
+/// Deadline for embedding a query while a caller waits: one request, no retry.
+/// Indexing keeps the longer timeout and its retries, since nothing waits on it.
+pub(crate) const QUERY_EMBED_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Dense-embedding provider (sidecar HTTP; never a host-process model load).
 pub trait Embedder: Send + Sync {
@@ -41,6 +45,16 @@ pub trait Embedder: Send + Sync {
     /// # Errors
     /// Transport failures, non-2xx responses, or server-side model errors.
     fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, AmError>;
+
+    /// Embed query text on a read path. An adapter that waits on a peer
+    /// bounds this far tighter than [`Self::embed_batch`], so the caller can
+    /// degrade to another retrieval leg instead of waiting.
+    ///
+    /// # Errors
+    /// As [`Self::embed_batch`], including a missed read deadline.
+    fn embed_query(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, AmError> {
+        self.embed_batch(texts)
+    }
 
     /// Sidecar health probe (2xx expected).
     ///
@@ -121,16 +135,18 @@ impl TeiEmbedder {
         self.timeout = timeout;
     }
 
-    fn embed_once(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, AmError> {
+    fn embed_within(
+        &self,
+        texts: &[String],
+        timeout: Duration,
+        retries: u32,
+    ) -> Result<Vec<Vec<f32>>, AmError> {
+        if texts.is_empty() {
+            return Ok(vec![]);
+        }
         let body = json!({ "inputs": texts });
         let url = format!("{}/embed", self.url.trim_end_matches('/'));
-        let value = post_with_retry(
-            &url,
-            &body,
-            self.timeout,
-            self.bearer.as_deref(),
-            self.retries,
-        )?;
+        let value = post_with_retry(&url, &body, timeout, self.bearer.as_deref(), retries)?;
         parse_embeddings(value, texts.len(), self.dims, &self.model_id)
     }
 }
@@ -161,16 +177,17 @@ pub(crate) fn post_with_retry(
 
 impl Embedder for TeiEmbedder {
     fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, AmError> {
-        if texts.is_empty() {
-            return Ok(vec![]);
-        }
-        self.embed_once(texts)
+        self.embed_within(texts, self.timeout, self.retries)
+    }
+
+    fn embed_query(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, AmError> {
+        self.embed_within(texts, self.timeout.min(QUERY_EMBED_TIMEOUT), 0)
     }
 
     fn health(&self) -> Result<(), AmError> {
         get_ok(
             &format!("{}/health", self.url.trim_end_matches('/')),
-            self.timeout,
+            self.timeout.min(PROBE_TIMEOUT),
             self.bearer.as_deref(),
         )
     }

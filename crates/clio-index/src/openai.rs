@@ -22,8 +22,11 @@
 //!
 //! Keep this module focused on the OpenAI-compatible embeddings dialect.
 
-use crate::embed::{DEFAULT_EMBED_RETRIES, DEFAULT_EMBED_TIMEOUT, Embedder, post_with_retry};
+use crate::embed::{
+    DEFAULT_EMBED_RETRIES, DEFAULT_EMBED_TIMEOUT, Embedder, QUERY_EMBED_TIMEOUT, post_with_retry,
+};
 use crate::http::{HttpEndpoint, get_ok};
+use crate::probe::PROBE_TIMEOUT;
 use clio_types::{AmError, ErrorCode};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -90,36 +93,39 @@ impl OpenAiEmbedder {
         self.timeout = timeout;
     }
 
-    fn embed_once(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, AmError> {
+    fn embed_within(
+        &self,
+        texts: &[String],
+        timeout: Duration,
+        retries: u32,
+    ) -> Result<Vec<Vec<f32>>, AmError> {
+        if texts.is_empty() {
+            return Ok(vec![]);
+        }
         let body = json!({
             "input": texts,
             "model": self.model_id,
             "dimensions": self.dims,
         });
         let url = format!("{}/v1/embeddings", self.url.trim_end_matches('/'));
-        let value = post_with_retry(
-            &url,
-            &body,
-            self.timeout,
-            self.bearer.as_deref(),
-            self.retries,
-        )?;
+        let value = post_with_retry(&url, &body, timeout, self.bearer.as_deref(), retries)?;
         parse_openai_embeddings(&value, texts.len(), self.dims, &self.model_id)
     }
 }
 
 impl Embedder for OpenAiEmbedder {
     fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, AmError> {
-        if texts.is_empty() {
-            return Ok(vec![]);
-        }
-        self.embed_once(texts)
+        self.embed_within(texts, self.timeout, self.retries)
+    }
+
+    fn embed_query(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, AmError> {
+        self.embed_within(texts, self.timeout.min(QUERY_EMBED_TIMEOUT), 0)
     }
 
     fn health(&self) -> Result<(), AmError> {
         get_ok(
             &format!("{}/v1/models", self.url.trim_end_matches('/')),
-            self.timeout,
+            self.timeout.min(PROBE_TIMEOUT),
             self.bearer.as_deref(),
         )
     }
