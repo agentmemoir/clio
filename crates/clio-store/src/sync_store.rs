@@ -24,8 +24,6 @@
 //! require changes here.
 //!
 //! Keep this module focused on the sync persistence contract.
-//!
-//! Journal/conflict/dead-letter column lists are shared by both backends.
 
 pub use crate::sync_store_rows::dead_letter_page::{DeadLetterPageStore, OpenDeadLetter};
 pub(crate) use crate::sync_store_rows::{CONFLICT_COLS, DLQ_COLS, JOURNAL_COLS};
