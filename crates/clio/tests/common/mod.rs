@@ -6,8 +6,8 @@
 //! This module is responsible for the shared harness support every integration
 //! harness needs before it runs the real `clio` binary: where the Clio
 //! encryption key lives, where the deployment salt both sides hash under lives,
-//! the scratch guard, and the copy-custody row a restore scenario seeds for an
-//! archive it expects to restore.
+//! the scratch guard, the server guard, and the copy-custody row a restore
+//! scenario seeds for an archive it expects to restore.
 //!
 //! ## Owns
 //! - Seeding one owner-only key file per test binary and pointing `CLIO_KEY_FILE`
@@ -17,6 +17,7 @@
 //! - `seed_salt` and `share_salt`, the deployment salt one test binary resolved
 //!   written beside the journal a child process reads, so both hash subject
 //!   identities under the same bytes
+//! - `ServerChild`, which stops a spawned server when it drops
 //!
 //! ## Does not own
 //! - Any scenario, database, or key-store behaviour (each harness owns its own)
@@ -26,7 +27,7 @@
 //! ## Boundary
 //!
 //! Keep this module to the key-file seed, the deployment-salt hand-off, and the
-//! two shared harness helpers. If a harness needs more environment than this, it
+//! shared harness helpers. If a harness needs more environment than this, it
 //! should set it itself rather than widen this.
 //!
 //! # Why every harness needs this
@@ -48,10 +49,11 @@
 // the same allowance for the same reason.
 #![allow(dead_code)]
 
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Output};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 /// The key every test in one binary seals under.
 ///
@@ -197,6 +199,86 @@ impl Drop for Scratch {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+/// A server a test started, killed and reaped when this drops, so a failed
+/// check leaves no process behind. It reads as the [`Child`] it holds.
+pub(crate) struct ServerChild(pub(crate) Child);
+
+impl ServerChild {
+    /// Wait for a child that must exit by itself, such as a refused start, and
+    /// return what it wrote to its pipes.
+    ///
+    /// # Panics
+    /// The child still runs after `bound`; the unwind stops it.
+    pub(crate) fn output_within(mut self, bound: Duration) -> Output {
+        let deadline = Instant::now() + bound;
+        let status = loop {
+            if let Some(status) = self.0.try_wait().expect("poll the child") {
+                break status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the child did not exit within {bound:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        if let Some(mut pipe) = self.0.stdout.take() {
+            pipe.read_to_end(&mut stdout)
+                .expect("read the child stdout");
+        }
+        if let Some(mut pipe) = self.0.stderr.take() {
+            pipe.read_to_end(&mut stderr)
+                .expect("read the child stderr");
+        }
+        Output {
+            status,
+            stdout,
+            stderr,
+        }
+    }
+}
+
+impl std::ops::Deref for ServerChild {
+    type Target = Child;
+
+    fn deref(&self) -> &Child {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ServerChild {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+
+impl Drop for ServerChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Run `check` on `server`, expect it to panic, and require that the server
+/// stopped with it.
+#[cfg(unix)]
+pub(crate) fn assert_a_failed_check_stops(server: ServerChild, check: impl FnOnce(ServerChild)) {
+    let pid = server.id().to_string();
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(server)));
+    assert!(failed.is_err(), "the check must fail");
+    // `kill` succeeds only on a live process, so it also stops a server that
+    // outlived the check.
+    let was_running = Command::new("kill")
+        .arg(&pid)
+        .status()
+        .expect("run kill")
+        .success();
+    assert!(!was_running, "server {pid} outlived the failed check");
+}
+
+/// How long a refused start may take to exit.
+pub(crate) const EXIT_BOUND: Duration = Duration::from_secs(60);
 
 /// The durable store file the restore route's custody lookup reads, beside the
 /// erasure journal.

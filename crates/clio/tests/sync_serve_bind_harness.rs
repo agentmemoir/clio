@@ -38,6 +38,7 @@ mod sync_wire_support;
 // child it spawns at: the seeded Clio key file and the one deployment salt.
 #[path = "common/mod.rs"]
 mod common;
+use common::ServerChild;
 use sync_wire_support::{NodeDir, clio, write_credential_store};
 
 /// The warning prefix the sync server writes to stderr on a public bind.
@@ -57,16 +58,18 @@ const LISTENING_PREFIX: &str = "sync serve listening on ";
 ///
 /// `env` is set on top of the cleared harness environment, so a test opts into
 /// an operator setting explicitly and never inherits one from the runner.
-fn spawn_serve(scratch: &NodeDir, extra: &[&str], env: &[(&str, &str)]) -> Child {
+fn spawn_serve(scratch: &NodeDir, extra: &[&str], env: &[(&str, &str)]) -> ServerChild {
     let mut args = vec!["sync", "serve"];
     args.extend_from_slice(extra);
-    clio(scratch.path())
-        .args(&args)
-        .envs(env.iter().copied())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn clio sync serve")
+    ServerChild(
+        clio(scratch.path())
+            .args(&args)
+            .envs(env.iter().copied())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn clio sync serve"),
+    )
 }
 
 /// Read a child's stderr until a line carrying `needle` arrives, with a bound.
@@ -126,7 +129,7 @@ fn stdout_until(child: &mut Child, needle: &str) -> String {
 }
 
 /// Kill the child and return everything it wrote to stdout.
-fn kill_and_collect_stdout(mut child: Child) -> Vec<u8> {
+fn kill_and_collect_stdout(mut child: ServerChild) -> Vec<u8> {
     let _ = child.kill();
     let mut bytes = Vec::new();
     if let Some(mut stream) = child.stdout.take() {
@@ -137,7 +140,7 @@ fn kill_and_collect_stdout(mut child: Child) -> Vec<u8> {
 }
 
 /// Kill the child and return everything it wrote to stderr.
-fn kill_and_collect_stderr(mut child: Child) -> Vec<u8> {
+fn kill_and_collect_stderr(mut child: ServerChild) -> Vec<u8> {
     let _ = child.kill();
     let mut bytes = Vec::new();
     if let Some(mut stream) = child.stderr.take() {
@@ -145,6 +148,31 @@ fn kill_and_collect_stderr(mut child: Child) -> Vec<u8> {
     }
     let _ = child.wait();
     bytes
+}
+
+/// Issue #1363: a check that fails before the test stops its server must not
+/// leave that server running.
+#[cfg(unix)]
+#[test]
+fn a_failed_check_leaves_no_server_running() {
+    let scratch = NodeDir::new("bind-failed-check");
+    let child = spawn_serve(
+        &scratch,
+        &[
+            "--bind",
+            "127.0.0.1:0",
+            "--dev",
+            "--output",
+            "text",
+            "--db",
+            "sqlite::memory:",
+        ],
+        &[],
+    );
+    common::assert_a_failed_check_stops(child, |mut child| {
+        let listening = stdout_listening(&mut child);
+        panic!("the failing check, after listening: {listening}");
+    });
 }
 
 /// A public bind admits on the operator setting with a credential store, then

@@ -100,7 +100,7 @@ impl MockTlsServer {
         let temp_dir = std::env::temp_dir().join(unique_name);
         std::fs::create_dir_all(&temp_dir).expect("create temp dir for tls mock");
 
-        let mut child = Command::new("python3")
+        let child = Command::new("python3")
             .arg("-c")
             .arg(PYTHON_SERVER_SCRIPT)
             .arg(&temp_dir)
@@ -109,7 +109,15 @@ impl MockTlsServer {
             .spawn()
             .expect("spawn python tls mock server");
 
-        let stdout = child.stdout.as_mut().expect("child stdout piped");
+        // The guard exists before anything that can panic, so a failed start
+        // stops the server too.
+        let mut server = Self {
+            child,
+            temp_dir,
+            ca_pem: Vec::new(),
+            url: String::new(),
+        };
+        let stdout = server.child.stdout.as_mut().expect("child stdout piped");
         let mut reader = std::io::BufReader::new(stdout);
         let mut line = String::new();
         reader
@@ -120,16 +128,10 @@ impl MockTlsServer {
             .parse()
             .unwrap_or_else(|e| panic!("invalid port from mock server `{line}`: {e}"));
 
-        let ca_cert_path = temp_dir.join("ca_cert.pem");
-        let ca_pem = std::fs::read(&ca_cert_path).expect("read generated CA cert");
-        let url = format!("https://127.0.0.1:{port}/embed");
-
-        Self {
-            child,
-            temp_dir,
-            ca_pem,
-            url,
-        }
+        let ca_cert_path = server.temp_dir.join("ca_cert.pem");
+        server.ca_pem = std::fs::read(&ca_cert_path).expect("read generated CA cert");
+        server.url = format!("https://127.0.0.1:{port}/embed");
+        server
     }
 }
 
