@@ -24,7 +24,7 @@ use clio_types::{ConfidenceEntry, SourceType};
 
 #[test]
 fn a_belief_that_changed_without_a_new_stamp_has_a_new_identity() {
-    let config = sealed_cfg("belief-identity");
+    let config = sealed_cfg(&crate::credential_fixtures::secret("belief-identity"));
     let first = belief("b-1");
     let mut second = first.clone();
     let older = ConfidenceEntry::new("2025-12-01", 0.3, "ev", SourceType::UserStated);
