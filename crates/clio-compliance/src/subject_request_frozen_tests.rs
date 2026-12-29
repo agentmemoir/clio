@@ -24,6 +24,7 @@ use crate::subject_request::{
     SubjectRequestRecord, VerificationResult,
 };
 use crate::subject_request_store_wiring::record_to_row;
+use clio_types::ErrorCode;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The record text release 0.4.1 stores for an open erasure request.
@@ -231,6 +232,34 @@ fn a_row_without_the_peer_bank_set_loads_an_empty_set() {
         legacy.peer_banks.is_empty(),
         "a row from before the fact loads an empty set"
     );
+}
+
+#[test]
+fn the_scope_check_refuses_a_blank_bank_or_subject() {
+    let bank = |bank_id: &str| RequestScope::Bank {
+        bank_id: bank_id.to_owned(),
+    };
+    let subject = |bank_id: &str, subject_id: &str| RequestScope::Subject {
+        bank_id: bank_id.to_owned(),
+        subject_id: subject_id.to_owned(),
+    };
+    let code = |scope: RequestScope| scope.validate().map_err(|error| error.code);
+    assert_eq!(code(bank("b")), Ok(()));
+    assert_eq!(code(subject("b", "s")), Ok(()));
+    assert_eq!(code(bank(" ")), Err(ErrorCode::MissingBank));
+    assert_eq!(code(subject(" ", "s")), Err(ErrorCode::MissingBank));
+    assert_eq!(code(subject("b", " ")), Err(ErrorCode::InvalidArgument));
+}
+
+#[test]
+fn a_peer_set_makes_the_peers_required_only_when_it_has_labels() {
+    let none = BTreeMap::new();
+    let one = BTreeMap::from([("peer-1".to_owned(), PeerState::Pending)]);
+    assert_eq!(
+        PeerEnablement::for_peer_set(&none),
+        PeerEnablement::NotApplicable
+    );
+    assert_eq!(PeerEnablement::for_peer_set(&one), PeerEnablement::Required);
 }
 
 #[test]
