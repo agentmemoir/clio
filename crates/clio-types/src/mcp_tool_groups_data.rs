@@ -163,6 +163,7 @@ pub const GROUP_TABLE: &[GroupSpec] = &[
             "sync_ack_skip",
             "sync_status",
             "sync_key_status",
+            "sync_dead_letter_list",
         ],
     },
     GroupSpec {

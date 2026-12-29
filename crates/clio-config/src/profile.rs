@@ -201,6 +201,7 @@ pub fn coding_tool_inventory(omit_sync: bool) -> Vec<ToolInventoryEntry> {
             "sync_status",
             "sync_key_status",
             "sync_ack_skip",
+            "sync_dead_letter_list",
         ] {
             entries.push(tool_entry(name, "additive_sync"));
         }

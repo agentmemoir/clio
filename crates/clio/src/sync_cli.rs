@@ -4,12 +4,12 @@
 //! # Responsibility
 //!
 //! This module is responsible for the `clio sync` CLI surface: masked local
-//! status, push/pull against a remote peer, and serving the sync endpoint, with
+//! status, the dead-letter list, push/pull against a remote peer, and serving the sync endpoint, with
 //! a single-host explanation for `sync status` instead of an obscure failure.
 //!
 //! ## Owns
-//! - The `sync status|push|pull|serve` verbs and their text views; the
-//!   accepted flags and usage text are the verbs' registry records'
+//! - The `sync status|dead-letter list|push|pull|serve` verbs and their
+//!   text views; the accepted flags and usage text are the verbs' registry records'
 //! - The single-host detection (`sync.omit`) and explanation path
 //! - The serve lifecycle: emit the bound address, then hold the process for the
 //!   resolved TTL so the background server is reachable
@@ -48,7 +48,7 @@ use std::time::Duration;
 mod sync_cli_serve;
 
 /// The sync subcommands this surface binds.
-const SUBCOMMANDS: &[&str] = &["status", "push", "pull", "serve"];
+const SUBCOMMANDS: &[&str] = &["status", "push", "pull", "serve", "dead-letter"];
 
 /// Dispatch `clio sync <subcommand>`.
 pub(crate) fn sync(args: Vec<String>) -> ExitCode {
@@ -118,7 +118,27 @@ fn run(
     if !SUBCOMMANDS.contains(&sub.as_str()) {
         return fail(io, fallback, &unknown_subcommand(&sub));
     }
-    let verb = format!("sync {sub}");
+    // `dead-letter` groups one verb, `list`, so its leaf is part of the name.
+    let leaf = (sub == "dead-letter").then(|| tokens.next().unwrap_or_default());
+    let verb = match leaf.as_deref() {
+        None => format!("sync {sub}"),
+        Some("list") => format!("sync {sub} list"),
+        Some("--help" | "-h") => {
+            let help = cli_help::group_help("sync dead-letter", &["list"]);
+            let _ = cli_output::write_text(&mut io.out, &help);
+            return ExitCode::from(EXIT_OK);
+        }
+        Some(_) => {
+            return fail(
+                io,
+                fallback,
+                &CliError::usage_hint(
+                    "`sync dead-letter` requires the subcommand `list`",
+                    "try `clio sync dead-letter list`",
+                ),
+            );
+        }
+    };
     let parsed = match cli_args::parse(&spec(&verb), tokens) {
         Ok(parsed) => parsed,
         Err(error) => return fail(io, fallback, &error),
@@ -238,6 +258,10 @@ fn build(
 ) -> Result<(&'static str, Value), CliError> {
     match verb {
         "sync status" => Ok(("sync_status", Value::Object(status_args(parsed)?))),
+        "sync dead-letter list" => Ok((
+            "sync_dead_letter_list",
+            Value::Object(dead_letter_args(parsed)?),
+        )),
         "sync push" | "sync pull" => transfer_args(verb, parsed, env),
         _ => serve_args(parsed),
     }
@@ -249,6 +273,17 @@ fn status_args(parsed: &ParsedArgs) -> Result<Map<String, Value>, CliError> {
     let mut args = Map::new();
     if let Some(banks) = banks_arg(parsed)? {
         args.insert("banks".into(), banks);
+    }
+    Ok(args)
+}
+
+/// `sync dead-letter list [--banks a,b] [--limit N] [--offset N]`.
+fn dead_letter_args(parsed: &ParsedArgs) -> Result<Map<String, Value>, CliError> {
+    let mut args = status_args(parsed)?;
+    for bound in ["limit", "offset"] {
+        if let Some(raw) = parsed.value(bound) {
+            args.insert(bound.into(), crate::cli_read::parse_u64(bound, raw)?.into());
+        }
     }
     Ok(args)
 }
@@ -406,6 +441,9 @@ pub(crate) fn release_serve_hold() {
     SERVE_HOLD.1.notify_all();
 }
 
+#[cfg(test)]
+#[path = "sync_cli_dead_letter_tests.rs"]
+mod sync_cli_dead_letter_tests;
 #[cfg(test)]
 #[path = "sync_cli_tests.rs"]
 mod tests;

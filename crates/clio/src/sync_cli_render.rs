@@ -32,8 +32,33 @@ pub(crate) fn render(verb: &str, payload: &Value) -> String {
     match verb {
         "sync status" => render_status(payload),
         "sync serve" => render_serve(payload),
+        "sync dead-letter list" => render_dead_letters(payload),
         _ => render_transfer(payload),
     }
+}
+
+/// Human text for `sync dead-letter list`: the count, then one line per row.
+fn render_dead_letters(payload: &Value) -> String {
+    let rows = payload["dead_letters"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let mut lines = vec![format!(
+        "dead_letters: {} of {} (offset {})",
+        rows.len(),
+        payload["total"],
+        payload["offset"]
+    )];
+    lines.extend(rows.iter().map(|row| {
+        let text = |key: &str| row[key].as_str().unwrap_or("?");
+        format!(
+            "  {} bank={} reason_code={} first_seen={}",
+            text("sync_mutation_id"),
+            text("bank_id"),
+            text("reason_code"),
+            text("first_seen")
+        )
+    }));
+    lines.join("\n")
 }
 
 /// Human text for `sync status`: endpoint/auth state, then one line per bank.

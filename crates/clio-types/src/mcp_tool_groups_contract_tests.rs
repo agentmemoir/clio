@@ -102,6 +102,7 @@ const APPROVED_TOOL_GROUPS: [(&str, ToolGroup); 92] = [
     ("subject_request_status", ToolGroup::Compliance),
     ("summarize", ToolGroup::ItemRead),
     ("sync_ack_skip", ToolGroup::Sync),
+    ("sync_dead_letter_list", ToolGroup::Sync),
     ("sync_key_status", ToolGroup::Sync),
     ("sync_pull", ToolGroup::Sync),
     ("sync_push", ToolGroup::Sync),

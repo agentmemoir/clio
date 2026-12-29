@@ -107,6 +107,7 @@ The inventory is not empty. All 92 bound tools already return a JSON object insi
 | `doctor` | `doctor_result` — `ops_tools.rs:179` | hand-built object | partial-base |
 | `sync_status` | `sync_status_tool` — `sync_tools.rs:87` | typed struct | direct |
 | `sync_key_status` | `sync_key_status_tool` — `sync_tools.rs:160` | hand-built object | by hand |
+| `sync_dead_letter_list` | `list_tool` — `sync_dead_letters.rs:42` | hand-built object | by hand |
 | `admit_preview_batch` | `preview_batch` — `retention_tools.rs:141` | hand-built object | by hand |
 | `retention_profile_get` | `profile_get` — `retention_tools.rs:63` | hand-built object | by hand |
 | `summarize` | `summarize` — `summarize_tools.rs:48` → `report` (`summarize_tools.rs:268`) | hand-built object | by hand |

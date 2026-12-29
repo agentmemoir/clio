@@ -136,6 +136,7 @@ const ALL_TOOLS: [&str; 92] = [
     "sync_ack_skip",
     "sync_status",
     "sync_key_status",
+    "sync_dead_letter_list",
     "subject_request_start",
     "subject_request_status",
     "subject_request_retry",
