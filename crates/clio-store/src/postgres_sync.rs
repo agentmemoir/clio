@@ -276,7 +276,7 @@ impl SyncStore for PostgresStore {
         bank_id: &str,
         since: &str,
         limit: usize,
-    ) -> Result<Vec<(String, TaskRecord)>, AmError> {
+    ) -> Result<Vec<(String, FeedRecord<TaskRecord>)>, AmError> {
         history::feed_tasks_pg(self, bank_id, since, limit)
     }
 
@@ -285,7 +285,7 @@ impl SyncStore for PostgresStore {
         bank_id: &str,
         since: &str,
         limit: usize,
-    ) -> Result<Vec<(String, FailureRecord)>, AmError> {
+    ) -> Result<Vec<(String, FeedRecord<FailureRecord>)>, AmError> {
         history::feed_failures_pg(self, bank_id, since, limit)
     }
 

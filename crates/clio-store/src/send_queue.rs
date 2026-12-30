@@ -37,6 +37,7 @@
 //! seen by the move. The move counts a record as sent only while its mark is the one
 //! the push read with it.
 
+use crate::migrate::{is_epoch_stamp, millis_to_rfc3339, valid_instant};
 use crate::push_watermark::{PUSH_WATERMARK_LABEL, decode_watermark};
 use crate::sync_store_rows::split_push_watermark;
 use clio_types::{AmError, CloseOrigin, ErrorCode, PeerClose};
@@ -124,6 +125,34 @@ pub trait SendQueueStore {
     /// # Errors
     /// Storage failures; nothing is recorded then.
     fn push_settle(&self, bank_id: &str, settlement: &PushSettlement<'_>) -> Result<(), AmError>;
+}
+
+/// Whether `stamp` names a later second than `than`. A stamp that names no instant is
+/// compared as text.
+pub(crate) fn later_second(stamp: &str, than: &str) -> bool {
+    match (valid_instant(stamp), valid_instant(than)) {
+        (Some(new), Some(held)) => new.div_euclid(1_000) > held.div_euclid(1_000),
+        _ => stamp > than,
+    }
+}
+
+/// The change stamp of a local write. `held` is the stamp of the record it replaces.
+/// The write takes `stamp` when that names a later second, else the first second after
+/// `held`, written as `stamp` is: a sync record names a version by its whole second, so
+/// a second write inside one would be taken for the version a peer has. A value that
+/// names no instant is kept.
+pub(crate) fn later_stamp(held: Option<&str>, stamp: &str) -> String {
+    match (held.and_then(valid_instant), valid_instant(stamp)) {
+        (Some(old), Some(new)) if new.div_euclid(1_000) <= old.div_euclid(1_000) => {
+            let next = (old.div_euclid(1_000) + 1).saturating_mul(1_000);
+            if is_epoch_stamp(stamp) {
+                next.to_string()
+            } else {
+                millis_to_rfc3339(next)
+            }
+        }
+        _ => stamp.to_owned(),
+    }
 }
 
 /// The watermark body that makes a change feed return one record: no stamp, and the
@@ -356,6 +385,9 @@ pub(crate) fn unsent(
         .collect()
 }
 
+#[cfg(test)]
+#[path = "send_queue_stamp_tests.rs"]
+mod send_queue_stamp_tests;
 #[cfg(test)]
 #[path = "send_queue_tests.rs"]
 pub(crate) mod send_queue_tests;

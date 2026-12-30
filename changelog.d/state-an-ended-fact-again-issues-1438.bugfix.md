@@ -1,0 +1,1 @@
+A fact that ended can be stated again with the same words: after `triple end`, the same `triple add` is admitted and opens a new edge. The same words for a triple that is still open are refused as before.

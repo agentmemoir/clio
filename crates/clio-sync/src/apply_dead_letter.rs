@@ -187,13 +187,15 @@ pub(crate) fn dead_letter(
 }
 
 /// Whether `err` says that the persona or belief row this node holds cannot be
-/// opened, so the record is not applied over it.
+/// opened, so the record is not applied over it. A key store without the blind
+/// index key cannot even name the held belief.
 pub(crate) fn meets_unopenable_row(m: &SyncMutation, err: &AmError) -> bool {
-    matches!(
-        m.entity_kind.as_str(),
-        ENTITY_KIND_PERSONA | ENTITY_KIND_BELIEF
-    ) && err.code != ErrorCode::ErasedSubject
-        && is_unreadable_content(err)
+    let unopened = err.code != ErrorCode::ErasedSubject && is_unreadable_content(err);
+    match m.entity_kind.as_str() {
+        ENTITY_KIND_PERSONA => unopened,
+        ENTITY_KIND_BELIEF => unopened || err.code == ErrorCode::ConfigCorrupt,
+        _ => false,
+    }
 }
 
 /// Dead-letter a record that [`meets_unopenable_row`]. The error code alone

@@ -43,6 +43,23 @@ use std::sync::{Mutex, PoisonError};
 /// The `source_ref` the hub-distillation job stamps on a unit's items.
 pub(crate) const HUB_DISTILLED: &str = "hub_distilled";
 
+/// The `source_ref` of a row a correction or update wrote in place of a unit.
+/// Its text is the caller's, so it is no unit; it keeps its origin, so it is no
+/// value of the unit's slot either.
+pub(crate) const HUB_DISTILLED_CORRECTION: &str = "hub_distilled_correction";
+
+/// The `source_ref` of the row that replaces one marked `prior`: `own`, unless
+/// the replaced row came from a unit.
+pub(crate) fn replacement_source_ref<'a>(
+    prior: Option<&str>,
+    own: Option<&'a str>,
+) -> Option<&'a str> {
+    match prior {
+        Some(HUB_DISTILLED | HUB_DISTILLED_CORRECTION) => Some(HUB_DISTILLED_CORRECTION),
+        _ => own,
+    }
+}
+
 /// What a wave may do with an item a unit names as hub or source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceUse {

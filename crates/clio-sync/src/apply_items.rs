@@ -247,3 +247,7 @@ mod apply_items_tests;
 #[cfg(test)]
 #[path = "apply_items_task_tests.rs"]
 mod apply_items_task_tests;
+
+#[cfg(test)]
+#[path = "apply_items_origin_tests.rs"]
+mod apply_items_origin_tests;

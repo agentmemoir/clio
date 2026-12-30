@@ -23,6 +23,7 @@
 //! Keep this module focused on the SQLite discrete correction.
 
 use crate::audit_model::{CorrectionOutcome, CorrectionSpec};
+use crate::distilled_unit::replacement_source_ref;
 use crate::item_persist::{
     kind_columns, map_item_insert, refuse_purged_content, require_actor, seal_dual, source_type_sql,
 };
@@ -75,10 +76,12 @@ impl SqliteStore {
                 String,
                 Option<String>,
                 Option<String>,
+                Option<String>,
             )> = tx
                 .query_row(
                     "SELECT discarded_at, tx_until, subject_id, tx_from, valid_from, \
-                     content_ciphertext, valid_until FROM items WHERE id = ?1 AND bank_id = ?2",
+                     content_ciphertext, valid_until, source_ref \
+                     FROM items WHERE id = ?1 AND bank_id = ?2",
                     params![spec.prior_item_id, spec.bank_id],
                     |r| {
                         Ok((
@@ -89,6 +92,7 @@ impl SqliteStore {
                             r.get(4)?,
                             r.get(5)?,
                             r.get(6)?,
+                            r.get(7)?,
                         ))
                     },
                 )
@@ -102,6 +106,7 @@ impl SqliteStore {
                 prior_valid_from,
                 content,
                 end,
+                prior_source,
             )) = prior
             else {
                 return Err(AmError::new(
@@ -182,7 +187,10 @@ impl SqliteStore {
                         source_type,
                         spec.new_item.confidence,
                         spec.new_item.admission_score,
-                        spec.new_item.source_ref,
+                        replacement_source_ref(
+                            prior_source.as_deref(),
+                            spec.new_item.source_ref.as_deref(),
+                        ),
                         cipher,
                         spec.new_item.subject_id,
                         spec.new_item.valid_from,

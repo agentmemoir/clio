@@ -27,7 +27,7 @@
 //!
 //! Keep this module focused on the belief repository contract and id/validation helpers.
 
-use crate::content_read_errors::{open_carried_text, open_optional_text};
+use crate::content_read_errors::{open_carried_text, open_optional_text, unopened_texts};
 use crate::dek::{CiphertextEnvelope, DekProvider};
 use clio_types::{AmError, BeliefObject, ConfidenceEntry, ErrorCode};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -128,6 +128,14 @@ pub trait BeliefStore: Send + Sync {
     /// # Errors
     /// Crypto (destroyed DEK) or storage failures.
     fn list_beliefs(&self, bank_id: &str) -> Result<Vec<BeliefObject>, AmError>;
+
+    /// The ids of the beliefs of `bank_id` whose sealed context this key store
+    /// cannot open, so the reads here return them without one. A context whose
+    /// key an erasure destroyed is not named.
+    ///
+    /// # Errors
+    /// The key store cannot be read, or storage failures.
+    fn unopened_belief_contexts(&self, bank_id: &str) -> Result<Vec<String>, AmError>;
 }
 
 /// Reject empty required strings on the belief write path.
@@ -204,6 +212,21 @@ pub(crate) fn seal_belief_context(
         )),
         None => Ok(None),
     }
+}
+
+/// Every sealed belief context of one bank, on either backend: `(id, ciphertext)`.
+pub(crate) const BELIEF_CONTEXTS_SQL: &str = "SELECT id, context_cipher FROM beliefs \
+    WHERE bank_id = $1 AND context_cipher IS NOT NULL ORDER BY id";
+
+/// The ids of the rows of [`BELIEF_CONTEXTS_SQL`] whose context does not open.
+pub(crate) fn name_unopened_belief_contexts(
+    kms: &dyn DekProvider,
+    rows: Vec<(String, String)>,
+) -> Result<Vec<String>, AmError> {
+    let rows = rows
+        .into_iter()
+        .map(|(id, cipher)| (id.clone(), id, cipher));
+    unopened_texts(kms, "belief.context", rows.collect())
 }
 
 /// Open sealed belief context, with the tolerance of [`open_optional_text`].

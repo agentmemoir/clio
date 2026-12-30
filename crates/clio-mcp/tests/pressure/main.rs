@@ -381,14 +381,14 @@ impl IndexStore for ViewDouble<dyn IndexStore> {
 
 impl PersonaStore for ViewDouble<dyn PersonaStore> {
     view_store! {
-        reads { get_persona_document(bank_id: &str) -> Result<PersonaDocument, AmError>; get_preference(bank_id: &str, key: &str) -> Result<Option<PersonaPreference>, AmError>; stable_history(bank_id: &str, key: &str) -> Result<Vec<PersonaStableEntry>, AmError>; inspect_stable_ciphertext(bank_id: &str, key: &str) -> Result<Option<String>, AmError>; }
+        reads { get_persona_document(bank_id: &str) -> Result<PersonaDocument, AmError>; get_preference(bank_id: &str, key: &str) -> Result<Option<PersonaPreference>, AmError>; stable_history(bank_id: &str, key: &str) -> Result<Vec<PersonaStableEntry>, AmError>; inspect_stable_ciphertext(bank_id: &str, key: &str) -> Result<Option<String>, AmError>; unopened_persona_contexts(bank_id: &str) -> Result<Vec<String>, AmError>; }
         writes { put_stable_entry(entry: &PersonaStableEntry, actor: &str) -> Result<(), AmError>; put_preference_state(pref: &PersonaPreference, actor: &str) -> Result<(), AmError>; }
     }
 }
 
 impl BeliefStore for ViewDouble<dyn BeliefStore> {
     view_store! {
-        reads { get_belief(bank_id: &str, belief_id: &str) -> Result<Option<BeliefObject>, AmError>; find_belief_by_proposition(bank_id: &str, proposition_key: &str) -> Result<Option<BeliefObject>, AmError>; restored_subject(bank_id: &str, belief: &BeliefObject) -> Result<String, AmError>; belief_history(bank_id: &str, belief_id: &str, as_of: Option<&str>) -> Result<Vec<ConfidenceEntry>, AmError>; inspect_belief_ciphertext(bank_id: &str, belief_id: &str) -> Result<Option<String>, AmError>; list_beliefs(bank_id: &str) -> Result<Vec<BeliefObject>, AmError>; }
+        reads { get_belief(bank_id: &str, belief_id: &str) -> Result<Option<BeliefObject>, AmError>; find_belief_by_proposition(bank_id: &str, proposition_key: &str) -> Result<Option<BeliefObject>, AmError>; restored_subject(bank_id: &str, belief: &BeliefObject) -> Result<String, AmError>; belief_history(bank_id: &str, belief_id: &str, as_of: Option<&str>) -> Result<Vec<ConfidenceEntry>, AmError>; inspect_belief_ciphertext(bank_id: &str, belief_id: &str) -> Result<Option<String>, AmError>; list_beliefs(bank_id: &str) -> Result<Vec<BeliefObject>, AmError>; unopened_belief_contexts(bank_id: &str) -> Result<Vec<String>, AmError>; }
         writes { create_belief(belief: &BeliefObject, actor: &str) -> Result<(), AmError>; append_confidence(bank_id: &str, belief_id: &str, entry: &ConfidenceEntry, actor: &str) -> Result<(), AmError>; append_confidence_with_context(bank_id: &str, belief_id: &str, entry: &ConfidenceEntry, actor: &str, context: Option<&str>) -> Result<(), AmError>; }
     }
 }

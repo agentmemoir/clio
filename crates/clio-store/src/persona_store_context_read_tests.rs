@@ -203,6 +203,14 @@ where
         ("belief", store.get_belief(&bank, &belief).map(drop)),
         ("belief list", store.list_beliefs(&bank).map(drop)),
         (
+            "unopened persona",
+            store.unopened_persona_contexts(&bank).map(drop),
+        ),
+        (
+            "unopened belief",
+            store.unopened_belief_contexts(&bank).map(drop),
+        ),
+        (
             "series",
             store
                 .continuous_series(&bank, PREFERENCE, None, 9)
@@ -279,6 +287,56 @@ fn postgres_reads_fail_on_a_context_the_key_store_cannot_read() {
     check_reads(&store, &kms);
 }
 
+/// `foreign` is a second handle on the database of `own` with another key store.
+/// Only what it sealed is named, and nothing once the key is destroyed.
+fn check_unopened<S>(own: &S, foreign: &S)
+where
+    S: PersonaStore + BeliefStore + SyncStore,
+{
+    let (bank, _) = seed(own);
+    let shut = PersonaPreference {
+        key: "shut".into(),
+        ..preference(&bank, FIRST, Some(WHY))
+    };
+    foreign.put_preference_state(&shut, "seed").unwrap();
+    // Two versions of one key are one name.
+    for as_of in [FIRST, NEWER] {
+        let entry = PersonaStableEntry {
+            key: "shut".into(),
+            ..stable(&bank, as_of, Some(WHY))
+        };
+        foreign.put_stable_entry(&entry, "seed").unwrap();
+    }
+    let belief = unique("bel-shut");
+    let other = BeliefObject {
+        proposition: "another proposition".into(),
+        ..mk_belief(&belief, &bank, &unique("subj"))
+    };
+    own.create_belief(&other, "seed").unwrap();
+    foreign
+        .belief_merge_context(&bank, &belief, WHY, None, "seed")
+        .unwrap();
+
+    let persona = own.unopened_persona_contexts(&bank).unwrap();
+    assert_eq!(persona, ["preference shut", "stable entry shut"]);
+    assert_eq!(own.unopened_belief_contexts(&bank).unwrap(), [belief]);
+}
+
+#[test]
+fn sqlite_names_the_contexts_it_cannot_open() {
+    let path = std::env::temp_dir().join(format!("{}.db", unique("clio-contexts")));
+    let open = || SqliteStore::open(&path, Arc::new(LocalDevKms::new())).unwrap();
+    check_unopened(&open(), &open());
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn postgres_names_the_contexts_it_cannot_open() {
+    let schema = ScopedSchema::new(&postgres_url_from_env());
+    let open = || PostgresStore::open(schema.url(), Arc::new(LocalDevKms::new())).unwrap();
+    check_unopened(&open(), &open());
+}
+
 /// A destroyed key is not a locked one: the record still reads, without it.
 #[test]
 fn sqlite_a_destroyed_key_reads_as_no_context() {
@@ -288,6 +346,10 @@ fn sqlite_a_destroyed_key_reads_as_no_context() {
     kms.destroy_dek(&slot).unwrap();
     let pref = store.get_preference(&bank, PREFERENCE).unwrap().unwrap();
     assert_eq!(pref.context, None);
+    assert_eq!(
+        store.unopened_persona_contexts(&bank).unwrap(),
+        Vec::<String>::new()
+    );
 }
 
 #[test]

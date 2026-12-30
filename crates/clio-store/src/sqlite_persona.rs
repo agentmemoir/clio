@@ -29,8 +29,9 @@ use crate::dek::DekProvider;
 use crate::item_persist::require_actor;
 use crate::migrate::{IntoAmError, now_iso};
 use crate::persona_store::{
-    PersonaStore, open_persona_context, open_persona_value, persona_require_nonempty,
-    preference_row_id, seal_persona_context, stable_row_id, unique_persona_id,
+    PERSONA_CONTEXTS_SQL, PersonaStore, name_unopened_persona_contexts, open_persona_context,
+    open_persona_value, persona_require_nonempty, preference_row_id, seal_persona_context,
+    stable_row_id, unique_persona_id,
 };
 use crate::sqlite::SqliteStore;
 pub(crate) use crate::sqlite_persona::tx_write::{
@@ -255,6 +256,22 @@ impl PersonaStore for SqliteStore {
         })?;
         let found = row.into_iter().collect();
         Ok(pref_rows_to_preferences(self.kms().as_ref(), bank_id, found)?.pop())
+    }
+
+    fn unopened_persona_contexts(&self, bank_id: &str) -> Result<Vec<String>, AmError> {
+        persona_require_nonempty(bank_id, "bank_id")?;
+        let rows = self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(PERSONA_CONTEXTS_SQL)
+                .am("persona context read prepare")?;
+            stmt.query_map(params![bank_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
+            .am("persona context read")?
+            .collect::<Result<Vec<_>, _>>()
+            .am("persona context rows")
+        })?;
+        name_unopened_persona_contexts(self.kms().as_ref(), bank_id, rows)
     }
 
     fn stable_history(&self, bank_id: &str, key: &str) -> Result<Vec<PersonaStableEntry>, AmError> {

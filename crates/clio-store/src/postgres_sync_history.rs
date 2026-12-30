@@ -25,7 +25,8 @@
 //!
 //! Keep this module focused on Postgres history sync persistence.
 
-use crate::feed_page::{FeedPage, first_open_page, unless_erased};
+use crate::feed_page::{FeedPage, FeedRecord, first_open_page, unless_erased, unless_unopened};
+use crate::history_store::{open_history_text, open_steps};
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use crate::postgres_sync_rows::limit_i64;
@@ -44,7 +45,7 @@ pub(crate) fn feed_tasks_pg(
     bank_id: &str,
     since: &str,
     limit: usize,
-) -> Result<Vec<(String, TaskRecord)>, AmError> {
+) -> Result<Vec<(String, FeedRecord<TaskRecord>)>, AmError> {
     first_open_page(since, |since| tasks_page(store, bank_id, since, limit))
 }
 
@@ -56,7 +57,7 @@ fn tasks_page(
     bank_id: &str,
     since: &str,
     limit: usize,
-) -> Result<FeedPage<TaskRecord>, AmError> {
+) -> Result<FeedPage<FeedRecord<TaskRecord>>, AmError> {
     let (since_stamp, since_entity) = split_push_watermark(since);
     store.with_client(|client| {
         let rows = client
@@ -77,40 +78,30 @@ fn tasks_page(
             let id: String = row.get(0);
             let definition_cipher: String = row.get(6);
             let steps_cipher: String = row.get(7);
-            let Some(definition) = unless_erased(crate::history_store::open_history_text(
-                store.kms().as_ref(),
-                "task.definition",
-                &id,
-                &definition_cipher,
-            ))?
-            else {
-                continue;
-            };
-            out.push((
-                row.get(10),
-                TaskRecord {
-                    id: id.clone(),
-                    bank_id: bank_id.to_owned(),
-                    item_id: row.get(1),
-                    task_id: row.get(2),
-                    subject_id: row.get(3),
-                    version: i64::from(row.get::<_, i32>(4)),
-                    definition,
-                    steps: crate::history_store::open_steps(
-                        store.kms().as_ref(),
-                        "task.steps",
-                        &id,
-                        &steps_cipher,
-                    )?,
-                    status: row.get(5),
-                    evidence_ref: row.get(8),
-                    assistant: row.get(11),
-                    source_memory_id: row.get(12),
-                    context: None,
-                    admission_score: row.get(9),
-                    created_at: row.get(10),
-                },
-            ));
+            let kms = store.kms();
+            let opened = open_history_text(kms.as_ref(), "task.definition", &id, &definition_cipher)
+                .and_then(|definition| {
+                    Ok(TaskRecord {
+                        id: id.clone(),
+                        bank_id: bank_id.to_owned(),
+                        item_id: row.get(1),
+                        task_id: row.get(2),
+                        subject_id: row.get(3),
+                        version: i64::from(row.get::<_, i32>(4)),
+                        definition,
+                        steps: open_steps(kms.as_ref(), "task.steps", &id, &steps_cipher)?,
+                        status: row.get(5),
+                        evidence_ref: row.get(8),
+                        assistant: row.get(11),
+                        source_memory_id: row.get(12),
+                        context: None,
+                        admission_score: row.get(9),
+                        created_at: row.get(10),
+                    })
+                });
+            if let Some(record) = unless_erased(unless_unopened(&id, opened))? {
+                out.push((row.get(10), record));
+            }
         }
         Ok(FeedPage { rows: out, end })
     })
@@ -122,7 +113,7 @@ pub(crate) fn feed_failures_pg(
     bank_id: &str,
     since: &str,
     limit: usize,
-) -> Result<Vec<(String, FailureRecord)>, AmError> {
+) -> Result<Vec<(String, FeedRecord<FailureRecord>)>, AmError> {
     first_open_page(since, |since| failures_page(store, bank_id, since, limit))
 }
 
@@ -132,7 +123,7 @@ fn failures_page(
     bank_id: &str,
     since: &str,
     limit: usize,
-) -> Result<FeedPage<FailureRecord>, AmError> {
+) -> Result<FeedPage<FeedRecord<FailureRecord>>, AmError> {
     let (since_stamp, since_entity) = split_push_watermark(since);
     store.with_client(|client| {
         let rows = client
@@ -154,18 +145,11 @@ fn failures_page(
             let id: String = row.get(0);
             let what_failed_cipher: String = row.get(5);
             let lesson_cipher: String = row.get(6);
-            let Some(what_failed) = unless_erased(crate::history_store::open_history_text(
-                store.kms().as_ref(),
-                "failure.what_failed",
-                &id,
-                &what_failed_cipher,
-            ))?
-            else {
-                continue;
-            };
-            out.push((
-                row.get(11),
-                FailureRecord {
+            let kms = store.kms();
+            let open =
+                |field: &str, cipher: &str| open_history_text(kms.as_ref(), field, &id, cipher);
+            let opened = open("failure.what_failed", &what_failed_cipher).and_then(|what_failed| {
+                Ok(FailureRecord {
                     id: id.clone(),
                     bank_id: bank_id.to_owned(),
                     item_id: row.get(1),
@@ -173,20 +157,18 @@ fn failures_page(
                     subject_id: row.get(3),
                     attempt_n: i64::from(row.get::<_, i32>(4)),
                     what_failed,
-                    lesson: crate::history_store::open_history_text(
-                        store.kms().as_ref(),
-                        "failure.lesson",
-                        &id,
-                        &lesson_cipher,
-                    )?,
+                    lesson: open("failure.lesson", &lesson_cipher)?,
                     lesson_tokens: i64::from(row.get::<_, i32>(7)),
                     evidence_ref: row.get(8),
                     context: None,
                     admission_score: row.get(9),
                     epistemic_kind: clio_types::EpistemicKind::parse(&row.get::<_, String>(10))?,
                     created_at: row.get(11),
-                },
-            ));
+                })
+            });
+            if let Some(record) = unless_erased(unless_unopened(&id, opened))? {
+                out.push((row.get(11), record));
+            }
         }
         Ok(FeedPage { rows: out, end })
     })

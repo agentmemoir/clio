@@ -368,12 +368,13 @@ fn sqlite_correct_still_works_on_a_distilled_item_after_a_reconcile() {
     assert_eq!(outcome.prior_item_id, rev2);
     assert_eq!(outcome.new_item_id, corrected.id);
     assert!(!outcome.already_superseded);
-    // The corrected item carries the distilled provenance marker through.
+    // The corrected item is marked as written in place of a unit, whatever
+    // marker the caller put on it.
     let read = store
         .get_memory_item(&bank, &outcome.new_item_id)
         .unwrap()
         .unwrap();
-    assert_eq!(read.source_ref.as_deref(), Some("hub_distilled"));
+    assert_eq!(read.source_ref.as_deref(), Some("hub_distilled_correction"));
 }
 
 #[test]

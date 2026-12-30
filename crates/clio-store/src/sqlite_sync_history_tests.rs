@@ -46,15 +46,13 @@ fn history_sync_feeds_open_task_and_failure_rows() {
     let tasks = super::feed_tasks_sqlite(&store, &bank, EPOCH, 10).unwrap();
     assert_eq!(tasks.len(), 1);
     assert!(!tasks[0].0.is_empty());
-    assert_eq!(tasks[0].1.definition, "fix the flaky login test");
-    assert_eq!(tasks[0].1.steps, vec!["run tests".to_owned()]);
-    assert_eq!(tasks[0].1.bank_id, bank);
-    assert_eq!(tasks[0].1.context, None);
-    assert_eq!(tasks[0].1.assistant.as_deref(), Some("writer"));
-    assert_eq!(
-        tasks[0].1.source_memory_id.as_deref(),
-        Some("source-memory")
-    );
+    let task = tasks[0].1.as_ref().expect("opens");
+    assert_eq!(task.definition, "fix the flaky login test");
+    assert_eq!(task.steps, vec!["run tests".to_owned()]);
+    assert_eq!(task.bank_id, bank);
+    assert_eq!(task.context, None);
+    assert_eq!(task.assistant.as_deref(), Some("writer"));
+    assert_eq!(task.source_memory_id.as_deref(), Some("source-memory"));
     assert!(
         super::feed_tasks_sqlite(&store, &bank, LATER, 10)
             .unwrap()
@@ -69,13 +67,11 @@ fn history_sync_feeds_open_task_and_failure_rows() {
         .unwrap();
     let failures = super::feed_failures_sqlite(&store, &bank, EPOCH, 10).unwrap();
     assert_eq!(failures.len(), 1);
-    assert_eq!(failures[0].1.what_failed, "assertion error");
-    assert_eq!(failures[0].1.lesson, "read the fixture");
-    assert_eq!(
-        failures[0].1.epistemic_kind,
-        clio_types::EpistemicKind::Belief
-    );
-    assert_eq!(failures[0].1.context, None);
+    let failure = failures[0].1.as_ref().expect("opens");
+    assert_eq!(failure.what_failed, "assertion error");
+    assert_eq!(failure.lesson, "read the fixture");
+    assert_eq!(failure.epistemic_kind, clio_types::EpistemicKind::Belief);
+    assert_eq!(failure.context, None);
     assert!(
         super::feed_failures_sqlite(&store, &bank, LATER, 10)
             .unwrap()

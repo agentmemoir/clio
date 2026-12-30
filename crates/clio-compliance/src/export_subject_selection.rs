@@ -34,7 +34,9 @@ use crate::bundle::{
 };
 use crate::export::{ExportArgs, HISTORY_LIMIT, Truncation, hit_history_limit, purged_omission};
 use crate::export_mask::{mask_beliefs, mask_failures, mask_tasks, mask_triples};
-use crate::export_subject::{ExportPayload, collect_items, counts_by_category};
+use crate::export_subject::{
+    ExportPayload, belief_context_omissions, collect_items, counts_by_category,
+};
 use crate::inventory::inventory_rows::{
     FamilyLinkRead, SubjectBundle, SubjectFamilyInput, build_subject_bundle,
 };
@@ -144,9 +146,12 @@ pub(crate) fn build_subject_selection(
     let mut entities = ExportEntities::default();
     let (_, purged) = collect_items(args, bank, Some(&item_ids), &mut entities)?;
     let truncation = collect_subject_links(args, bank, subject_id, &item_ids, &mut entities)?;
-    let manifest = subject_manifest(
+    let mut manifest = subject_manifest(
         args, bank, subject_id, &bundle, &entities, truncation, purged,
     );
+    let unopened = belief_context_omissions(args, bank, &entities.beliefs)?;
+    manifest.complete &= unopened.is_empty();
+    manifest.omissions.extend(unopened);
     let envelope = BundleEnvelope {
         format: BUNDLE_FORMAT.to_owned(),
         format_version: BUNDLE_FORMAT_VERSION,
