@@ -222,7 +222,7 @@ fn create_race_loser_with_differing_context_is_rejected() {
         "user_stated",
     );
     a.context = Some("a different framing");
-    let store = crate::observe::observe_flow_tests::StaleFindStore {
+    let store = crate::observe::observe_stale_store_tests::StaleFindStore {
         inner: setup.store,
         hide: std::sync::atomic::AtomicUsize::new(1),
     };

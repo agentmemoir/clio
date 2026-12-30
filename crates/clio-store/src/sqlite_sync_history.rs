@@ -25,7 +25,8 @@
 //!
 //! Keep this module focused on SQLite history sync persistence.
 
-use crate::feed_page::{FeedPage, first_open_page, unless_erased};
+use crate::feed_page::{FeedPage, FeedRecord, first_open_page, unless_erased, unless_unopened};
+use crate::history_store::{open_history_text, open_steps};
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
 use crate::sync_store_rows::split_push_watermark;
@@ -66,7 +67,7 @@ pub(crate) fn feed_tasks_sqlite(
     bank_id: &str,
     since: &str,
     limit: usize,
-) -> Result<Vec<(String, TaskRecord)>, AmError> {
+) -> Result<Vec<(String, FeedRecord<TaskRecord>)>, AmError> {
     first_open_page(since, |since| tasks_page(store, bank_id, since, limit))
 }
 
@@ -77,7 +78,7 @@ fn tasks_page(
     bank_id: &str,
     since: &str,
     limit: usize,
-) -> Result<FeedPage<TaskRecord>, AmError> {
+) -> Result<FeedPage<FeedRecord<TaskRecord>>, AmError> {
     let (since_stamp, since_entity) = split_push_watermark(since);
     store.with_conn(|conn| {
         let mut stmt = conn.prepare(FEED_TASKS_SQL).am("sync feed tasks prepare")?;
@@ -123,40 +124,31 @@ fn tasks_page(
                 assistant,
                 source_memory_id,
             ) = row;
-            let Some(definition) = unless_erased(crate::history_store::open_history_text(
-                store.kms().as_ref(),
-                "task.definition",
-                &id,
-                &definition_cipher,
-            ))?
-            else {
-                continue;
-            };
-            out.push((
-                created_at.clone(),
-                TaskRecord {
-                    id: id.clone(),
-                    bank_id: bank_id.to_owned(),
-                    item_id,
-                    task_id,
-                    subject_id,
-                    version,
-                    definition,
-                    steps: crate::history_store::open_steps(
-                        store.kms().as_ref(),
-                        "task.steps",
-                        &id,
-                        &steps_cipher,
-                    )?,
-                    status,
-                    evidence_ref,
-                    assistant,
-                    source_memory_id,
-                    context: None,
-                    admission_score,
-                    created_at,
-                },
-            ));
+            let kms = store.kms();
+            let opened =
+                open_history_text(kms.as_ref(), "task.definition", &id, &definition_cipher)
+                    .and_then(|definition| {
+                        Ok(TaskRecord {
+                            id: id.clone(),
+                            bank_id: bank_id.to_owned(),
+                            item_id,
+                            task_id,
+                            subject_id,
+                            version,
+                            definition,
+                            steps: open_steps(kms.as_ref(), "task.steps", &id, &steps_cipher)?,
+                            status,
+                            evidence_ref,
+                            assistant,
+                            source_memory_id,
+                            context: None,
+                            admission_score,
+                            created_at: created_at.clone(),
+                        })
+                    });
+            if let Some(record) = unless_erased(unless_unopened(&id, opened))? {
+                out.push((created_at, record));
+            }
         }
         Ok(FeedPage { rows: out, end })
     })
@@ -168,7 +160,7 @@ pub(crate) fn feed_failures_sqlite(
     bank_id: &str,
     since: &str,
     limit: usize,
-) -> Result<Vec<(String, FailureRecord)>, AmError> {
+) -> Result<Vec<(String, FeedRecord<FailureRecord>)>, AmError> {
     first_open_page(since, |since| failures_page(store, bank_id, since, limit))
 }
 
@@ -178,7 +170,7 @@ fn failures_page(
     bank_id: &str,
     since: &str,
     limit: usize,
-) -> Result<FeedPage<FailureRecord>, AmError> {
+) -> Result<FeedPage<FeedRecord<FailureRecord>>, AmError> {
     let (since_stamp, since_entity) = split_push_watermark(since);
     store.with_conn(|conn| {
         let mut stmt = conn
@@ -224,18 +216,11 @@ fn failures_page(
                 epistemic_kind,
                 created_at,
             ) = row;
-            let Some(what_failed) = unless_erased(crate::history_store::open_history_text(
-                store.kms().as_ref(),
-                "failure.what_failed",
-                &id,
-                &what_failed_cipher,
-            ))?
-            else {
-                continue;
-            };
-            out.push((
-                created_at.clone(),
-                FailureRecord {
+            let kms = store.kms();
+            let open =
+                |field: &str, cipher: &str| open_history_text(kms.as_ref(), field, &id, cipher);
+            let opened = open("failure.what_failed", &what_failed_cipher).and_then(|what_failed| {
+                Ok(FailureRecord {
                     id: id.clone(),
                     bank_id: bank_id.to_owned(),
                     item_id,
@@ -243,20 +228,18 @@ fn failures_page(
                     subject_id,
                     attempt_n,
                     what_failed,
-                    lesson: crate::history_store::open_history_text(
-                        store.kms().as_ref(),
-                        "failure.lesson",
-                        &id,
-                        &lesson_cipher,
-                    )?,
+                    lesson: open("failure.lesson", &lesson_cipher)?,
                     lesson_tokens,
                     evidence_ref,
                     context: None,
                     admission_score,
                     epistemic_kind: clio_types::EpistemicKind::parse(&epistemic_kind)?,
-                    created_at,
-                },
-            ));
+                    created_at: created_at.clone(),
+                })
+            });
+            if let Some(record) = unless_erased(unless_unopened(&id, opened))? {
+                out.push((created_at, record));
+            }
         }
         Ok(FeedPage { rows: out, end })
     })

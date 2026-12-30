@@ -28,6 +28,7 @@ use crate::migrate::{IntoAmError, now_iso};
 use crate::model::{AssocEdgeRecord, AssocKind};
 use crate::postgres::PostgresStore;
 use crate::postgres_subject_slot::lock_read_subjects_tx;
+use crate::send_queue::later_stamp;
 use clio_types::{AmError, ErrorCode};
 use serde_json::Value;
 
@@ -165,11 +166,15 @@ impl PostgresStore {
         require_pair(bank_id, a, b, eta)?;
         let (lo, hi) = canonical_pair(a, b);
         let id = coactivation_id(bank_id, a, b);
-        let now = now_millis.to_string();
         let ts = now_iso();
         self.with_client(|client| {
             let mut tx = client.transaction().am("assoc reinforce begin")?;
             refuse_erased_endpoint(&mut tx, bank_id, &lo, &hi)?;
+            let held: Option<String> = tx
+                .query_opt("SELECT last_updated_at FROM assoc_edges WHERE id = $1", &[&id])
+                .am("assoc reinforce held stamp")?
+                .map(|row| row.get(0));
+            let now = later_stamp(held.as_deref(), &now_millis.to_string());
             tx.execute(
                     "INSERT INTO assoc_edges (
                         id, bank_id, source_id, target_id, assoc_kind, relationship,
@@ -336,6 +341,25 @@ pub(crate) fn put_assoc_edge_tx(
     let kind = edge.assoc_kind.as_str().to_owned();
     let weight = edge.weight;
     let rel = edge.relationship.clone();
+    // The stamp of the stored edge, when this write changes what it says.
+    let held: Option<String> = tx
+        .query_opt(
+            "SELECT last_updated_at FROM assoc_edges WHERE id = $1 AND bank_id = $2
+             AND NOT (source_id = $3 AND target_id = $4 AND assoc_kind = $5
+               AND relationship IS NOT DISTINCT FROM $6 AND weight = $7::float8)",
+            &[
+                &edge.id,
+                &edge.bank_id,
+                &edge.source_id,
+                &edge.target_id,
+                &kind,
+                &rel,
+                &weight,
+            ],
+        )
+        .am("assoc_edges held stamp")?
+        .map(|row| row.get(0));
+    let stamp = later_stamp(held.as_deref(), &edge.last_updated_at);
     tx.execute(
         "INSERT INTO assoc_edges (
             id, bank_id, source_id, target_id, assoc_kind, relationship,
@@ -358,7 +382,7 @@ pub(crate) fn put_assoc_edge_tx(
             &kind,
             &rel,
             &weight,
-            &edge.last_updated_at,
+            &stamp,
             &ts,
         ],
     )

@@ -43,7 +43,7 @@ use crate::export_mask::{
     mask_tasks, mask_triples,
 };
 use clio_store::{InspectValidity, ItemInspectFilter, ItemInspectRow, is_purged_content};
-use clio_types::{AmError, ErrorCode, ItemKind};
+use clio_types::{AmError, BeliefObject, ErrorCode, ItemKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Deterministic inspector page size.
@@ -78,8 +78,14 @@ fn build_bank_payload(args: &ExportArgs<'_>, bank: &str) -> Result<ExportPayload
     let (emitted, purged) = collect_items(args, bank, None, &mut entities)?;
     let (truncation, assoc_edges_dropped) =
         collect_bank_entities(args, bank, &emitted, &mut entities)?;
-    let (complete, omissions) = completeness(&args.filter, truncation, assoc_edges_dropped, purged);
-    let manifest = build_manifest(args, bank, &entities, complete, omissions);
+    let (_, mut omissions) = completeness(&args.filter, truncation, assoc_edges_dropped, purged);
+    if args.content_mode == ExportContentMode::DsarPlaintext {
+        let names = args.persona.unopened_persona_contexts(bank)?;
+        let note = |name| format!("persona context not opened: {name}");
+        omissions.extend(names.into_iter().map(note));
+    }
+    omissions.extend(belief_context_omissions(args, bank, &entities.beliefs)?);
+    let manifest = build_manifest(args, bank, &entities, omissions.is_empty(), omissions);
     let envelope = BundleEnvelope {
         format: BUNDLE_FORMAT.to_owned(),
         format_version: BUNDLE_FORMAT_VERSION,
@@ -93,6 +99,23 @@ fn build_bank_payload(args: &ExportArgs<'_>, bank: &str) -> Result<ExportPayload
         bytes: text.into_bytes(),
         manifest,
     })
+}
+
+/// One manifest note for each exported belief whose context a readable export
+/// leaves out because this key store cannot open it. An opaque bundle carries
+/// no context at all.
+pub(crate) fn belief_context_omissions(
+    args: &ExportArgs<'_>,
+    bank: &str,
+    exported: &[BeliefObject],
+) -> Result<Vec<String>, AmError> {
+    if args.content_mode != ExportContentMode::DsarPlaintext {
+        return Ok(Vec::new());
+    }
+    let mut ids = args.belief.unopened_belief_contexts(bank)?;
+    ids.retain(|id| exported.iter().any(|belief| &belief.id == id));
+    let note = |id| format!("belief context not opened: {id}");
+    Ok(ids.into_iter().map(note).collect())
 }
 
 /// Page through the inspector and collect items in the requested content mode,
@@ -376,3 +399,7 @@ mod export_subject_purged_tests;
 #[cfg(test)]
 #[path = "export_subject_scenarios_pg_tests.rs"]
 mod export_subject_scenarios_pg_tests;
+
+#[cfg(test)]
+#[path = "export_unopened_context_tests.rs"]
+mod export_unopened_context_tests;

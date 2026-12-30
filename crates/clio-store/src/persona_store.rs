@@ -27,7 +27,7 @@
 //!
 //! Keep this module focused on the persona repository contract and id/crypto helpers.
 
-use crate::content_read_errors::{open_carried_text, open_optional_text};
+use crate::content_read_errors::{open_carried_text, open_optional_text, unopened_texts};
 use crate::dek::{CiphertextEnvelope, DekProvider};
 use clio_types::{
     AmError, ErrorCode, PersonaDocument, PersonaPreference, PersonaStableEntry, validate_context,
@@ -88,6 +88,14 @@ pub trait PersonaStore: Send + Sync {
     /// # Errors
     /// Crypto or storage failures.
     fn get_persona_document(&self, bank_id: &str) -> Result<PersonaDocument, AmError>;
+
+    /// Names each preference and current stable key of `bank_id` whose sealed
+    /// context this key store cannot open, so the reads here return it without
+    /// one. A context whose key an erasure destroyed is not named.
+    ///
+    /// # Errors
+    /// The key store cannot be read, or storage failures.
+    fn unopened_persona_contexts(&self, bank_id: &str) -> Result<Vec<String>, AmError>;
 
     /// Read one preference row directly from `persona_preferences` (no stable
     /// entries loaded; values stay numeric at rest). Only the optional context
@@ -210,6 +218,38 @@ pub(crate) fn carried_persona_context(
     cipher: Option<&str>,
 ) -> Result<Option<String>, AmError> {
     open_carried_text(kms, "persona.context", row_id, cipher)
+}
+
+/// Every sealed persona context of one bank that a read can return, on either
+/// backend: `(stable, key, valid_from, id, ciphertext)`.
+pub(crate) const PERSONA_CONTEXTS_SQL: &str = "SELECT 0, attr_key, '', '', context_cipher \
+    FROM persona_preferences WHERE bank_id = $1 AND context_cipher IS NOT NULL \
+    UNION ALL SELECT 1, attr_key, valid_from, id, context_cipher \
+    FROM persona_stable_entries WHERE bank_id = $1 AND context_cipher IS NOT NULL \
+    AND attr_key IN (SELECT attr_key FROM persona_stable_entries \
+    WHERE bank_id = $1 AND valid_until IS NULL) ORDER BY 1, 2, 3, 4";
+
+/// The rows of [`PERSONA_CONTEXTS_SQL`] whose context does not open, by name.
+pub(crate) fn name_unopened_persona_contexts(
+    kms: &dyn DekProvider,
+    bank_id: &str,
+    rows: Vec<(i32, String, String, String, String)>,
+) -> Result<Vec<String>, AmError> {
+    let rows = rows
+        .into_iter()
+        .map(|(stable, key, valid_from, id, cipher)| {
+            if stable == 0 {
+                (
+                    format!("preference {key}"),
+                    preference_row_id(bank_id, &key),
+                    cipher,
+                )
+            } else {
+                let row_id = stable_row_id(bank_id, &key, &valid_from, &id);
+                (format!("stable entry {key}"), row_id, cipher)
+            }
+        });
+    unopened_texts(kms, "persona.context", rows.collect())
 }
 
 /// Open persona value ciphertext back into plaintext.
@@ -336,108 +376,8 @@ pub(crate) fn map_persona_insert(result: Result<u64, String>) -> Result<(), AmEr
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn helpers_validate_and_map() {
-        persona_require_nonempty("x", "x").unwrap();
-        assert_eq!(
-            persona_require_nonempty("", "bank_id").unwrap_err().code,
-            ErrorCode::InvalidArgument
-        );
-        let a = unique_persona_id("pse", "b1", "k");
-        let b = unique_persona_id("pse", "b1", "k");
-        assert_ne!(a, b);
-        assert!(a.starts_with("pse-b1-k"));
-        map_persona_insert(Ok(1)).unwrap();
-        assert_eq!(
-            map_persona_insert(Err("UNIQUE constraint failed".into()))
-                .unwrap_err()
-                .code,
-            ErrorCode::InvalidArgument
-        );
-        assert_eq!(
-            map_persona_insert(Err("duplicate key value".into()))
-                .unwrap_err()
-                .code,
-            ErrorCode::InvalidArgument
-        );
-        assert_eq!(
-            map_persona_insert(Err("disk full".into()))
-                .unwrap_err()
-                .code,
-            ErrorCode::Internal
-        );
-        // DEK seal/open roundtrip, plus the non-UTF-8 plaintext boundary.
-        let kms = crate::dek::LocalDevKms::new();
-        let row = stable_row_id("bank", "key", "2026-01-01", "row-a");
-        let cipher = seal_persona_value(&kms, &row, "bank", "plain-value").expect("seal");
-        assert_eq!(
-            open_persona_value(&kms, &row, &cipher).expect("open"),
-            "plain-value"
-        );
-        let bad = kms
-            .encrypt("persona.value", &row, "bank", &[0xFF_u8, 0xFE])
-            .expect("encrypt raw bytes")
-            .to_storage_string();
-        // Non-UTF-8 sealed bytes keep persona's own mapping; only the envelope
-        // decode is classified as unreadable content.
-        assert_eq!(
-            open_persona_value(&kms, &row, &bad).unwrap_err().code,
-            ErrorCode::Internal
-        );
-        assert_eq!(
-            open_persona_value(&kms, &row, "not-json").unwrap_err().code,
-            ErrorCode::UnreadableContent
-        );
-        // Optional context seal/open: None stays None, valid round-trips,
-        // invalid fails closed, and unreadable ciphertext opens to None.
-        assert_eq!(
-            seal_persona_context(&kms, &row, "bank", None).unwrap(),
-            None
-        );
-        let sealed = seal_persona_context(&kms, &row, "bank", Some("why recorded"))
-            .expect("seal context")
-            .expect("some cipher");
-        assert!(!sealed.contains("why recorded"));
-        assert_eq!(
-            open_persona_context(&kms, &row, Some(&sealed))
-                .unwrap()
-                .as_deref(),
-            Some("why recorded")
-        );
-        assert_eq!(open_persona_context(&kms, &row, None).unwrap(), None);
-        assert_eq!(open_persona_context(&kms, &row, Some("")).unwrap(), None);
-        assert_eq!(
-            open_persona_context(&kms, &row, Some("not-json")).unwrap(),
-            None
-        );
-        let err = seal_persona_context(&kms, &row, "bank", Some("")).unwrap_err();
-        assert_eq!(err.code, ErrorCode::InvalidArgument);
-        let err = seal_persona_context(&kms, &row, "bank", Some(&"a".repeat(4097))).unwrap_err();
-        assert_eq!(err.code, ErrorCode::OutOfRange);
-        // Version and table identity: an older version's value and a stable
-        // context do not open as a newer version or as a preference context.
-        let next = stable_row_id("bank", "key", "2027-01-01", "row-b");
-        let value = seal_persona_value(&kms, &row, "bank", "v1").expect("seal value");
-        assert_eq!(
-            open_persona_value(&kms, &next, &value).unwrap_err().code,
-            ErrorCode::Forbidden
-        );
-        // Two stored rows may share one `as_of`; their ids keep the AAD apart.
-        let twin = stable_row_id("bank", "key", "2026-01-01", "row-b");
-        assert_ne!(row, twin);
-        assert_eq!(
-            open_persona_value(&kms, &twin, &value).unwrap_err().code,
-            ErrorCode::Forbidden
-        );
-        assert_eq!(
-            open_persona_context(&kms, &preference_row_id("bank", "key"), Some(&sealed)).unwrap(),
-            None
-        );
-    }
-}
+#[path = "persona_store_tests.rs"]
+mod persona_store_tests;
 
 #[cfg(test)]
 #[path = "persona_store_persona_tests.rs"]

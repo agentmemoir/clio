@@ -28,8 +28,9 @@
 use crate::item_persist::require_actor;
 use crate::migrate::{IntoAmError, now_iso};
 use crate::persona_store::{
-    PersonaStore, open_persona_context, open_persona_value, persona_require_nonempty,
-    preference_row_id, seal_persona_context, stable_row_id, unique_persona_id,
+    PERSONA_CONTEXTS_SQL, PersonaStore, name_unopened_persona_contexts, open_persona_context,
+    open_persona_value, persona_require_nonempty, preference_row_id, seal_persona_context,
+    stable_row_id, unique_persona_id,
 };
 use crate::postgres::PostgresStore;
 use crate::postgres_required::required;
@@ -336,6 +337,19 @@ impl PersonaStore for PostgresStore {
         key: &str,
     ) -> Result<Option<PersonaPreference>, AmError> {
         self.get_preference_impl(bank_id, key)
+    }
+
+    fn unopened_persona_contexts(&self, bank_id: &str) -> Result<Vec<String>, AmError> {
+        persona_require_nonempty(bank_id, "bank_id")?;
+        let rows = self.with_client(|client| {
+            client
+                .query(PERSONA_CONTEXTS_SQL, &[&bank_id])
+                .am("persona context read")
+        })?;
+        let rows = rows
+            .iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4)));
+        name_unopened_persona_contexts(self.kms().as_ref(), bank_id, rows.collect())
     }
 
     fn stable_history(&self, bank_id: &str, key: &str) -> Result<Vec<PersonaStableEntry>, AmError> {

@@ -24,6 +24,7 @@
 
 use crate::audit_model::{CorrectionOutcome, CorrectionSpec};
 use crate::distilled_source_guard::share_unit_writes;
+use crate::distilled_unit::replacement_source_ref;
 use crate::item_persist::{refuse_purged_content, require_actor, seal_dual};
 use crate::migrate::{IntoAmError, close_stamp, closed_valid_until, refuse_close_before_start};
 use crate::postgres::PostgresStore;
@@ -75,7 +76,7 @@ impl PostgresStore {
             let prior = tx
                 .query_opt(
                     "SELECT discarded_at, tx_until, subject_id, tx_from, valid_from, \
-                     content_ciphertext, valid_until FROM items \
+                     content_ciphertext, valid_until, source_ref FROM items \
                      WHERE id = $1 AND bank_id = $2 FOR UPDATE",
                     &[&spec.prior_item_id, &spec.bank_id],
                 )
@@ -114,6 +115,8 @@ impl PostgresStore {
             refuse_close_before_start(&spec.prior_item_id, row.get(4), &spec.timestamp)?;
             let stored: Option<String> = row.get(6);
             let end = closed_valid_until(row.get(4), stored.as_deref(), &spec.timestamp);
+            let source_ref =
+                replacement_source_ref(row.get(7), spec.new_item.source_ref.as_deref());
             let close = close_stamp(&prior_from, &spec.timestamp);
             let n = tx
                 .execute(
@@ -163,7 +166,7 @@ impl PostgresStore {
                     &source_type,
                     &spec.new_item.confidence,
                     &spec.new_item.admission_score.map(|v| v.to_string()),
-                    &spec.new_item.source_ref,
+                    &source_ref,
                     &cipher,
                     &spec.new_item.subject_id,
                     &spec.new_item.valid_from,

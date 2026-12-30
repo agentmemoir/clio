@@ -285,7 +285,7 @@ impl<S: Records> Device<S> {
             .expect("triple");
     }
 
-    fn write_task(&self, id: &str, stamp: &str) {
+    pub(crate) fn write_task(&self, id: &str, stamp: &str) {
         let item = carrier(&format!("{id}-carrier"), EpisodicType::Task, stamp);
         let task = TaskRecord {
             bank_id: BANK.into(),
@@ -298,7 +298,7 @@ impl<S: Records> Device<S> {
             .expect("task");
     }
 
-    fn write_failure(&self, id: &str, stamp: &str) {
+    pub(crate) fn write_failure(&self, id: &str, stamp: &str) {
         let mut item = carrier(&format!("{id}-carrier"), EpisodicType::Failure, stamp);
         item.epistemic_kind = EpistemicKind::Belief;
         item.source_type = Some(SourceType::AgentInferred);

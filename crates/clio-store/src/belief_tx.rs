@@ -35,6 +35,7 @@ use crate::migrate::{IntoAmError, now_iso};
 use crate::postgres_subject_slot::{
     locked_row_tx, record_subject_key_postgres, subject_is_shredded_postgres_tx,
 };
+use crate::send_queue::later_second;
 use crate::subject_slot::{record_subject_key_sqlite, subject_is_shredded_sqlite};
 use clio_types::{AmError, BeliefObject, ConfidenceEntry, ErrorCode};
 use postgres::Transaction as PgTransaction;
@@ -235,7 +236,8 @@ pub(crate) fn append_confidence_sqlite_tx(
         ],
     )
     .am("belief audit append")?;
-    let queue = if entry.as_of > stamp {
+    // A sync record names a version by its whole second.
+    let queue = if later_second(&entry.as_of, &stamp) {
         crate::send_queue_sqlite::queue_if_passed
     } else {
         crate::send_queue_sqlite::queue_unmoved
@@ -407,7 +409,7 @@ pub(crate) fn append_confidence_postgres_tx(
         ],
     )
     .am("belief audit append")?;
-    let queue = if entry.as_of > stamp {
+    let queue = if later_second(&entry.as_of, &stamp) {
         crate::send_queue_postgres::queue_if_passed
     } else {
         crate::send_queue_postgres::queue_unmoved

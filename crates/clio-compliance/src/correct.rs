@@ -368,7 +368,9 @@ pub fn correct_belief_context(
 /// confidence are not carried over: they describe the prior text, so new text
 /// must not report a source or a score the prior revision earned. The
 /// admission gate sets the score. Context is carried over unless the caller
-/// supplied an explicit replacement.
+/// supplied an explicit replacement. The store makes one exception to the
+/// source reference: a row that replaces a distilled unit keeps a mark of that
+/// origin, so that it is never read as a canonical value.
 ///
 /// # Errors
 /// An object value past [`clio_types::MAX_SNAPSHOT_VALUES`], or one that holds a

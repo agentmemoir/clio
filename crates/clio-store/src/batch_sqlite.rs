@@ -35,7 +35,7 @@ use crate::persona_store::{preference_row_id, seal_persona_context};
 use crate::sqlite::SqliteStore;
 use crate::sqlite_assoc::{put_assoc_edge_tx, record_audit_event_tx};
 use crate::sqlite_history_write::{commit_failure_record_tx, commit_task_upsert_tx};
-use crate::sqlite_memory::{active_item_id_by_subject_tx, create_memory_item_tx};
+use crate::sqlite_memory::{active_item_ids_by_subject_tx, create_memory_item_tx};
 use crate::sqlite_persona::{put_preference_state_tx_audited, put_stable_entry_tx_audited};
 use crate::sqlite_triple::commit_triple_add_tx;
 use crate::sqlite_triple_invalidate::invalidate_item_tx;
@@ -92,9 +92,12 @@ fn apply_one(
             create_memory_item_tx(tx, item, &cipher, &key.dek_ref, actor)
         }
         BatchWrite::CanonicalPut { item, key, actor } => {
-            let prior = active_item_id_by_subject_tx(tx, &item.bank_id, &item.subject_id)?
-                .filter(|prior| prior != &item.id);
-            if let Some(prior_id) = &prior {
+            let priors: Vec<String> =
+                active_item_ids_by_subject_tx(tx, &item.bank_id, &item.subject_id)?
+                    .into_iter()
+                    .filter(|prior| prior != &item.id)
+                    .collect();
+            for prior_id in &priors {
                 invalidate_item_tx(
                     tx,
                     &item.bank_id,
@@ -115,7 +118,7 @@ fn apply_one(
                 actor,
                 &serde_json::json!({
                     "key": key,
-                    "superseded_item_id": prior,
+                    "superseded_item_id": priors.first(),
                     "admission_score": item.admission_score
                 }),
             )
