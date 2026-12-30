@@ -22,12 +22,32 @@
 //! Keep this module focused on the claim-state read.
 
 use crate::distilled_freshness::ClaimedSourceState;
+use crate::distilled_unit::HUB_DISTILLED;
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
 use clio_types::AmError;
 use std::fmt::Write as _;
 
 impl PostgresStore {
+    /// See [`crate::DistilledUnitStore::quotes_no_unit_or_discarded`].
+    pub(crate) fn quotes_no_unit_or_discarded_impl(
+        &self,
+        bank_id: &str,
+        ids: &[String],
+    ) -> Result<bool, AmError> {
+        self.with_client(|client| {
+            let row = client
+                .query_one(
+                    "SELECT NOT EXISTS (SELECT 1 FROM items
+                     WHERE bank_id = $1 AND id = ANY($2)
+                       AND (discarded_at IS NOT NULL OR source_ref = $3))",
+                    &[&bank_id, &ids, &HUB_DISTILLED],
+                )
+                .am("distilled quoted items query pg")?;
+            Ok(row.get(0))
+        })
+    }
+
     /// Bank-scoped claim-state read. See [`crate::DistilledUnitStore`].
     pub(crate) fn distilled_unit_claim_state_impl(
         &self,

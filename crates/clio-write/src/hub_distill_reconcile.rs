@@ -191,7 +191,8 @@ impl HubDistillEngine {
         };
         // A hub that may not be copied leaves the unit as it is. One that is
         // lost was marked above, and reads withhold the unit.
-        if SourceUse::of(self.store.as_ref(), bank, &hub)? != SourceUse::Usable {
+        self.walks.refresh(self.store.as_ref(), bank)?;
+        if self.walks.use_of(self.store.as_ref(), bank, &hub)? != SourceUse::Usable {
             return Ok(stale_hub_outcome(&record));
         }
         let (claim, claim_sources) = self.claim_source_items(bank, &record, policy)?;
@@ -277,6 +278,7 @@ impl HubDistillEngine {
         let mut write = |admitted: &MemoryItem| {
             self.store
                 .revise_distilled_unit(updated, admitted, ctx.actor.as_str())?;
+            self.walks.clear();
             self.audit_cross_reference(updated, ctx)
         };
         let decision = gated_create(
@@ -338,6 +340,7 @@ impl HubDistillEngine {
                 &rejected,
                 ctx.actor.as_str(),
             )?;
+            self.walks.clear();
             return Ok(outcome);
         }
         self.audit_reconcile(bank, &record, candidate, true, &claim_counts, ctx)?;

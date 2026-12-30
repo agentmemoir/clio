@@ -182,6 +182,10 @@ impl crate::distilled_unit_store::DistilledUnitStore for PostgresStore {
         self.update_distilled_unit_if_unchanged_impl(expected, updated, actor)
     }
 
+    fn quotes_no_unit_or_discarded(&self, bank_id: &str, ids: &[String]) -> Result<bool, AmError> {
+        self.quotes_no_unit_or_discarded_impl(bank_id, ids)
+    }
+
     fn distilled_unit_claim_state(
         &self,
         bank_id: &str,

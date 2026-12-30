@@ -157,6 +157,7 @@ impl HubDistillEngine {
         // guard, so every wave path — both entries, either return — is counted
         // while it runs.
         let _claim = self.claim_hub_wave(bank);
+        self.walks.clear();
         let policy = self.policy_snapshot();
         let eligible = self.eligible_hubs_under(bank, &policy)?;
         let mut report = HubDistillReport {
