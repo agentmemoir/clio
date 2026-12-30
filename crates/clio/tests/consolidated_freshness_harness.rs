@@ -256,8 +256,11 @@ fn the_report_counts_lapsed_units_by_reason_and_never_counts_one_as_current() {
         "json",
     ]);
 
-    // A source that unit does not claim, so moving it lapses a different unit and
-    // the two reasons cannot collapse into one.
+    // A note that unit does not claim, so moving it lapses a different unit and
+    // the two reasons cannot collapse into one. A distilled unit would not do:
+    // the discard above takes this one out of use, and no wave keeps a claim on
+    // a unit that is.
+    let units = f.distilled_ids();
     let claimed: std::collections::BTreeSet<String> =
         entry_ids(&current_list(&evidence_of(&f, &removed_unit)))
             .into_iter()
@@ -265,8 +268,8 @@ fn the_report_counts_lapsed_units_by_reason_and_never_counts_one_as_current() {
     let moved = f
         .stored_item_ids()
         .into_iter()
-        .find(|id| !claimed.contains(id))
-        .expect("the bank holds items this unit does not claim");
+        .find(|id| !claimed.contains(id) && !units.contains(id))
+        .expect("the bank holds notes this unit does not claim");
     f.set_item_updated_at(&moved, MOVED_PAST);
 
     let payload = f.json(&["consolidate", "--force", "--output", "json"]);
