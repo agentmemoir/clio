@@ -427,10 +427,9 @@ mod pg_tls_warning;
 mod pg_url;
 #[cfg(any(test, feature = "test-support"))]
 pub mod shared_slot_test_support;
-mod tls_trust;
-
 #[cfg(test)]
 mod test_unique;
+mod tls_trust;
 #[cfg(test)]
 mod unclear_owner_fixtures;
 
