@@ -433,10 +433,6 @@ mod test_unique;
 #[cfg(test)]
 mod unclear_owner_fixtures;
 
-/// The shared test database's URL in the test schema, for the tests of the other
-/// crates that open the database itself rather than a [`ScopedSchema`].
-#[cfg(any(test, feature = "test-support"))]
-pub use db_url::postgres_url_from_env;
 /// Serialize tests that share `CLIO_DATABASE_URL` / Compose Postgres across
 /// crates: every shared-Postgres test takes this guard first. A helper that
 /// opens the shared database must *return* this guard to its caller rather than

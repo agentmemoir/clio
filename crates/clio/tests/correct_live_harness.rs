@@ -45,7 +45,7 @@ fn unique(tag: &str) -> String {
 /// The Postgres URL to drive: the parent `CLIO_DATABASE_URL` (the CI service),
 /// falling back to local Compose, in the schema of the tests.
 fn pg_url() -> String {
-    clio::store::postgres_url_from_env()
+    clio::store::pg_skip::postgres_url_from_env()
 }
 
 fn temp_dir(tag: &str) -> PathBuf {

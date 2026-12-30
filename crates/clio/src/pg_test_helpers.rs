@@ -25,7 +25,7 @@
 /// The shared test database's URL, in the schema of the tests. A test that opens
 /// it holds `lock_pg_test` first.
 pub(crate) fn pg_base_url() -> String {
-    clio_store::postgres_url_from_env()
+    clio_store::pg_skip::postgres_url_from_env()
 }
 
 #[cfg(test)]

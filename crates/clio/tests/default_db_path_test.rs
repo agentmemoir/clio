@@ -50,7 +50,7 @@ const COMPOSE_PG: &str = "postgres://clio:clio@127.0.0.1:34310/clio";
 /// `CLIO_DATABASE_URL` (CI service on :5432), falling back to local Compose, in
 /// the schema of the tests.
 fn pg_url() -> String {
-    clio::store::postgres_url_from_env()
+    clio::store::pg_skip::postgres_url_from_env()
 }
 
 /// Unique temp directory for one scenario.

@@ -104,7 +104,7 @@ fn serve_on<S: Store + SyncStore + 'static>(store: Arc<S>, kms: Arc<dyn DekProvi
 }
 
 fn postgres() -> (Arc<PostgresStore>, Arc<dyn DekProvider>) {
-    let url = clio_store::postgres_url_from_env();
+    let url = clio_store::pg_skip::postgres_url_from_env();
     let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
     let store = PostgresStore::open(&url, Arc::clone(&kms)).expect("postgres");
     (Arc::new(store), kms)

@@ -16,10 +16,11 @@
 //!   direct one's, so neither route reaches a hidden confirmation or body
 //! - The same non-success outcome for a well-formed call that fails a domain
 //!   check rather than the argument contract
-//! - Masking the identity a fresh store mints for itself and the live clock,
-//!   so a comparison reads a route difference rather than ids or seconds
+//! - Masking the identity a fresh store mints for itself, so a comparison reads
+//!   a route difference rather than ids
 //!
 //! ## Does not own
+//! - Masking the live clock (see `clock_mask`)
 //! - What the confirmation gate decides, or the zero-write previews (see
 //!   `mutator_tools`, `subject_request_tools`, `retention_tools`)
 //! - The wrapper's own argument checking and refusals (see `catalog_invoke_tests`)
@@ -43,6 +44,10 @@
 //! panics on a gated tool it has no expectation for. So a newly gated tool needs
 //! an edit there, and none here.
 
+#[path = "catalog_invoke_clock_mask_tests.rs"]
+mod clock_mask;
+
+use self::clock_mask::without_live_clock;
 use super::TOOL_INVOKE;
 use super::tests::{call, payload, refusal_of};
 use crate::protocol::McpHandler;
@@ -351,57 +356,6 @@ fn a_confirmed_call_answers_alike_on_both_routes() {
             "`{name}` answers alike once confirmed"
         );
     }
-}
-
-/// One outcome with the live clock values dropped: two calls never agree on
-/// measured latency, and a server-stamped `timestamp`, `opened_at` or
-/// `finished_at` is the second they ran in. A caller-supplied timestamp
-/// survives, so an echo is still compared, and a stamp that one route leaves
-/// out or does not write as a UTC second still differs.
-fn without_live_clock(mut value: Value) -> Value {
-    if let Some(payload) = value.get_mut("payload").and_then(Value::as_object_mut) {
-        payload.remove("metrics");
-        if payload
-            .get("timestamp")
-            .is_some_and(|stamp| stamp.as_str() != Some(PINNED))
-        {
-            payload.insert("timestamp".to_owned(), json!("<clock>"));
-        }
-        for key in ["opened_at", "finished_at"] {
-            if let Some(stamp) = payload.get_mut(key).filter(|stamp| is_utc_second(stamp)) {
-                *stamp = json!("<clock>");
-            }
-        }
-    }
-    value
-}
-
-/// Whether `stamp` is a string of the form `2024-01-01T00:00:00Z`.
-fn is_utc_second(stamp: &Value) -> bool {
-    const SHAPE: &str = "0000-00-00T00:00:00Z";
-    stamp.as_str().is_some_and(|text| {
-        text.len() == SHAPE.len()
-            && text.chars().zip(SHAPE.chars()).all(|(ch, want)| {
-                if want == '0' {
-                    ch.is_ascii_digit()
-                } else {
-                    ch == want
-                }
-            })
-    })
-}
-
-#[test]
-fn issue_1458_the_clock_mask_hides_the_stamped_second_and_nothing_else() {
-    let answer = |opened_at: &str, state: &str| {
-        without_live_clock(json!({
-            "payload": { "opened_at": opened_at, "finished_at": opened_at, "state": state },
-        }))
-    };
-    let first = answer("2026-01-01T00:00:00Z", "received");
-    assert_eq!(first, answer("2026-01-01T00:00:01Z", "received"));
-    assert_ne!(first, answer("2026-01-01T00:00:00Z", "complete"));
-    assert_ne!(first, answer("", "received"));
 }
 
 #[test]

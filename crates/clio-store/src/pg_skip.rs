@@ -13,6 +13,9 @@
 //! - `skip_requested` and the fail-closed gates `unreachable_pg_or_skip`,
 //!   `pg_required_or_skip`, and `pg_url_or_skip`: the strict default and the
 //!   sole `CLIO_SKIP_PG_TESTS` opt-out that turns it into a printed note
+//! - The dependent crates' way to the shared test database's URL in the test
+//!   schema: `pg_url_or_skip`, and `postgres_url_from_env` where a test does
+//!   not skip
 //! - `unreachable_pg_or_skip_with`, the crate-private seam that takes the
 //!   opt-out decision already read, so a test can hold one decision across its
 //!   own assertion and the gate instead of reading the environment twice
@@ -45,6 +48,8 @@
 use clio_config::db_url_env::database_url_from_process_env;
 use clio_types::{AmError, ErrorCode};
 use std::env::VarError;
+
+pub use crate::db_url::postgres_url_from_env;
 
 /// The scheme prefixes a Postgres connection URL may carry.
 const PG_SCHEMES: [&str; 2] = ["postgres://", "postgresql://"];
