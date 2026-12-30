@@ -342,7 +342,12 @@ fn a_prompt_whose_output_fails_is_reported() {
     let mut out = FailWriter;
     let mut err = Vec::new();
     let code = setup_core(
-        vec!["--key-store".to_owned(), "file".to_owned()],
+        vec![
+            "--key-store".to_owned(),
+            "file".to_owned(),
+            "--config".to_owned(),
+            crate::setup_preview_fixtures::ABSENT_CONFIG.to_owned(),
+        ],
         &mut reader,
         &mut out,
         &mut err,
@@ -362,7 +367,10 @@ fn a_prompt_whose_input_fails_is_reported() {
     let mut out = Vec::new();
     let mut err = Vec::new();
     let code = setup_core(
-        Vec::<String>::new(),
+        vec![
+            "--config".to_owned(),
+            crate::setup_preview_fixtures::ABSENT_CONFIG.to_owned(),
+        ],
         &mut reader,
         &mut out,
         &mut err,

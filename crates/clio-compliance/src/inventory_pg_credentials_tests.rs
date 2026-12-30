@@ -10,6 +10,7 @@
 //!
 //! ## Owns
 //! - `url_userinfo` and `url_password`: the in-memory credential readers
+//! - `carries_database_credential`: the row-text credential check
 //! - `pg_gate_or_panic`: the pair gate over the store's fail-closed helper
 //!
 //! ## Does not own
@@ -44,6 +45,38 @@ pub(crate) fn url_password(url: &str) -> Option<String> {
         .map(|(_, password)| password.to_owned())
 }
 
+/// Whether `text` carries the connection URL's credential: the URL itself, its
+/// userinfo, or the password in a credential context (`:<password>@`, or after
+/// `password=`, `pwd=`, or `PGPASSWORD=`). A bare password word in ordinary
+/// text, such as a path that names clio, is not a leak.
+#[must_use]
+pub(crate) fn carries_database_credential(text: &str, url: &str) -> bool {
+    if text.contains(url) {
+        return true;
+    }
+    if let Some(userinfo) = url_userinfo(url)
+        && text.contains(&userinfo)
+    {
+        return true;
+    }
+    url_password(url).is_some_and(|password| password_in_credential_context(text, &password))
+}
+
+/// Whether `password` appears in `text` with a credential marker beside it.
+fn password_in_credential_context(text: &str, password: &str) -> bool {
+    if password.is_empty() {
+        return false;
+    }
+    let text = text.to_ascii_lowercase();
+    let password = password.to_ascii_lowercase();
+    if text.contains(&format!(":{password}@")) {
+        return true;
+    }
+    ["password=", "pwd=", "pgpassword="]
+        .iter()
+        .any(|key| text.contains(&format!("{key}{password}")))
+}
+
 /// The fail-closed gate every fixture helper routes through: the pair on
 /// success, or a panic unless `CLIO_SKIP_PG_TESTS` opted out, in which case the
 /// store's credential-safe skip note prints and this yields `None`.
@@ -59,7 +92,7 @@ pub(crate) fn pg_gate_or_panic<T>(suite: &str, pair: Result<T, AmError>) -> Opti
 
 #[cfg(test)]
 mod tests {
-    use super::{url_password, url_userinfo};
+    use super::{carries_database_credential, url_password, url_userinfo};
 
     /// The credential readers split the userinfo half only, and an address
     /// without one yields nothing to check against.
@@ -79,5 +112,42 @@ mod tests {
         let url = "postgres://user:pa/ss?w@127.0.0.1:34310/clio";
         assert_eq!(url_userinfo(url).as_deref(), Some("user:pa/ss?w"));
         assert_eq!(url_password(url).as_deref(), Some("pa/ss?w"));
+    }
+
+    /// A real credential in a row text is detected: the connection URL, its
+    /// userinfo, the `:<password>@` userinfo form, and the password after a
+    /// credential key.
+    #[test]
+    fn inventory_pg_credential_check_detects_a_real_leak() {
+        let url = "postgres://clio:clio@127.0.0.1:34310/clio";
+        for text in [
+            "connect postgres://clio:clio@127.0.0.1:34310/clio",
+            "postgres://clio:clio@127.0.0.1:34310/clio?options=-c%20statement_timeout%3D5s",
+            "userinfo clio:clio",
+            "postgres://other:clio@127.0.0.1:34310/clio",
+            "password=clio",
+            "pwd=clio",
+            "PGPASSWORD=clio",
+        ] {
+            assert!(
+                carries_database_credential(text, url),
+                "missed leak: {text}"
+            );
+        }
+    }
+
+    /// The password word in an ordinary path is not a credential leak.
+    #[test]
+    fn inventory_pg_credential_check_ignores_the_password_word_in_a_path() {
+        let url = "postgres://clio:clio@127.0.0.1:34310/clio";
+        for text in [
+            "key file /tmp/clio-repro-tmp/inv-pg-fx-123/store/store.db.kms.json",
+            "backup archives under /tmp/clio-repro-tmp/inv-pg-fx-123/backups",
+        ] {
+            assert!(
+                !carries_database_credential(text, url),
+                "false alarm: {text}"
+            );
+        }
     }
 }
