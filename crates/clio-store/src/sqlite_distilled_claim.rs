@@ -22,35 +22,11 @@
 //! Keep this module focused on the claim-state read.
 
 use crate::distilled_freshness::ClaimedSourceState;
-use crate::distilled_unit::HUB_DISTILLED;
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
 use clio_types::AmError;
 
 impl SqliteStore {
-    /// See [`crate::DistilledUnitStore::quotes_no_unit_or_discarded`].
-    pub(crate) fn quotes_no_unit_or_discarded_impl(
-        &self,
-        bank_id: &str,
-        ids: &[String],
-    ) -> Result<bool, AmError> {
-        let placeholders = (0..ids.len())
-            .map(|i| format!("?{}", i + 3))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!(
-            "SELECT NOT EXISTS (SELECT 1 FROM items
-             WHERE bank_id = ?1 AND id IN ({placeholders})
-               AND (discarded_at IS NOT NULL OR source_ref = ?2))"
-        );
-        let mut bind = vec![bank_id, HUB_DISTILLED];
-        bind.extend(ids.iter().map(String::as_str));
-        self.with_conn(|conn| {
-            conn.query_row(&sql, rusqlite::params_from_iter(bind), |row| row.get(0))
-                .am("distilled quoted items query")
-        })
-    }
-
     /// Bank-scoped claim-state read. See [`crate::DistilledUnitStore`].
     pub(crate) fn distilled_unit_claim_state_impl(
         &self,
