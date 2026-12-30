@@ -178,9 +178,14 @@ pub fn unit_withheld(store: &dyn Store, bank: &str, item: &MemoryItem) -> Result
     }
     // The item's own discard is the discard's to answer: it still reads by id.
     let first = node(store, bank, item, false)?;
-    // The common case, decided without opening what it quotes.
+    // The common case, decided without opening what it quotes: no removal is
+    // recorded, and it quotes no unit and no discarded item.
     let quoted: Vec<String> = first.hub.iter().chain(&first.sources).cloned().collect();
     if first.removal.is_none() && store.quotes_no_unit_or_discarded(bank, &quoted)? {
+        return Ok(false);
+    }
+    // The next most common, decided without walking further.
+    if item.tx_until.is_none() && plainly_rebuildable(store, bank, &first)? {
         return Ok(false);
     }
     let nodes = walk(store, bank, &item.id, first, &mut Read::new())?;
@@ -188,6 +193,28 @@ pub fn unit_withheld(store: &dyn Store, bank: &str, item: &MemoryItem) -> Result
     let id = item.id.as_str();
     Ok(quoting.contains(id)
         && (item.tx_until.is_some() || !rebuildable(&nodes, &quoting).contains(id)))
+}
+
+/// A current revision that was not refused, over a hub and at least one source
+/// that are not units and are in use: a wave can rebuild it.
+fn plainly_rebuildable(store: &dyn Store, bank: &str, node: &Node) -> Result<bool, AmError> {
+    let plain = |id: &String| -> Result<bool, AmError> {
+        Ok(load(store, bank, id)?
+            .is_some_and(|found| found.source_ref.as_deref() != Some(HUB_DISTILLED))
+            && store.get_item_identity(bank, id)?.is_some())
+    };
+    let Some(hub) = &node.hub else {
+        return Ok(false);
+    };
+    if node.removal == Some(true) || !plain(hub)? {
+        return Ok(false);
+    }
+    for source in &node.sources {
+        if plain(source)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn node(
