@@ -438,7 +438,7 @@ mod unclear_owner_fixtures;
 /// opens the shared database must *return* this guard to its caller rather than
 /// take it locally, or the lock is released the moment the helper returns and
 /// the caller's queries run unguarded.
-pub use pg_lock::{PgTestGuard, lock_pg_test};
+pub use pg_lock::{PgTestGuard, lock_pg_test, pg_test_lock_held};
 pub use pg_probe::probe as probe_postgres;
 /// Give one test a private Postgres schema: the harness for assertions over a
 /// store-global view (a drain report, coverage counts) on the shared database.

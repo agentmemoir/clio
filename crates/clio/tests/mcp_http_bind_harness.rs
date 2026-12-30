@@ -36,21 +36,12 @@ const FIRST_PORT: u16 = 34300;
 const LAST_PORT: u16 = 34309;
 
 fn spawn_http(extra: &[&str]) -> ServerChild {
-    let mut args = vec!["mcp", "http"];
-    args.extend_from_slice(extra);
-    ServerChild(
-        Command::new(env!("CARGO_BIN_EXE_clio"))
-            .args(&args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn clio mcp http"),
-    )
+    spawn_http_with_env(extra, &[])
 }
 
-/// Spawn the binary with extra environment entries forced onto the child, and
-/// the token-store path override removed so the host cannot hand the child a
-/// store the test did not ask for.
+/// Spawn the binary with extra environment entries forced onto the child. The
+/// token-store path override is removed and deployment-config loading is off, so
+/// the host cannot hand the child a store or a setting the test did not ask for.
 fn spawn_http_with_env(extra: &[&str], envs: &[(&str, &str)]) -> ServerChild {
     let mut args = vec!["mcp", "http"];
     args.extend_from_slice(extra);
@@ -58,6 +49,7 @@ fn spawn_http_with_env(extra: &[&str], envs: &[(&str, &str)]) -> ServerChild {
         Command::new(env!("CARGO_BIN_EXE_clio"))
             .args(&args)
             .env_remove("CLIO_AUTH_TOKEN_FILE")
+            .env(clio_config::DEPLOYMENT_CONFIG_ENV, "")
             .envs(envs.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -162,6 +154,27 @@ fn a_server_that_does_not_exit_is_stopped_at_the_bound() {
     assert_a_failed_check_stops(spawn_loopback(), |child| {
         child.output_within(Duration::from_millis(500));
     });
+}
+
+/// Issue #1463: the deployment configuration of the machine must not decide what
+/// these tests see. A file the binary cannot read sits where the default lookup
+/// would find it.
+#[test]
+fn the_machine_deployment_config_is_not_read() {
+    let dir = std::env::temp_dir().join(format!("clio-bind-config-{}", std::process::id()));
+    let home = common::Scratch::adopt(dir);
+    std::fs::create_dir_all(home.join("clio")).expect("config dir");
+    std::fs::write(home.join("clio/deployment.json"), "not json").expect("broken config");
+    let home = home.to_str().expect("utf8 scratch");
+    let mut child = spawn_http_with_env(
+        &["--db", "sqlite::memory:", "--insecure-no-auth"],
+        &[("XDG_CONFIG_HOME", home)],
+    );
+    let lines = stderr_lines_until(&mut child, 1, Duration::ZERO);
+    assert!(
+        lines[0].starts_with("mcp http listening on "),
+        "the machine's deployment config was read: {lines:?}"
+    );
 }
 
 #[test]

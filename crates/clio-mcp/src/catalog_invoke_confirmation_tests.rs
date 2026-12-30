@@ -16,10 +16,11 @@
 //!   direct one's, so neither route reaches a hidden confirmation or body
 //! - The same non-success outcome for a well-formed call that fails a domain
 //!   check rather than the argument contract
-//! - Masking the identity a fresh store mints for itself and the live clock,
-//!   so a comparison reads a route difference rather than ids or seconds
+//! - Masking the identity a fresh store mints for itself, so a comparison reads
+//!   a route difference rather than ids
 //!
 //! ## Does not own
+//! - Masking the live clock (see `clock_mask`)
 //! - What the confirmation gate decides, or the zero-write previews (see
 //!   `mutator_tools`, `subject_request_tools`, `retention_tools`)
 //! - The wrapper's own argument checking and refusals (see `catalog_invoke_tests`)
@@ -43,6 +44,10 @@
 //! panics on a gated tool it has no expectation for. So a newly gated tool needs
 //! an edit there, and none here.
 
+#[path = "catalog_invoke_clock_mask_tests.rs"]
+mod clock_mask;
+
+use self::clock_mask::without_live_clock;
 use super::TOOL_INVOKE;
 use super::tests::{call, payload, refusal_of};
 use crate::protocol::McpHandler;
@@ -351,22 +356,6 @@ fn a_confirmed_call_answers_alike_on_both_routes() {
             "`{name}` answers alike once confirmed"
         );
     }
-}
-
-/// One outcome with the live clock values dropped: two calls never agree on
-/// measured latency, and a server-stamped `timestamp` is the second they ran
-/// in. A caller-supplied timestamp survives, so an echo is still compared.
-fn without_live_clock(mut value: Value) -> Value {
-    if let Some(payload) = value.get_mut("payload").and_then(Value::as_object_mut) {
-        payload.remove("metrics");
-        if payload
-            .get("timestamp")
-            .is_some_and(|stamp| stamp.as_str() != Some(PINNED))
-        {
-            payload.insert("timestamp".to_owned(), json!("<clock>"));
-        }
-    }
-    value
 }
 
 #[test]

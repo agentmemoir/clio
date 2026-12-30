@@ -9,7 +9,9 @@
 //!
 //! ## Owns
 //! - [`PG_TEST_LOCK`], [`lock_pg_test`], and the advisory-lock half of the guard
-//! - Starting each run of this crate's tests on an empty test schema
+//! - Telling whether this thread holds the guard, so another test lock can
+//!   keep its order against this one
+//! - Starting each test run on an empty test schema
 //!
 //! ## Does not own
 //! - Postgres SQL or schema handling (`clio_store` backends)
@@ -36,6 +38,7 @@
 use crate::db_url::postgres_url_or_default;
 use crate::pg_advisory_keys::TEST_SERIALIZATION as PG_TEST_ADVISORY_KEY;
 use postgres::Client;
+use std::cell::Cell;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Advisory-lock key used only by this module's own tests (`"clio_tst2"`).
@@ -53,6 +56,19 @@ const PG_TEST_PROBE_KEY: i64 = 0x636C_696F_5F74_7374 ^ 0x32;
 /// Serialize tests that share `CLIO_DATABASE_URL` / Compose Postgres.
 pub static PG_TEST_LOCK: Mutex<()> = Mutex::new(());
 
+thread_local! {
+    /// Whether this thread holds a [`PgTestGuard`].
+    static HELD: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether this thread holds the shared-database guard. A test that needs a
+/// second process-wide lock takes that one first, and checks here: two tests
+/// that take the two in opposite orders block each other under `cargo test`.
+#[must_use]
+pub fn pg_test_lock_held() -> bool {
+    HELD.get()
+}
+
 /// One shared-Postgres test's hold on the shared database.
 ///
 /// Field order is the drop order: the advisory-lock session closes first
@@ -63,15 +79,21 @@ pub struct PgTestGuard {
     _process: MutexGuard<'static, ()>,
 }
 
+impl Drop for PgTestGuard {
+    fn drop(&mut self) {
+        HELD.set(false);
+    }
+}
+
 /// Acquire [`PG_TEST_LOCK`] (recovering from a poisoned one) and the
 /// shared-database advisory lock, waiting when another test process holds it.
 pub fn lock_pg_test() -> PgTestGuard {
     let process = PG_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let url = postgres_url_or_default(clio_config::db_url_env::database_url_from_process_env());
     let advisory = advisory_lock(&url, PG_TEST_ADVISORY_KEY);
-    // This crate's own tests are the only users of the test schema.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let advisory = advisory.map(on_an_empty_test_schema);
+    HELD.set(true);
     PgTestGuard {
         _advisory: advisory,
         _process: process,
@@ -79,10 +101,10 @@ pub fn lock_pg_test() -> PgTestGuard {
 }
 
 /// Empty the test schema once per run, under the lock the session holds.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn on_an_empty_test_schema(mut session: Client) -> Client {
     // Nextest runs each test in its own process and names the run; `cargo test`
-    // runs this crate's tests in one process.
+    // runs the tests of one binary in one process.
     let run = std::env::var("NEXTEST_RUN_ID").unwrap_or_else(|_| std::process::id().to_string());
     crate::pg_scoped_schema::empty_for_run(&mut session, crate::db_url::TEST_SCHEMA, &run)
         .expect("empty the shared test schema");
@@ -129,6 +151,16 @@ mod tests {
             .is_none()
         );
         let _guard = lock_pg_test();
+    }
+
+    #[test]
+    fn the_guard_marks_its_thread_until_it_drops() {
+        let guard = lock_pg_test();
+        assert!(pg_test_lock_held());
+        let elsewhere = std::thread::spawn(pg_test_lock_held).join();
+        assert!(!elsewhere.expect("join"), "the mark is this thread's only");
+        drop(guard);
+        assert!(!pg_test_lock_held());
     }
 
     /// The wait property, on a key no other test contends for.

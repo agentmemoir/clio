@@ -44,6 +44,10 @@ pub(crate) fn unique_subject(label: &str) -> String {
 /// poisoned is recovered, so it does not hide the result of this test.
 pub(crate) fn erase_journal_serial() -> MutexGuard<'static, ()> {
     static SERIAL: Mutex<()> = Mutex::new(());
+    assert!(
+        !clio_store::pg_test_lock_held(),
+        "take erase_journal_serial before lock_pg_test: the other order blocks under `cargo test`"
+    );
     SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
