@@ -38,7 +38,7 @@ use clio_admission::policy::AdmissionPolicy;
 use clio_admission::{EventSink, VecSink};
 use clio_config::ranking::RankingEnv;
 use clio_config::retention::ResolvedRetention;
-use clio_store::{AssocPolicy, Store};
+use clio_store::{AssocPolicy, SourceUse, Store};
 use clio_types::{AmError, ErrorCode, MemoryItem, OpContext};
 use std::collections::HashMap;
 use std::sync::atomic::AtomicUsize;
@@ -291,7 +291,7 @@ impl HubDistillEngine {
             }
             Err(err) => return Err(err),
         }
-        if self.hub_left_use(bank, &hub)? {
+        if SourceUse::of(self.store.as_ref(), bank, &hub)? != SourceUse::Usable {
             return Ok(hub_distill_withheld::hub_gone_outcome(hub_id, item_id));
         }
         let neighbors = self.top_neighbors(bank, hub_id, policy)?;

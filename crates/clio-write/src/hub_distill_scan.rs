@@ -27,7 +27,7 @@
 //! Keep this module focused on reading a policy, never on writing anything.
 
 use super::HubDistillEngine;
-use clio_store::{AssocEdgeRecord, AssocKind, AssocPolicy};
+use clio_store::{AssocEdgeRecord, AssocKind, AssocPolicy, SourceUse};
 use clio_types::{AmError, ErrorCode, MemoryItem};
 use std::collections::BTreeMap;
 
@@ -83,8 +83,8 @@ impl HubDistillEngine {
 
     /// A hub's above-threshold neighbors, strongest first, capped at the
     /// engine's neighbor limit. Ties break on the neighbor id, so the cut is
-    /// the same on every run. A discarded source and a withheld unit never
-    /// enter the cut (the limit counts claimable sources only): operations
+    /// the same on every run. A discarded source and a unit quoting withdrawn
+    /// text never enter the cut (the limit counts claimable sources only): operations
     /// removal removes the item from active use, and a selection that
     /// re-claimed it would resurrect the removed text the cascade just withdrew.
     ///
@@ -126,11 +126,9 @@ impl HubDistillEngine {
             // distillation, and not at reconcile: operations removal removes
             // the item from active use, and a reconcile that re-selected it
             // would resurrect the removed text the cascade just withdrew. A
-            // withheld unit still quotes such text, so it counts as discarded.
-            // The limit counts claimable sources only.
-            if self.store.get_item_identity(bank, &id)?.is_none()
-                || clio_store::unit_withheld(self.store.as_ref(), bank, &item)?
-            {
+            // unit revision that quotes such text would do the same. The limit
+            // counts claimable sources only.
+            if SourceUse::of(self.store.as_ref(), bank, &item)? != SourceUse::Usable {
                 continue;
             }
             out.push(item);

@@ -74,14 +74,42 @@ impl Waves {
         }
     }
 
-    fn wave(&self, theta: f64) {
+    fn engine(&self, theta: f64) -> HubDistillEngine {
         let mut env = RankingEnv::system_defaults();
         env.theta_admit = theta;
         let mut engine = HubDistillEngine::with_clock(Arc::clone(&self.0), env, policy(2), 0);
         engine.set_prune_after_distill(false);
         engine
+    }
+
+    fn wave(&self, theta: f64) {
+        self.engine(theta)
             .consolidate_hubs(BANK, &ctx(BANK), &ResolvedRetention::default())
             .unwrap();
+    }
+
+    /// Reconcile the unit of `hub` alone.
+    fn rebuild(&self, hub: &str, theta: f64) {
+        self.engine(theta)
+            .distill_hub(BANK, hub, &ctx(BANK), ResolvedRetention::default())
+            .unwrap();
+    }
+
+    /// Distil a second unit that quotes `UNIT`.
+    fn quote_unit(&self) {
+        self.cluster(TOP, ["m1", "m2", "m3"]);
+        self.link(TOP, UNIT);
+        self.wave(ADMIT);
+        assert!(self.text(TOP_UNIT).contains("neighbor n1"));
+    }
+
+    /// The unit quoting `UNIT` reads, and holds nothing of its first revision.
+    fn assert_dropped_the_quoted_revision(&self) {
+        let record = self.record(TOP_UNIT);
+        let current = record.current_revision_item_id();
+        assert!(!record.source_ids.contains(&UNIT.to_owned()), "{record:?}");
+        assert!(!self.text(&current).contains("neighbor n1"), "{record:?}");
+        assert!(!self.withheld(&current), "{record:?}");
     }
 
     fn discard(&self, id: &str) {
@@ -113,10 +141,7 @@ impl Waves {
 
     /// Distil a second unit that quotes `UNIT`, then withhold `UNIT`.
     fn quote_then_withhold(&self) {
-        self.cluster(TOP, ["m1", "m2", "m3"]);
-        self.link(TOP, UNIT);
-        self.wave(ADMIT);
-        assert!(self.text(TOP_UNIT).contains("neighbor n1"));
+        self.quote_unit();
         self.discard(HUB);
         assert!(self.withheld(UNIT));
         assert!(!self.withheld(TOP_UNIT), "its wave is still to come");
@@ -224,6 +249,65 @@ fn a_wave_marks_an_earlier_refusal_so_a_peer_withholds_it(waves: &Waves) {
     assert_eq!(snapshot["rebuild_refused"], true, "{snapshot}");
 }
 
+/// Refuse the unit's rebuild, then admit it: the revision quoted is replaced.
+fn refuse_then_admit(waves: &Waves) {
+    waves.discard("n1");
+    waves.wave(REFUSE);
+    waves.wave(ADMIT);
+    assert_eq!(waves.record(UNIT).revision, 2);
+    waves.wave(ADMIT);
+}
+
+fn a_replaced_hub_is_not_rebuilt_from(waves: &Waves) {
+    for source in ["k1", "k2", "k3"] {
+        waves.add(UNIT, source);
+    }
+    waves.wave(ADMIT);
+
+    refuse_then_admit(waves);
+
+    let record = waves.record(UNIT_OF_UNIT);
+    assert!(
+        waves.withheld(&record.current_revision_item_id()),
+        "{record:?}"
+    );
+}
+
+fn a_replaced_source_is_not_claimed_again(waves: &Waves) {
+    waves.quote_unit();
+
+    refuse_then_admit(waves);
+
+    waves.assert_dropped_the_quoted_revision();
+}
+
+fn a_revision_replaced_by_an_ordinary_rebuild_is_dropped(waves: &Waves) {
+    waves.quote_unit();
+    waves.discard("n1");
+
+    waves.wave(ADMIT);
+    waves.wave(ADMIT);
+
+    waves.assert_dropped_the_quoted_revision();
+}
+
+/// Rebuilt alone, while the source it quotes still waits.
+fn a_waiting_source_is_left_out_and_kept(waves: &Waves) {
+    waves.quote_unit();
+    waves.discard("n1");
+
+    waves.rebuild(TOP, REFUSE);
+
+    assert_eq!(waves.record(TOP_UNIT).stale_reason, None, "no refusal");
+
+    waves.rebuild(TOP, ADMIT);
+
+    let record = waves.record(TOP_UNIT);
+    let current = record.current_revision_item_id();
+    assert!(record.source_ids.contains(&UNIT.to_owned()), "{record:?}");
+    assert!(!waves.text(&current).contains("neighbor n1"), "{record:?}");
+}
+
 fn on_sqlite(scenario: fn(&Waves)) {
     let store = SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).expect("sqlite");
     scenario(&Waves::new(Arc::new(store)));
@@ -265,4 +349,9 @@ on_both_backends!(
         => a_removal_keeps_a_refusal_an_earlier_release_recorded,
     sqlite_refusal_marked postgres_refusal_marked
         => a_wave_marks_an_earlier_refusal_so_a_peer_withholds_it,
+    sqlite_replaced_hub postgres_replaced_hub => a_replaced_hub_is_not_rebuilt_from,
+    sqlite_replaced_source postgres_replaced_source => a_replaced_source_is_not_claimed_again,
+    sqlite_ordinary_rebuild postgres_ordinary_rebuild
+        => a_revision_replaced_by_an_ordinary_rebuild_is_dropped,
+    sqlite_waiting_source postgres_waiting_source => a_waiting_source_is_left_out_and_kept,
 );

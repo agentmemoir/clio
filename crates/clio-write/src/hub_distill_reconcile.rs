@@ -41,7 +41,7 @@ use clio_admission::decision::Candidate;
 use clio_admission::gated::{GateRequest, gated_create};
 use clio_admission::policy::AdmissionPolicy;
 use clio_config::retention::ResolvedRetention;
-use clio_store::{AssocPolicy, DistilledUnitRecord};
+use clio_store::{AssocPolicy, DistilledUnitRecord, SourceUse};
 use clio_types::{AmError, ErrorCode, MemoryItem, OpContext};
 use std::str::FromStr;
 
@@ -189,12 +189,13 @@ impl HubDistillEngine {
             Err(err) if erasure_dead(&err) => return Ok(purged_outcome(&record)),
             Err(err) => return Err(err),
         };
-        // A hub that left active use is a removal already marked: the unit is
-        // never rebuilt here, and reads withhold it.
-        if self.hub_left_use(bank, &hub)? {
+        // A hub that may not be copied leaves the unit as it is. One that is
+        // lost was marked above, and reads withhold the unit.
+        if SourceUse::of(self.store.as_ref(), bank, &hub)? != SourceUse::Usable {
             return Ok(stale_hub_outcome(&record));
         }
-        let claim_sources = self.claim_source_items(bank, &record, policy)?;
+        let (claim, claim_sources) = self.claim_source_items(bank, &record, policy)?;
+        let waiting = claim.len() > claim_sources.len();
         if claim_sources.is_empty() {
             // Every claimed source left active use. A unit with no sources has
             // no cluster to summarize, so there is nothing to re-derive: an
@@ -213,7 +214,7 @@ impl HubDistillEngine {
             },
         );
         let mut updated = record.clone();
-        updated.source_ids = claim_sources.iter().map(|i| i.id.clone()).collect();
+        updated.source_ids = claim;
         updated.distilled_at.clone_from(&ts);
         updated.revision += 1;
         updated.stale_reason = None;
@@ -247,6 +248,7 @@ impl HubDistillEngine {
             ctx,
             retention,
             &ts,
+            waiting,
         )
     }
 
@@ -265,6 +267,7 @@ impl HubDistillEngine {
         ctx: &OpContext,
         retention: ResolvedRetention,
         ts: &str,
+        waiting: bool,
     ) -> Result<DistillOutcome, AmError> {
         let claim_counts = (record.claim_ids().len(), updated.claim_ids().len());
         let admission = AdmissionPolicy::with_retention(&self.env, retention);
@@ -311,7 +314,9 @@ impl HubDistillEngine {
                 admission_score: Some(decision.admission_score),
                 reason: decision.rejection_reason,
             };
-            if already_refused {
+            // A refusal of a text that left out a waiting source says nothing
+            // about the unit: the next wave tries again.
+            if already_refused || waiting {
                 return Ok(outcome);
             }
             // A refusal is a determination like any other and carries its own
@@ -343,46 +348,6 @@ impl HubDistillEngine {
             admission_score: Some(decision.admission_score),
             reason: None,
         })
-    }
-
-    /// The claim-set source items, in claim order: a unit whose claim set is
-    /// settled rebuilds from the record's own ids only; any other unit's claim set
-    /// grows with the recomputed selection, never shrinks (only the discard
-    /// cascade removes ids, and it settles the claim set when it does). The unit's
-    /// own lineage ids are excluded from the growth: its cross-reference and
-    /// co-activation edges name itself, and a unit must never claim itself. At
-    /// first distillation the lineage has no edges, so the selection is unchanged
-    /// there. Unreadable sources are skipped and drop out of the rebuilt claim set.
-    fn claim_source_items(
-        &self,
-        bank: &str,
-        record: &DistilledUnitRecord,
-        policy: &AssocPolicy,
-    ) -> Result<Vec<MemoryItem>, AmError> {
-        let lineage: std::collections::BTreeSet<String> = (1..=record.revision)
-            .map(|n| clio_store::revision_item_id(&record.item_id, n))
-            .collect();
-        let mut claim: Vec<String> = record.source_ids.clone();
-        // Growth is gated on the claim set being unsettled, not on the unit being
-        // unmarked: a unit whose source was merely edited keeps growing with the
-        // recomputed selection, because an edit removed no id.
-        if !record.claim_set_settled() {
-            for neighbor in self.top_neighbors(bank, &record.hub_id, policy)? {
-                if !claim.contains(&neighbor.id) && !lineage.contains(&neighbor.id) {
-                    claim.push(neighbor.id);
-                }
-            }
-        }
-        let mut out = Vec::new();
-        for id in claim {
-            match self.store.get_memory_item(bank, &id) {
-                Ok(Some(item)) => out.push(item),
-                Ok(None) => {}
-                Err(err) if erasure_dead(&err) => {}
-                Err(err) => return Err(err),
-            }
-        }
-        Ok(out)
     }
 
     /// The reconciliation audit row: the per-item anonymized-derivative

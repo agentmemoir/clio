@@ -269,6 +269,23 @@ fn an_earlier_revision_of_a_withheld_unit(case: &Case) {
     case.assert_text_withheld(UNIT);
 }
 
+/// A replaced revision keeps the state it closed with, whatever its unit reads
+/// after the rebuild.
+fn a_revision_replaced_after_a_removal(case: &Case) {
+    case.discard("n1");
+    case.wave(ADMIT);
+    case.index(REV2);
+
+    let got = case.call("get", &json!({"item_id": UNIT}));
+    assert_eq!(got["gist"], Value::Null, "{got}");
+    let gist = case.call("get_gist", &json!({"item_id": UNIT}));
+    assert_eq!(gist["message"], json!("gist_missing"), "{gist}");
+    let history = case.history(UNIT);
+    let texts: Vec<bool> = history.iter().map(Value::is_string).collect();
+    assert_eq!(texts, [false, true], "{history:?}");
+    case.assert_reads_as_current(REV2);
+}
+
 /// Releases before this rule wrote `revision_rejected` over `source_removed`.
 fn a_refusal_recorded_by_an_earlier_release(case: &Case) {
     case.discard("n1");
@@ -340,6 +357,7 @@ on_both_backends!(
     sqlite_no_source_left postgres_no_source_left => a_unit_with_no_source_left,
     sqlite_rebuild_refused postgres_rebuild_refused => a_unit_whose_rebuild_was_refused,
     sqlite_earlier_revision postgres_earlier_revision => an_earlier_revision_of_a_withheld_unit,
+    sqlite_replaced_revision postgres_replaced_revision => a_revision_replaced_after_a_removal,
     sqlite_refused_by_an_earlier_release postgres_refused_by_an_earlier_release
         => a_refusal_recorded_by_an_earlier_release,
     sqlite_refused_without_removal postgres_refused_without_removal

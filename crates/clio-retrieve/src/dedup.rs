@@ -54,10 +54,11 @@
 //! the wave rebuilds its text from the remaining claim set and clears the stale
 //! state; the withdrawn item's text does not come back with it.
 //!
-//! A unit no wave can rebuild — its hub was discarded, no source is left, or
+//! A unit no wave can rebuild — its hub left use, no source is left, or
 //! admission refused the rebuild — is withheld in **every** scope. That happens
 //! before this module runs: the candidate fetch drops it
-//! (`clio_store::unit_withheld`).
+//! (`clio_store::unit_withheld`). The same rule keeps the text of a replaced
+//! revision that quotes withdrawn text out of every read.
 //!
 //! # A unit that is stale for any other reason
 //!

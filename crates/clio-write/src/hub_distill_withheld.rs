@@ -3,19 +3,19 @@
 //
 //! # Responsibility
 //!
-//! This module is responsible for what a wave does with an item out of use: a
-//! discarded one, and a distilled unit that reads withhold, which counts as
-//! discarded. A wave takes neither as a hub, a neighbour or a claim source, so
-//! it never copies their text.
+//! This module is responsible for what a wave settles on a unit before it
+//! rebuilds it. A wave copies no hub or source that quotes withdrawn text, and a
+//! unit that names one which is lost for good has lost that source.
 //!
 //! ## Owns
-//! - Whether a hub left active use
-//! - The claims a unit loses because reads withhold them
+//! - The outcome of a hub a wave may not copy
+//! - The claims a unit has lost
+//! - The claim set a rebuild keeps, and the sources whose text it copies
 //! - The marking of a refusal an earlier release stored, written again so that a
 //!   peer, which holds no audit trail, withholds the unit too
 //!
 //! ## Does not own
-//! - The withheld decision and the claim drop (`clio-store`)
+//! - Which items quote withdrawn text, and the claim drop (`clio-store`)
 //! - The rebuild of the unit (`hub_distill_reconcile`)
 //! - Neighbour selection (`hub_distill_scan`)
 //!
@@ -27,11 +27,12 @@ use super::HubDistillEngine;
 use super::hub_distill_reconcile::erasure_dead;
 use crate::hub_distill_model::DistillOutcome;
 use clio_store::{
-    DistilledUnitRecord, STALE_REVISION_REJECTED, STALE_SOURCE_REMOVED, unit_withheld,
+    AssocPolicy, DistilledUnitRecord, STALE_REVISION_REJECTED, STALE_SOURCE_REMOVED, SourceUse,
+    unit_withheld,
 };
 use clio_types::{AmError, MemoryItem};
 
-/// The outcome of a hub that left active use before a unit was distilled.
+/// The outcome of a hub a wave may not copy, before a unit was distilled.
 pub(super) fn hub_gone_outcome(hub_id: &str, item_id: String) -> DistillOutcome {
     DistillOutcome {
         hub_id: hub_id.to_owned(),
@@ -43,15 +44,9 @@ pub(super) fn hub_gone_outcome(hub_id: &str, item_id: String) -> DistillOutcome 
 }
 
 impl HubDistillEngine {
-    /// Whether `hub` is discarded, or a unit that reads withhold.
-    pub(super) fn hub_left_use(&self, bank: &str, hub: &MemoryItem) -> Result<bool, AmError> {
-        Ok(self.store.get_item_identity(bank, &hub.id)?.is_none()
-            || unit_withheld(self.store.as_ref(), bank, hub)?)
-    }
-
-    /// Settle what reads withhold on `record` before it is reconciled: each
-    /// claim of a withheld unit leaves it as a discarded source does, and a
-    /// refusal that followed a removal is marked as this release marks one.
+    /// Settle what `record` has lost before it is reconciled: a lost hub or
+    /// claim leaves it as a discarded source does, and a refusal that followed
+    /// a removal is marked as this release marks one.
     /// `None` says the unit moved while it was being settled.
     ///
     /// # Errors
@@ -83,13 +78,13 @@ impl HubDistillEngine {
             {
                 continue;
             }
-            let withheld = match store.get_memory_item(bank, &claim) {
-                Ok(Some(item)) => unit_withheld(store, bank, &item)?,
+            let lost = match store.get_memory_item(bank, &claim) {
+                Ok(Some(item)) => SourceUse::of(store, bank, &item)? == SourceUse::Lost,
                 Ok(None) => false,
                 Err(err) if erasure_dead(&err) => false,
                 Err(err) => return Err(err),
             };
-            if !withheld {
+            if !lost {
                 continue;
             }
             let Some(next) = record.remove_claim(store, &claim, &at, actor)? else {
@@ -98,6 +93,55 @@ impl HubDistillEngine {
             record = next;
         }
         Ok(Some(record))
+    }
+
+    /// The claim-set source items, in claim order: a unit whose claim set is
+    /// settled rebuilds from the record's own ids only; any other unit's claim set
+    /// grows with the recomputed selection, never shrinks (only the discard
+    /// cascade removes ids, and it settles the claim set when it does). The unit's
+    /// own lineage ids are excluded from the growth: its cross-reference and
+    /// co-activation edges name itself, and a unit must never claim itself. At
+    /// first distillation the lineage has no edges, so the selection is unchanged
+    /// there. Unreadable sources are skipped and drop out of the rebuilt claim set.
+    /// Returns the claim ids, then the sources whose text the rebuild copies: one
+    /// waiting for its own rebuild stays claimed and is not copied.
+    pub(super) fn claim_source_items(
+        &self,
+        bank: &str,
+        record: &DistilledUnitRecord,
+        policy: &AssocPolicy,
+    ) -> Result<(Vec<String>, Vec<MemoryItem>), AmError> {
+        let lineage: std::collections::BTreeSet<String> = (1..=record.revision)
+            .map(|n| clio_store::revision_item_id(&record.item_id, n))
+            .collect();
+        let mut claim: Vec<String> = record.source_ids.clone();
+        // Growth is gated on the claim set being unsettled, not on the unit being
+        // unmarked: a unit whose source was merely edited keeps growing with the
+        // recomputed selection, because an edit removed no id.
+        if !record.claim_set_settled() {
+            for neighbor in self.top_neighbors(bank, &record.hub_id, policy)? {
+                if !claim.contains(&neighbor.id) && !lineage.contains(&neighbor.id) {
+                    claim.push(neighbor.id);
+                }
+            }
+        }
+        let (mut ids, mut copied) = (Vec::new(), Vec::new());
+        for id in claim {
+            match self.store.get_memory_item(bank, &id) {
+                Ok(Some(item)) => match SourceUse::of(self.store.as_ref(), bank, &item)? {
+                    SourceUse::Usable => {
+                        ids.push(id);
+                        copied.push(item);
+                    }
+                    SourceUse::Waiting => ids.push(id),
+                    SourceUse::Lost => {}
+                },
+                Ok(None) => {}
+                Err(err) if erasure_dead(&err) => {}
+                Err(err) => return Err(err),
+            }
+        }
+        Ok((ids, copied))
     }
 }
 
