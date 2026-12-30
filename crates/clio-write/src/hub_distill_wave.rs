@@ -226,5 +226,8 @@ impl HubDistillEngine {
 }
 
 #[cfg(test)]
+#[path = "hub_distill_read_tests.rs"]
+mod hub_distill_read_tests;
+#[cfg(test)]
 #[path = "hub_distill_wave_tests.rs"]
 mod hub_distill_wave_tests;
