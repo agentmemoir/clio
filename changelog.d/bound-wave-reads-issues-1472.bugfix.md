@@ -1,0 +1,1 @@
+A consolidation wave no longer stops at a hub whose next revision id another item already holds: that summary is reported as not revised, and the other hubs are still distilled. After a discard such a summary is withheld from reads, and the check for discarded sources reads each source only once in a wave.
