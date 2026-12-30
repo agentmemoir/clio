@@ -27,7 +27,7 @@ use crate::inventory::{
 };
 use crate::inventory_fixture::{LedgerFixture, OTHER, SELECTED, SHARED, UNKNOWN, fixture_id};
 use crate::inventory_pg_support_tests::{
-    PgLedgerFixture, open_pg_ledger_fixture, pg_base_url, url_password, url_userinfo,
+    PgLedgerFixture, carries_database_credential, open_pg_ledger_fixture, pg_base_url, url_password,
 };
 use crate::subject_peer::{begin_denial, mark_acknowledged};
 use crate::test_unique::unique;
@@ -296,17 +296,17 @@ fn inventory_pg_rows_carry_no_database_credential() {
     };
     let ledger = pg_ledger(&fixture);
     let base = pg_base_url();
-    let userinfo = url_userinfo(&base);
     let password = url_password(&base);
 
     for row in &ledger.rows {
         for text in row_texts(row) {
             assert!(!text.contains("://"), "row {} has a URL", row.family);
             assert!(!text.contains('@'), "row {} has userinfo", row.family);
-            let secrets = [userinfo.as_deref(), password.as_deref()];
-            for secret in secrets.into_iter().flatten() {
-                assert!(!text.contains(secret), "row {} leaked", row.family);
-            }
+            assert!(
+                !carries_database_credential(text, &base),
+                "row {} leaked",
+                row.family
+            );
         }
     }
     for name in &ledger.unclassified {

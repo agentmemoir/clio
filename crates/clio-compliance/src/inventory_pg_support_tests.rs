@@ -51,7 +51,7 @@ use std::path::{Path, PathBuf};
 /// The credential readers and gate, re-exported so the ledger suites keep
 /// importing their helpers through this module.
 pub(crate) use crate::inventory_pg_credentials_tests::{
-    pg_gate_or_panic, url_password, url_userinfo,
+    carries_database_credential, pg_gate_or_panic, url_password,
 };
 
 /// The actor label every fixture write is stamped with.
