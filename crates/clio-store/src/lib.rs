@@ -308,7 +308,7 @@ pub use distilled_freshness::{
 pub use distilled_revision::{projected_unit_id, revision_item_id, snapshot_projection};
 pub use distilled_unit::{
     DISTILLED_UNIT_RECORD_VERSION, DistilledUnitRecord, HUB_DISTILL_EDGE_RELATIONSHIP,
-    STALE_REVISION_REJECTED, STALE_SOURCE_CHANGED, STALE_SOURCE_REMOVED,
+    STALE_REVISION_REJECTED, STALE_SOURCE_CHANGED, STALE_SOURCE_REMOVED, SourceUse, unit_withheld,
 };
 pub use distilled_unit_store::DistilledUnitStore;
 pub use durable_requests::{DurableRequestRow, DurableRequestStore};

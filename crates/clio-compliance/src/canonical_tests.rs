@@ -19,7 +19,10 @@
 
 use crate::canonical::{canonical_get, canonical_subject};
 use crate::correct::{CorrectArgs, correct};
-use clio_store::{BatchStore, BatchWrite, DekProvider, LocalDevKms, SqliteStore, Store};
+use clio_store::{
+    BatchStore, BatchWrite, DekProvider, LocalDevKms, PostgresStore, ScopedSchema, SqliteStore,
+    Store, lock_pg_test,
+};
 use clio_types::{EpistemicKind, ErrorCode, ItemKind, MemoryItem, SemanticCategory};
 use std::sync::Arc;
 
@@ -280,4 +283,79 @@ fn canonical_targets_still_route_through_correct() {
             .is_some()
     );
     assert!(trail_has_operation(&store, &bank, "itm-2", "correct"));
+}
+
+/// A distilled unit shares its hub's subject, so it can answer for a slot. One
+/// that reads withhold leaves the slot to the holder before it.
+fn a_withheld_unit_leaves_its_slot_to_the_holder_before_it(store: &dyn Store) {
+    let kept = slot_item("kept", "bank", "slot", "kept", "2026-01-01T00:00:00Z");
+    store.create_memory_item(&kept, "agent").unwrap();
+    let mut unit = slot_item("unit", "bank", "slot", "withdrawn", "2026-01-02T00:00:00Z");
+    unit.source_ref = Some("hub_distilled".into());
+    unit.snapshot = Some(serde_json::json!({"stale_reason": "source_removed", "neighbor_ids": []}));
+    store.create_memory_item(&unit, "agent").unwrap();
+
+    let got = canonical_get(store, "bank", "slot", None).unwrap().unwrap();
+
+    assert_eq!(got.item_id, "kept");
+}
+
+fn a_discarded_holder_leaves_its_slot_to_the_holder_before_it(store: &dyn Store) {
+    for (id, timestamp) in [("kept", "2026-01-01"), ("gone", "2026-01-02")] {
+        let item = slot_item(id, "bank", "slot", id, &format!("{timestamp}T00:00:00Z"));
+        store.create_memory_item(&item, "agent").unwrap();
+    }
+    let discard = |id: &str| {
+        let at = "2026-02-01T00:00:00Z";
+        store
+            .discard_item("bank", id, "withdrawn", at, "agent")
+            .unwrap();
+    };
+    let answer = |as_of: Option<&str>| {
+        canonical_get(store, "bank", "slot", as_of)
+            .unwrap()
+            .map(|got| got.item_id)
+    };
+    discard("gone");
+    assert_eq!(answer(None).as_deref(), Some("kept"));
+    assert_eq!(
+        answer(Some("2026-03-01T00:00:00Z")).as_deref(),
+        Some("kept")
+    );
+    discard("kept");
+    assert_eq!(answer(None), None);
+}
+
+fn on_sqlite(scenario: fn(&dyn Store)) {
+    scenario(&store());
+}
+
+fn on_postgres(scenario: fn(&dyn Store)) {
+    let Some(url) = clio_store::pg_skip::pg_url_or_skip("the canonical slot holders") else {
+        return;
+    };
+    let _guard = lock_pg_test();
+    let schema = ScopedSchema::new(&url);
+    let kms = Arc::new(LocalDevKms::new());
+    scenario(&PostgresStore::open(schema.url(), kms).expect("store"));
+}
+
+#[test]
+fn sqlite_slot_passes_over_a_withheld_unit() {
+    on_sqlite(a_withheld_unit_leaves_its_slot_to_the_holder_before_it);
+}
+
+#[test]
+fn postgres_slot_passes_over_a_withheld_unit() {
+    on_postgres(a_withheld_unit_leaves_its_slot_to_the_holder_before_it);
+}
+
+#[test]
+fn sqlite_slot_passes_over_a_discarded_holder() {
+    on_sqlite(a_discarded_holder_leaves_its_slot_to_the_holder_before_it);
+}
+
+#[test]
+fn postgres_slot_passes_over_a_discarded_holder() {
+    on_postgres(a_discarded_holder_leaves_its_slot_to_the_holder_before_it);
 }

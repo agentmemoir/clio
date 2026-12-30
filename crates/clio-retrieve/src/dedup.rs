@@ -48,19 +48,24 @@
 //! `source_removed` unit is **not** eligible for `consolidated_only` and does
 //! **not** suppress raw items under `prefer_consolidated`, so the next recall
 //! backfills the freed slots with the raw sources the operator never withdrew.
-//! Under `full` scope the unit is still returned, still carries
-//! `consolidated: true`, and its snapshot names the reason, so an operator can
-//! see why a summary is being withheld. The unit returns to eligibility when
-//! the next consolidation wave rebuilds its text from the remaining claim set
-//! and clears the stale state; the withdrawn item's text does not come back with
-//! it. A unit whose hub, rather than a source, was discarded stays stale until
-//! the hub comes back into active use.
+//! While that wave is still to come, the unit is returned under `full` scope,
+//! still carries `consolidated: true`, and its snapshot names the reason, so an
+//! operator can see why a summary is stale. The unit returns to eligibility when
+//! the wave rebuilds its text from the remaining claim set and clears the stale
+//! state; the withdrawn item's text does not come back with it.
+//!
+//! A unit no wave can rebuild — its hub left use, no source is left, or
+//! admission refused the rebuild — is withheld in **every** scope. That happens
+//! before this module runs: the candidate fetch drops it
+//! (`clio_store::unit_withheld`). The same rule keeps the text of a replaced
+//! revision that quotes withdrawn text out of every read.
 //!
 //! # A unit that is stale for any other reason
 //!
 //! Only a **removal** withholds a unit. A unit stale because a claimed source
 //! changed (`source_changed`), or because admission refused a re-derived
-//! revision (`revision_rejected`), is still returned by `consolidated_only`, and
+//! revision with no source removed (`revision_rejected`), is still returned by
+//! `consolidated_only`, and
 //! **no stale unit suppresses a raw item**: a summary that predates what it
 //! summarizes may no longer represent the item it claims, so suppressing that
 //! item would hide the operator's fresh text behind a parent that does not
@@ -193,11 +198,12 @@ pub fn consolidated_source_ids(item: &MemoryItem) -> BTreeSet<String> {
 ///
 /// A removal is an instruction that the content leave active use, so such a unit
 /// is **withheld** from `consolidated_only`: a summary repeating withdrawn
-/// content must stop being current. It is still returned under the `full` scope,
-/// where its snapshot names the reason.
+/// content must stop being current. While a wave can still rebuild it, it is
+/// returned under the `full` scope, where its snapshot names the reason; a unit
+/// no wave can rebuild never reaches this check.
 ///
-/// This is the only reason that withholds. The other reasons leave the unit
-/// returned — see [`is_stale`] for what they change instead.
+/// The other reasons leave the unit returned — see [`is_stale`] for what they
+/// change instead.
 #[must_use]
 pub fn is_source_removed_stale(item: &MemoryItem) -> bool {
     stale_reason(item) == Some(STALE_SOURCE_REMOVED)

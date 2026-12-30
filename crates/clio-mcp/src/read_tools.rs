@@ -168,9 +168,13 @@ pub(crate) fn require_item(state: &McpState, bank: &str, item_id: &str) -> Resul
 fn get_item(state: &McpState, args: &Value) -> Result<Value, AmError> {
     let ctx = state.resolve_ctx(args)?;
     let item_id = req_str(args, "item_id")?;
-    let Some(item) = state.store.get_memory_item(ctx.bank.as_str(), item_id)? else {
+    let Some(mut item) = state.store.get_memory_item(ctx.bank.as_str(), item_id)? else {
         return Err(item_not_found(item_id));
     };
+    // A withheld unit still reads by id, so its reason shows; its text does not.
+    if clio_store::unit_withheld(&*state.store, ctx.bank.as_str(), &item)? {
+        item.gist = None;
+    }
     let block = read_freshness::block_for(
         &*state.store,
         ctx.bank.as_str(),
@@ -206,6 +210,12 @@ fn get_gist(state: &McpState, args: &Value) -> Result<Value, AmError> {
     let Some(gist) = state.store.get_gist(ctx.bank.as_str(), item_id)? else {
         return Err(item_not_found(item_id));
     };
+    if let Some(item) = state.store.get_memory_item(ctx.bank.as_str(), item_id)?
+        && clio_store::unit_withheld(&*state.store, ctx.bank.as_str(), &item)?
+    {
+        // The answer of an item that stores no gist.
+        return Err(AmError::new(ErrorCode::InvalidArgument, "gist_missing"));
+    }
     let mut value = json!({"item_id": item_id, "authoritative": false, "gist": gist});
     read_item_lifecycle::attach(&*state.store, ctx.bank.as_str(), item_id, &mut value)?;
     Ok(value)
@@ -373,6 +383,10 @@ mod read_tools_inspect_time_tests;
 #[cfg(test)]
 #[path = "read_tools_lifecycle_tests.rs"]
 mod read_tools_lifecycle_tests;
+
+#[cfg(test)]
+#[path = "read_tools_withheld_tests.rs"]
+mod read_tools_withheld_tests;
 
 #[cfg(test)]
 #[path = "read_tools_inspect_echo_tests.rs"]

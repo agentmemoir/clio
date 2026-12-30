@@ -61,7 +61,7 @@
 use crate::detect::{NoiseSignals, detect_noise, masked_preview};
 use crate::scoring::{ScoreInput, score_noise};
 use clio_config::ranking::HygieneWeights;
-use clio_store::{InspectValidity, ItemInspectFilter, Store, is_purged_content};
+use clio_store::{InspectValidity, ItemInspectFilter, Store, is_purged_content, unit_withheld};
 use clio_types::{AmError, ErrorCode, ramp_factor};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -203,7 +203,7 @@ pub fn hygiene_audit(args: &AuditArgs<'_>) -> Result<AuditReport, AmError> {
         offset_scan += fetched;
     }
 
-    let mut texts: Vec<(String, String, f64, String)> = Vec::new();
+    let mut texts: Vec<(String, String, f64, String, bool)> = Vec::new();
     for row in &rows {
         let item = match args.store.get_memory_item(args.bank, &row.item_id) {
             Ok(item) => item.ok_or_else(|| {
@@ -224,20 +224,21 @@ pub fn hygiene_audit(args: &AuditArgs<'_>) -> Result<AuditReport, AmError> {
             Err(error) => return Err(error),
         };
         let text = item_text(item.snapshot.as_ref(), item.gist.as_deref());
+        let hidden = unit_withheld(args.store, args.bank, &item)?; // scored, never previewed
         let utility = item.admission_score.unwrap_or(0.5).clamp(0.0, 1.0);
         let touch = if !row.updated_at.is_empty() && row.updated_at > row.created_at {
             row.updated_at.clone()
         } else {
             row.created_at.clone()
         };
-        texts.push((row.item_id.clone(), text, utility, touch));
+        texts.push((row.item_id.clone(), text, utility, touch, hidden));
     }
 
-    let tokens: Vec<Vec<String>> = texts.iter().map(|(_, t, _, _)| token_sketch(t)).collect();
+    let tokens: Vec<Vec<String>> = texts.iter().map(|(_, t, ..)| token_sketch(t)).collect();
     let near_dup_flags = near_duplicate_flags(&texts, &tokens);
 
     let mut candidates: Vec<NoiseCandidate> = Vec::new();
-    for (i, (item_id, text, utility, touch)) in texts.iter().enumerate() {
+    for (i, (item_id, text, utility, touch, hidden)) in texts.iter().enumerate() {
         let signals: NoiseSignals = detect_noise(text);
         let staleness = staleness_of(touch, args.now, args.stale_half_life_days);
         let scored = score_noise(
@@ -260,7 +261,7 @@ pub fn hygiene_audit(args: &AuditArgs<'_>) -> Result<AuditReport, AmError> {
             noise_score: scored.score,
             noise_reasons: scored.reasons.iter().map(|r| (*r).to_owned()).collect(),
             suggested_action: scored.suggested_action.map(str::to_owned),
-            preview: masked_preview(text, &signals),
+            preview: masked_preview(text, &signals).filter(|_| !*hidden),
         });
     }
 
@@ -296,7 +297,7 @@ pub fn hygiene_audit(args: &AuditArgs<'_>) -> Result<AuditReport, AmError> {
 /// the intersection is bounded by `|sketch_i|`. Pairs are therefore never
 /// missed while all-pairs sketch comparison is avoided.
 fn near_duplicate_flags(
-    texts: &[(String, String, f64, String)],
+    texts: &[(String, String, f64, String, bool)],
     tokens: &[Vec<String>],
 ) -> Vec<bool> {
     let unique_tokens: Vec<HashSet<&str>> = tokens

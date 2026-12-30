@@ -28,7 +28,6 @@
 
 use crate::distilled_evidence::{decode_evidence, encode_evidence};
 use crate::distilled_referrer_rows::units_claiming_sqlite;
-use crate::distilled_referrers::removed_detail;
 use crate::distilled_revision::{revision_prior_id, validate_revision};
 use crate::distilled_unit::{
     DistilledUnitRecord, decode_source_ids, encode_source_ids, record_version_from_i64,
@@ -333,19 +332,7 @@ pub(crate) fn cascade_source_removed_tx(
     actor: &str,
 ) -> Result<(), AmError> {
     for mut record in units_claiming_sqlite(tx, bank_id, removed_id)? {
-        let claim_before = record.claim_ids().len();
-        record.source_ids.retain(|id| id != removed_id);
-        // The current revision's evidence list follows the claim set: a source
-        // that left active use stops counting toward the proof count. Earlier
-        // revisions keep their entries as history of what was claimed then. The
-        // hub is the exception: `claim_ids()` re-inserts it as the unit's
-        // identity, so a discarded hub stays a claim and keeps its entry too.
-        if removed_id != record.hub_id {
-            record.drop_source_from_current_evidence(removed_id);
-        }
-        record.stale_reason = Some(crate::distilled_unit::STALE_SOURCE_REMOVED.to_owned());
-        record.stale_at = Some(discarded_at.to_owned());
-        record.stale_detail = None;
+        let detail = record.drop_claim(removed_id, discarded_at);
         if !reproject_snapshot_tx(tx, kms, &record)? {
             continue;
         }
@@ -361,7 +348,7 @@ pub(crate) fn cascade_source_removed_tx(
                 bank_id,
                 record.item_id,
                 actor,
-                removed_detail(&record, removed_id, claim_before),
+                detail,
                 discarded_at,
             ],
         )

@@ -32,7 +32,7 @@ use clio_store::{AssocKind, SqliteStore, Store};
 use std::sync::Arc;
 
 /// A wave over a unit whose every claimed source was discarded leaves it stale
-/// and readable, writes no revision, and reports the documented
+/// with its text stored, writes no revision, and reports the documented
 /// `reconcile_no_neighbors` outcome. An empty rebuild would re-admit a summary
 /// whose text is the hub gist followed by `related to ` and nothing else.
 #[test]
@@ -64,7 +64,8 @@ fn a_unit_with_no_remaining_sources_is_not_rebuilt() {
     );
     assert!(report.revised.is_empty(), "revised: {:?}", report.revised);
 
-    // No revision row exists, and the unit is still readable with its text.
+    // No revision row exists, and the store keeps the prior text; reads
+    // withhold it.
     let record = record_of(&store, UNIT);
     assert_eq!(record.revision, 1, "no revision was written");
     assert_eq!(
@@ -239,6 +240,28 @@ fn a_unit_that_keeps_refusing_admission_writes_nothing_on_a_second_wave() {
     let record = record_of(&store, UNIT);
     assert_eq!(record.revision, 2);
     assert_eq!(record.stale_reason, None);
+}
+
+/// A refusal after a removal keeps `source_removed`: the unit still quotes the
+/// withdrawn source, so it must not read as one that is merely behind.
+#[test]
+fn a_refused_rebuild_after_a_removal_keeps_the_removal() {
+    let (store, mut normal_engine) = seeded();
+    first_wave(&mut normal_engine);
+    discard_item(&store, "n1");
+    let mut strict = make_engine(&store, 1.0, 2);
+    strict.set_prune_after_distill(false);
+
+    for _ in 0..2 {
+        assert_eq!(wave(&strict).reconcile_rejected, vec![HUB.to_owned()]);
+        let record = record_of(&store, UNIT);
+        assert_eq!(record.stale_reason.as_deref(), Some("source_removed"));
+        assert!(record.rebuild_refused(), "{record:?}");
+    }
+
+    assert_eq!(wave(&normal_engine).revised, vec![HUB.to_owned()]);
+    let rebuilt = record_of(&store, UNIT);
+    assert_eq!((rebuilt.stale_reason, rebuilt.stale_detail), (None, None));
 }
 
 /// Seed a second unit and drop its hub below the degree limit, so the reconcile

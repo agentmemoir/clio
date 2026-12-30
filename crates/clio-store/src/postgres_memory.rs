@@ -18,6 +18,7 @@
 //! Changes to Postgres item SQL should normally require changes here.
 //! Changes to SQLite item SQL should not require changes here.
 
+use crate::distilled_unit::unit_withheld;
 use crate::erased_subject_rows::refuse_erased_row_postgres;
 use crate::item_persist::{
     gist_missing, kind_columns, missing_ciphertext, open_dual, require_actor, seal_dual,
@@ -308,7 +309,8 @@ impl PostgresStore {
     }
 
     /// Trait body: latest active (or `as_of`-point-in-time) item row by
-    /// subject id — the single-slot canonical read primitive.
+    /// subject id — the single-slot canonical read primitive. A discarded row
+    /// is passed over, and so is a unit that [`unit_withheld`] withholds.
     pub(crate) fn get_item_by_subject_impl(
         &self,
         bank_id: &str,
@@ -324,17 +326,26 @@ impl PostgresStore {
         };
         let sql = format!(
             "{ITEM_COLUMNS_SELECT} WHERE bank_id = $1 AND subject_id = $2 AND {filter}
-             ORDER BY tx_from DESC LIMIT 1"
+             AND discarded_at IS NULL ORDER BY tx_from DESC, id DESC LIMIT 1 OFFSET "
         );
-        let row = self.with_client(|client| {
-            match arg {
-                Some(at) => client.query_opt(&sql, &[&bank_id, &subject_id, &at]),
-                None => client.query_opt(&sql, &[&bank_id, &subject_id]),
+        for passed in 0_u32.. {
+            let sql = format!("{sql}{passed}");
+            let row = self.with_client(|client| {
+                match arg {
+                    Some(at) => client.query_opt(&sql, &[&bank_id, &subject_id, &at]),
+                    None => client.query_opt(&sql, &[&bank_id, &subject_id]),
+                }
+                .am("item by subject get")
+                .and_then(|row| refuse_erased(client, row))
+            })?;
+            let Some(item) = map_item_row(self.kms().as_ref(), row)? else {
+                break;
+            };
+            if !unit_withheld(self, bank_id, &item)? {
+                return Ok(Some(item));
             }
-            .am("item by subject get")
-            .and_then(|row| refuse_erased(client, row))
-        })?;
-        map_item_row(self.kms().as_ref(), row)
+        }
+        Ok(None)
     }
 
     pub(crate) fn get_snapshot_impl(

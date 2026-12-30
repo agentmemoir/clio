@@ -155,11 +155,11 @@ pub trait Store:
         detail: &Value,
     ) -> Result<(), AmError>;
 
-    /// Latest item row for a subject id, bi-temporally resolved.
+    /// Latest item row in use for a subject id, bi-temporally resolved.
     ///
     /// Without `as_of`: the currently active revision (`tx_until IS NULL`).
     /// With `as_of`: the latest revision whose transaction window covers the
-    /// point in time. This is the single-slot canonical read primitive.
+    /// point in time. A discarded row and a withheld unit are passed over.
     ///
     /// # Errors
     /// Storage failures.

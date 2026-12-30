@@ -38,6 +38,7 @@ pub(crate) use crate::distilled_unit_codec::{
 };
 use clio_types::{AmError, ErrorCode, MemoryItem};
 use std::collections::BTreeSet;
+pub use withdrawn::{SourceUse, unit_withheld};
 
 /// Version of the derivation record shape (the extension point for later
 /// fields: a writer may add columns and bump this without a second structure).
@@ -406,6 +407,12 @@ impl DistilledUnitRecord {
         Ok(())
     }
 }
+
+#[path = "distilled_unit_removal.rs"]
+mod removal;
+
+#[path = "distilled_withdrawn.rs"]
+mod withdrawn;
 
 #[cfg(test)]
 #[path = "distilled_unit_cas_tests.rs"]

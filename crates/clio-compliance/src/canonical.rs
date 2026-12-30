@@ -9,7 +9,8 @@
 //!
 //! ## Owns
 //! - `canonical_subject` single-slot key naming (`canonical:{key}`)
-//! - `canonical_get` active / point-in-time (`as_of`) read
+//! - `canonical_get` active / point-in-time (`as_of`) read, answered by the
+//!   newest holder of the slot that is in use
 //!
 //! ## Does not own
 //! - `canonical_put` commit sequencing: the atomic executor resolves the prior
