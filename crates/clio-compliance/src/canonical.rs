@@ -87,5 +87,9 @@ pub fn canonical_get(
 mod canonical_tests;
 
 #[cfg(test)]
+#[path = "canonical_corrected_tests.rs"]
+mod canonical_corrected_tests;
+
+#[cfg(test)]
 #[path = "canonical_erased_tests.rs"]
 mod canonical_erased_tests;

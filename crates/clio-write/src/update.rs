@@ -24,8 +24,10 @@
 //! or confidence. The fields that describe what the item is (category,
 //! episodic type, context) are carried over. The source reference is not: it
 //! cited the prior text, and new text does not inherit that provenance. The
-//! value becomes the replacement's gist, plus its authoritative snapshot only
-//! when the value is a JSON object.
+//! store still marks a row that replaces a distilled unit with that origin, so
+//! that it is never read as a canonical value. The value becomes the
+//! replacement's gist, plus its authoritative snapshot only when the value is
+//! a JSON object.
 //!
 //! ## Boundary
 //!
@@ -347,6 +349,8 @@ fn supersede(args: &UpdateArgs<'_>) -> Result<DiscreteOutcome, AmError> {
 /// Taxonomy and context are carried over untouched. The source reference,
 /// admission score and confidence are not: they describe the prior text, so
 /// new text must not report a source or a score the prior revision earned.
+/// The store marks a row that replaces a distilled unit, so that it is never
+/// read as a canonical value.
 ///
 /// # Errors
 /// An object value past [`clio_types::MAX_SNAPSHOT_VALUES`], or one that holds a
