@@ -7,7 +7,8 @@
 //! again, and that one still held cannot.
 //!
 //! ## Owns
-//! - A triple add after `triple_end` and after a supersede, on both backends
+//! - A triple add after `triple_end` and after a supersede, alone and in a
+//!   `batch`, on both backends
 //!
 //! ## Does not own
 //! - The duplicate rule for other writes (`runtime_sinks_duplicate_rejection_tests`)
@@ -116,6 +117,36 @@ fn a_superseded_fact_can_hold_again(state: &McpState) {
     admitted(&add(state, "queue"));
     admitted(&add(state, "stack"));
     admitted(&add(state, "queue"));
+}
+
+/// A `batch` that adds the same fact `count` times.
+fn batch_add(state: &McpState, count: usize) -> Value {
+    let op = json!({"tool": "triple_add", "params": {
+        "subject": "s1", "predicate": "uses", "object": "queue",
+        "epistemic_kind": "fact", "bank": BANK, "actor": "agent"}});
+    let args = json!({"operations": vec![op; count], "dry_run": false});
+    crate::batch_tools::batch_tool(state, &args)
+}
+
+fn a_batch_states_an_ended_fact_again_once(state: &McpState) {
+    admitted(&add(state, "queue"));
+    end(state);
+
+    let twice = batch_add(state, 2);
+    assert_eq!(twice["ok"], json!(false), "{twice}");
+    let once = batch_add(state, 1);
+
+    assert_eq!(once["ok"], json!(true), "{once}");
+}
+
+#[test]
+fn sqlite_a_batch_states_an_ended_fact_again_once() {
+    on_sqlite(a_batch_states_an_ended_fact_again_once);
+}
+
+#[test]
+fn postgres_a_batch_states_an_ended_fact_again_once() {
+    on_postgres(a_batch_states_an_ended_fact_again_once);
 }
 
 #[test]
