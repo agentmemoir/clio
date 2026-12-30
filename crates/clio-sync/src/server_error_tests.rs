@@ -63,8 +63,7 @@ fn invalid_argument(message: &str) -> Value {
 
 /// A server on bank `b1` and token `t1` over the test Postgres database.
 fn serve_postgres() -> crate::server::SyncServer {
-    let url =
-        std::env::var("CLIO_DATABASE_URL").expect("CLIO_DATABASE_URL names the test database");
+    let url = clio_store::postgres_url_from_env();
     let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
     let store = Arc::new(PostgresStore::open(&url, Arc::clone(&kms)).expect("postgres"));
     serve_on(store, kms, "b1", "t1")

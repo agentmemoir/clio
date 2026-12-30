@@ -154,8 +154,7 @@ fn sync_goes_on_after_a_shared_erasure_on_sqlite() {
 #[test]
 fn sync_goes_on_after_a_shared_erasure_on_postgres() {
     let _guard = clio_store::lock_pg_test();
-    let url =
-        std::env::var("CLIO_DATABASE_URL").expect("CLIO_DATABASE_URL names the test database");
+    let url = clio_store::postgres_url_from_env();
     let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
     let store = Arc::new(PostgresStore::open(&url, Arc::clone(&kms)).expect("postgres"));
     sync_goes_on_after_a_shared_erasure(&store, kms.as_ref(), |statement| {

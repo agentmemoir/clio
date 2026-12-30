@@ -40,7 +40,7 @@ fn open_pg() -> Option<(PgTestGuard, PostgresStore)> {
     }
     // The opt-in means run the parity tests: a missing URL or a store that
     // will not open is a failure, never a silent skip.
-    let url = std::env::var("CLIO_DATABASE_URL")
+    let url = clio_store::pg_skip::pg_url_or_skip("the history parity test")
         .expect("CLIO_PG_HISTORY_PARITY=1 needs CLIO_DATABASE_URL");
     let guard = lock_pg_test();
     let kms = Arc::new(LocalDevKms::new()) as Arc<dyn DekProvider>;

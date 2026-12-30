@@ -33,9 +33,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Local Compose Postgres, the same URL the Makefile exports for parity.
-const COMPOSE_PG: &str = "postgres://clio:clio@127.0.0.1:34310/clio";
-
 /// Per-binary call counter, so two tests never share a scenario name.
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -46,9 +43,9 @@ fn unique(tag: &str) -> String {
 }
 
 /// The Postgres URL to drive: the parent `CLIO_DATABASE_URL` (the CI service),
-/// falling back to local Compose.
+/// falling back to local Compose, in the schema of the tests.
 fn pg_url() -> String {
-    std::env::var("CLIO_DATABASE_URL").unwrap_or_else(|_| COMPOSE_PG.to_owned())
+    clio::store::postgres_url_from_env()
 }
 
 fn temp_dir(tag: &str) -> PathBuf {

@@ -112,8 +112,7 @@ fn over_bound_row_is_withheld_recorded_and_not_deleted_on_sqlite() {
 #[test]
 fn over_bound_row_is_withheld_recorded_and_not_deleted_on_postgres() {
     let _guard = clio_store::lock_pg_test();
-    let url =
-        std::env::var("CLIO_DATABASE_URL").expect("CLIO_DATABASE_URL names the test database");
+    let url = clio_store::postgres_url_from_env();
     let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
     let store = clio_store::PostgresStore::open(&url, Arc::clone(&kms)).expect("postgres");
     withholds_over_bound_row(&store, kms.as_ref());

@@ -212,8 +212,8 @@ fn postgres_compliance_lists_report_the_bank() {
     let Some(url) = clio_store::pg_skip::pg_url_or_skip("the compliance list verbs") else {
         return;
     };
-    let _guard = lock_pg_test();
     let _serial = erase_journal_serial();
+    let _guard = lock_pg_test();
     let schema = ScopedSchema::new(&url);
     let keys = std::env::temp_dir().join(unique_subject("clio-compliance-list-keys"));
     let state = McpState::open_with_effective(

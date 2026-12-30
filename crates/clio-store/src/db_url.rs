@@ -9,7 +9,8 @@
 //!
 //! ## Owns
 //! - `DEFAULT_DATABASE_URL` and the absent-value → default mapping
-//! - The `search_path` a test URL carries, and `TEST_SCHEMA`
+//! - The `search_path` a test URL carries, `TEST_SCHEMA`, and the URL the
+//!   tests of this and the other crates open
 //!
 //! ## Does not own
 //! - The variable's name and how it is read (`clio_config`'s `db_url_env`)
@@ -39,11 +40,16 @@ pub(crate) fn postgres_url_or_default(var: Result<String, std::env::VarError>) -
     var.unwrap_or_else(|_| DEFAULT_DATABASE_URL.to_owned())
 }
 
-/// The schema this crate's tests use on the shared database. `public` outlives
-/// every build that runs there, so it can hold a trigger or a column that the
-/// build under test does not know.
-#[cfg(test)]
-pub(crate) const TEST_SCHEMA: &str = "clio_store_tests";
+/// The schema the tests use on the shared database: one for this crate's own
+/// tests, one for the tests of the other crates. `public` outlives every build
+/// that runs there, so it can hold a trigger or a column that the build under
+/// test does not know.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) const TEST_SCHEMA: &str = if cfg!(test) {
+    "clio_store_tests"
+} else {
+    "clio_tests"
+};
 
 /// Put `schema` ahead of `public`, which holds the shared `vector` extension, on
 /// the connection's `search_path`.
@@ -53,9 +59,11 @@ pub(crate) fn with_search_path(url: &str, schema: &str) -> String {
 }
 
 /// Resolve the shared test database URL from the process environment, scoped
-/// to [`TEST_SCHEMA`].
-#[cfg(test)]
-pub(crate) fn postgres_url_from_env() -> String {
+/// to the test schema. A test that opens it holds [`crate::lock_pg_test`]
+/// first, which creates the schema.
+#[cfg(any(test, feature = "test-support"))]
+#[must_use]
+pub fn postgres_url_from_env() -> String {
     let url = postgres_url_or_default(clio_config::db_url_env::database_url_from_process_env());
     with_search_path(&url, TEST_SCHEMA)
 }

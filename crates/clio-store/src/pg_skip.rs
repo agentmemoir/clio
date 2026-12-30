@@ -44,6 +44,7 @@
 
 use clio_config::db_url_env::database_url_from_process_env;
 use clio_types::{AmError, ErrorCode};
+use std::env::VarError;
 
 /// The scheme prefixes a Postgres connection URL may carry.
 const PG_SCHEMES: [&str; 2] = ["postgres://", "postgresql://"];
@@ -124,14 +125,23 @@ pub fn pg_required_or_skip(suite: &str, detail: &str) {
 /// The configured Postgres URL, or a skip: a suite that runs only against a
 /// configured database requests it here.
 ///
-/// Returns the URL verbatim for the caller to dial, and never prints it. When
+/// Returns the URL in the test schema for the caller to dial, and never prints
+/// it; the caller holds [`crate::lock_pg_test`] before it opens that URL. When
 /// `CLIO_DATABASE_URL` is unset or names no Postgres database this fails closed
 /// unless the operator opted out; the opt-out prints the credential-safe note
 /// and yields `None`.
 #[must_use]
 pub fn pg_url_or_skip(suite: &str) -> Option<String> {
-    match database_url_from_process_env() {
-        Ok(url) if PG_SCHEMES.iter().any(|prefix| url.starts_with(prefix)) => Some(url),
+    url_or_skip(suite, database_url_from_process_env())
+}
+
+/// [`pg_url_or_skip`] with the variable already read, so a test can hand it any
+/// value.
+fn url_or_skip(suite: &str, configured: Result<String, VarError>) -> Option<String> {
+    match configured {
+        Ok(url) if PG_SCHEMES.iter().any(|prefix| url.starts_with(prefix)) => Some(
+            crate::db_url::with_search_path(&url, crate::db_url::TEST_SCHEMA),
+        ),
         Ok(_) => {
             pg_required_or_skip(suite, "CLIO_DATABASE_URL is not a postgres:// URL");
             None
@@ -157,7 +167,8 @@ fn fail_or_skip(suite: &str, err: &AmError, skip: bool) {
 mod tests {
     use clio_types::{AmError, ErrorCode};
 
-    use super::{fail_or_skip, opted_out, pg_skip_note};
+    use super::{fail_or_skip, opted_out, pg_skip_note, skip_requested, url_or_skip};
+    use std::env::VarError;
 
     /// The connect refusal every test in this module reports.
     fn connect_error() -> AmError {
@@ -205,6 +216,32 @@ mod tests {
     #[test]
     fn an_explicit_opt_out_turns_the_unreachable_postgres_into_a_note() {
         fail_or_skip("postgres peer action tests", &connect_error(), true);
+    }
+
+    /// The URL a caller dials never leads to `public`.
+    #[test]
+    fn the_configured_url_comes_back_in_the_test_schema() {
+        let url = url_or_skip(
+            "postgres test url tests",
+            Ok("postgres://db/clio".to_owned()),
+        );
+        assert_eq!(
+            url.as_deref(),
+            Some("postgres://db/clio?options=-csearch_path%3Dclio_store_tests%2Cpublic")
+        );
+    }
+
+    /// Another backend's URL, or none, is never handed out: it fails the suite,
+    /// or skips it under the opt-out.
+    #[test]
+    fn a_missing_or_foreign_url_is_never_handed_out() {
+        for configured in [Ok("sqlite::memory:".to_owned()), Err(VarError::NotPresent)] {
+            let skip = skip_requested();
+            match std::panic::catch_unwind(|| url_or_skip("postgres test url tests", configured)) {
+                Ok(url) => assert!(skip && url.is_none()),
+                Err(_) => assert!(!skip),
+            }
+        }
     }
 
     /// Only the documented spellings opt out; anything else stays strict.

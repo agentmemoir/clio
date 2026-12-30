@@ -47,9 +47,10 @@ static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const COMPOSE_PG: &str = "postgres://clio:clio@127.0.0.1:34310/clio";
 
 /// Postgres URL for tests that need a live server: honor the parent
-/// `CLIO_DATABASE_URL` (CI service on :5432), falling back to local Compose.
+/// `CLIO_DATABASE_URL` (CI service on :5432), falling back to local Compose, in
+/// the schema of the tests.
 fn pg_url() -> String {
-    std::env::var("CLIO_DATABASE_URL").unwrap_or_else(|_| COMPOSE_PG.to_string())
+    clio::store::postgres_url_from_env()
 }
 
 /// Unique temp directory for one scenario.

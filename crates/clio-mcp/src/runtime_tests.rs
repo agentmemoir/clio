@@ -246,12 +246,9 @@ fn mcp_state_debug_formats() {
 
 #[test]
 fn opens_postgres_when_database_url_configured() {
-    let Ok(url) = std::env::var("CLIO_DATABASE_URL") else {
+    let Some(url) = clio_store::pg_skip::pg_url_or_skip("the runtime open test") else {
         return;
     };
-    if !url.starts_with("postgres") {
-        return;
-    }
     // Serialize against clio-store's shared-Postgres tests:
     // this open migrates the same shared database they delete rows from.
     let _guard = clio_store::lock_pg_test();

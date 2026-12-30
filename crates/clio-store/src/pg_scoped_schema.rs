@@ -156,7 +156,7 @@ impl Drop for ScopedSchema {
 /// Empty `schema` the first time `run` asks; later calls of the same run keep it.
 ///
 /// The caller holds the shared-database test lock.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn empty_for_run(
     client: &mut Client,
     schema: &str,

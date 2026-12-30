@@ -66,7 +66,7 @@ fn postgres_and_sqlite_hit_id_parity() {
     // The opt-in means run the parity test: a missing URL or a store that will
     // not open is a failure, never a silent skip, and the message never prints
     // the URL's userinfo.
-    let url = std::env::var("CLIO_DATABASE_URL")
+    let url = clio_store::pg_skip::pg_url_or_skip("the retrieve parity test")
         .expect("CLIO_PG_RETRIEVE_PARITY=1 needs CLIO_DATABASE_URL");
     let _guard = lock_pg_test();
     let kms: Arc<dyn DekProvider> = Arc::new(LocalDevKms::new());
