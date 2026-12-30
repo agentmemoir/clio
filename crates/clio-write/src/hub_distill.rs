@@ -257,17 +257,7 @@ impl HubDistillEngine {
             Ok(Some(_)) => {
                 let mut outcome = match self.store.get_distilled_unit(bank, &item_id)? {
                     Some(record) => {
-                        // The unit is already here, so an earlier wave's work
-                        // landed. Finish its claim with the stored record's
-                        // revision: the completion write only lands while the
-                        // claim is still incomplete, so a complete claim's
-                        // no-write no-op here is untouched. It runs after the
-                        // reconcile, so a failed reconcile still leaves the
-                        // claim incomplete for the next wave.
-                        let revision = record.current_revision_item_id();
-                        let outcome = self.reconcile_unit(bank, &record, ctx, retention, policy)?;
-                        complete_claim_with_revision(self.store.as_ref(), bank, hub_id, &revision)?;
-                        outcome
+                        self.reconcile_reported(bank, &record, ctx, retention, policy)?
                     }
                     None => DistillOutcome {
                         hub_id: hub_id.to_owned(),

@@ -91,33 +91,39 @@ impl HubDistillEngine {
                 // The eligible loop reconciled this unit already.
                 continue;
             }
-            let outcome = match self.reconcile_unit(bank, &record, ctx, retention.clone(), policy) {
-                Ok(outcome) => {
-                    // The unit is here and this pass just reconciled it, so
-                    // an earlier wave's work for its hub landed. Finish
-                    // that wave's claim with the stored record's revision:
-                    // the completion write only lands while the claim is
-                    // still incomplete, so a complete claim's no-write
-                    // no-op here is untouched, and a bank holding no claim
-                    // for the hub is one too. It runs after the reconcile,
-                    // so a failed reconcile still leaves the claim
-                    // incomplete for the next wave.
-                    complete_claim_with_revision(
-                        self.store.as_ref(),
-                        bank,
-                        &record.hub_id,
-                        &record.current_revision_item_id(),
-                    )?;
-                    outcome
-                }
-                Err(err) if self.revision_id_conflict(bank, &record, &err) => {
-                    failed_outcome(&record, &err.message)
-                }
-                Err(err) => return Err(err),
-            };
+            let outcome = self.reconcile_reported(bank, &record, ctx, retention.clone(), policy)?;
             report.push_outcome(outcome);
         }
         Ok(())
+    }
+
+    /// [`Self::reconcile_unit`], then finish the claim of the unit's hub. A
+    /// revision id held by another row is reported for that unit alone, so it
+    /// never stops the wave.
+    pub(super) fn reconcile_reported(
+        &self,
+        bank: &str,
+        record: &DistilledUnitRecord,
+        ctx: &OpContext,
+        retention: ResolvedRetention,
+        policy: &AssocPolicy,
+    ) -> Result<DistillOutcome, AmError> {
+        match self.reconcile_unit(bank, record, ctx, retention, policy) {
+            Ok(outcome) => {
+                // An earlier wave's work for this hub landed. Finish its
+                // claim with the stored record's revision: the write lands
+                // only on an incomplete claim, so a complete claim, or none,
+                // is untouched. It runs after the reconcile, so a failed one
+                // leaves the claim incomplete for the next wave.
+                let revision = record.current_revision_item_id();
+                complete_claim_with_revision(self.store.as_ref(), bank, &record.hub_id, &revision)?;
+                Ok(outcome)
+            }
+            Err(err) if self.revision_id_conflict(bank, record, &err) => {
+                Ok(failed_outcome(record, &err.message))
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// Whether a failed reconcile write was this unit's next revision id landing

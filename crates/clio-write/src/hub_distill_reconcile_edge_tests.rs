@@ -194,6 +194,33 @@ fn a_colliding_revision_id_after_a_removal_withholds_the_unit() {
     assert_eq!(record_of(&store, UNIT), marked);
 }
 
+/// The same collision for a hub that is still eligible: the hub loop withholds
+/// that unit and goes on to the next hub.
+#[test]
+fn a_colliding_revision_id_of_an_eligible_hub_does_not_stop_the_wave() {
+    let store = fresh_store();
+    let squatter_hub = format!("{HUB}:v2");
+    seed_hub(&store, BANK, &squatter_hub, &["q1", "q2", "q3"], 0.15);
+    let mut squatter_engine = make_engine(&store, 0.0, 2);
+    squatter_engine.set_prune_after_distill(false);
+    wave(&squatter_engine);
+    seed_hub(&store, BANK, HUB, &["n1", "n2", "n3"], 0.15);
+    let mut engine = make_engine(&store, 0.0, 2);
+    engine.set_prune_after_distill(false);
+    first_wave(&mut engine);
+    // Still eligible: two of its three sources are left.
+    discard_item(&store, "n1");
+    // A hub the loop reaches after the colliding one.
+    seed_hub(&store, BANK, "zed", &["z1", "z2", "z3"], 0.15);
+
+    let report = wave(&engine);
+    assert_eq!(report.reconcile_stale_kept, vec![HUB.to_owned()]);
+    assert_eq!(report.distilled, vec!["hub-distill:bank:zed".to_owned()]);
+    let current = store.get_memory_item(BANK, UNIT).unwrap().unwrap();
+    assert!(unit_withheld(store.as_ref(), BANK, &current).unwrap());
+    assert_eq!(record_of(&store, UNIT).revision, 1);
+}
+
 /// A unit that keeps refusing admission is retried each wave — deliberately,
 /// so a policy change can un-stick it. A first refusal is a determination and
 /// writes its own derived audit row; a retry that hits the same refusal on
