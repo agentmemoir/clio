@@ -1,1 +1,0 @@
-A task or failure record that this key store cannot open no longer stops a sync push, status or pull of its bank: it is held and the other records are sent. The plaintext export of a bank or a subject now names each persona or belief context it could not open and marks the export incomplete, instead of leaving it out silently.
