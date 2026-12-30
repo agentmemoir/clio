@@ -220,6 +220,7 @@ impl clio_store::DistilledUnitStore for FaultyStore {
             updated: &DistilledUnitRecord,
             actor: &str,
         ) -> Result<bool, AmError>;
+        quotes_no_unit_or_discarded(bank_id: &str, ids: &[String]) -> Result<bool, AmError>;
         distilled_unit_claim_state(
             bank_id: &str,
             claim_ids: &[String],

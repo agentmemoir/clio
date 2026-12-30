@@ -191,6 +191,10 @@ pub(crate) fn removed_sqlite(
     bank_id: &str,
     item_ids: &[String],
 ) -> Result<Vec<String>, AmError> {
+    // The walk of a unit's sources asks for the count alone.
+    if item_ids.is_empty() {
+        return Ok(Vec::new());
+    }
     let ids = serde_json::to_string(item_ids).expect("item ids serialize");
     let removed = conn
         .prepare(&removed_items("IN (SELECT value FROM json_each($2))"))
@@ -212,6 +216,9 @@ pub(crate) fn removed_postgres(
     bank_id: &str,
     item_ids: &[String],
 ) -> Result<Vec<String>, AmError> {
+    if item_ids.is_empty() {
+        return Ok(Vec::new());
+    }
     let rows = client
         .query(&removed_items("= ANY($2)"), &[&bank_id, &item_ids])
         .am("memtree erased items")?;

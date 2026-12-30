@@ -118,6 +118,7 @@ impl clio_store::DistilledUnitStore for CountingStore {
         revise_distilled_unit(record: &DistilledUnitRecord, new_item: &MemoryItem, actor: &str) -> Result<(), AmError>;
         update_distilled_unit(record: &DistilledUnitRecord, actor: &str) -> Result<(), AmError>;
         update_distilled_unit_if_unchanged(expected: &DistilledUnitRecord, updated: &DistilledUnitRecord, actor: &str) -> Result<bool, AmError>;
+        quotes_no_unit_or_discarded(bank_id: &str, ids: &[String]) -> Result<bool, AmError>;
         distilled_unit_claim_state(bank_id: &str, claim_ids: &[String]) -> Result<Vec<ClaimedSourceState>, AmError>;
         write_distill_intent(bank_id: &str, intent: &DistillIntent) -> Result<bool, AmError>;
         complete_distill_intent(bank_id: &str, hub_id: &str, revision_item_id: &str) -> Result<bool, AmError>;

@@ -38,7 +38,7 @@ use clio_admission::policy::AdmissionPolicy;
 use clio_admission::{EventSink, VecSink};
 use clio_config::ranking::RankingEnv;
 use clio_config::retention::ResolvedRetention;
-use clio_store::{AssocPolicy, SourceUse, Store};
+use clio_store::{AssocPolicy, SourceUse, Store, Walks};
 use clio_types::{AmError, ErrorCode, MemoryItem, OpContext};
 use std::collections::HashMap;
 use std::sync::atomic::AtomicUsize;
@@ -73,6 +73,8 @@ pub struct HubDistillEngine {
     /// by bank, so one bank's wave is never counted as another bank's work
     /// (see `hub_distill_wave`).
     hub_waves_in_flight: Mutex<HashMap<String, Arc<AtomicUsize>>>,
+    /// What the running wave has read of the units and what they quote.
+    walks: Walks,
 }
 
 impl std::fmt::Debug for HubDistillEngine {
@@ -98,6 +100,7 @@ impl HubDistillEngine {
             sink: Arc::new(VecSink::default()),
             last_wave_stale: Mutex::new(RetainedWaveTallies::default()),
             hub_waves_in_flight: Mutex::new(HashMap::new()),
+            walks: Walks::default(),
         }
     }
 
@@ -254,17 +257,7 @@ impl HubDistillEngine {
             Ok(Some(_)) => {
                 let mut outcome = match self.store.get_distilled_unit(bank, &item_id)? {
                     Some(record) => {
-                        // The unit is already here, so an earlier wave's work
-                        // landed. Finish its claim with the stored record's
-                        // revision: the completion write only lands while the
-                        // claim is still incomplete, so a complete claim's
-                        // no-write no-op here is untouched. It runs after the
-                        // reconcile, so a failed reconcile still leaves the
-                        // claim incomplete for the next wave.
-                        let revision = record.current_revision_item_id();
-                        let outcome = self.reconcile_unit(bank, &record, ctx, retention, policy)?;
-                        complete_claim_with_revision(self.store.as_ref(), bank, hub_id, &revision)?;
-                        outcome
+                        self.reconcile_reported(bank, &record, ctx, retention, policy)?
                     }
                     None => DistillOutcome {
                         hub_id: hub_id.to_owned(),
@@ -291,7 +284,8 @@ impl HubDistillEngine {
             }
             Err(err) => return Err(err),
         }
-        if SourceUse::of(self.store.as_ref(), bank, &hub)? != SourceUse::Usable {
+        self.walks.refresh(self.store.as_ref(), bank)?;
+        if self.walks.use_of(self.store.as_ref(), bank, &hub)? != SourceUse::Usable {
             return Ok(hub_distill_withheld::hub_gone_outcome(hub_id, item_id));
         }
         let neighbors = self.top_neighbors(bank, hub_id, policy)?;
@@ -367,6 +361,7 @@ impl HubDistillEngine {
         let mut write = |admitted: &MemoryItem| {
             self.store
                 .commit_distilled_unit(admitted, record, ctx.actor.as_str())?;
+            self.walks.clear();
             self.audit_cross_reference(record, ctx)
         };
         gated_create(

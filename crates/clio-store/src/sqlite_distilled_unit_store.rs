@@ -33,7 +33,7 @@
 
 use crate::distill_intent::DistillIntent;
 use crate::distilled_evidence::encode_evidence;
-use crate::distilled_unit::{DistilledUnitRecord, encode_source_ids};
+use crate::distilled_unit::{DistilledUnitRecord, HUB_DISTILLED, encode_source_ids};
 use crate::item_persist::require_actor;
 use crate::migrate::IntoAmError;
 use crate::sqlite::SqliteStore;
@@ -169,6 +169,24 @@ impl crate::distilled_unit_store::DistilledUnitStore for SqliteStore {
         self.update_distilled_unit_if_unchanged_impl(expected, updated, actor)
     }
 
+    fn quotes_no_unit_or_discarded(&self, bank_id: &str, ids: &[String]) -> Result<bool, AmError> {
+        let placeholders = (0..ids.len())
+            .map(|i| format!("?{}", i + 3))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT NOT EXISTS (SELECT 1 FROM items
+             WHERE bank_id = ?1 AND id IN ({placeholders})
+               AND (discarded_at IS NOT NULL OR source_ref = ?2))"
+        );
+        let mut bind = vec![bank_id, HUB_DISTILLED];
+        bind.extend(ids.iter().map(String::as_str));
+        self.with_conn(|conn| {
+            conn.query_row(&sql, rusqlite::params_from_iter(bind), |row| row.get(0))
+                .am("distilled quoted items query")
+        })
+    }
+
     fn distilled_unit_claim_state(
         &self,
         bank_id: &str,
@@ -201,4 +219,4 @@ impl crate::distilled_unit_store::DistilledUnitStore for SqliteStore {
 
 #[cfg(test)]
 #[path = "sqlite_distilled_unit_store_tests.rs"]
-mod sqlite_distilled_unit_store_tests;
+pub(crate) mod sqlite_distilled_unit_store_tests;

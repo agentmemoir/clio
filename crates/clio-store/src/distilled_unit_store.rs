@@ -95,6 +95,13 @@ pub trait DistilledUnitStore: Send + Sync {
         actor: &str,
     ) -> Result<bool, AmError>;
 
+    /// True when none of `ids` is a discarded item or a distilled unit, in one
+    /// read that opens no content. A unit that quotes only such items, and
+    /// records no removal, quotes nothing withdrawn.
+    ///
+    /// # Errors: storage failures.
+    fn quotes_no_unit_or_discarded(&self, bank_id: &str, ids: &[String]) -> Result<bool, AmError>;
+
     /// Read the metadata state of the given claimed sources: each id's
     /// last-change time (absent when the row is gone) and whether it is still in
     /// active use.

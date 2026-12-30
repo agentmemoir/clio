@@ -33,7 +33,7 @@
 
 use crate::distill_intent::DistillIntent;
 use crate::distilled_evidence::encode_evidence;
-use crate::distilled_unit::{DistilledUnitRecord, encode_source_ids};
+use crate::distilled_unit::{DistilledUnitRecord, HUB_DISTILLED, encode_source_ids};
 use crate::item_persist::require_actor;
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
@@ -182,6 +182,20 @@ impl crate::distilled_unit_store::DistilledUnitStore for PostgresStore {
         self.update_distilled_unit_if_unchanged_impl(expected, updated, actor)
     }
 
+    fn quotes_no_unit_or_discarded(&self, bank_id: &str, ids: &[String]) -> Result<bool, AmError> {
+        self.with_client(|client| {
+            let row = client
+                .query_one(
+                    "SELECT NOT EXISTS (SELECT 1 FROM items
+                     WHERE bank_id = $1 AND id = ANY($2)
+                       AND (discarded_at IS NOT NULL OR source_ref = $3))",
+                    &[&bank_id, &ids, &HUB_DISTILLED],
+                )
+                .am("distilled quoted items query pg")?;
+            Ok(row.get(0))
+        })
+    }
+
     fn distilled_unit_claim_state(
         &self,
         bank_id: &str,
@@ -211,3 +225,7 @@ impl crate::distilled_unit_store::DistilledUnitStore for PostgresStore {
         self.get_distill_intent_impl(bank_id, hub_id)
     }
 }
+
+#[cfg(test)]
+#[path = "postgres_distilled_unit_store_tests.rs"]
+mod postgres_distilled_unit_store_tests;

@@ -308,7 +308,8 @@ pub use distilled_freshness::{
 pub use distilled_revision::{projected_unit_id, revision_item_id, snapshot_projection};
 pub use distilled_unit::{
     DISTILLED_UNIT_RECORD_VERSION, DistilledUnitRecord, HUB_DISTILL_EDGE_RELATIONSHIP,
-    STALE_REVISION_REJECTED, STALE_SOURCE_CHANGED, STALE_SOURCE_REMOVED, SourceUse, unit_withheld,
+    STALE_REVISION_REJECTED, STALE_SOURCE_CHANGED, STALE_SOURCE_REMOVED, SourceUse, Walks,
+    unit_withheld,
 };
 pub use distilled_unit_store::DistilledUnitStore;
 pub use durable_requests::{DurableRequestRow, DurableRequestStore};
@@ -426,10 +427,9 @@ mod pg_tls_warning;
 mod pg_url;
 #[cfg(any(test, feature = "test-support"))]
 pub mod shared_slot_test_support;
-mod tls_trust;
-
 #[cfg(test)]
 mod test_unique;
+mod tls_trust;
 #[cfg(test)]
 mod unclear_owner_fixtures;
 

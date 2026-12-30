@@ -28,7 +28,7 @@ use super::hub_distill_reconcile_tests::{
     BANK, HUB, REV2, UNIT, add_source, discard_item, first_wave, record_of, seeded, wave,
 };
 use super::hub_distill_tests::{engine as make_engine, seed_hub, semantic, store as fresh_store};
-use clio_store::{AssocKind, SqliteStore, Store};
+use clio_store::{AssocKind, SqliteStore, Store, unit_withheld};
 use std::sync::Arc;
 
 /// A wave over a unit whose every claimed source was discarded leaves it stale
@@ -157,6 +157,68 @@ fn a_colliding_revision_id_does_not_stop_the_wave() {
         "the healthy unit revises: {report:?}"
     );
     assert_eq!(record_of(&store, &healthy).revision, 2);
+}
+
+/// A rebuild that cannot be written after a source was discarded counts as
+/// refused: the summary that stays current quotes the discarded source, so
+/// reads withhold it.
+#[test]
+fn a_colliding_revision_id_after_a_removal_withholds_the_unit() {
+    let store = fresh_store();
+    // The squatter hub's unit takes the first unit's revision-2 id.
+    let squatter_hub = format!("{HUB}:v2");
+    seed_hub(&store, BANK, &squatter_hub, &["q1", "q2", "q3"], 0.15);
+    let mut squatter_engine = make_engine(&store, 0.0, 2);
+    squatter_engine.set_prune_after_distill(false);
+    wave(&squatter_engine);
+    seed_hub(&store, BANK, HUB, &["n1", "n2", "n3"], 0.15);
+    let mut engine = make_engine(&store, 0.0, 2);
+    engine.set_prune_after_distill(false);
+    first_wave(&mut engine);
+    let withheld = || {
+        let current = store.get_memory_item(BANK, UNIT).unwrap().unwrap();
+        unit_withheld(store.as_ref(), BANK, &current).unwrap()
+    };
+    discard_item(&store, "n1");
+    // Below the degree limit, so the reconcile pass reaches for the revision.
+    drop_below_limit(&store, HUB);
+    assert!(!withheld(), "a rebuild may still replace the summary");
+
+    let report = wave(&engine);
+    assert!(report.revised.is_empty(), "revised: {:?}", report.revised);
+    assert_eq!(record_of(&store, UNIT).revision, 1);
+    assert!(withheld(), "no rebuild can be written");
+    // A later wave meets the same row and changes nothing.
+    let marked = record_of(&store, UNIT);
+    wave(&engine);
+    assert_eq!(record_of(&store, UNIT), marked);
+}
+
+/// The same collision for a hub that is still eligible: the hub loop withholds
+/// that unit and goes on to the next hub.
+#[test]
+fn a_colliding_revision_id_of_an_eligible_hub_does_not_stop_the_wave() {
+    let store = fresh_store();
+    let squatter_hub = format!("{HUB}:v2");
+    seed_hub(&store, BANK, &squatter_hub, &["q1", "q2", "q3"], 0.15);
+    let mut squatter_engine = make_engine(&store, 0.0, 2);
+    squatter_engine.set_prune_after_distill(false);
+    wave(&squatter_engine);
+    seed_hub(&store, BANK, HUB, &["n1", "n2", "n3"], 0.15);
+    let mut engine = make_engine(&store, 0.0, 2);
+    engine.set_prune_after_distill(false);
+    first_wave(&mut engine);
+    // Still eligible: two of its three sources are left.
+    discard_item(&store, "n1");
+    // A hub the loop reaches after the colliding one.
+    seed_hub(&store, BANK, "zed", &["z1", "z2", "z3"], 0.15);
+
+    let report = wave(&engine);
+    assert_eq!(report.reconcile_stale_kept, vec![HUB.to_owned()]);
+    assert_eq!(report.distilled, vec!["hub-distill:bank:zed".to_owned()]);
+    let current = store.get_memory_item(BANK, UNIT).unwrap().unwrap();
+    assert!(unit_withheld(store.as_ref(), BANK, &current).unwrap());
+    assert_eq!(record_of(&store, UNIT).revision, 1);
 }
 
 /// A unit that keeps refusing admission is retried each wave — deliberately,

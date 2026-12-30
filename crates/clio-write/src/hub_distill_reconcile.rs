@@ -41,7 +41,7 @@ use clio_admission::decision::Candidate;
 use clio_admission::gated::{GateRequest, gated_create};
 use clio_admission::policy::AdmissionPolicy;
 use clio_config::retention::ResolvedRetention;
-use clio_store::{AssocPolicy, DistilledUnitRecord, SourceUse};
+use clio_store::{AssocPolicy, DistilledUnitRecord, STALE_SOURCE_REMOVED, SourceUse};
 use clio_types::{AmError, ErrorCode, MemoryItem, OpContext};
 use std::str::FromStr;
 
@@ -91,33 +91,39 @@ impl HubDistillEngine {
                 // The eligible loop reconciled this unit already.
                 continue;
             }
-            let outcome = match self.reconcile_unit(bank, &record, ctx, retention.clone(), policy) {
-                Ok(outcome) => {
-                    // The unit is here and this pass just reconciled it, so
-                    // an earlier wave's work for its hub landed. Finish
-                    // that wave's claim with the stored record's revision:
-                    // the completion write only lands while the claim is
-                    // still incomplete, so a complete claim's no-write
-                    // no-op here is untouched, and a bank holding no claim
-                    // for the hub is one too. It runs after the reconcile,
-                    // so a failed reconcile still leaves the claim
-                    // incomplete for the next wave.
-                    complete_claim_with_revision(
-                        self.store.as_ref(),
-                        bank,
-                        &record.hub_id,
-                        &record.current_revision_item_id(),
-                    )?;
-                    outcome
-                }
-                Err(err) if self.revision_id_conflict(bank, &record, &err) => {
-                    failed_outcome(&record, &err.message)
-                }
-                Err(err) => return Err(err),
-            };
+            let outcome = self.reconcile_reported(bank, &record, ctx, retention.clone(), policy)?;
             report.push_outcome(outcome);
         }
         Ok(())
+    }
+
+    /// [`Self::reconcile_unit`], then finish the claim of the unit's hub. A
+    /// revision id held by another row is reported for that unit alone, so it
+    /// never stops the wave.
+    pub(super) fn reconcile_reported(
+        &self,
+        bank: &str,
+        record: &DistilledUnitRecord,
+        ctx: &OpContext,
+        retention: ResolvedRetention,
+        policy: &AssocPolicy,
+    ) -> Result<DistillOutcome, AmError> {
+        match self.reconcile_unit(bank, record, ctx, retention, policy) {
+            Ok(outcome) => {
+                // An earlier wave's work for this hub landed. Finish its
+                // claim with the stored record's revision: the write lands
+                // only on an incomplete claim, so a complete claim, or none,
+                // is untouched. It runs after the reconcile, so a failed one
+                // leaves the claim incomplete for the next wave.
+                let revision = record.current_revision_item_id();
+                complete_claim_with_revision(self.store.as_ref(), bank, &record.hub_id, &revision)?;
+                Ok(outcome)
+            }
+            Err(err) if self.revision_id_conflict(bank, record, &err) => {
+                Ok(failed_outcome(record, &err.message))
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// Whether a failed reconcile write was this unit's next revision id landing
@@ -191,7 +197,8 @@ impl HubDistillEngine {
         };
         // A hub that may not be copied leaves the unit as it is. One that is
         // lost was marked above, and reads withhold the unit.
-        if SourceUse::of(self.store.as_ref(), bank, &hub)? != SourceUse::Usable {
+        self.walks.refresh(self.store.as_ref(), bank)?;
+        if self.walks.use_of(self.store.as_ref(), bank, &hub)? != SourceUse::Usable {
             return Ok(stale_hub_outcome(&record));
         }
         let (claim, claim_sources) = self.claim_source_items(bank, &record, policy)?;
@@ -277,9 +284,10 @@ impl HubDistillEngine {
         let mut write = |admitted: &MemoryItem| {
             self.store
                 .revise_distilled_unit(updated, admitted, ctx.actor.as_str())?;
+            self.walks.clear();
             self.audit_cross_reference(updated, ctx)
         };
-        let decision = gated_create(
+        let written = gated_create(
             &GateRequest {
                 item: candidate,
                 ctx,
@@ -290,7 +298,23 @@ impl HubDistillEngine {
             Candidate::Semantic(category),
             &source,
             &mut write,
-        )?;
+        );
+        let decision = match written {
+            Ok(decision) => decision,
+            Err(err) => {
+                // After a removal the current text quotes what was withdrawn.
+                // A rebuild that cannot be written counts as refused, so reads
+                // withhold it.
+                if record.stale_reason.as_deref() == Some(STALE_SOURCE_REMOVED)
+                    && !record.rebuild_refused()
+                    && self.revision_id_conflict(bank, &record, &err)
+                {
+                    let reason = Some(err.message.clone());
+                    self.refuse_rebuild(bank, &record, candidate, &claim_counts, reason, ts, ctx)?;
+                }
+                return Err(err);
+            }
+        };
         // A unit that is already stale for this refusal, with an unchanged
         // claim set and unchanged text, is a wave that found nothing: it must
         // write no audit row and re-seal no content. A first refusal is not
@@ -319,25 +343,8 @@ impl HubDistillEngine {
             if already_refused || waiting {
                 return Ok(outcome);
             }
-            // A refusal is a determination like any other and carries its own
-            // per-item derived audit, so a permanently refused unit leaves a
-            // durable trace of why it was refused. Without it the engine's
-            // default sink, which drops the gate's own telemetry, would make
-            // the refusal invisible after the fact.
-            self.audit_reconcile(bank, &record, candidate, false, &claim_counts, ctx)?;
-            // A refused revision replaces nothing: the prior stays current in
-            // the store and the unit is marked stale. Reads withhold it when a
-            // discard removed one of its sources. The marking is a compare-and-set against the record this unit was
-            // read as, so a discard cascade landing mid-wave keeps its own
-            // determination: a refusal computed from a claim set that no longer
-            // exists must not put the withdrawn source back.
-            let mut rejected = record.clone();
-            rejected.mark_rebuild_refused(outcome.reason.clone(), ts);
-            self.store.update_distilled_unit_if_unchanged(
-                &record,
-                &rejected,
-                ctx.actor.as_str(),
-            )?;
+            let reason = outcome.reason.clone();
+            self.refuse_rebuild(bank, &record, candidate, &claim_counts, reason, ts, ctx)?;
             return Ok(outcome);
         }
         self.audit_reconcile(bank, &record, candidate, true, &claim_counts, ctx)?;
@@ -348,6 +355,38 @@ impl HubDistillEngine {
             admission_score: Some(decision.admission_score),
             reason: None,
         })
+    }
+
+    /// Mark the unit as one whose rebuild was refused.
+    #[allow(clippy::too_many_arguments)]
+    fn refuse_rebuild(
+        &self,
+        bank: &str,
+        record: &DistilledUnitRecord,
+        candidate: &MemoryItem,
+        claim_counts: &(usize, usize),
+        reason: Option<String>,
+        ts: &str,
+        ctx: &OpContext,
+    ) -> Result<(), AmError> {
+        // A refusal is a determination like any other and carries its own
+        // per-item derived audit, so a permanently refused unit leaves a
+        // durable trace of why it was refused. Without it the engine's default
+        // sink, which drops the gate's own telemetry, would make the refusal
+        // invisible after the fact.
+        self.audit_reconcile(bank, record, candidate, false, claim_counts, ctx)?;
+        // A refused revision replaces nothing: the prior stays current in the
+        // store and the unit is marked stale. Reads withhold it when a discard
+        // removed one of its sources. The marking is a compare-and-set against
+        // the record this unit was read as, so a discard cascade landing
+        // mid-wave keeps its own determination: a refusal computed from a claim
+        // set that no longer exists must not put the withdrawn source back.
+        let mut rejected = record.clone();
+        rejected.mark_rebuild_refused(reason, ts);
+        self.store
+            .update_distilled_unit_if_unchanged(record, &rejected, ctx.actor.as_str())?;
+        self.walks.clear();
+        Ok(())
     }
 
     /// The reconciliation audit row: the per-item anonymized-derivative

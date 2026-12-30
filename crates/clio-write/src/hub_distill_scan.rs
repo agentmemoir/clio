@@ -115,6 +115,7 @@ impl HubDistillEngine {
                 .then_with(|| a.1.cmp(&b.1))
         });
         let mut out = Vec::new();
+        self.walks.refresh(self.store.as_ref(), bank)?;
         for (_, id) in ranked {
             if out.len() == self.neighbor_limit {
                 break;
@@ -128,7 +129,7 @@ impl HubDistillEngine {
             // would resurrect the removed text the cascade just withdrew. A
             // unit revision that quotes such text would do the same. The limit
             // counts claimable sources only.
-            if SourceUse::of(self.store.as_ref(), bank, &item)? != SourceUse::Usable {
+            if self.walks.use_of(self.store.as_ref(), bank, &item)? != SourceUse::Usable {
                 continue;
             }
             out.push(item);

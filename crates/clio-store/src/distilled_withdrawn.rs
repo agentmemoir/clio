@@ -37,7 +37,8 @@ use crate::distilled_unit::{STALE_REVISION_REJECTED, STALE_SOURCE_REMOVED};
 use crate::store::Store;
 use clio_types::{AmError, MemoryItem};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Mutex, PoisonError};
 
 /// The `source_ref` the hub-distillation job stamps on a unit's items.
 pub(crate) const HUB_DISTILLED: &str = "hub_distilled";
@@ -73,26 +74,84 @@ pub enum SourceUse {
 }
 
 impl SourceUse {
-    /// What a wave may do with `item`, named by a unit as its hub or a source.
+    /// [`Walks::use_of`] for a single question.
     ///
     /// # Errors
     /// Storage failures.
     pub fn of(store: &dyn Store, bank: &str, item: &MemoryItem) -> Result<Self, AmError> {
-        let discarded = store.get_item_identity(bank, &item.id)?.is_none();
-        let nodes = walk(store, bank, item, discarded)?;
-        let quoting = quoting_withdrawn(&nodes);
+        Walks::default().use_of(store, bank, item)
+    }
+}
+
+/// What the walks of a wave have read, so the wave reads each item once. The
+/// wave clears it when it starts and after each of its writes, and calls
+/// [`Walks::refresh`] before each run of questions, so a discard or an erasure by
+/// another writer is read by the next run.
+#[derive(Default)]
+pub struct Walks(Mutex<HashMap<String, (i64, Read)>>);
+
+/// The nodes read so far, none for an item that could not be read.
+type Read = HashMap<String, Option<Node>>;
+
+impl Walks {
+    /// Forget everything read.
+    pub fn clear(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// Drop what was read of `bank` if it records a discard or an erasure since.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub fn refresh(&self, store: &dyn Store, bank: &str) -> Result<(), AmError> {
+        let count = store.memtree_erasures(bank, &[])?.count;
+        let mut banks = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (seen, read) = banks.entry(bank.to_owned()).or_default();
+        if *seen != count {
+            read.clear();
+            *seen = count;
+        }
+        Ok(())
+    }
+
+    /// What a wave may do with `item`, named by a unit as its hub or a source.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub fn use_of(
+        &self,
+        store: &dyn Store,
+        bank: &str,
+        item: &MemoryItem,
+    ) -> Result<SourceUse, AmError> {
+        let mut banks = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (_, read) = banks.entry(bank.to_owned()).or_default();
         let id = item.id.as_str();
-        Ok(if !quoting.contains(id) {
-            Self::Usable
-        } else if rebuildable(&nodes, &quoting).contains(id) {
-            Self::Waiting
+        let first = if let Some(Some(held)) = read.get(id) {
+            held.clone()
         } else {
-            Self::Lost
+            let discarded = store.get_item_identity(bank, id)?.is_none();
+            let first = node(store, bank, item, discarded)?;
+            read.insert(id.to_owned(), Some(first.clone()));
+            first
+        };
+        let nodes = walk(store, bank, id, first, read)?;
+        let quoting = quoting_withdrawn(&nodes);
+        Ok(if !quoting.contains(id) {
+            SourceUse::Usable
+        } else if rebuildable(&nodes, &quoting).contains(id) {
+            SourceUse::Waiting
+        } else {
+            SourceUse::Lost
         })
     }
 }
 
 /// One stored revision, as far as the rule reads it.
+#[derive(Clone)]
 struct Node {
     discarded: bool,
     replaced: bool,
@@ -117,12 +176,19 @@ pub fn unit_withheld(store: &dyn Store, bank: &str, item: &MemoryItem) -> Result
     if item.source_ref.as_deref() != Some(HUB_DISTILLED) {
         return Ok(false);
     }
-    // The common case, decided without walking further.
-    if item.tx_until.is_none() && plainly_rebuildable(store, bank, item)? {
+    // The item's own discard is the discard's to answer: it still reads by id.
+    let first = node(store, bank, item, false)?;
+    // The common case, decided without opening what it quotes: no removal is
+    // recorded, and it quotes no unit and no discarded item.
+    let quoted: Vec<String> = first.hub.iter().chain(&first.sources).cloned().collect();
+    if first.removal.is_none() && store.quotes_no_unit_or_discarded(bank, &quoted)? {
         return Ok(false);
     }
-    // The item's own discard is the discard's to answer: it still reads by id.
-    let nodes = walk(store, bank, item, false)?;
+    // The next most common, decided without walking further.
+    if item.tx_until.is_none() && plainly_rebuildable(store, bank, &first)? {
+        return Ok(false);
+    }
+    let nodes = walk(store, bank, &item.id, first, &mut Read::new())?;
     let quoting = quoting_withdrawn(&nodes);
     let id = item.id.as_str();
     Ok(quoting.contains(id)
@@ -131,8 +197,7 @@ pub fn unit_withheld(store: &dyn Store, bank: &str, item: &MemoryItem) -> Result
 
 /// A current revision that was not refused, over a hub and at least one source
 /// that are not units and are in use: a wave can rebuild it.
-fn plainly_rebuildable(store: &dyn Store, bank: &str, item: &MemoryItem) -> Result<bool, AmError> {
-    let node = node(store, bank, item, false)?;
+fn plainly_rebuildable(store: &dyn Store, bank: &str, node: &Node) -> Result<bool, AmError> {
     let plain = |id: &String| -> Result<bool, AmError> {
         Ok(load(store, bank, id)?
             .is_some_and(|found| found.source_ref.as_deref() != Some(HUB_DISTILLED))
@@ -193,23 +258,31 @@ fn load(store: &dyn Store, bank: &str, id: &str) -> Result<Option<MemoryItem>, A
 fn walk(
     store: &dyn Store,
     bank: &str,
-    root: &MemoryItem,
-    discarded: bool,
+    root: &str,
+    first: Node,
+    read: &mut Read,
 ) -> Result<Nodes, AmError> {
-    let first = node(store, bank, root, discarded)?;
     let mut queue: Vec<String> = first.hub.iter().chain(&first.sources).cloned().collect();
-    // Each id is read once, so items naming each other end the walk.
-    let mut seen = BTreeSet::from([root.id.clone()]);
-    let mut nodes = BTreeMap::from([(root.id.clone(), first)]);
+    // Each id is visited once, so items naming each other end the walk.
+    let mut seen = BTreeSet::from([root.to_owned()]);
+    let mut nodes = BTreeMap::from([(root.to_owned(), first)]);
     while let Some(id) = queue.pop() {
         if !seen.insert(id.clone()) {
             continue;
         }
-        let Some(item) = load(store, bank, &id)? else {
+        if !read.contains_key(&id) {
+            let next = match load(store, bank, &id)? {
+                Some(item) => {
+                    let discarded = store.get_item_identity(bank, &id)?.is_none();
+                    Some(node(store, bank, &item, discarded)?)
+                }
+                None => None,
+            };
+            read.insert(id.clone(), next);
+        }
+        let Some(next) = read.get(&id).cloned().flatten() else {
             continue;
         };
-        let discarded = store.get_item_identity(bank, &id)?.is_none();
-        let next = node(store, bank, &item, discarded)?;
         queue.extend(next.hub.iter().chain(&next.sources).cloned());
         nodes.insert(id, next);
     }

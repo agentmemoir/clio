@@ -217,6 +217,7 @@ impl clio_store::DistilledUnitStore for CountingStore {
     }
 
     forward_store! {
+        quotes_no_unit_or_discarded(bank_id: &str, ids: &[String]) -> Result<bool, AmError>;
         distilled_unit_claim_state(bank_id: &str, claim_ids: &[String]) -> Result<Vec<ClaimedSourceState>, AmError>;
         get_distill_intent(bank_id: &str, hub_id: &str) -> Result<Option<DistillIntent>, AmError>;
     }

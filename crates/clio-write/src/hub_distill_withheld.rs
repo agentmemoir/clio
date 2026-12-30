@@ -69,8 +69,10 @@ impl HubDistillEngine {
             if !store.update_distilled_unit_if_unchanged(&record, &marked, actor)? {
                 return Ok(None);
             }
+            self.walks.clear();
             record = marked;
         }
+        self.walks.refresh(store, bank)?;
         for claim in record.claim_ids() {
             // The hub stays a claim, so it is settled once.
             if claim == record.hub_id
@@ -79,7 +81,7 @@ impl HubDistillEngine {
                 continue;
             }
             let lost = match store.get_memory_item(bank, &claim) {
-                Ok(Some(item)) => SourceUse::of(store, bank, &item)? == SourceUse::Lost,
+                Ok(Some(item)) => self.walks.use_of(store, bank, &item)? == SourceUse::Lost,
                 Ok(None) => false,
                 Err(err) if erasure_dead(&err) => false,
                 Err(err) => return Err(err),
@@ -91,6 +93,7 @@ impl HubDistillEngine {
                 return Ok(None);
             };
             record = next;
+            self.walks.clear();
         }
         Ok(Some(record))
     }
@@ -126,9 +129,10 @@ impl HubDistillEngine {
             }
         }
         let (mut ids, mut copied) = (Vec::new(), Vec::new());
+        self.walks.refresh(self.store.as_ref(), bank)?;
         for id in claim {
             match self.store.get_memory_item(bank, &id) {
-                Ok(Some(item)) => match SourceUse::of(self.store.as_ref(), bank, &item)? {
+                Ok(Some(item)) => match self.walks.use_of(self.store.as_ref(), bank, &item)? {
                     SourceUse::Usable => {
                         ids.push(id);
                         copied.push(item);
