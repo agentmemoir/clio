@@ -9,7 +9,8 @@
 //!
 //! ## Owns
 //! - `canonical_subject` single-slot key naming (`canonical:{key}`)
-//! - `canonical_get` active / point-in-time (`as_of`) read
+//! - `canonical_get` active / point-in-time (`as_of`) read, empty while a
+//!   withheld distilled unit holds the slot
 //!
 //! ## Does not own
 //! - `canonical_put` commit sequencing: the atomic executor resolves the prior
@@ -26,7 +27,7 @@
 //!
 //! Keep this module focused on the canonical slot read adapter.
 
-use clio_store::Store;
+use clio_store::{Store, unit_withheld};
 use clio_types::{AmError, ErrorCode};
 use serde::Serialize;
 
@@ -70,8 +71,14 @@ pub fn canonical_get(
     if key.trim().is_empty() {
         return Err(AmError::new(ErrorCode::InvalidArgument, "key is required"));
     }
-    let item = store.get_item_by_subject(bank_id, &canonical_subject(key), as_of)?;
-    Ok(item.map(|item| CanonicalValue {
+    let Some(item) = store.get_item_by_subject(bank_id, &canonical_subject(key), as_of)? else {
+        return Ok(None);
+    };
+    // A distilled unit shares its hub's subject, so it can answer for a slot.
+    if unit_withheld(store, bank_id, &item)? {
+        return Ok(None);
+    }
+    Ok(Some(CanonicalValue {
         key: key.to_owned(),
         item_id: item.id,
         value: item.gist.clone().unwrap_or_default(),

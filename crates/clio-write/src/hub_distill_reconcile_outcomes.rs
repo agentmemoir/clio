@@ -27,8 +27,8 @@
 use super::DistillOutcome;
 use clio_store::DistilledUnitRecord;
 
-/// A unit whose hub left active use: the cascade already marked it, so it stays
-/// stale and readable and is never rebuilt here.
+/// A unit whose hub left active use: the cascade already marked it, it is never
+/// rebuilt here, and reads withhold it.
 pub(super) fn stale_hub_outcome(record: &DistilledUnitRecord) -> DistillOutcome {
     DistillOutcome {
         hub_id: record.hub_id.clone(),
@@ -65,7 +65,8 @@ pub(super) fn purged_outcome(record: &DistilledUnitRecord) -> DistillOutcome {
 }
 
 /// A unit whose entire claim set left active use. There is no cluster left to
-/// summarize, so nothing is re-derived and the unit keeps its stale reason.
+/// summarize, so nothing is re-derived, the unit keeps its stale reason, and
+/// reads withhold it.
 pub(super) fn no_neighbors_outcome(record: &DistilledUnitRecord) -> DistillOutcome {
     DistillOutcome {
         hub_id: record.hub_id.clone(),
@@ -99,3 +100,7 @@ pub(super) fn unchanged_outcome(record: &DistilledUnitRecord) -> DistillOutcome 
         reason: None,
     }
 }
+
+#[cfg(test)]
+#[path = "hub_distill_reconcile_outcomes_tests.rs"]
+mod hub_distill_reconcile_outcomes_tests;

@@ -28,7 +28,7 @@
 //!
 //! Keep this module focused on revision identity and the snapshot projection.
 
-use crate::distilled_unit::DistilledUnitRecord;
+use crate::distilled_unit::{DistilledUnitRecord, STALE_SOURCE_REMOVED};
 use clio_types::{AmError, ErrorCode, MemoryItem};
 
 /// Item id of one revision of the unit: the unit id itself at revision 1, then
@@ -120,6 +120,10 @@ pub fn snapshot_projection(record: &DistilledUnitRecord) -> serde_json::Value {
     });
     if let Some(reason) = &record.stale_reason {
         projection["stale_reason"] = serde_json::Value::String(reason.clone());
+        // A peer holds no record, so the refusal has to travel in the snapshot.
+        if reason == STALE_SOURCE_REMOVED && record.rebuild_refused() {
+            projection["rebuild_refused"] = serde_json::Value::Bool(true);
+        }
     }
     projection
 }

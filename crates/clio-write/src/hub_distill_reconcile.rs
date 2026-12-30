@@ -41,7 +41,7 @@ use clio_admission::decision::Candidate;
 use clio_admission::gated::{GateRequest, gated_create};
 use clio_admission::policy::AdmissionPolicy;
 use clio_config::retention::ResolvedRetention;
-use clio_store::{AssocPolicy, DistilledUnitRecord, STALE_REVISION_REJECTED};
+use clio_store::{AssocPolicy, DistilledUnitRecord};
 use clio_types::{AmError, ErrorCode, MemoryItem, OpContext};
 use std::str::FromStr;
 
@@ -188,7 +188,7 @@ impl HubDistillEngine {
             Err(err) => return Err(err),
         };
         // A hub that left active use is a removal the cascade already marked:
-        // the unit stays stale and readable, and is never rebuilt here.
+        // the unit is never rebuilt here, and reads withhold it.
         if self
             .store
             .get_item_identity(bank, &record.hub_id)?
@@ -202,8 +202,7 @@ impl HubDistillEngine {
             // no cluster to summarize, so there is nothing to re-derive: an
             // empty rebuild would read "hub_distill: <hub> related to " and
             // re-admit a summary with no evidence behind it. The unit keeps its
-            // stale reason and stays readable, exactly as the report model
-            // documents for this outcome.
+            // stale reason, and reads withhold it.
             return Ok(no_neighbors_outcome(&record));
         }
         let ts = jiff::Timestamp::from_str(&record.distilled_at).map_or_else(
@@ -304,8 +303,8 @@ impl HubDistillEngine {
         // unit is already marked stale for this same reason and nothing it
         // summarizes moved. A policy change that now admits the candidate
         // still revises it, because it no longer reaches this branch.
-        let already_refused = record.stale_reason.as_deref() == Some(STALE_REVISION_REJECTED)
-            && !reconcile_changed(&record, updated, current, candidate);
+        let already_refused =
+            record.rebuild_refused() && !reconcile_changed(&record, updated, current, candidate);
         if !decision.pass {
             let outcome = DistillOutcome {
                 hub_id: record.hub_id.clone(),
@@ -324,15 +323,13 @@ impl HubDistillEngine {
             // the refusal invisible after the fact.
             self.audit_reconcile(bank, &record, candidate, false, &claim_counts, ctx)?;
             // A refused revision replaces nothing: the prior stays current in
-            // the store, and the unit is marked stale (returned, not withheld).
-            // The marking is a compare-and-set against the record this unit was
+            // the store and the unit is marked stale. Reads withhold it when a
+            // discard removed one of its sources. The marking is a compare-and-set against the record this unit was
             // read as, so a discard cascade landing mid-wave keeps its own
             // determination: a refusal computed from a claim set that no longer
             // exists must not put the withdrawn source back.
             let mut rejected = record.clone();
-            rejected.stale_reason = Some(STALE_REVISION_REJECTED.to_owned());
-            rejected.stale_at = Some(ts.to_owned());
-            rejected.stale_detail.clone_from(&outcome.reason);
+            rejected.mark_rebuild_refused(outcome.reason.clone(), ts);
             self.store.update_distilled_unit_if_unchanged(
                 &record,
                 &rejected,

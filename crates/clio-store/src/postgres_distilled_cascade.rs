@@ -109,9 +109,7 @@ pub(crate) fn cascade_source_removed_tx(
         if removed_id != record.hub_id {
             record.drop_source_from_current_evidence(removed_id);
         }
-        record.stale_reason = Some(crate::distilled_unit::STALE_SOURCE_REMOVED.to_owned());
-        record.stale_at = Some(discarded_at.to_owned());
-        record.stale_detail = None;
+        record.mark_source_removed(discarded_at);
         if !reproject_snapshot_tx(tx, kms, &record)? {
             continue;
         }

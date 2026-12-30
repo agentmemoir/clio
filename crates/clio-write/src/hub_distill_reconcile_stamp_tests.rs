@@ -118,7 +118,8 @@ fn a_refusal_stamps_staleness_without_advancing_reconciliation_time() {
     );
     let refused = record_of(&store, UNIT);
     assert_eq!(refused.stale_at.as_deref(), Some("1970-01-01T00:00:01Z"));
-    assert_eq!(refused.stale_reason.as_deref(), Some("revision_rejected"));
+    assert_eq!(refused.stale_reason.as_deref(), Some("source_removed"));
+    assert!(refused.rebuild_refused(), "{refused:?}");
     assert_eq!(refused.distilled_at, before.distilled_at);
     assert_eq!(refused.evidence_history(), before.evidence_history());
     assert_eq!(refused.revision, before.revision);

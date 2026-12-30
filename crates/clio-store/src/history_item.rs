@@ -58,7 +58,8 @@ pub enum ItemEnd {
 pub struct ItemVersion {
     /// Item id of this version.
     pub item_id: String,
-    /// The gist, else the snapshot as JSON; `None` once erased.
+    /// The gist, else the snapshot as JSON; `None` once erased, and for a
+    /// withheld distilled unit.
     pub text: Option<String>,
     /// Valid-time start.
     pub valid_from: String,

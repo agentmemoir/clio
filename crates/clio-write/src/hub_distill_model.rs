@@ -87,7 +87,7 @@ pub struct HubDistillReport {
     pub reconcile_unchanged: Vec<String>,
     /// Hub ids reconciliation could not make current (stale hub, purged
     /// content, no remaining sources, or a revision write that could not
-    /// land); they stay stale and readable.
+    /// land); they stay stale, and reads withhold one no wave can rebuild.
     pub reconcile_stale_kept: Vec<String>,
     /// How many units in the bank are not current once this wave's writes have
     /// landed, by reason.

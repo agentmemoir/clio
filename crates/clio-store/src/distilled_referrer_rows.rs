@@ -39,7 +39,7 @@ const REMOVED: &str = "SELECT item_id, detail_json FROM audit_events
       AND item_id IN (SELECT item_id FROM distilled_units WHERE bank_id = $1)";
 
 /// The audit operation of a source a discard removed from a unit.
-const SOURCE_REMOVED: &str = "hub_distill_source_removed";
+pub(crate) const SOURCE_REMOVED_OPERATION: &str = "hub_distill_source_removed";
 
 /// The corrected copies of the bank `$1`: the copy, the item it replaces.
 const CORRECTED: &str = "SELECT id, corrects_item_id FROM items
@@ -77,7 +77,7 @@ pub(crate) fn unit_links_sqlite(
     };
     let mut links = UnitLinks {
         edges: pairs(EDGES, &[bank_id, HUB_DISTILL_EDGE_RELATIONSHIP])?,
-        removed: pairs(REMOVED, &[bank_id, SOURCE_REMOVED])?,
+        removed: pairs(REMOVED, &[bank_id, SOURCE_REMOVED_OPERATION])?,
         corrected: pairs(CORRECTED, &[bank_id])?,
         ..UnitLinks::default()
     };
@@ -158,7 +158,7 @@ pub(crate) fn unit_links_postgres(
     };
     let mut links = UnitLinks {
         edges: pairs(EDGES, &[&bank_id, &HUB_DISTILL_EDGE_RELATIONSHIP])?,
-        removed: pairs(REMOVED, &[&bank_id, &SOURCE_REMOVED])?,
+        removed: pairs(REMOVED, &[&bank_id, &SOURCE_REMOVED_OPERATION])?,
         corrected: pairs(CORRECTED, &[&bank_id])?,
         ..UnitLinks::default()
     };

@@ -37,6 +37,7 @@ pub(crate) use crate::distilled_unit_codec::{
     decode_source_ids, encode_source_ids, record_version_from_i64, revision_from_i64,
 };
 use clio_types::{AmError, ErrorCode, MemoryItem};
+pub use removal::unit_withheld;
 use std::collections::BTreeSet;
 
 /// Version of the derivation record shape (the extension point for later
@@ -406,6 +407,9 @@ impl DistilledUnitRecord {
         Ok(())
     }
 }
+
+#[path = "distilled_unit_removal.rs"]
+mod removal;
 
 #[cfg(test)]
 #[path = "distilled_unit_cas_tests.rs"]

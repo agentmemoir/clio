@@ -281,3 +281,16 @@ fn canonical_targets_still_route_through_correct() {
     );
     assert!(trail_has_operation(&store, &bank, "itm-2", "correct"));
 }
+
+/// A distilled unit shares its hub's subject, so it can answer for a slot. One
+/// that no wave can rebuild after a discard does not.
+#[test]
+fn a_withheld_unit_does_not_answer_for_its_slot() {
+    let store = store();
+    let mut unit = slot_item("unit", "bank", "slot", "withdrawn", "2026-01-01T00:00:00Z");
+    unit.source_ref = Some("hub_distilled".into());
+    unit.snapshot = Some(serde_json::json!({"stale_reason": "source_removed", "neighbor_ids": []}));
+    store.create_memory_item(&unit, "agent").unwrap();
+
+    assert_eq!(canonical_get(&store, "bank", "slot", None).unwrap(), None);
+}

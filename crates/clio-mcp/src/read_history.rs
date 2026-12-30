@@ -237,7 +237,7 @@ fn memtree_get(state: &McpState, args: &Value) -> Result<Value, AmError> {
 fn temporal_history(state: &McpState, args: &Value) -> Result<Value, AmError> {
     let ctx = state.resolve_ctx(args)?;
     let as_of = opt_str(args, "as_of");
-    let outcome = clio_history::temporal_history(&clio_history::TemporalHistoryArgs {
+    let mut outcome = clio_history::temporal_history(&clio_history::TemporalHistoryArgs {
         history: &*state.history,
         continuous: &*state.continuous,
         beliefs: &*state.belief,
@@ -249,6 +249,9 @@ fn temporal_history(state: &McpState, args: &Value) -> Result<Value, AmError> {
         policy: &state.history_policy,
         sink: &StderrSinks,
     })?;
+    if let clio_history::TemporalHistoryOutcome::Item { versions, .. } = &mut outcome {
+        withhold_versions(state, ctx.bank.as_str(), versions)?;
+    }
     // A triple target answers `entries`, an item target `versions`.
     let payload = marked(
         state,
@@ -257,6 +260,23 @@ fn temporal_history(state: &McpState, args: &Value) -> Result<Value, AmError> {
         "entries",
     )?;
     marked(state, ctx.bank.as_str(), payload, "versions")
+}
+
+/// The versions of a withheld distilled unit keep their ids and times, not
+/// their text.
+fn withhold_versions(
+    state: &McpState,
+    bank: &str,
+    versions: &mut [clio_store::ItemVersion],
+) -> Result<(), AmError> {
+    for version in versions.iter_mut().filter(|version| version.text.is_some()) {
+        if let Some(item) = state.store.get_memory_item(bank, &version.item_id)?
+            && clio_store::unit_withheld(&*state.store, bank, &item)?
+        {
+            version.text = None;
+        }
+    }
+    Ok(())
 }
 
 /// Serialize the non-`Serialize` temporal outcome into a tagged JSON payload.
