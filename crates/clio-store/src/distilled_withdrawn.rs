@@ -253,9 +253,9 @@ fn rebuildable<'a>(nodes: &'a Nodes, quoting: &BTreeSet<&str>) -> BTreeSet<&'a s
 }
 
 /// Releases before this rule wrote `revision_rejected` over `source_removed`.
-/// The audit trail still names the revision each removal hit; a row without
-/// that number is read as hitting the current one. The record only numbers the
-/// revision asked about.
+/// The audit trail still names what each removal hit. A row without a revision
+/// number counts for every revision that existed when it was written. The
+/// record only numbers the revision asked about.
 fn removal_on_trail(store: &dyn Store, bank: &str, item: &MemoryItem) -> Result<bool, AmError> {
     let unit = projected_unit_id(item.snapshot.as_ref()).unwrap_or(&item.id);
     let Some(record) = store.get_distilled_unit(bank, unit)? else {
@@ -264,12 +264,35 @@ fn removal_on_trail(store: &dyn Store, bank: &str, item: &MemoryItem) -> Result<
     let revision = (1..=record.revision)
         .find(|n| revision_item_id(unit, *n) == item.id)
         .unwrap_or(record.revision);
-    let trail = store.audit_trail(bank, unit)?;
-    Ok(trail.events.iter().any(|event| {
-        let hit = event.detail.get("revision").and_then(Value::as_u64);
-        event.operation == SOURCE_REMOVED_OPERATION
-            && hit.unwrap_or_else(|| u64::from(record.revision)) == u64::from(revision)
-    }))
+    for event in store.audit_trail(bank, unit)?.events {
+        if event.operation != SOURCE_REMOVED_OPERATION {
+            continue;
+        }
+        let hit = match event.detail.get("revision").and_then(Value::as_u64) {
+            Some(hit) => hit == u64::from(revision),
+            None => removal_written(store, bank, &event.detail)?
+                .is_none_or(|written| item.tx_from <= written),
+        };
+        if hit {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// When a removal row was written, by the store's clock. The row's own time is
+/// the stamp the caller gave the discard, so it is read from the `discard` row
+/// of the removed item, which the same transaction wrote. A row that names no
+/// such item has none.
+fn removal_written(store: &dyn Store, bank: &str, row: &Value) -> Result<Option<String>, AmError> {
+    let Some(removed) = row.get("removed_id").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let events = store.audit_trail(bank, removed)?.events;
+    Ok(events
+        .into_iter()
+        .find(|event| event.operation == "discard" && event.item_id == removed)
+        .map(|event| event.timestamp))
 }
 
 #[cfg(test)]

@@ -39,6 +39,8 @@ const UNIT_OF_UNIT: &str = "hub-distill:bank:hub-distill:bank:hub";
 const ADMIT: f64 = 0.0;
 /// Refuses every candidate.
 const REFUSE: f64 = 1.0;
+/// A wave clock later than any removal row: the year 2100.
+const AFTER_THE_ROW: i64 = 4_102_444_800_000;
 
 /// One cluster around `HUB` and the unit a first wave distils from it.
 struct Waves(Arc<dyn Store>);
@@ -75,9 +77,13 @@ impl Waves {
     }
 
     fn engine(&self, theta: f64) -> HubDistillEngine {
+        self.engine_at(theta, 0)
+    }
+
+    fn engine_at(&self, theta: f64, now: i64) -> HubDistillEngine {
         let mut env = RankingEnv::system_defaults();
         env.theta_admit = theta;
-        let mut engine = HubDistillEngine::with_clock(Arc::clone(&self.0), env, policy(2), 0);
+        let mut engine = HubDistillEngine::with_clock(Arc::clone(&self.0), env, policy(2), now);
         engine.set_prune_after_distill(false);
         engine
     }
@@ -92,6 +98,33 @@ impl Waves {
     fn rebuild(&self, hub: &str, theta: f64) {
         self.engine(theta)
             .distill_hub(BANK, hub, &ctx(BANK), ResolvedRetention::default())
+            .unwrap();
+    }
+
+    /// What Clio 0.3.2 leaves after a discard, a refused rebuild and then an
+    /// admitted one: a removal row with no revision number, the first revision
+    /// closed as `revision_rejected`, and a second one written after the row.
+    fn rebuilt_by_an_earlier_release(&self) {
+        let mut record = self.record(UNIT);
+        record.source_ids.retain(|id| id != "n1");
+        self.0.update_distilled_unit(&record, "agent").unwrap();
+        self.discard("n1");
+        record.stale_reason = Some(STALE_REVISION_REJECTED.into());
+        record.stale_at = Some("2026-06-02T00:00:00Z".into());
+        self.0.update_distilled_unit(&record, "agent").unwrap();
+        self.engine_at(ADMIT, AFTER_THE_ROW)
+            .distill_hub(BANK, HUB, &ctx(BANK), ResolvedRetention::default())
+            .unwrap();
+        assert_eq!(self.record(UNIT).revision, 2);
+        let row = serde_json::json!({"removed_id": "n1", "claim_before": 4, "claim_after": 3});
+        self.0
+            .record_assoc_audit(
+                BANK,
+                "hub_distill_source_removed",
+                Some(UNIT),
+                "agent",
+                &row,
+            )
             .unwrap();
     }
 
@@ -308,6 +341,45 @@ fn a_waiting_source_is_left_out_and_kept(waves: &Waves) {
     assert!(!waves.text(&current).contains("neighbor n1"), "{record:?}");
 }
 
+fn a_revision_an_earlier_release_replaced_is_not_copied(waves: &Waves) {
+    waves.quote_unit();
+    for source in ["k1", "k2", "k3"] {
+        waves.add(UNIT, source);
+    }
+    waves.wave(ADMIT);
+    let quoting = waves.record(UNIT_OF_UNIT).current_revision_item_id();
+
+    waves.rebuilt_by_an_earlier_release();
+
+    assert!(waves.withheld(UNIT), "the first revision quotes n1");
+    assert!(waves.withheld(&quoting), "its hub is that revision");
+
+    waves.wave(ADMIT);
+
+    waves.assert_dropped_the_quoted_revision();
+    let current = waves.record(UNIT_OF_UNIT).current_revision_item_id();
+    assert!(waves.withheld(&current), "not rebuilt from that revision");
+}
+
+fn a_later_revision_reads_after_an_earlier_release_removal(waves: &Waves) {
+    waves.rebuilt_by_an_earlier_release();
+    let current = waves.record(UNIT).current_revision_item_id();
+    assert!(!waves.withheld(&current), "written after the removal");
+    waves.add(HUB, "n4");
+
+    for _ in 0..2 {
+        waves.wave(REFUSE);
+
+        let record = waves.record(UNIT);
+        assert_eq!(
+            record.stale_reason.as_deref(),
+            Some(STALE_REVISION_REJECTED),
+            "no source was removed"
+        );
+        assert!(!waves.withheld(&current), "{record:?}");
+    }
+}
+
 fn on_sqlite(scenario: fn(&Waves)) {
     let store = SqliteStore::open_in_memory(Arc::new(LocalDevKms::new())).expect("sqlite");
     scenario(&Waves::new(Arc::new(store)));
@@ -354,4 +426,8 @@ on_both_backends!(
     sqlite_ordinary_rebuild postgres_ordinary_rebuild
         => a_revision_replaced_by_an_ordinary_rebuild_is_dropped,
     sqlite_waiting_source postgres_waiting_source => a_waiting_source_is_left_out_and_kept,
+    sqlite_unnumbered_removal postgres_unnumbered_removal
+        => a_revision_an_earlier_release_replaced_is_not_copied,
+    sqlite_later_revision postgres_later_revision
+        => a_later_revision_reads_after_an_earlier_release_removal,
 );

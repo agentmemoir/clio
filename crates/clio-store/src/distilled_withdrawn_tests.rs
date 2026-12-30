@@ -123,8 +123,8 @@ fn a_unit_without_a_record_is_decided_from_its_snapshot() {
     assert!(!withheld(&other), "no snapshot states nothing");
 }
 
-/// An earlier release wrote `revision_rejected` over the removal, and its first
-/// removal rows carried no revision number.
+/// An earlier release wrote `revision_rejected` over the removal, and its removal
+/// rows carried no revision number.
 #[test]
 fn an_earlier_refusal_is_found_through_the_removal_row() {
     let store = store();
@@ -135,7 +135,8 @@ fn an_earlier_refusal_is_found_through_the_removal_row() {
         .commit_distilled_unit(&item, &record, "tester")
         .unwrap();
     store
-        .discard_item("bank", "n1", "withdrawn", "2026-06-02T00:00:00Z", "tester")
+        // A stamp older than the unit: the caller's, not the time of the write.
+        .discard_item("bank", "n1", "withdrawn", "2000-01-01T00:00:00Z", "tester")
         .unwrap();
     let mut refused = store.get_distilled_unit("bank", "unit").unwrap().unwrap();
     refused.stale_reason = Some(STALE_REVISION_REJECTED.into());
@@ -156,11 +157,24 @@ fn an_earlier_refusal_is_found_through_the_removal_row() {
     sql("UPDATE distilled_units SET revision = 2");
     let mut rebuilt = stored.clone();
     rebuilt.id = "unit:v2".into();
-    let withheld = || unit_withheld(&store, "bank", &rebuilt).unwrap();
-    assert!(!withheld(), "the removal hit an earlier revision");
-    sql(
-        "INSERT INTO audit_events (id, bank_id, operation, item_id, actor, detail_json, created_at)
-         VALUES ('old', 'bank', 'hub_distill_source_removed', 'unit', 'tester', '{}', '2026')",
-    );
-    assert!(withheld(), "an unnumbered removal");
+    rebuilt.tx_from = "2999-01-01T00:00:00Z".into();
+    let withheld = |item: &MemoryItem| unit_withheld(&store, "bank", item).unwrap();
+    assert!(!withheld(&rebuilt), "the removal hit an earlier revision");
+
+    let row = |detail: Value| {
+        store
+            .record_assoc_audit(
+                "bank",
+                "hub_distill_source_removed",
+                Some("unit"),
+                "tester",
+                &detail,
+            )
+            .unwrap();
+    };
+    row(json!({"removed_id": "n1"}));
+    assert!(withheld(&stored), "it existed when the row was written");
+    assert!(!withheld(&rebuilt), "it was written later");
+    row(json!({}));
+    assert!(withheld(&rebuilt), "a row that names no item");
 }
