@@ -27,7 +27,6 @@
 //! Keep this module focused on the Postgres discard-path cascade.
 
 use crate::distilled_referrer_rows::{unit_records_postgres, units_claiming_postgres};
-use crate::distilled_referrers::removed_detail;
 use crate::migrate::IntoAmError;
 use crate::postgres_distilled_unit::{reproject_snapshot_tx, update_record_tx};
 use crate::postgres_subject_slot::lock_subject_set_tx;
@@ -99,17 +98,7 @@ pub(crate) fn cascade_source_removed_tx(
     actor: &str,
 ) -> Result<(), AmError> {
     for mut record in units_claiming_postgres(tx, bank_id, removed_id)? {
-        let claim_before = record.claim_ids().len();
-        record.source_ids.retain(|id| id != removed_id);
-        // The current revision's evidence list follows the claim set: a source
-        // that left active use stops counting toward the proof count. Earlier
-        // revisions keep their entries as history of what was claimed then. The
-        // hub is the exception: `claim_ids()` re-inserts it as the unit's
-        // identity, so a discarded hub stays a claim and keeps its entry too.
-        if removed_id != record.hub_id {
-            record.drop_source_from_current_evidence(removed_id);
-        }
-        record.mark_source_removed(discarded_at);
+        let detail = record.drop_claim(removed_id, discarded_at);
         if !reproject_snapshot_tx(tx, kms, &record)? {
             continue;
         }
@@ -125,7 +114,7 @@ pub(crate) fn cascade_source_removed_tx(
                 &bank_id,
                 &record.item_id,
                 &actor,
-                &removed_detail(&record, removed_id, claim_before),
+                &&detail,
                 &discarded_at,
             ],
         )

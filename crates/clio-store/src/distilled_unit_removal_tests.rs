@@ -67,7 +67,7 @@ fn a_second_removal_keeps_a_recorded_refusal() {
 }
 
 #[test]
-fn a_removal_after_a_plain_refusal_waits_for_the_wave() {
+fn a_removal_after_a_plain_refusal_keeps_it() {
     let mut record = record();
     record.mark_rebuild_refused(Some("below_threshold".into()), "t1");
     assert_eq!(
@@ -82,8 +82,9 @@ fn a_removal_after_a_plain_refusal_waits_for_the_wave() {
 
     record.mark_source_removed("t2");
 
-    assert!(!record.rebuild_refused());
-    assert_eq!(record.stale_detail, None);
+    assert_eq!(record.stale_reason.as_deref(), Some(STALE_SOURCE_REMOVED));
+    assert_eq!(record.stale_detail.as_deref(), Some("below_threshold"));
+    assert_eq!(snapshot_projection(&record)["rebuild_refused"], true);
 }
 
 /// A peer holds the item and its snapshot, never the record.

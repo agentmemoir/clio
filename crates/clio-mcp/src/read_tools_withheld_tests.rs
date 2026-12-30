@@ -320,28 +320,29 @@ fn on_postgres(scenario: fn(&Case)) {
     scenario(&Case::new("postgres", schema.url()));
 }
 
+/// One test per scenario and backend, as plain functions of this module.
 macro_rules! on_both_backends {
-    ($($module:ident => $scenario:ident),* $(,)?) => {$(
-        mod $module {
-            #[test]
-            fn sqlite() {
-                super::on_sqlite(super::$scenario);
-            }
+    ($($sqlite:ident $postgres:ident => $scenario:ident),* $(,)?) => {$(
+        #[test]
+        fn $sqlite() {
+            on_sqlite($scenario);
+        }
 
-            #[test]
-            fn postgres() {
-                super::on_postgres(super::$scenario);
-            }
+        #[test]
+        fn $postgres() {
+            on_postgres($scenario);
         }
     )*};
 }
 
 on_both_backends!(
-    hub_discarded => a_unit_whose_hub_was_discarded,
-    no_source_left => a_unit_with_no_source_left,
-    rebuild_refused => a_unit_whose_rebuild_was_refused,
-    earlier_revision => an_earlier_revision_of_a_withheld_unit,
-    refused_by_an_earlier_release => a_refusal_recorded_by_an_earlier_release,
-    refused_without_removal => a_refused_rebuild_with_no_removal_reads_as_before,
-    source_changed => a_unit_whose_source_changed_reads_as_before,
+    sqlite_hub_discarded postgres_hub_discarded => a_unit_whose_hub_was_discarded,
+    sqlite_no_source_left postgres_no_source_left => a_unit_with_no_source_left,
+    sqlite_rebuild_refused postgres_rebuild_refused => a_unit_whose_rebuild_was_refused,
+    sqlite_earlier_revision postgres_earlier_revision => an_earlier_revision_of_a_withheld_unit,
+    sqlite_refused_by_an_earlier_release postgres_refused_by_an_earlier_release
+        => a_refusal_recorded_by_an_earlier_release,
+    sqlite_refused_without_removal postgres_refused_without_removal
+        => a_refused_rebuild_with_no_removal_reads_as_before,
+    sqlite_source_changed postgres_source_changed => a_unit_whose_source_changed_reads_as_before,
 );

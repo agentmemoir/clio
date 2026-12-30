@@ -262,7 +262,7 @@ impl HubDistillEngine {
                         // reconcile, so a failed reconcile still leaves the
                         // claim incomplete for the next wave.
                         let revision = record.current_revision_item_id();
-                        let outcome = self.reconcile_unit(bank, record, ctx, retention, policy)?;
+                        let outcome = self.reconcile_unit(bank, &record, ctx, retention, policy)?;
                         complete_claim_with_revision(self.store.as_ref(), bank, hub_id, &revision)?;
                         outcome
                     }
@@ -290,6 +290,9 @@ impl HubDistillEngine {
                 });
             }
             Err(err) => return Err(err),
+        }
+        if self.hub_left_use(bank, &hub)? {
+            return Ok(hub_distill_withheld::hub_gone_outcome(hub_id, item_id));
         }
         let neighbors = self.top_neighbors(bank, hub_id, policy)?;
         if neighbors.is_empty() {
@@ -395,6 +398,9 @@ mod hub_distill_edges;
 
 #[path = "hub_distill_reconcile.rs"]
 mod hub_distill_reconcile;
+
+#[path = "hub_distill_withheld.rs"]
+mod hub_distill_withheld;
 
 #[cfg(test)]
 #[path = "hub_distill_tests.rs"]

@@ -91,31 +91,30 @@ impl HubDistillEngine {
                 // The eligible loop reconciled this unit already.
                 continue;
             }
-            let outcome =
-                match self.reconcile_unit(bank, record.clone(), ctx, retention.clone(), policy) {
-                    Ok(outcome) => {
-                        // The unit is here and this pass just reconciled it, so
-                        // an earlier wave's work for its hub landed. Finish
-                        // that wave's claim with the stored record's revision:
-                        // the completion write only lands while the claim is
-                        // still incomplete, so a complete claim's no-write
-                        // no-op here is untouched, and a bank holding no claim
-                        // for the hub is one too. It runs after the reconcile,
-                        // so a failed reconcile still leaves the claim
-                        // incomplete for the next wave.
-                        complete_claim_with_revision(
-                            self.store.as_ref(),
-                            bank,
-                            &record.hub_id,
-                            &record.current_revision_item_id(),
-                        )?;
-                        outcome
-                    }
-                    Err(err) if self.revision_id_conflict(bank, &record, &err) => {
-                        failed_outcome(&record, &err.message)
-                    }
-                    Err(err) => return Err(err),
-                };
+            let outcome = match self.reconcile_unit(bank, &record, ctx, retention.clone(), policy) {
+                Ok(outcome) => {
+                    // The unit is here and this pass just reconciled it, so
+                    // an earlier wave's work for its hub landed. Finish
+                    // that wave's claim with the stored record's revision:
+                    // the completion write only lands while the claim is
+                    // still incomplete, so a complete claim's no-write
+                    // no-op here is untouched, and a bank holding no claim
+                    // for the hub is one too. It runs after the reconcile,
+                    // so a failed reconcile still leaves the claim
+                    // incomplete for the next wave.
+                    complete_claim_with_revision(
+                        self.store.as_ref(),
+                        bank,
+                        &record.hub_id,
+                        &record.current_revision_item_id(),
+                    )?;
+                    outcome
+                }
+                Err(err) if self.revision_id_conflict(bank, &record, &err) => {
+                    failed_outcome(&record, &err.message)
+                }
+                Err(err) => return Err(err),
+            };
             report.push_outcome(outcome);
         }
         Ok(())
@@ -161,7 +160,7 @@ impl HubDistillEngine {
     pub(super) fn reconcile_unit(
         &self,
         bank: &str,
-        record: DistilledUnitRecord,
+        record: &DistilledUnitRecord,
         ctx: &OpContext,
         retention: ResolvedRetention,
         policy: &AssocPolicy,
@@ -171,29 +170,28 @@ impl HubDistillEngine {
             .get_memory_item(bank, &record.current_revision_item_id())
         {
             Ok(Some(item)) => item,
-            Ok(None) => return Ok(purged_outcome(&record)),
-            Err(err) if erasure_dead(&err) => return Ok(purged_outcome(&record)),
+            Ok(None) => return Ok(purged_outcome(record)),
+            Err(err) if erasure_dead(&err) => return Ok(purged_outcome(record)),
             Err(err) => return Err(err),
         };
         if current.tx_until.is_some() {
             // The unit's tracked current revision was superseded outside
             // reconciliation (an operator correction): the record no longer
             // tracks the unit's text, so reconciliation leaves it alone.
-            return Ok(superseded_outcome(&record));
+            return Ok(superseded_outcome(record));
         }
+        let Some(record) = self.settle_withheld(bank, record, &current, ctx.actor.as_str())? else {
+            return Ok(unchanged_outcome(record));
+        };
         let hub = match self.store.get_memory_item(bank, &record.hub_id) {
             Ok(Some(item)) => item,
             Ok(None) => return Ok(stale_hub_outcome(&record)),
             Err(err) if erasure_dead(&err) => return Ok(purged_outcome(&record)),
             Err(err) => return Err(err),
         };
-        // A hub that left active use is a removal the cascade already marked:
-        // the unit is never rebuilt here, and reads withhold it.
-        if self
-            .store
-            .get_item_identity(bank, &record.hub_id)?
-            .is_none()
-        {
+        // A hub that left active use is a removal already marked: the unit is
+        // never rebuilt here, and reads withhold it.
+        if self.hub_left_use(bank, &hub)? {
             return Ok(stale_hub_outcome(&record));
         }
         let claim_sources = self.claim_source_items(bank, &record, policy)?;

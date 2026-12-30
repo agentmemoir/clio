@@ -83,10 +83,10 @@ impl HubDistillEngine {
 
     /// A hub's above-threshold neighbors, strongest first, capped at the
     /// engine's neighbor limit. Ties break on the neighbor id, so the cut is
-    /// the same on every run. A discarded source never enters the cut (the
-    /// limit counts claimable sources only): operations removal removes the
-    /// item from active use, and a selection that re-claimed it would
-    /// resurrect the removed text the cascade just withdrew.
+    /// the same on every run. A discarded source and a withheld unit never
+    /// enter the cut (the limit counts claimable sources only): operations
+    /// removal removes the item from active use, and a selection that
+    /// re-claimed it would resurrect the removed text the cascade just withdrew.
     ///
     /// # Errors
     /// Storage failures.
@@ -125,9 +125,12 @@ impl HubDistillEngine {
             // A discarded source must never enter a claim set — not at first
             // distillation, and not at reconcile: operations removal removes
             // the item from active use, and a reconcile that re-selected it
-            // would resurrect the removed text the cascade just withdrew. The
-            // limit counts claimable sources only.
-            if self.store.get_item_identity(bank, &id)?.is_none() {
+            // would resurrect the removed text the cascade just withdrew. A
+            // withheld unit still quotes such text, so it counts as discarded.
+            // The limit counts claimable sources only.
+            if self.store.get_item_identity(bank, &id)?.is_none()
+                || clio_store::unit_withheld(self.store.as_ref(), bank, &item)?
+            {
                 continue;
             }
             out.push(item);
