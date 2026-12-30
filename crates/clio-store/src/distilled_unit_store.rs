@@ -95,7 +95,7 @@ pub trait DistilledUnitStore: Send + Sync {
         actor: &str,
     ) -> Result<bool, AmError>;
 
-    /// Whether none of `ids` is a discarded item or a distilled unit, in one
+    /// True when none of `ids` is a discarded item or a distilled unit, in one
     /// read that opens no content. A unit that quotes only such items, and
     /// records no removal, quotes nothing withdrawn. A store that does not
     /// answer says no, and the caller walks what each item quotes.
