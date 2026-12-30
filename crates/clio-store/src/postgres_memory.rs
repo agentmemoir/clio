@@ -19,7 +19,7 @@
 //! Changes to SQLite item SQL should not require changes here.
 
 use crate::distilled_unit::HUB_DISTILLED;
-use crate::erased_subject_rows::refuse_erased_row_postgres;
+use crate::erased_subject_rows::{SUBJECT_ERASED, refuse_erased_row_postgres};
 use crate::item_persist::{
     gist_missing, kind_columns, missing_ciphertext, open_dual, require_actor, seal_dual,
     snapshot_missing, source_type_sql,
@@ -310,7 +310,8 @@ impl PostgresStore {
 
     /// Trait body: latest active (or `as_of`-point-in-time) item row by
     /// subject id — the single-slot canonical read primitive. A discarded row
-    /// is passed over, and a distilled unit is never the answer.
+    /// is passed over, as is one an erasure of another subject left without
+    /// content, and a distilled unit is never the answer.
     pub(crate) fn get_item_by_subject_impl(
         &self,
         bank_id: &str,
@@ -327,6 +328,7 @@ impl PostgresStore {
         let sql = format!(
             "{ITEM_COLUMNS_SELECT} WHERE bank_id = $1 AND subject_id = $2 AND {filter}
              AND discarded_at IS NULL AND COALESCE(source_ref, '') <> '{HUB_DISTILLED}'
+             AND (COALESCE(content_ciphertext, '') <> '' OR {SUBJECT_ERASED})
              ORDER BY tx_from DESC, id DESC LIMIT 1"
         );
         let row = self.with_client(|client| {

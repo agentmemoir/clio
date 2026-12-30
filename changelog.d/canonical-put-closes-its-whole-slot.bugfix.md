@@ -1,1 +1,1 @@
-`canonical_put` now closes every open row of its key, also when a distilled memory took the key, so a replaced value no longer comes back after the new one is discarded. `canonical_get` never answers with a distilled memory.
+`canonical_put` now closes every open row of its key, also when a distilled memory took the key, so a replaced value no longer comes back after the new one is discarded. `canonical_get` never answers with a distilled memory, and it still reads the value after an erasure of another subject purged a distilled memory under that key.

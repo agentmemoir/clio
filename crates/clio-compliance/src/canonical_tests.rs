@@ -33,7 +33,7 @@ fn store() -> SqliteStore {
     SqliteStore::open_in_memory(kms).unwrap()
 }
 
-fn slot_item(id: &str, bank: &str, key: &str, value: &str, timestamp: &str) -> MemoryItem {
+pub(super) fn slot_item(id: &str, bank: &str, key: &str, value: &str, at: &str) -> MemoryItem {
     MemoryItem {
         id: id.into(),
         bank_id: bank.into(),
@@ -48,12 +48,12 @@ fn slot_item(id: &str, bank: &str, key: &str, value: &str, timestamp: &str) -> M
         source_ref: None,
         snapshot: Some(serde_json::json!({ "host": value })),
         gist: Some(value.to_owned()),
-        valid_from: timestamp.to_owned(),
+        valid_from: at.to_owned(),
         valid_until: None,
-        tx_from: timestamp.to_owned(),
+        tx_from: at.to_owned(),
         tx_until: None,
-        created_at: timestamp.to_owned(),
-        updated_at: timestamp.to_owned(),
+        created_at: at.to_owned(),
+        updated_at: at.to_owned(),
         context: None,
     }
 }
@@ -287,12 +287,14 @@ fn canonical_targets_still_route_through_correct() {
 
 /// A distilled unit takes its hub's subject, so it holds a row of the slot
 /// without being a value of it.
-fn distil(store: &dyn Store, id: &str, hub: &str, timestamp: &str) {
+pub(super) fn distil(store: &dyn Store, id: &str, hub: &str, from: &[&str], timestamp: &str) {
     let mut unit = slot_item(id, "bank", "slot", "a summary", timestamp);
     unit.source_ref = Some("hub_distilled".into());
-    unit.snapshot =
-        Some(serde_json::json!({"hub_id": hub, "neighbor_ids": [], "neighbor_count": 0}));
-    let record = DistilledUnitRecord::new("bank", id, hub, [], "hub_distilled", timestamp);
+    unit.snapshot = Some(
+        serde_json::json!({"hub_id": hub, "neighbor_ids": from, "neighbor_count": from.len()}),
+    );
+    let from = from.iter().map(|id| (*id).to_owned());
+    let record = DistilledUnitRecord::new("bank", id, hub, from, "hub_distilled", timestamp);
     store
         .commit_distilled_unit(&unit, &record, "agent")
         .unwrap();
@@ -321,12 +323,12 @@ fn a_put_closes_every_row_and_no_unit_answers(store: &dyn Store, batch: &dyn Bat
     };
 
     put(&[("first", "2026-01-01T00:00:00Z")]);
-    distil(store, "unit", "first", "2026-01-02T00:00:00Z");
+    distil(store, "unit", "first", &[], "2026-01-02T00:00:00Z");
     assert_eq!(answer().as_deref(), Some("first"));
     put(&[("second", "2026-01-03T00:00:00Z")]);
     assert!(closed("first") && closed("unit"));
 
-    distil(store, "unit-2", "second", "2026-01-04T00:00:00Z");
+    distil(store, "unit-2", "second", &[], "2026-01-04T00:00:00Z");
     put(&[
         ("third", "2026-01-05T00:00:00Z"),
         ("fourth", "2026-01-06T00:00:00Z"),
