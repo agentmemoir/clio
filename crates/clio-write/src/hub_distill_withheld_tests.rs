@@ -116,7 +116,12 @@ impl Waves {
             .distill_hub(BANK, HUB, &ctx(BANK), ResolvedRetention::default())
             .unwrap();
         assert_eq!(self.record(UNIT).revision, 2);
-        let row = serde_json::json!({"removed_id": "n1", "claim_before": 4, "claim_after": 3});
+        self.unnumbered_row("n1");
+    }
+
+    /// The removal row as Clio 0.3.2 wrote it for `UNIT`.
+    fn unnumbered_row(&self, removed_id: &str) {
+        let row = serde_json::json!({"removed_id": removed_id});
         self.0
             .record_assoc_audit(
                 BANK,
@@ -431,3 +436,7 @@ on_both_backends!(
     sqlite_later_revision postgres_later_revision
         => a_later_revision_reads_after_an_earlier_release_removal,
 );
+
+#[cfg(test)]
+#[path = "hub_distill_withheld_earlier_tests.rs"]
+mod hub_distill_withheld_earlier_tests;

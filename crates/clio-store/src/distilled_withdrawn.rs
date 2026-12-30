@@ -254,8 +254,9 @@ fn rebuildable<'a>(nodes: &'a Nodes, quoting: &BTreeSet<&str>) -> BTreeSet<&'a s
 
 /// Releases before this rule wrote `revision_rejected` over `source_removed`.
 /// The audit trail still names what each removal hit. A row without a revision
-/// number counts for every revision that existed when it was written. The
-/// record only numbers the revision asked about.
+/// number describes the revision that was current when it was written; an older
+/// one is judged by its own snapshot. The record only numbers the revision
+/// asked about.
 fn removal_on_trail(store: &dyn Store, bank: &str, item: &MemoryItem) -> Result<bool, AmError> {
     let unit = projected_unit_id(item.snapshot.as_ref()).unwrap_or(&item.id);
     let Some(record) = store.get_distilled_unit(bank, unit)? else {
@@ -270,8 +271,13 @@ fn removal_on_trail(store: &dyn Store, bank: &str, item: &MemoryItem) -> Result<
         }
         let hit = match event.detail.get("revision").and_then(Value::as_u64) {
             Some(hit) => hit == u64::from(revision),
-            None => removal_written(store, bank, &event.detail)?
-                .is_none_or(|written| item.tx_from <= written),
+            // The latest revision was still current if a correction has closed
+            // it since, and that closing time is the caller's.
+            None => removal_written(store, bank, &event.detail)?.is_none_or(|written| {
+                item.tx_from <= written
+                    && (revision == record.revision
+                        || item.tx_until.as_ref().is_none_or(|end| written <= *end))
+            }),
         };
         if hit {
             return Ok(true);

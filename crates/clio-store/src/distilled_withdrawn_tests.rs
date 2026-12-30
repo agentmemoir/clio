@@ -173,8 +173,17 @@ fn an_earlier_refusal_is_found_through_the_removal_row() {
             .unwrap();
     };
     row(json!({"removed_id": "n1"}));
-    assert!(withheld(&stored), "it existed when the row was written");
     assert!(!withheld(&rebuilt), "it was written later");
+    // Closed under a stamp older than the row, as a correction may do.
+    let mut closed = rebuilt.clone();
+    closed.tx_from = "1999-01-01T00:00:00Z".into();
+    closed.tx_until = Some("1999-01-02T00:00:00Z".into());
+    assert!(
+        withheld(&closed),
+        "the current revision when the row was written"
+    );
+    sql("UPDATE distilled_units SET revision = 3");
+    assert!(!withheld(&closed), "replaced before the row was written");
     row(json!({}));
     assert!(withheld(&rebuilt), "a row that names no item");
 }
