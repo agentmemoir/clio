@@ -38,6 +38,7 @@ pub(crate) use crate::distilled_unit_codec::{
 };
 use clio_types::{AmError, ErrorCode, MemoryItem};
 use std::collections::BTreeSet;
+pub(crate) use withdrawn::HUB_DISTILLED;
 pub use withdrawn::{SourceUse, unit_withheld};
 
 /// Version of the derivation record shape (the extension point for later

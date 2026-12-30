@@ -159,7 +159,7 @@ pub trait Store:
     ///
     /// Without `as_of`: the currently active revision (`tx_until IS NULL`).
     /// With `as_of`: the latest revision whose transaction window covers the
-    /// point in time. A discarded row and a withheld unit are passed over.
+    /// point in time. A discarded row and a distilled unit are never the answer.
     ///
     /// # Errors
     /// Storage failures.

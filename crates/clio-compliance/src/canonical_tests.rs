@@ -20,8 +20,8 @@
 use crate::canonical::{canonical_get, canonical_subject};
 use crate::correct::{CorrectArgs, correct};
 use clio_store::{
-    BatchStore, BatchWrite, DekProvider, LocalDevKms, PostgresStore, ScopedSchema, SqliteStore,
-    Store, lock_pg_test,
+    BatchStore, BatchWrite, DekProvider, DistilledUnitRecord, LocalDevKms, PostgresStore,
+    ScopedSchema, SqliteStore, Store, lock_pg_test,
 };
 use clio_types::{EpistemicKind, ErrorCode, ItemKind, MemoryItem, SemanticCategory};
 use std::sync::Arc;
@@ -285,22 +285,66 @@ fn canonical_targets_still_route_through_correct() {
     assert!(trail_has_operation(&store, &bank, "itm-2", "correct"));
 }
 
-/// A distilled unit shares its hub's subject, so it can answer for a slot. One
-/// that reads withhold leaves the slot to the holder before it.
-fn a_withheld_unit_leaves_its_slot_to_the_holder_before_it(store: &dyn Store) {
-    let kept = slot_item("kept", "bank", "slot", "kept", "2026-01-01T00:00:00Z");
-    store.create_memory_item(&kept, "agent").unwrap();
-    let mut unit = slot_item("unit", "bank", "slot", "withdrawn", "2026-01-02T00:00:00Z");
+/// A distilled unit takes its hub's subject, so it holds a row of the slot
+/// without being a value of it.
+fn distil(store: &dyn Store, id: &str, hub: &str, timestamp: &str) {
+    let mut unit = slot_item(id, "bank", "slot", "a summary", timestamp);
     unit.source_ref = Some("hub_distilled".into());
-    unit.snapshot = Some(serde_json::json!({"stale_reason": "source_removed", "neighbor_ids": []}));
-    store.create_memory_item(&unit, "agent").unwrap();
-
-    let got = canonical_get(store, "bank", "slot", None).unwrap().unwrap();
-
-    assert_eq!(got.item_id, "kept");
+    unit.snapshot =
+        Some(serde_json::json!({"hub_id": hub, "neighbor_ids": [], "neighbor_count": 0}));
+    let record = DistilledUnitRecord::new("bank", id, hub, [], "hub_distilled", timestamp);
+    store
+        .commit_distilled_unit(&unit, &record, "agent")
+        .unwrap();
 }
 
-fn a_discarded_holder_leaves_its_slot_to_the_holder_before_it(store: &dyn Store) {
+fn a_put_closes_every_row_and_no_unit_answers(store: &dyn Store, batch: &dyn BatchStore) {
+    let put = |ids: &[(&str, &str)]| {
+        let writes: Vec<BatchWrite> = ids
+            .iter()
+            .map(|(id, timestamp)| BatchWrite::CanonicalPut {
+                item: slot_item(id, "bank", "slot", id, timestamp),
+                key: "slot".into(),
+                actor: "agent".into(),
+            })
+            .collect();
+        batch.apply_batch(&writes).unwrap();
+    };
+    let answer = || {
+        canonical_get(store, "bank", "slot", None)
+            .unwrap()
+            .map(|got| got.item_id)
+    };
+    let closed = |id: &str| {
+        let row = store.get_memory_item("bank", id).unwrap().unwrap();
+        row.tx_until.is_some()
+    };
+
+    put(&[("first", "2026-01-01T00:00:00Z")]);
+    distil(store, "unit", "first", "2026-01-02T00:00:00Z");
+    assert_eq!(answer().as_deref(), Some("first"));
+    put(&[("second", "2026-01-03T00:00:00Z")]);
+    assert!(closed("first") && closed("unit"));
+
+    distil(store, "unit-2", "second", "2026-01-04T00:00:00Z");
+    put(&[
+        ("third", "2026-01-05T00:00:00Z"),
+        ("fourth", "2026-01-06T00:00:00Z"),
+    ]);
+    assert!(closed("second") && closed("unit-2") && closed("third"));
+    assert_eq!(answer().as_deref(), Some("fourth"));
+
+    let at = "2026-02-01T00:00:00Z";
+    store
+        .discard_item("bank", "fourth", "withdrawn", at, "agent")
+        .unwrap();
+    assert_eq!(answer(), None);
+}
+
+fn a_discarded_holder_leaves_its_slot_to_the_holder_before_it(
+    store: &dyn Store,
+    _: &dyn BatchStore,
+) {
     for (id, timestamp) in [("kept", "2026-01-01"), ("gone", "2026-01-02")] {
         let item = slot_item(id, "bank", "slot", id, &format!("{timestamp}T00:00:00Z"));
         store.create_memory_item(&item, "agent").unwrap();
@@ -326,28 +370,30 @@ fn a_discarded_holder_leaves_its_slot_to_the_holder_before_it(store: &dyn Store)
     assert_eq!(answer(None), None);
 }
 
-fn on_sqlite(scenario: fn(&dyn Store)) {
-    scenario(&store());
+fn on_sqlite(scenario: fn(&dyn Store, &dyn BatchStore)) {
+    let store = store();
+    scenario(&store, &store);
 }
 
-fn on_postgres(scenario: fn(&dyn Store)) {
+fn on_postgres(scenario: fn(&dyn Store, &dyn BatchStore)) {
     let Some(url) = clio_store::pg_skip::pg_url_or_skip("the canonical slot holders") else {
         return;
     };
     let _guard = lock_pg_test();
     let schema = ScopedSchema::new(&url);
     let kms = Arc::new(LocalDevKms::new());
-    scenario(&PostgresStore::open(schema.url(), kms).expect("store"));
+    let store = PostgresStore::open(schema.url(), kms).expect("store");
+    scenario(&store, &store);
 }
 
 #[test]
-fn sqlite_slot_passes_over_a_withheld_unit() {
-    on_sqlite(a_withheld_unit_leaves_its_slot_to_the_holder_before_it);
+fn sqlite_a_put_closes_every_row_of_the_slot_and_no_unit_answers() {
+    on_sqlite(a_put_closes_every_row_and_no_unit_answers);
 }
 
 #[test]
-fn postgres_slot_passes_over_a_withheld_unit() {
-    on_postgres(a_withheld_unit_leaves_its_slot_to_the_holder_before_it);
+fn postgres_a_put_closes_every_row_of_the_slot_and_no_unit_answers() {
+    on_postgres(a_put_closes_every_row_and_no_unit_answers);
 }
 
 #[test]

@@ -18,7 +18,7 @@
 //! Changes to Postgres item SQL should normally require changes here.
 //! Changes to SQLite item SQL should not require changes here.
 
-use crate::distilled_unit::unit_withheld;
+use crate::distilled_unit::HUB_DISTILLED;
 use crate::erased_subject_rows::refuse_erased_row_postgres;
 use crate::item_persist::{
     gist_missing, kind_columns, missing_ciphertext, open_dual, require_actor, seal_dual,
@@ -222,23 +222,23 @@ pub(crate) fn create_memory_item_tx(
     crate::send_queue_postgres::queue_if_passed(tx, &item.bank_id, "item", &item.id, actor)
 }
 
-/// Transaction-scoped active item id for a subject: the single-slot prior a
-/// `canonical_put` must close. Resolved inside the batch transaction so two
-/// puts on one key in one batch still leave exactly one active revision.
-pub(crate) fn active_item_id_by_subject_tx(
+/// Transaction-scoped ids of every open row of a subject, newest first: the
+/// rows a `canonical_put` must close. A distilled unit takes its hub's subject,
+/// so more than one row can be open.
+pub(crate) fn active_item_ids_by_subject_tx(
     tx: &mut postgres::Transaction<'_>,
     bank_id: &str,
     subject_id: &str,
-) -> Result<Option<String>, AmError> {
-    let row = tx
-        .query_opt(
+) -> Result<Vec<String>, AmError> {
+    let rows = tx
+        .query(
             "SELECT id FROM items
               WHERE bank_id = $1 AND subject_id = $2 AND tx_until IS NULL
-              ORDER BY tx_from DESC LIMIT 1",
+              ORDER BY tx_from DESC, id DESC",
             &[&bank_id, &subject_id],
         )
-        .am("active item by subject")?;
-    Ok(row.map(|r| r.get::<_, String>(0)))
+        .am("active items by subject")?;
+    Ok(rows.iter().map(|r| r.get::<_, String>(0)).collect())
 }
 
 impl PostgresStore {
@@ -310,7 +310,7 @@ impl PostgresStore {
 
     /// Trait body: latest active (or `as_of`-point-in-time) item row by
     /// subject id — the single-slot canonical read primitive. A discarded row
-    /// is passed over, and so is a unit that [`unit_withheld`] withholds.
+    /// is passed over, and a distilled unit is never the answer.
     pub(crate) fn get_item_by_subject_impl(
         &self,
         bank_id: &str,
@@ -326,26 +326,18 @@ impl PostgresStore {
         };
         let sql = format!(
             "{ITEM_COLUMNS_SELECT} WHERE bank_id = $1 AND subject_id = $2 AND {filter}
-             AND discarded_at IS NULL ORDER BY tx_from DESC, id DESC LIMIT 1 OFFSET "
+             AND discarded_at IS NULL AND COALESCE(source_ref, '') <> '{HUB_DISTILLED}'
+             ORDER BY tx_from DESC, id DESC LIMIT 1"
         );
-        for passed in 0_u32.. {
-            let sql = format!("{sql}{passed}");
-            let row = self.with_client(|client| {
-                match arg {
-                    Some(at) => client.query_opt(&sql, &[&bank_id, &subject_id, &at]),
-                    None => client.query_opt(&sql, &[&bank_id, &subject_id]),
-                }
-                .am("item by subject get")
-                .and_then(|row| refuse_erased(client, row))
-            })?;
-            let Some(item) = map_item_row(self.kms().as_ref(), row)? else {
-                break;
-            };
-            if !unit_withheld(self, bank_id, &item)? {
-                return Ok(Some(item));
+        let row = self.with_client(|client| {
+            match arg {
+                Some(at) => client.query_opt(&sql, &[&bank_id, &subject_id, &at]),
+                None => client.query_opt(&sql, &[&bank_id, &subject_id]),
             }
-        }
-        Ok(None)
+            .am("item by subject get")
+            .and_then(|row| refuse_erased(client, row))
+        })?;
+        map_item_row(self.kms().as_ref(), row)
     }
 
     pub(crate) fn get_snapshot_impl(

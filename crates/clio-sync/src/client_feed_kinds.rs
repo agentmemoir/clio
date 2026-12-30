@@ -139,25 +139,21 @@ pub(crate) fn feed_page(
         }
         "task" => {
             let rows = feed.feed_tasks(bank, since, limit)?;
-            rows.iter()
-                .map(|(at, task)| {
-                    let packed = carrier(cfg, bank, &task.item_id, |item| {
-                        task_mutation(cfg, bank, at, task, item)
-                    });
-                    row(&task.id, at, packed)
-                })
-                .collect()
+            record_rows(&rows, |at, task| {
+                let packed = carrier(cfg, bank, &task.item_id, |item| {
+                    task_mutation(cfg, bank, at, task, item)
+                });
+                row(&task.id, at, packed)
+            })
         }
         "failure" => {
             let rows = feed.feed_failures(bank, since, limit)?;
-            rows.iter()
-                .map(|(at, failure)| {
-                    let packed = carrier(cfg, bank, &failure.item_id, |item| {
-                        failure_mutation(cfg, bank, at, failure, item)
-                    });
-                    row(&failure.id, at, packed)
-                })
-                .collect()
+            record_rows(&rows, |at, failure| {
+                let packed = carrier(cfg, bank, &failure.item_id, |item| {
+                    failure_mutation(cfg, bank, at, failure, item)
+                });
+                row(&failure.id, at, packed)
+            })
         }
         _ => Ok(Vec::new()),
     }
@@ -191,22 +187,17 @@ fn item_row(cfg: &SyncClientConfig, bank: &str, row: &SyncFeedRow) -> Result<Fee
             item.map(|item| item_mutation(cfg, &item, row.op.as_str()))
                 .transpose()
         });
-    let packed = match packed {
-        Err(err) if err.code != ErrorCode::ErasedSubject && is_unreadable_content(&err) => {
-            Packed::Unopened
-        }
-        packed => outcome(cfg, bank, "item", packed)?,
-    };
     Ok(FeedRow {
         id: row.entity_id.clone(),
         stamp: row.transaction_time.clone(),
         mark: row.change_mark.clone(),
-        packed,
+        packed: outcome(cfg, bank, "item", packed)?,
     })
 }
 
-/// What becomes of a row, given its packaging result: a row without a mutation, and
-/// a row whose writer stamp cannot be placed, are held instead of failing the push.
+/// What becomes of a row, given its packaging result: a row without a mutation, a
+/// row whose content (its own or its carrier item's) this device cannot open, and a
+/// row whose writer stamp cannot be placed, are held instead of failing the push.
 ///
 /// Only that one refusal is contained; a storage or seal failure still fails
 /// the push. It is reported once through `record_refusal`, so the row holds
@@ -224,6 +215,7 @@ fn outcome(
         Ok(Some(mutation)) => return Ok(Packed::Send(Box::new(mutation))),
         Ok(None) => return Ok(Packed::Hold),
         Err(err) if err.code == ErrorCode::ErasedSubject => return Ok(Packed::Nothing),
+        Err(err) if is_unreadable_content(&err) => return Ok(Packed::Unopened),
         Err(err) => err,
     };
     let Some(stamp) = unplaceable_stamp_value(&err).map(str::to_owned) else {

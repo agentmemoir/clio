@@ -22,8 +22,8 @@
 //! Keep this module focused on Postgres belief SQL.
 
 use crate::belief_store::{
-    BeliefStore, open_belief_context, open_proposition, seal_belief_context, seal_proposition,
-    validate_context_arg,
+    BELIEF_CONTEXTS_SQL, BeliefStore, name_unopened_belief_contexts, open_belief_context,
+    open_proposition, seal_belief_context, seal_proposition, validate_context_arg,
 };
 use crate::migrate::IntoAmError;
 use crate::postgres::PostgresStore;
@@ -332,6 +332,16 @@ impl BeliefStore for PostgresStore {
 
     fn list_beliefs(&self, bank_id: &str) -> Result<Vec<BeliefObject>, AmError> {
         self.list_beliefs_impl(bank_id)
+    }
+
+    fn unopened_belief_contexts(&self, bank_id: &str) -> Result<Vec<String>, AmError> {
+        let rows = self.with_client(|client| {
+            client
+                .query(BELIEF_CONTEXTS_SQL, &[&bank_id])
+                .am("belief context read")
+        })?;
+        let rows = rows.iter().map(|r| (r.get(0), r.get(1)));
+        name_unopened_belief_contexts(self.kms().as_ref(), rows.collect())
     }
 }
 

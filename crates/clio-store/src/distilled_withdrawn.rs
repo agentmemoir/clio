@@ -40,7 +40,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The `source_ref` the hub-distillation job stamps on a unit's items.
-const HUB_DISTILLED: &str = "hub_distilled";
+pub(crate) const HUB_DISTILLED: &str = "hub_distilled";
 
 /// What a wave may do with an item a unit names as hub or source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

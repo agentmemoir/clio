@@ -20,7 +20,7 @@
 use crate::item_persist::open_context;
 use crate::migrate::{
     IntoAmError, began_after_close, canonical_stamp, close_stamp, closed_valid_until,
-    has_readable_end, now_iso, refuse_close_before_start,
+    has_readable_end, now_iso, now_iso8601, refuse_close_before_start,
 };
 use crate::postgres::PostgresStore;
 use crate::send_queue_postgres::hold_close;
@@ -384,7 +384,6 @@ pub(crate) fn invalidate_item_tx(
     let tu: Option<String> = r.get(1);
     let category: Option<String> = r.get(2);
     let epistemic_kind: String = r.get(3);
-    let row_tx_from: String = r.get(4);
     if vu.is_some() && tu.is_some() {
         return Ok(TripleEndOutcome {
             closed_ids: vec![item_id.to_owned()],
@@ -395,13 +394,14 @@ pub(crate) fn invalidate_item_tx(
     refuse_close_before_start(item_id, r.get(5), valid_until)?;
     let end = closed_valid_until(r.get(5), vu.as_deref(), valid_until);
     let tx_until = canonical_stamp(tx_until).unwrap_or_else(|| tx_until.to_owned());
-    let tx_close = close_stamp(&row_tx_from, &tx_until);
+    let tx_close = close_stamp(r.get(4), &tx_until);
+    let at = now_iso8601();
     let n = tx
         .execute(
             "UPDATE items SET valid_until = $1, tx_until = $2, superseded_by_id = $3,
                     updated_at = $4
              WHERE id = $5 AND bank_id = $6",
-            &[&end, &tx_close, &replacement_id, &ts, &item_id, &bank_id],
+            &[&end, &tx_close, &replacement_id, &at, &item_id, &bank_id],
         )
         .am("invalidate item close")?;
     if n == 0 {

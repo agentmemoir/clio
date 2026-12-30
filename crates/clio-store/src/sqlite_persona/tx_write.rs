@@ -35,6 +35,7 @@ use crate::persona_store::{
     persona_context_action, preference_row_id, seal_persona_context, seal_persona_value,
     stable_row_id, unique_persona_id,
 };
+use crate::send_queue::{SYNC_APPLY_ACTOR, later_stamp};
 use clio_types::{AmError, ErrorCode, PersonaPreference, PersonaStableEntry};
 use rusqlite::OptionalExtension;
 
@@ -175,6 +176,14 @@ pub(crate) fn put_stable_entry_tx(
         )
         .am("subject_keys upsert")?;
     crate::item_persist::check_subject_reactivation(sk_rows as u64)?;
+    let held: Option<String> = tx
+        .query_row(
+            "SELECT MAX(COALESCE(updated_at, created_at)) FROM persona_stable_entries
+             WHERE bank_id = ?1 AND attr_key = ?2 AND valid_until IS NULL",
+            rusqlite::params![entry.bank_id, entry.key],
+            |r| r.get(0),
+        )
+        .am("persona stable held stamp")?;
     close_open_stable(tx, &entry.bank_id, &entry.key, &entry.as_of, &ts)?;
     map_persona_insert(
         tx.execute(
@@ -182,7 +191,7 @@ pub(crate) fn put_stable_entry_tx(
                 id, bank_id, attr_key, value_cipher, context_cipher, confidence,
                 source, source_ref, admission_score, valid_from, valid_until,
                 tx_from, tx_until, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, NULL, ?11, ?11)",
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, NULL, ?11, NULL, ?11, ?12)",
             rusqlite::params![
                 id,
                 entry.bank_id,
@@ -195,6 +204,7 @@ pub(crate) fn put_stable_entry_tx(
                 entry.admission_score,
                 entry.as_of,
                 ts,
+                later_stamp(held.as_deref(), &ts),
             ],
         )
         .map(|n| n as u64)
@@ -222,11 +232,20 @@ pub(crate) fn put_preference_state_tx(
     // A supplied context takes effect at this write's as_of; an omitted context
     // carries no new effective time (the CASE below preserves the stored one).
     let context_as_of = context_cipher.map(|_| pref.as_of.as_str());
+    let held: Option<String> = tx
+        .query_row(
+            "SELECT COALESCE(updated_at, created_at) FROM persona_preferences
+             WHERE bank_id = ?1 AND attr_key = ?2",
+            rusqlite::params![pref.bank_id, pref.key],
+            |r| r.get(0),
+        )
+        .optional()
+        .am("persona preference held stamp")?;
     tx.execute(
         "INSERT INTO persona_preferences (
             id, bank_id, attr_key, value, trend, confidence, source, source_ref,
             admission_score, as_of, context_cipher, context_as_of, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
          ON CONFLICT(bank_id, attr_key) DO UPDATE SET
            value = excluded.value,
            trend = excluded.trend,
@@ -253,6 +272,7 @@ pub(crate) fn put_preference_state_tx(
             context_cipher,
             context_as_of,
             ts,
+            later_stamp(held.as_deref(), &ts),
         ],
     )
     .am("persona preference upsert")?;
@@ -348,11 +368,17 @@ pub(crate) fn put_preference_state_tx_audited(
 ) -> Result<(), AmError> {
     check_persona_erase_tombstone(tx, &pref.bank_id)?;
     // The existing row's sealed context feeds the audit stats; a supplied
-    // context is the explicit replacement act. The prior ciphertext is NOT
-    // copied into the audit detail: audit_events is append-only, so a sealed
-    // copy there would outlive subject erasure.
+    // context is the explicit replacement act. A received record is not one:
+    // it does not replace a context this store cannot open. The prior
+    // ciphertext is NOT copied into the audit detail: audit_events is
+    // append-only, so a sealed copy there would outlive subject erasure.
     let prior_cipher = stored_preference_context(tx, &pref.bank_id, &pref.key)?;
-    let prior_context = open_persona_context(
+    let open = if actor == SYNC_APPLY_ACTOR && pref.context.is_some() {
+        carried_persona_context
+    } else {
+        open_persona_context
+    };
+    let prior_context = open(
         kms,
         &preference_row_id(&pref.bank_id, &pref.key),
         prior_cipher.as_deref(),

@@ -33,7 +33,7 @@ use clio_belief::signals::BeliefSignalSource;
 use clio_history::{HistoryEvent, HistorySink};
 use clio_persona::{PersonaEvent, PersonaSink};
 use clio_store::{IndexStore, Store};
-use clio_types::{AmError, MemoryItem};
+use clio_types::{AmError, EpisodicType, MemoryItem, TimeAxis, TripleQuery};
 use clio_write::telemetry::{VerifyEvent, VerifySink};
 use clio_write::triple::{TripleEvent, TripleSink};
 use clio_write::update::{ContinuousEvent, ContinuousSink};
@@ -47,6 +47,8 @@ const SIGNALS_RECENT_WINDOW: usize = 64;
 const SIGNALS_LEXICAL_LIMIT: usize = 64;
 /// Candidate-text characters used for the lexical query (FTS OR-term bound).
 const SIGNALS_QUERY_CHARS: usize = 512;
+/// The latest instant a stored stamp can name.
+const LAST_INSTANT: &str = "9999-12-31T23:59:59Z";
 
 /// Neutral signals: no neighbors.
 ///
@@ -90,7 +92,8 @@ impl BeliefSignalSource for NoSignals {
 ///
 /// Neighbor texts are the [`candidate_text`] of the scanned items (self
 /// excluded), so an exact duplicate in the window scores novelty `0.0` and the
-/// duplicate gate can fire.
+/// duplicate gate can fire. A triple write leaves out the items of its own fact
+/// once every edge of it has ended: a fact that ended can hold again.
 pub struct StoreSignals {
     store: Arc<dyn Store>,
     index: Arc<dyn IndexStore>,
@@ -239,15 +242,57 @@ impl StoreSignals {
             Some(item.id.as_str()),
         )
     }
+
+    /// Whether the triple `item` would state was stated before and no edge of it
+    /// is open.
+    fn states_an_ended_fact(&self, item: &MemoryItem) -> Result<bool, AmError> {
+        if item.episodic_type != Some(EpisodicType::Triple) {
+            return Ok(false);
+        }
+        let part = |name| item.snapshot.as_ref()?.get(name)?.as_str();
+        let (Some(subject), Some(predicate), Some(object)) =
+            (part("subject"), part("predicate"), part("object"))
+        else {
+            return Ok(false);
+        };
+        let bank = item.bank_id.as_str();
+        if !self
+            .store
+            .triple_asserted_ever(bank, subject, predicate, Some(object))?
+        {
+            return Ok(false);
+        }
+        // Only an edge with no transaction end is visible at the last instant.
+        let open = self.store.query_triples(&TripleQuery {
+            bank_id: bank.into(),
+            subject: Some(subject.into()),
+            predicate: Some(predicate.into()),
+            object: Some(object.into()),
+            as_of: Some(LAST_INSTANT.into()),
+            time_axis: TimeAxis::Transaction,
+        });
+        match open {
+            Ok(edges) => Ok(edges.is_empty()),
+            // An edge this device cannot open does not show that the fact ended.
+            Err(err) if clio_store::is_unreadable_content(&err) => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
 }
 
 impl SignalSource for StoreSignals {
     fn neighbor_texts(&self, item: &MemoryItem) -> Result<Vec<String>, AmError> {
-        Ok(self
+        let mut texts: Vec<String> = self
             .bounded_neighbors(item)?
             .iter()
             .map(candidate_text)
-            .collect())
+            .collect();
+        // Only the items of this very fact have its text.
+        if self.states_an_ended_fact(item)? {
+            let fact = candidate_text(item);
+            texts.retain(|text| *text != fact);
+        }
+        Ok(texts)
     }
 }
 
@@ -390,6 +435,10 @@ mod runtime_sinks_tests;
 #[cfg(test)]
 #[path = "runtime_sinks_duplicate_rejection_tests.rs"]
 mod runtime_sinks_duplicate_rejection_tests;
+
+#[cfg(test)]
+#[path = "runtime_sinks_ended_triple_tests.rs"]
+mod runtime_sinks_ended_triple_tests;
 
 #[cfg(test)]
 #[path = "runtime_sinks_content_tests.rs"]

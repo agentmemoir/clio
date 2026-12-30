@@ -38,7 +38,7 @@ use crate::postgres::PostgresStore;
 use crate::postgres_assoc::{put_assoc_edge_tx, record_audit_event_tx};
 use crate::postgres_history_write::{commit_failure_record_tx, commit_task_upsert_tx};
 use crate::postgres_memory::{
-    active_item_id_by_subject_tx, create_memory_item_tx, lock_subject_write_tx,
+    active_item_ids_by_subject_tx, create_memory_item_tx, lock_subject_write_tx,
 };
 use crate::postgres_persona::{put_preference_state_tx_audited, put_stable_entry_tx_audited};
 use crate::postgres_subject_slot::lock_subject_set_tx;
@@ -156,9 +156,12 @@ fn apply_one(
         }
         BatchWrite::CanonicalPut { item, key, actor } => {
             lock_subject_write_tx(tx, &item.subject_id)?;
-            let prior = active_item_id_by_subject_tx(tx, &item.bank_id, &item.subject_id)?
-                .filter(|prior| prior != &item.id);
-            if let Some(prior_id) = &prior {
+            let priors: Vec<String> =
+                active_item_ids_by_subject_tx(tx, &item.bank_id, &item.subject_id)?
+                    .into_iter()
+                    .filter(|prior| prior != &item.id)
+                    .collect();
+            for prior_id in &priors {
                 invalidate_item_tx(
                     tx,
                     &item.bank_id,
@@ -179,7 +182,7 @@ fn apply_one(
                 actor,
                 &serde_json::json!({
                     "key": key,
-                    "superseded_item_id": prior,
+                    "superseded_item_id": priors.first(),
                     "admission_score": item.admission_score
                 }),
             )

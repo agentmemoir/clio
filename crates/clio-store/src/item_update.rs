@@ -26,6 +26,7 @@
 use crate::item_persist::{refuse_purged_content, source_type_sql};
 use crate::migrate::{IntoAmError, now_iso, refuse_close_before_start};
 use crate::postgres_subject_slot::subject_is_shredded_postgres_tx;
+use crate::send_queue::{SYNC_APPLY_ACTOR, later_stamp};
 use clio_types::{AmError, ErrorCode, MemoryItem};
 use rusqlite::OptionalExtension;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -65,6 +66,19 @@ fn refuse_reversed_close(
     }
 }
 
+/// The stored `valid_from`, `valid_until`, content and change stamp of one item.
+type StoredRow = (String, Option<String>, Option<String>, String);
+
+/// The change stamp an update writes over a row stamped `held`. A local update takes a
+/// later second than the row holds; a pulled one keeps the stamp its sender gave it.
+fn update_stamp(held: &str, item: &MemoryItem, actor: &str) -> String {
+    if actor == SYNC_APPLY_ACTOR {
+        item.updated_at.clone()
+    } else {
+        later_stamp(Some(held), &item.updated_at)
+    }
+}
+
 /// Apply the mutable-field update + audit + index enqueue on SQLite.
 pub(crate) fn update_memory_item_sqlite_tx(
     tx: &rusqlite::Transaction<'_>,
@@ -97,12 +111,12 @@ pub(crate) fn update_memory_item_sqlite_tx(
     if crate::subject_slot::subject_is_shredded_sqlite(tx, &item.bank_id, &stored)? {
         return Err(crate::item_persist::shredded_subject_err());
     }
-    let (valid_from, valid_until, content): (String, Option<String>, Option<String>) = tx
+    let (valid_from, valid_until, content, held): StoredRow = tx
         .query_row(
-            "SELECT valid_from, valid_until, content_ciphertext FROM items
-             WHERE id = ?1 AND bank_id = ?2",
+            "SELECT valid_from, valid_until, content_ciphertext, COALESCE(updated_at, created_at)
+             FROM items WHERE id = ?1 AND bank_id = ?2",
             params![item.id, item.bank_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .am("stored row lookup")?;
     refuse_purged_content(&item.id, content.as_deref())?;
@@ -131,7 +145,7 @@ pub(crate) fn update_memory_item_sqlite_tx(
                 item.subject_id,
                 item.valid_until,
                 item.tx_until,
-                item.updated_at,
+                update_stamp(&held, item, actor),
                 item.id,
                 item.bank_id,
             ],
@@ -205,8 +219,8 @@ pub(crate) fn update_memory_item_postgres_tx(
     // the row is locked before its content is read.
     let row = tx
         .query_one(
-            "SELECT valid_from, valid_until, content_ciphertext FROM items
-             WHERE id = $1 AND bank_id = $2 FOR UPDATE",
+            "SELECT valid_from, valid_until, content_ciphertext, COALESCE(updated_at, created_at)
+             FROM items WHERE id = $1 AND bank_id = $2 FOR UPDATE",
             &[&item.id, &item.bank_id],
         )
         .am("stored row lookup")?;
@@ -236,7 +250,7 @@ pub(crate) fn update_memory_item_postgres_tx(
                 &item.subject_id,
                 &item.valid_until,
                 &item.tx_until,
-                &item.updated_at,
+                &update_stamp(row.get(3), item, actor),
                 &item.id,
                 &item.bank_id,
             ],

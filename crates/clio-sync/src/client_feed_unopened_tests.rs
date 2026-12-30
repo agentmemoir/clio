@@ -7,7 +7,7 @@
 //! is contained to its row, on SQLite and PostgreSQL.
 //!
 //! ## Owns
-//! - The push that holds such a row and sends the others
+//! - The push that holds such a row and sends the others, history rows included
 //! - The status and pull that succeed beside it
 //! - The received record that becomes a dead letter because of it
 //!
@@ -22,9 +22,11 @@
 use crate::client::client_tests::{paired_cfg, serve, sqlite};
 use crate::client::{SyncClientConfig, ack_skip, pull, sync_status};
 use crate::client_feed_package_fixtures::preference;
-use crate::client_feed_queue_fixtures::{BANK, Device, RECENT, Records, serve_keyed, served};
+use crate::client_feed_queue_fixtures::{BANK, Device, OLD, RECENT, Records, serve_keyed, served};
 use crate::credential_fixtures::unique_name;
-use clio_store::{DeadLetterStatus, LocalDevKms, PostgresStore, ScopedSchema, SqliteStore};
+use clio_store::{
+    DeadLetterStatus, LocalDevKms, PersonaStore, PostgresStore, ScopedSchema, SqliteStore,
+};
 use clio_types::PersonaPreference;
 use std::sync::Arc;
 
@@ -216,6 +218,111 @@ fn a_pulled_record_that_meets_a_shut_one_is_a_dead_letter<S: Records>(split: &Sp
     pull(&receiver, &banks).expect("pull");
     assert_held_stays_and_the_rest_applies(split);
     server.stop();
+}
+
+/// A task, a failure and a fact each with its carrier item, one set the device
+/// opens and one it does not.
+fn a_push_holds_a_history_row_it_cannot_open<S: Records>(split: &Split<S>) {
+    let (server, relay, _kms) = serve(&[BANK]);
+    let Split { own, foreign } = split;
+    for (device, tag) in [(own, "open"), (foreign, "shut")] {
+        device.write_task(&format!("task-{tag}"), RECENT);
+        device.write_failure(&format!("failure-{tag}"), RECENT);
+        let fact = format!("fact-{tag}");
+        device.write_triple(&fact, &fact, OLD, Some(RECENT));
+    }
+
+    let status = own.push(server.addr());
+    // The fact's carrier item, its close, the task and the failure. The carrier of
+    // a task or a failure travels with that row.
+    assert_eq!((status.pending_push, own.queued()), (4, 4));
+    assert!(status.refused_rows.is_empty(), "{:?}", status.refused_rows);
+    let sent: Vec<String> = served(&relay).into_iter().map(|r| r.entity_kind).collect();
+    for kind in ["task", "failure", "triple"] {
+        assert_eq!(sent.iter().filter(|k| *k == kind).count(), 1, "{sent:?}");
+    }
+
+    let banks = [BANK.to_owned()];
+    let cfg = own.config(server.addr());
+    sync_status(&cfg, &banks).expect("status");
+    pull(&cfg, &banks).expect("pull");
+    server.stop();
+}
+
+#[test]
+fn sqlite_a_push_holds_a_history_row_it_cannot_open() {
+    on_sqlite(a_push_holds_a_history_row_it_cannot_open);
+}
+
+#[test]
+fn postgres_a_push_holds_a_history_row_it_cannot_open() {
+    on_postgres(a_push_holds_a_history_row_it_cannot_open);
+}
+
+/// A device whose key store holds none of the keys, as after its file is lost,
+/// over a database with a preference and a belief that another one sealed.
+fn a_pull_with_a_lost_key_store_replaces_neither<S: Records>(split: &Split<S>) {
+    let stamped = |as_of: &str| PersonaPreference {
+        bank_id: BANK.into(),
+        context: Some("why".into()),
+        as_of: as_of.into(),
+        ..preference("pref-held")
+    };
+    let held = &split.foreign;
+    let written = held.writer.put_preference_state(&stamped(OLD), "agent");
+    written.expect("preference");
+    held.write_belief("belief-held", RECENT);
+    let (server, _relay, _kms) = serve(&[BANK]);
+    let store = sqlite();
+    let peer = Device {
+        writer: Arc::clone(&store),
+        store: Arc::clone(&store),
+    };
+    let newer = peer.writer.put_preference_state(&stamped(RECENT), "agent");
+    newer.expect("preference");
+    peer.write_belief("belief-held", RECENT);
+    let banks = [BANK.to_owned()];
+    let cfg = paired_cfg("dev-peer", &store, server.addr());
+    crate::client::push(&cfg, &banks).expect("push");
+    let receiver = SyncClientConfig {
+        device_id: "dev-b".into(),
+        ..split.own.config(server.addr())
+    };
+
+    let mut dead = Vec::new();
+    for _ in 0..2 {
+        pull(&receiver, &banks).expect("pull");
+        let open = split
+            .own
+            .store
+            .dead_letter_list(BANK, DeadLetterStatus::Open, 10)
+            .expect("dead letters");
+        assert_eq!(open.len(), 1, "{dead:?}");
+        assert_eq!(open[0].reason_code, "held_row_unopenable");
+        let listed: serde_json::Value = serde_json::from_str(&open[0].envelope_json).expect("json");
+        dead.push(listed["entity_kind"].as_str().expect("kind").to_owned());
+        ack_skip(&receiver, BANK, &open[0].sync_mutation_id, RECENT).expect("ack");
+    }
+    dead.sort_unstable();
+    assert_eq!(dead, ["belief", "persona"]);
+
+    let kept = held.store.get_preference(BANK, "pref-held").expect("read");
+    let kept = kept.expect("held");
+    assert_eq!(
+        (kept.as_of.as_str(), kept.context.as_deref()),
+        (OLD, Some("why"))
+    );
+    server.stop();
+}
+
+#[test]
+fn sqlite_a_pull_with_a_lost_key_store_replaces_neither() {
+    on_sqlite(a_pull_with_a_lost_key_store_replaces_neither);
+}
+
+#[test]
+fn postgres_a_pull_with_a_lost_key_store_replaces_neither() {
+    on_postgres(a_pull_with_a_lost_key_store_replaces_neither);
 }
 
 #[test]

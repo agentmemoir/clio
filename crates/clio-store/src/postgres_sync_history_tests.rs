@@ -246,6 +246,7 @@ fn pg_sync_history_feeds_map_committed_rows() {
     let feed = SyncStore::feed_tasks(&s, &bank, SENTINEL, 200).expect("feed tasks");
     assert_eq!(feed.len(), 1);
     let (stamp, got) = &feed[0];
+    let got = got.as_ref().expect("opens");
     assert_eq!(stamp, "2026-06-01T00:00:00Z");
     assert_eq!(got.task_id, "task-sync");
     assert_eq!(got.version, 1);
@@ -272,6 +273,7 @@ fn pg_sync_history_feeds_map_committed_rows() {
     let feed = SyncStore::feed_failures(&s2, &bank2, SENTINEL, 200).expect("feed failures");
     assert_eq!(feed.len(), 1);
     let (stamp, got) = &feed[0];
+    let got = got.as_ref().expect("opens");
     assert_eq!(stamp, "2026-06-01T00:00:00Z");
     assert_eq!(got.task_id, "task-sync");
     assert_eq!(got.attempt_n, 3);

@@ -11,6 +11,7 @@
 //! - `is_unreadable_content`, the single classification every optional-row reader uses
 //! - `open_optional_text`, the sealed optional text that rule applies to, and
 //!   `open_carried_text`, its stricter form for a write
+//! - `unopened_texts`, the names of the sealed texts that do not open
 //! - `is_purged_content`, the single rule that tells purged content from damaged content
 //! - `is_erased_content`, the rule for content that an erasure took in either way
 //! - The documented `Internal` exclusion that keeps backend failures fail-closed
@@ -133,6 +134,30 @@ pub(crate) fn open_carried_text(
         Err(error) if error.code == ErrorCode::ErasedSubject => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// The names of the sealed texts this key store cannot open, out of rows of
+/// `(name, row id, ciphertext)`. A text whose key is destroyed is erased, not
+/// unopened, and is not named. A name appears once.
+///
+/// # Errors
+/// The key store cannot be read.
+pub(crate) fn unopened_texts(
+    kms: &dyn DekProvider,
+    field: &str,
+    rows: Vec<(String, String, String)>,
+) -> Result<Vec<String>, AmError> {
+    let mut names = Vec::new();
+    for (name, row_id, cipher) in rows {
+        match open_carried_text(kms, field, &row_id, Some(&cipher)) {
+            Err(error) if is_unreadable_content(&error) => names.push(name),
+            opened => {
+                opened?;
+            }
+        }
+    }
+    names.dedup();
+    Ok(names)
 }
 
 /// Whether a failed read of an item found content that an erasure purged, rather

@@ -327,7 +327,7 @@ pub trait SyncStore:
         bank_id: &str,
         since: &str,
         limit: usize,
-    ) -> Result<Vec<(String, TaskRecord)>, AmError>;
+    ) -> Result<Vec<(String, FeedRecord<TaskRecord>)>, AmError>;
 
     /// Change feed: failure records changed past `since` as
     /// `(change stamp, opened record)` with compound
@@ -337,7 +337,7 @@ pub trait SyncStore:
         bank_id: &str,
         since: &str,
         limit: usize,
-    ) -> Result<Vec<(String, FailureRecord)>, AmError>;
+    ) -> Result<Vec<(String, FeedRecord<FailureRecord>)>, AmError>;
 
     /// Task apply read: the current (highest-version) structured row for `(bank, task_id)`.
     fn task_current(&self, bank_id: &str, task_id: &str) -> Result<Option<TaskRecord>, AmError>;

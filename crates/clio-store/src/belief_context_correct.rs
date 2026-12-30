@@ -40,9 +40,13 @@ use crate::postgres::PostgresStore;
 use crate::postgres_subject_slot::{
     locked_row_tx, subject_is_shredded_postgres_tx, subject_slot_postgres,
 };
+use crate::send_queue::later_second;
 use crate::sqlite::SqliteStore;
 use crate::subject_slot::{begin_subject_write, subject_is_shredded_sqlite, subject_slot_sqlite};
 use clio_types::AmError;
+
+/// The stored subject, context, context stamp, creation and change stamp of one belief.
+type StoredRow = (String, Option<String>, Option<String>, String, String);
 
 /// Where a context that is to be written comes from.
 #[derive(Clone, Copy)]
@@ -150,16 +154,17 @@ impl SqliteStore {
         validate_belief_context_correction(bank_id, belief_id, new_context, reason, actor)?;
         self.with_conn(|conn| {
             let tx = begin_subject_write(conn, "belief correct begin")?;
-            let row: Option<(String, Option<String>, Option<String>, String)> = tx
+            let row: Option<StoredRow> = tx
                 .query_row(
-                    "SELECT subject_id, context_cipher, context_as_of, created_at
+                    "SELECT subject_id, context_cipher, context_as_of, created_at,
+                            COALESCE(updated_at, created_at)
                      FROM beliefs WHERE id = ?1 AND bank_id = ?2",
                     params![belief_id, bank_id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
                 )
                 .optional()
                 .am("belief correct lookup")?;
-            let (subject_id, prior_cipher, prior_as_of, created_at) =
+            let (subject_id, prior_cipher, prior_as_of, created_at, held_stamp) =
                 row.ok_or_else(|| crate::belief_tx::belief_not_found(belief_id))?;
             let held = Held {
                 text: from.open_held(self.kms().as_ref(), belief_id, prior_cipher.as_deref())?,
@@ -215,7 +220,13 @@ impl SqliteStore {
                 ],
             )
             .am("belief context audit insert")?;
-            crate::send_queue_sqlite::queue_if_passed(&tx, bank_id, "belief", belief_id, actor)?;
+            // A stamp that did not move may name a record a push has read.
+            let queue = if later_second(changed, &held_stamp) {
+                crate::send_queue_sqlite::queue_if_passed
+            } else {
+                crate::send_queue_sqlite::queue_unmoved
+            };
+            queue(&tx, bank_id, "belief", belief_id, actor)?;
             tx.commit().am("belief correct commit")?;
             Ok(merge)
         })
@@ -267,16 +278,17 @@ impl PostgresStore {
             let mut tx = client.transaction().am("belief correct begin")?;
             // An erasure holds the subject lock while it rewrites belief rows,
             // so the subject lock is taken before the row lock.
-            let row: Option<(String, Option<String>, Option<String>, String)> = locked_row_tx(
+            let row: Option<StoredRow> = locked_row_tx(
                 &mut tx,
                 "beliefs",
                 bank_id,
                 belief_id,
-                "SELECT subject_id, context_cipher, context_as_of, created_at
+                "SELECT subject_id, context_cipher, context_as_of, created_at,
+                        COALESCE(updated_at, created_at)
                  FROM beliefs WHERE id = $1 AND bank_id = $2 FOR UPDATE",
             )?
-            .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)));
-            let (subject_id, prior_cipher, prior_as_of, created_at) =
+            .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4)));
+            let (subject_id, prior_cipher, prior_as_of, created_at, held_stamp) =
                 row.ok_or_else(|| crate::belief_tx::belief_not_found(belief_id))?;
             let held = Held {
                 text: from.open_held(self.kms().as_ref(), belief_id, prior_cipher.as_deref())?,
@@ -333,9 +345,12 @@ impl PostgresStore {
                 ],
             )
             .am("belief context audit insert")?;
-            crate::send_queue_postgres::queue_if_passed(
-                &mut tx, bank_id, "belief", belief_id, actor,
-            )?;
+            let queue = if later_second(changed, &held_stamp) {
+                crate::send_queue_postgres::queue_if_passed
+            } else {
+                crate::send_queue_postgres::queue_unmoved
+            };
+            queue(&mut tx, bank_id, "belief", belief_id, actor)?;
             tx.commit().am("belief correct commit")?;
             Ok(merge)
         })

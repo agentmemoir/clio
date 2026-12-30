@@ -18,7 +18,7 @@
 //! Changes to the SQLite item invalidate SQL should normally require changes here.
 
 use crate::migrate::{
-    IntoAmError, canonical_stamp, close_stamp, closed_valid_until, now_iso,
+    IntoAmError, canonical_stamp, close_stamp, closed_valid_until, now_iso, now_iso8601,
     refuse_close_before_start,
 };
 use clio_types::{AmError, ErrorCode, TripleEndOutcome};
@@ -82,7 +82,14 @@ pub(crate) fn invalidate_item_tx(
             "UPDATE items SET valid_until = ?1, tx_until = ?2, superseded_by_id = ?3,
                     updated_at = ?4
              WHERE id = ?5 AND bank_id = ?6",
-            params![end, tx_close, replacement_id, ts, item_id, bank_id],
+            params![
+                end,
+                tx_close,
+                replacement_id,
+                now_iso8601(),
+                item_id,
+                bank_id
+            ],
         )
         .am("invalidate item close")?;
     if n == 0 {

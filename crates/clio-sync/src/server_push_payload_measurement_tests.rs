@@ -245,6 +245,7 @@ fn page_full_push_payload_fits_inside_the_body_cap() {
         .feed_tasks(bank, &since("task"), page)
         .expect("feed tasks")
     {
+        let task = task.expect("opened");
         let item = store
             .get_memory_item(bank, &task.item_id)
             .expect("get")
@@ -255,6 +256,7 @@ fn page_full_push_payload_fits_inside_the_body_cap() {
         .feed_failures(bank, &since("failure"), page)
         .expect("feed");
     for (stamp, failure) in failure_rows {
+        let failure = failure.expect("opened");
         let item = store
             .get_memory_item(bank, &failure.item_id)
             .expect("get")

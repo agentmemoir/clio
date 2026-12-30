@@ -410,6 +410,10 @@ pub(crate) mod observe_tests;
 pub(crate) mod observe_flow_tests;
 
 #[cfg(test)]
+#[path = "observe_stale_store_tests.rs"]
+mod observe_stale_store_tests;
+
+#[cfg(test)]
 #[path = "observe_read_tests.rs"]
 mod observe_read_tests;
 

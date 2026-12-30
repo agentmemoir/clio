@@ -410,6 +410,9 @@ mod client_feed_refusal_tests;
 #[path = "client_feed_stamp_hold_tests.rs"]
 mod client_feed_stamp_hold_tests;
 #[cfg(test)]
+#[path = "client_feed_stamp_tests.rs"]
+mod client_feed_stamp_tests;
+#[cfg(test)]
 #[path = "client_feed_tests.rs"]
 mod client_feed_tests;
 #[cfg(test)]

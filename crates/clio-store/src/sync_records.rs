@@ -40,9 +40,9 @@ pub(crate) use persona::{
 
 /// The one stamp the item feed selects, orders and resumes by: the latest of the
 /// row's change and transaction stamps, a NULL counting as none. A close can end
-/// after the row changed, and an invalidate records the change in epoch millis,
-/// which sorts before ISO text. A `CASE`, which both backends read alike and which
-/// costs far less per row than an aggregate subquery.
+/// after the row changed, and an invalidate of an earlier build recorded the
+/// change in epoch millis, which sorts before ISO text. A `CASE`, which both
+/// backends read alike and which costs far less per row than an aggregate subquery.
 macro_rules! item_stamp {
     () => {
         "CASE WHEN tx_until >= COALESCE(updated_at, created_at) AND tx_until >= tx_from \
