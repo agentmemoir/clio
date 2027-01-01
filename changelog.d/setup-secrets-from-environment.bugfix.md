@@ -1,1 +1,0 @@
-`clio setup` now reads the database password and the embedding and reranking API keys from the `CLIO_DATABASE_PASSWORD`, `CLIO_EMBED_API_KEY` and `CLIO_RERANK_API_KEY` environment variables when their flags are absent; the flags keep working.
