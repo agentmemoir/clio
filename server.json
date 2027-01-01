@@ -6,12 +6,12 @@
     "url": "https://github.com/agentmemoir/clio",
     "source": "github"
   },
-  "version": "0.4.5",
+  "version": "0.4.6",
   "websiteUrl": "https://github.com/agentmemoir/clio",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/agentmemoir/clio/releases/download/v0.4.5/clio.mcpb",
+      "identifier": "https://github.com/agentmemoir/clio/releases/download/v0.4.6/clio.mcpb",
       "transport": {
         "type": "stdio"
       }
