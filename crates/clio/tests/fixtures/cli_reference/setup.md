@@ -22,20 +22,20 @@ clio setup [--database managed|sqlite|existing] [--config PATH] [--db-path PATH]
 | `--database-port P` | text |  | Port, or a comma-separated port list, `setup_flows_db_typed` reads and checks. |
 | `--database-name N` | text |  | Database name `setup_flows_db_typed` reads and checks. |
 | `--database-user U` | text |  | Username `setup_flows_db_typed` reads and checks. |
-| `--database-password P` | text |  | Password `setup_flows_db_typed` reads for the existing route. |
+| `--database-password P` | text |  | Password `setup_flows_db_typed` reads for the existing route, or `CLIO_DATABASE_PASSWORD` when the flag is absent. |
 | `--database-ssl MODE` | enum: disable, prefer, verify-full, encrypt-no-verify |  | SSL mode `setup_flows_db_fields::ask_ssl` reads; the host decides the default. |
 | `--database-ssl-rootcert PATH` | text |  | Root certificate `setup_flows_db_typed` trusts in a verifying mode. |
 | `--database-option NAME=VALUE` | text |  | Advanced libpq setting `setup_flows_db_typed::flagged_advanced` validates; repeatable. |
 | `--embed local\|online\|hosted\|remote\|skip\|none\|off` | enum: local, online, hosted, remote, skip, none, off |  | Embedding role `setup_step_ask::ask_role` takes. |
 | `--embed-url U` | text |  | Embedding endpoint `setup_step_ask` checks and records. |
 | `--embed-model M` | text |  | Embedding model `setup_step_ask` records for the endpoint. |
-| `--embed-key K` | text |  | Embedding API key `setup_step_ask` reads for the endpoint. |
+| `--embed-key K` | text |  | Embedding API key `setup_step_ask` reads for the endpoint, or `CLIO_EMBED_API_KEY` when the flag is absent. |
 | `--embed-provider tei\|openai` | enum: tei, openai |  | Embedding provider `setup_step_ask::service_provider` restricts. |
 | `--embed-dims N` | uint |  | Hosted embedding dimensions `setup_cli::preflight` requires above zero. |
 | `--rerank local\|online\|hosted\|remote\|skip\|none\|off` | enum: local, online, hosted, remote, skip, none, off |  | Reranking role `setup_step_ask::ask_role` takes. |
 | `--rerank-url U` | text |  | Reranking endpoint `setup_step_ask` checks and records. |
 | `--rerank-model M` | text |  | Reranking model `setup_step_ask` records for the endpoint. |
-| `--rerank-key K` | text |  | Reranking API key `setup_step_ask` reads for the endpoint. |
+| `--rerank-key K` | text |  | Reranking API key `setup_step_ask` reads for the endpoint, or `CLIO_RERANK_API_KEY` when the flag is absent. |
 | `--rerank-provider tei\|cohere` | enum: tei, cohere |  | Reranking provider `setup_step_ask::service_provider` restricts. |
 | `--extract local\|skip\|none\|online\|hosted` | enum: local, skip, none, online, hosted |  | Extraction role `setup_step_extract::ask_extract` takes. |
 | `--compose-dir DIR` | text |  | Compose root `setup_verify::start_and_check` uses; the cwd decides it when absent. |

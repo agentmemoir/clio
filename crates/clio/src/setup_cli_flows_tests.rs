@@ -93,6 +93,41 @@ fn a_flag_that_was_given_reads_back_exactly() {
 }
 
 #[test]
+fn a_secret_reads_its_flag_then_its_environment_variable() {
+    let mut input = std::io::Cursor::new(Vec::new());
+    let mut out: Vec<u8> = Vec::new();
+    let mut err: Vec<u8> = Vec::new();
+    let flags = [("database-password".to_owned(), "from-flag".to_owned())].into();
+    let probes = crate::setup_test_seam::Probes::ok();
+    let env = |key: &str| match key {
+        "CLIO_DATABASE_PASSWORD" | "CLIO_EMBED_API_KEY" => Some("from-env".to_owned()),
+        "CLIO_RERANK_API_KEY" => Some("   ".to_owned()),
+        _ => None,
+    };
+    let ctx = Ctx::new(
+        &flags,
+        &mut input,
+        &mut out,
+        &mut err,
+        false,
+        crate::cli_style::Palette::new(false),
+        &probes,
+        Defaults::empty(),
+        PathBuf::from("/nonexistent/clio-stage5/clio.db"),
+        crate::compose_docker::DockerStatus::Unavailable("no docker".to_owned()),
+        &env,
+        false,
+    );
+    assert_eq!(
+        ctx.secret("database-password").as_deref(),
+        Some("from-flag")
+    );
+    assert_eq!(ctx.secret("embed-key").as_deref(), Some("from-env"));
+    assert_eq!(ctx.secret("rerank-key"), None, "a blank variable is absent");
+    assert_eq!(ctx.secret("database-host"), None, "not a secret flag");
+}
+
+#[test]
 fn a_repeatable_flag_reads_back_as_every_value_in_order() {
     with_ctx!(
         "",

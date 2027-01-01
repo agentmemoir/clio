@@ -92,7 +92,7 @@ pub(crate) static ACCEPTED: &[Flag] = &[
     Flag::text(
         "database-password",
         "P",
-        "Password `setup_flows_db_typed` reads for the existing route.",
+        "Password `setup_flows_db_typed` reads for the existing route, or `CLIO_DATABASE_PASSWORD` when the flag is absent.",
     ),
     Flag::choice(
         "database-ssl",
@@ -132,7 +132,7 @@ pub(crate) static ACCEPTED: &[Flag] = &[
     Flag::text(
         "embed-key",
         "K",
-        "Embedding API key `setup_step_ask` reads for the endpoint.",
+        "Embedding API key `setup_step_ask` reads for the endpoint, or `CLIO_EMBED_API_KEY` when the flag is absent.",
     ),
     Flag::choice(
         "embed-provider",
@@ -164,7 +164,7 @@ pub(crate) static ACCEPTED: &[Flag] = &[
     Flag::text(
         "rerank-key",
         "K",
-        "Reranking API key `setup_step_ask` reads for the endpoint.",
+        "Reranking API key `setup_step_ask` reads for the endpoint, or `CLIO_RERANK_API_KEY` when the flag is absent.",
     ),
     Flag::choice(
         "rerank-provider",
@@ -368,6 +368,9 @@ pub(crate) fn print_help(out: &mut impl std::io::Write) {
          \x20 --extract online is reported and skipped; hosted extraction does not exist yet\n\n\
          Every prompt has a flag equivalent: non-interactive runs (piped stdin, --yes, or\n\
          --non-interactive) never prompt and fail fast when a required flag is missing.\n\
+         Each secret also comes from the environment when its flag is absent:\n\
+         CLIO_DATABASE_PASSWORD for --database-password, CLIO_EMBED_API_KEY for --embed-key,\n\
+         and CLIO_RERANK_API_KEY for --rerank-key.\n\
          --allow-untested saves the answers when a connection or endpoint test fails, with\n\
          a warning that Clio will not work until the failure is fixed.\n\
          The default config path is $XDG_CONFIG_HOME/clio/deployment.json\n\

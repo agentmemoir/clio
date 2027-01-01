@@ -10,6 +10,7 @@
 //! - The masked-reader seam type, one signature for all secrets
 //! - The production reader, which is the tree's only raw-terminal code
 //! - Turning an unavailable terminal into a clear refusal
+//! - The environment variable each secret flag falls back to
 //!
 //! ## Does not own
 //! - The question that asks for a secret (see `setup_render::ask_masked`)
@@ -66,6 +67,20 @@ pub(crate) fn from_terminal(out: &mut dyn Write, _label: &str) -> Result<String,
 /// The production reader: `rpassword` behind the seam.
 pub(crate) fn production_reader() -> Box<SecretReader> {
     Box::new(from_terminal)
+}
+
+/// The environment variable a secret flag falls back to, when it has one.
+///
+/// The flag stays accepted for compatibility. The two API key names are the
+/// ones the config layer already reads, so one spelling serves both `clio
+/// setup` and `clio` itself.
+pub(crate) fn env_var(flag: &str) -> Option<&'static str> {
+    match flag {
+        "database-password" => Some("CLIO_DATABASE_PASSWORD"),
+        "embed-key" => Some("CLIO_EMBED_API_KEY"),
+        "rerank-key" => Some("CLIO_RERANK_API_KEY"),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
