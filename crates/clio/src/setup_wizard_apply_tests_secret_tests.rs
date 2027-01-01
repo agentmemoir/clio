@@ -26,7 +26,9 @@
 //! Keep this module focused on what leaves Clio on its way to Docker.
 
 use crate::compose_docker::DockerRunner;
-use crate::setup_support_tests::{SetupRun, StubDocker, env_at, invoke_setup, temp_dir};
+use crate::setup_support_tests::{
+    SetupRun, StubDocker, env_at, invoke_setup, invoke_setup_with_fetcher, temp_dir,
+};
 use clio_config::Runtime;
 use serde_json::json;
 use std::path::PathBuf;
@@ -187,6 +189,74 @@ fn a_managed_run_refuses_a_password_rather_than_ignoring_it() {
         !f.config.exists(),
         "nothing is written for a refused run: {}",
         run.err
+    );
+    f.cleanup();
+}
+
+#[test]
+fn a_password_from_the_environment_is_written_to_the_database_address() {
+    let f = fixture("apply-env-secret-argv");
+    let secret = "sk-db-env-secret-0123456789";
+    let runner = StubDocker::ok();
+    let mut args = flags(&[&[
+        "--database",
+        "existing",
+        "--database-connect",
+        "typed",
+        "--database-host",
+        "db.example.com",
+        "--database-port",
+        "5432",
+        "--database-name",
+        "clio",
+        "--database-user",
+        "clio",
+        "--database-ssl",
+        "prefer",
+        "--embed",
+        "local",
+        "--rerank",
+        "skip",
+        "--extract",
+        "skip",
+        "--allow-untested",
+    ]]);
+    args.push("--config".to_owned());
+    args.push(f.config.to_string_lossy().into_owned());
+    args.push("--compose-dir".to_owned());
+    args.push(f.compose.to_string_lossy().into_owned());
+    let run = invoke_setup_with_fetcher(
+        &args,
+        "",
+        false,
+        &f.config,
+        &runner,
+        &crate::setup_extract_model::tests::StubFetcher::writing(1_024),
+        &crate::setup_test_seam::Probes::ok(),
+        &[("CLIO_DATABASE_PASSWORD", secret)],
+    );
+    assert_eq!(run.code, ExitCode::SUCCESS, "err: {}", run.err);
+    assert!(
+        !args.iter().any(|arg| arg.contains(secret)),
+        "the test passed the secret on argv"
+    );
+    assert!(
+        !runner.invocations().is_empty(),
+        "the local embedding service starts a child"
+    );
+    for call in runner.invocations() {
+        assert!(
+            !call.iter().any(|arg| arg.contains(secret)),
+            "the secret reached a child argv: {call:?}"
+        );
+    }
+    let effective = f.effective();
+    let address = effective["store"]["database_url"]
+        .as_str()
+        .expect("a stored address");
+    assert!(
+        address.contains(secret),
+        "the environment answered the password: {address}"
     );
     f.cleanup();
 }

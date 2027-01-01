@@ -11,6 +11,7 @@
 //! ## Owns
 //! - `Ctx`: the run's injected state
 //! - Flag access, so a flow never reaches into the map
+//! - Secret access from a flag or its environment variable
 //! - The prompt wrappers, turning a stream failure into a `Signal`
 //! - Running the probes through `setup_connect`
 //!
@@ -145,6 +146,18 @@ impl<'a> Ctx<'a> {
     /// The flag's value, or `None`.
     pub(crate) fn flag(&self, name: &str) -> Option<&str> {
         self.flags.get(name).map(String::as_str)
+    }
+
+    /// A secret from its flag or, when the flag is absent, its environment variable.
+    ///
+    /// The flag keeps working for compatibility; the variable keeps the value
+    /// off the command line. A blank variable counts as absent.
+    pub(crate) fn secret(&self, flag: &str) -> Option<String> {
+        self.flag(flag).map(str::to_owned).or_else(|| {
+            crate::setup_secrets::env_var(flag)
+                .and_then(|name| self.env(name))
+                .filter(|value| !value.trim().is_empty())
+        })
     }
 
     /// Every value given for a repeatable flag, in the order they were passed.

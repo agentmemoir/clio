@@ -324,11 +324,19 @@ pub(crate) fn invoke_setup(
         runner,
         &crate::setup_extract_model::tests::StubFetcher::writing(1_024),
         probes,
+        &[],
     )
 }
 
 /// [`invoke_setup`] with the model fetcher chosen by the caller, for the runs that
 /// are about the download itself.
+///
+/// `extra_env` adds environment variables beside the config path and key file a
+/// test sets, so a run can take a secret from the environment instead of a flag.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one argument per thing the caller injects, like the setup core it wraps"
+)]
 pub(crate) fn invoke_setup_with_fetcher(
     args: &[String],
     input: &str,
@@ -337,6 +345,7 @@ pub(crate) fn invoke_setup_with_fetcher(
     runner: &dyn DockerRunner,
     fetcher: &dyn crate::setup_extract_model::ModelFetcher,
     probes: &crate::setup_test_seam::Probes,
+    extra_env: &[(&str, &str)],
 ) -> SetupRun {
     let mut reader = std::io::Cursor::new(input.as_bytes().to_vec());
     let mut out = Vec::new();
@@ -347,10 +356,15 @@ pub(crate) fn invoke_setup_with_fetcher(
         .join("clio.key")
         .to_string_lossy()
         .into_owned();
-    let env = move |key: &str| match key {
-        clio_config::DEPLOYMENT_CONFIG_ENV => Some(config.to_string_lossy().into_owned()),
-        clio_config::KEY_FILE_ENV => Some(key_file.clone()),
-        _ => None,
+    let env = move |key: &str| {
+        if let Some((_, value)) = extra_env.iter().find(|(name, _)| *name == key) {
+            return Some((*value).to_owned());
+        }
+        match key {
+            clio_config::DEPLOYMENT_CONFIG_ENV => Some(config.to_string_lossy().into_owned()),
+            clio_config::KEY_FILE_ENV => Some(key_file.clone()),
+            _ => None,
+        }
     };
     let code = crate::setup_cli::setup_core(
         args.to_vec(),

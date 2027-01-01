@@ -145,7 +145,7 @@ fn a_hosted_service_without_a_key_fails_fast() {
             "--embed-model",
             "m",
         ],
-        "--embed-key is required without a terminal",
+        "--embed-key or CLIO_EMBED_API_KEY is required without a terminal",
     );
 }
 
@@ -422,6 +422,7 @@ fn a_refused_download_writes_no_config_and_prints_no_applied_line() {
         &runner,
         &fetcher,
         &crate::setup_test_seam::Probes::ok(),
+        &[],
     );
 
     assert_eq!(run.code, ExitCode::from(1), "err: {}", run.err);

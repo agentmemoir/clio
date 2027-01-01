@@ -304,11 +304,12 @@ fn ask_the_fields(
         )?);
     }
     if details.password.is_none() {
-        details.password = Some(match ctx.flag("database-password") {
-            Some(flagged) => flagged.to_owned(),
+        details.password = Some(match ctx.secret("database-password") {
+            Some(given) => given,
             None if !ctx.interactive() => {
                 return Err(Signal::usage(
-                    "--database-password is required without a terminal".to_owned(),
+                    "--database-password or CLIO_DATABASE_PASSWORD is required without a terminal"
+                        .to_owned(),
                 ));
             }
             None => ctx.ask_password("Password")?,
@@ -407,3 +408,7 @@ fn flagged_advanced(ctx: &Ctx<'_>) -> Result<Vec<Extra>, Signal> {
     }
     Ok(extra)
 }
+
+#[cfg(test)]
+#[path = "setup_flows_db_typed_tests.rs"]
+mod tests;

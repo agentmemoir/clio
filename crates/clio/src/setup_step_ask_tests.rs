@@ -197,8 +197,66 @@ fn a_hosted_service_with_no_key_and_no_terminal_is_refused() {
             ("embed-model", "text-embedding-3-small"),
         ])
         .expect_refusal();
-    assert!(reason.contains("--embed-key is required"), "{reason}");
+    assert!(
+        reason.contains("--embed-key or CLIO_EMBED_API_KEY is required"),
+        "{reason}"
+    );
     assert!(reason.contains("without a terminal"), "{reason}");
+}
+
+#[test]
+fn hosted_keys_come_from_the_environment_when_the_flags_are_absent() {
+    let embed = "sk-embed-env-1234567890";
+    let rerank = "sk-rerank-env-1234567890";
+    let run = Harness::fresh()
+        .non_interactive()
+        .with_env("CLIO_EMBED_API_KEY", embed)
+        .with_env("CLIO_RERANK_API_KEY", rerank)
+        .flags([
+            ("database", "existing"),
+            ("database-connect", "pasted"),
+            (
+                "database-url",
+                "postgres://clio:pw@db.example.com:5432/clio?sslmode=verify-full",
+            ),
+            ("embed", "online"),
+            ("embed-url", "https://embed.example.com"),
+            ("embed-model", "text-embedding-3-small"),
+            ("rerank", "online"),
+            ("rerank-url", "https://rerank.example.com"),
+            ("rerank-model", "bge-rerank"),
+            ("extract", "skip"),
+        ])
+        .run();
+    let answers = run.answers();
+    assert_eq!(
+        answers
+            .embed
+            .as_ref()
+            .expect("a hosted embedding")
+            .key
+            .as_deref(),
+        Some(embed)
+    );
+    assert_eq!(
+        answers
+            .rerank
+            .as_ref()
+            .expect("a hosted rerank")
+            .key
+            .as_deref(),
+        Some(rerank)
+    );
+    assert!(
+        !run.out.contains(embed),
+        "the embed key leaked: {}",
+        run.out
+    );
+    assert!(
+        !run.out.contains(rerank),
+        "the rerank key leaked: {}",
+        run.out
+    );
 }
 
 #[test]

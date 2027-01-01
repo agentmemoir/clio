@@ -54,3 +54,11 @@ fn the_production_reader_constructs() {
     let mut out = Discard;
     assert!(reader(&mut out, "Password").is_err());
 }
+
+#[test]
+fn each_secret_flag_names_the_environment_variable_it_falls_back_to() {
+    assert_eq!(env_var("database-password"), Some("CLIO_DATABASE_PASSWORD"));
+    assert_eq!(env_var("embed-key"), Some("CLIO_EMBED_API_KEY"));
+    assert_eq!(env_var("rerank-key"), Some("CLIO_RERANK_API_KEY"));
+    assert_eq!(env_var("database-host"), None);
+}

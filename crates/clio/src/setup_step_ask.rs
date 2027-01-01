@@ -336,11 +336,14 @@ fn ask_service(ctx: &mut Ctx<'_>, name: &str, answers: &mut Answers) -> Result<O
     // costing a secret entry and an endpoint probe.
     let provider = service_provider(ctx, name, &defaults)?;
     let stored_key = previous.as_ref().and_then(|service| service.key.clone());
-    let key = match ctx.flag(&format!("{name}-key")) {
-        Some(flagged) => Some(flagged.to_owned()),
+    let secret_flag = format!("{name}-key");
+    let key = match ctx.secret(&secret_flag) {
+        Some(given) => Some(given),
         None if !ctx.interactive() => {
+            let alternative = crate::setup_secrets::env_var(&secret_flag)
+                .map_or_else(String::new, |var| format!(" or {var}"));
             return Err(Signal::usage(format!(
-                "--{name}-key is required without a terminal"
+                "--{secret_flag}{alternative} is required without a terminal"
             )));
         }
         // An empty answer means "keep the stored key", so an empty string must

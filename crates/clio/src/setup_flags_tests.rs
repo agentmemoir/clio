@@ -242,7 +242,7 @@ fn every_value_flag_is_read_by_the_wizard() {
         (
             "database-password",
             "setup_flows_db_typed.rs",
-            "flag(\"database-password\")",
+            "secret(\"database-password\")",
         ),
         (
             "database-ssl",

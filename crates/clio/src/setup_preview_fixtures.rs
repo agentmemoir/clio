@@ -81,6 +81,8 @@ pub(crate) struct Harness {
     pub(crate) store: StoreState,
     pub(crate) docker: DockerStatus,
     pub(crate) key_file: Option<PathBuf>,
+    /// Extra environment variables this run sees, beside the key file.
+    pub(crate) env_vars: HashMap<String, String>,
     /// The compose root a run checks the extract model under.
     ///
     /// A path that does not exist, so the presence check can only report the model
@@ -128,6 +130,7 @@ impl Harness {
             // data directory. `None` names no key file at all, which is the
             // one-time case where the question is asked.
             key_file: None,
+            env_vars: HashMap::new(),
             compose_dir: Some(ABSENT_COMPOSE_ROOT.to_owned()),
         }
     }
@@ -155,13 +158,26 @@ impl Harness {
         self
     }
 
-    /// The environment this run sees: its own key file, and nothing else.
+    /// The environment this run sees: its own key file, and any variable a test names.
     pub(crate) fn env(&self) -> impl Fn(&str) -> Option<String> + use<> {
         let key_file = self
             .key_file
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned());
-        move |key: &str| (key == KEY_FILE_ENV).then(|| key_file.clone()).flatten()
+        let env_vars = self.env_vars.clone();
+        move |key: &str| {
+            if key == KEY_FILE_ENV {
+                return key_file.clone();
+            }
+            env_vars.get(key).cloned()
+        }
+    }
+
+    /// Add one environment variable this run sees.
+    #[must_use]
+    pub(crate) fn with_env(mut self, key: &str, value: &str) -> Self {
+        self.env_vars.insert(key.to_owned(), value.to_owned());
+        self
     }
 
     /// A run on a machine where Clio cannot start a container.
